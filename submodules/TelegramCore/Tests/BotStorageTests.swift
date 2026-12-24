@@ -100,4 +100,18 @@ final class BotStorageTests: XCTestCase {
         XCTAssertEqual(outcome(_internal_setBotStorageValue(postbox: postbox, peerId: botId, key: "blob", value: oversized)), .failed(.quotaExceeded))
         XCTAssertEqual(try storedData(), ["theme": "dark"])
     }
+
+    /// A key's memory comes from malloc with whatever was there before. A byte that isn't set makes another key each time,
+    /// and the entry saved under it is never found again. Apple's malloc gives zeros here, so existing databases have them.
+    func testPreferencesKeysSetEveryByte() {
+        for key in [PreferencesKeys.secureBotStorageState, PreferencesKeys.serverSuggestionInfo] {
+            let used = (0 ..< 1000).map { _ -> UnsafeMutableRawPointer in
+                let memory = malloc(12)!
+                memset(memory, 0xff, 12)
+                return memory
+            }
+            used.forEach { free($0) }
+            XCTAssertEqual(key().getInt64(4), 0)
+        }
+    }
 }
