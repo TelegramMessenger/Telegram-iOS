@@ -87,6 +87,21 @@ private enum LoginTokensFile {
     case unopened
 }
 
+/// On Windows another program, a virus scanner or a backup, can hold a file for a moment, and then it can be neither read
+/// nor replaced: waits for it there, up to 2 seconds.
+private func waitingForHeldFile<T>(_ body: () throws -> T) throws -> T {
+    #if os(Windows)
+    for _ in 1 ..< 40 {
+        do {
+            return try body()
+        } catch let error as CocoaError where [.fileReadNoPermission, .fileReadUnknown, .fileWriteNoPermission].contains(error.code) {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+    }
+    #endif
+    return try body()
+}
+
 final class AccountManagerImpl<Types: AccountManagerTypes> {
     private let queue: Queue
     private let basePath: String
@@ -241,7 +256,20 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
         self.sharedDataTable = AccountManagerSharedDataTable(valueBox: self.valueBox, table: AccountManagerSharedDataTable.tableSpec(2), useCaches: useCaches)
         self.noticeTable = NoticeTable(valueBox: self.valueBox, table: NoticeTable.tableSpec(3), useCaches: useCaches)
 
-        let isFreshInstallation = !FileManager.default.fileExists(atPath: self.atomicStatePath)
+        let atomicStateUrl = URL(fileURLWithPath: self.atomicStatePath)
+        #if os(Windows)
+        // `fileExists` is false there for a file that another program holds.
+        let atomicStateExists: Bool
+        do {
+            let _ = try Data(contentsOf: atomicStateUrl)
+            atomicStateExists = true
+        } catch {
+            atomicStateExists = (error as? CocoaError)?.code != .fileReadNoSuchFile
+        }
+        #else
+        let atomicStateExists = FileManager.default.fileExists(atPath: self.atomicStatePath)
+        #endif
+        let isFreshInstallation = !atomicStateExists
             && self.legacyRecordTable.getRecords().isEmpty
             && self.legacyMetadataTable.getAccessChallengeData() == .none
         do {
@@ -251,7 +279,7 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
         }
         
         do {
-            let data = try Data(contentsOf: URL(fileURLWithPath: self.atomicStatePath))
+            let data = try waitingForHeldFile { try Data(contentsOf: atomicStateUrl) }
             do {
                 let atomicState = try AccountManagerImpl<Types>.atomicStateDecoder(cipher: loginKeyCipher).decode(AccountManagerAtomicState<Types>.self, from: data)
                 self.currentAtomicState = atomicState
@@ -274,6 +302,12 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
             if failGracefully {
                 return nil
             }
+            #if os(Windows)
+            // The file is there, only held for too long: an empty state in its place would lose all accounts.
+            if atomicStateExists {
+                preconditionFailure()
+            }
+            #endif
             if removeDatabaseOnError {
                 var legacyRecordDict: [AccountRecordId: AccountRecord<Types.Attribute>] = [:]
                 for record in self.legacyRecordTable.getRecords() {
@@ -521,7 +555,7 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
 
     private func syncAtomicStateToFile() {
         if let data = try? AccountManagerImpl<Types>.atomicStateEncoder(cipher: self.loginKeyCipher, seals: self.sealsLoginKeys).encode(self.currentAtomicState) {
-            if let _ = try? data.write(to: URL(fileURLWithPath: self.atomicStatePath), options: [.atomic]) {
+            if let _ = try? waitingForHeldFile({ try data.write(to: URL(fileURLWithPath: self.atomicStatePath), options: [.atomic]) }) {
             } else {
                 postboxLogSync()
                 preconditionFailure()
@@ -534,7 +568,7 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
     
     /// Sealed: the cipher's output over the JSON, as the whole file. Plain: the JSON, as older builds write it.
     private func readLoginTokensFile() -> LoginTokensFile {
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: self.loginTokensPath)) else {
+        guard let data = try? waitingForHeldFile({ try Data(contentsOf: URL(fileURLWithPath: self.loginTokensPath)) }) else {
             return .missing
         }
         if let cipher = self.loginKeyCipher, let opened = cipher.open(data), let list = try? JSONDecoder().decode([Data].self, from: opened) {
@@ -577,7 +611,7 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
             data = self.loginTokensBytes(list, sealed: false)
         }
         if let data = data {
-            if let _ = try? data.write(to: URL(fileURLWithPath: self.loginTokensPath), options: [.atomic]) {
+            if let _ = try? waitingForHeldFile({ try data.write(to: URL(fileURLWithPath: self.loginTokensPath), options: [.atomic]) }) {
             }
         }
     }
