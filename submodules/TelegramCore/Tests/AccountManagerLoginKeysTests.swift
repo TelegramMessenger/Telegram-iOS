@@ -1,6 +1,9 @@
 import Foundation
 import XCTest
 import SwiftSignalKit
+#if os(Windows)
+import WinSDK
+#endif
 @testable import TelegramCore
 
 /// The account manager's copies of the login keys outside the databases: the records' backup copies in `atomic-state`
@@ -101,9 +104,8 @@ final class AccountManagerLoginKeysTests: XCTestCase {
         return result
     }
 
-    private func open(cipher: LoginKeyCipher?, seals: Bool = false) -> AccountManager<TelegramAccountManagerTypes> {
-        let manager = AccountManager<TelegramAccountManagerTypes>(basePath: self.basePath, isTemporary: true, isReadOnly: false, useCaches: false, removeDatabaseOnError: true, accessChallenge: AccountManagerAccessChallenge(prepare: { _ in
-        }, resolve: { current, _ in
+    private func open(cipher: LoginKeyCipher?, seals: Bool = false, prepare: @escaping (Bool) -> Void = { _ in }) -> AccountManager<TelegramAccountManagerTypes> {
+        let manager = AccountManager<TelegramAccountManagerTypes>(basePath: self.basePath, isTemporary: true, isReadOnly: false, useCaches: false, removeDatabaseOnError: true, accessChallenge: AccountManagerAccessChallenge(prepare: prepare, resolve: { current, _ in
             return current
         }, finishInitialization: {
         }), loginKeyCipher: cipher, sealsLoginKeys: seals)
@@ -561,4 +563,47 @@ final class AccountManagerLoginKeysTests: XCTestCase {
         try self.assertOlderBuildReads()
         self.assertReadsOriginals(manager, ids)
     }
+
+    #if os(Windows)
+    // MARK: - Files another program holds
+
+    /// Holds the file as a virus scanner or a backup does, and lets it go after 0.3 seconds.
+    private func holdForAMoment(_ path: String, sharing: Int32) throws {
+        let handle = CreateFileW(Array(path.utf16) + [0], GENERIC_READ, DWORD(sharing), nil, DWORD(OPEN_EXISTING), 0, nil)
+        let holder = try XCTUnwrap(handle == INVALID_HANDLE_VALUE ? nil : handle)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
+            CloseHandle(holder)
+        }
+    }
+
+    func testAHeldAtomicStateIsNotReplacedByAnEmptyOne() throws {
+        let ids = self.populatePlain()
+        let contents = self.bytes(self.atomicStatePath)
+
+        try self.holdForAMoment(self.atomicStatePath, sharing: FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        var isFreshInstallation: Bool?
+        let manager = self.open(cipher: nil, prepare: { isFreshInstallation = $0 })
+        self.assertReadsOriginals(manager, ids)
+        XCTAssertEqual(isFreshInstallation, false)
+        XCTAssertEqual(self.bytes(self.atomicStatePath), contents)
+    }
+
+    func testChangesWaitForAHeldFile() throws {
+        self.populatePlain()
+        let manager = self.open(cipher: nil)
+        let tokens = Array(self.tokens.prefix(1))
+
+        try self.holdForAMoment(self.loginTokensPath, sharing: FILE_SHARE_READ)
+        let _ = self.sync(manager.transaction { $0.setStoredLoginTokens(tokens) })
+        XCTAssertEqual(self.readTokens(manager), tokens)
+
+        try self.holdForAMoment(self.loginTokensPath, sharing: 0)
+        XCTAssertEqual(self.readTokens(manager), tokens)
+
+        try self.holdForAMoment(self.atomicStatePath, sharing: FILE_SHARE_READ)
+        let added = self.sync(manager.transaction { $0.createRecord([]) })
+        self.close(manager)
+        XCTAssertTrue(self.sync(self.open(cipher: nil).transaction { $0.getRecords().map { $0.id } }).contains(added))
+    }
+    #endif
 }
