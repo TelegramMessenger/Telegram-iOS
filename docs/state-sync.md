@@ -2271,7 +2271,8 @@ Each: the rule; why; where enforced; what pins it.
     changed; beside the edits, the parts an update changed alone (`Transaction.recordMessagePart`), for a message
     stored or not, merged into an answer's copy as the replay merges them, the rest as the answer brought it: a
     reaction update's reactions by `applyUpdateMessageReactions` (`recordRecentReactions`), a poll update's results by
-    `applyUpdateMessagePoll` when it names its message (`recordRecentPollResults`), an edit superseding the parts
+    `applyUpdateMessagePoll` when it names its message (`recordRecentPollResults`), a pin or unpin by
+    `applyUpdateMessagesPinned` (`recordRecentPin`, `PinnedMessagesUpdateTests`), an edit superseding the parts
     recorded before it (truth seeds 340 and 849 of 251-1000, `testAFillAnsweredBeforeAReactionOrVoteKeepsThem`), and
     returned only to a fetch whose request went out before it was
     recorded, `since`: the fill's answered attempt, the follow-up's start, the reset's and the chat-list fill's first

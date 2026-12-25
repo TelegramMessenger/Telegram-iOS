@@ -459,6 +459,7 @@ extension ReplayContext {
     
     func applyUpdateMessagesPinned(_ messageIds: [MessageId], _ pinned: Bool) {
         for id in messageIds {
+            recordRecentPin(transaction: transaction, id: id, pinned: pinned)
             transaction.updateMessage(id, update: { currentMessage in
                 var tags = currentMessage.tags
                 let attributes = currentMessage.attributes
