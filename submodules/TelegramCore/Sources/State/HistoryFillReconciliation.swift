@@ -266,7 +266,7 @@ func fetchedMessagesWithRecentEdits(transaction: Transaction, messages: [StoreMe
             updatedParts.append(id)
             message = updated
         }
-        return message
+        return storeMessageKeepingOpenedMedia(transaction: transaction, message: message, id: id) ?? message
     }
     if !replaced.isEmpty {
         Logger.shared.log(logTag, "\(logPrefix): storing the edits of \(replaced): edited while the fetch was in flight")
@@ -275,6 +275,25 @@ func fetchedMessagesWithRecentEdits(transaction: Transaction, messages: [StoreMe
         Logger.shared.log(logTag, "\(logPrefix): storing the updated reactions or polls of \(updatedParts): updated while the fetch was in flight")
     }
     return result
+}
+
+/// `message` with its timed or view-once media as the stored copy has it, when that one was already opened: its countdown,
+/// or the expired content. An opened media never comes back unopened, so such an answer predates the opening.
+private func storeMessageKeepingOpenedMedia(transaction: Transaction, message: StoreMessage, id: MessageId) -> StoreMessage? {
+    guard let index = message.attributes.firstIndex(where: { $0 is AutoclearTimeoutMessageAttribute }), message.media.contains(where: { $0 is TelegramMediaImage || $0 is TelegramMediaFile }), let stored = transaction.getMessage(id) else {
+        return nil
+    }
+    var attributes = message.attributes
+    var media = message.media
+    if stored.media.contains(where: { $0 is TelegramMediaExpiredContent }) {
+        attributes.remove(at: index)
+        media = stored.media
+    } else if let timer = stored.attributes.first(where: { $0 is AutoclearTimeoutMessageAttribute }) as? AutoclearTimeoutMessageAttribute, let countdownBeginTime = timer.countdownBeginTime, countdownBeginTime != 0 {
+        attributes[index] = timer
+    } else {
+        return nil
+    }
+    return StoreMessage(id: id, customStableId: message.customStableId, globallyUniqueId: message.globallyUniqueId, groupingKey: message.groupingKey, threadId: message.threadId, timestamp: message.timestamp, flags: message.flags, tags: message.tags, globalTags: message.globalTags, localTags: message.localTags, forwardInfo: message.forwardInfo, authorId: message.authorId, text: message.text, attributes: attributes, media: media)
 }
 
 /// The parts `recordMessagePart` keeps of a message for TelegramCore.
