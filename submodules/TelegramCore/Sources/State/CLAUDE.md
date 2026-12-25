@@ -46,9 +46,9 @@ None of these shows up as a build error:
   (the notification extension) committed while it was on its way and the chat's feed moved (`ForeignFeedMark`,
   `AnotherProcessDeletionTests`). An answer message edited
   after the request went out is stored as that edit, stored or not before (`RecentlyEditedMessages`,
-  `fetchedMessagesWithRecentEdits`, applied wherever the deletion filter is); one whose reactions or poll results an
+  `fetchedMessagesWithRecentEdits`, applied wherever the deletion filter is); one whose reactions, poll results or pin an
   update changed since, stored then or not, takes that update merged as the replay merges it, the rest as the answer
-  brought it (`recordRecentReactions`, `recordRecentPollResults`; truth seeds 340 and 849 of 251-1000: an older answer
+  brought it (`recordRecentReactions`, `recordRecentPollResults`, `recordRecentPin`; truth seeds 340 and 849 of 251-1000: an older answer
   undid a reaction, and its confirmed count). A message delivered in order with an
   edit date is recorded as an edit too: a difference folds the edit of a message created in its range into
   `new_messages`, with no `updateEditMessage`.
