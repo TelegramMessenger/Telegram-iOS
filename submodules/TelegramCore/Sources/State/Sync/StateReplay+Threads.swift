@@ -103,7 +103,20 @@ extension ReplayContext {
         } else {
             currentThreadIds.removeAll(where: { $0 == threadId })
         }
-        transaction.setPeerPinnedThreads(peerId: peerId, threadIds: currentThreadIds)
+        self.setPinnedTopics(peerId, currentThreadIds)
+    }
+
+    /// Postbox lists a topic only with its info. In a list that is already loaded nothing else asks for a pinned topic
+    /// below the loaded part, so its info is asked for in the background. The first page brings the pinned topics itself.
+    private func setPinnedTopics(_ peerId: PeerId, _ threadIds: [Int64]) {
+        transaction.setPeerPinnedThreads(peerId: peerId, threadIds: threadIds)
+        guard transaction.getPeerThreadCombinedState(peerId: peerId)?.validIndexBoundary != nil else {
+            return
+        }
+        let missingThreadIds = threadIds.filter { transaction.getMessageHistoryThreadInfo(peerId: peerId, threadId: $0) == nil }
+        if !missingThreadIds.isEmpty {
+            addPendingForumThreadInfos(transaction: transaction, peerId: peerId, threadIds: missingThreadIds)
+        }
     }
     
     /// A topic edit, from `updateEditForumTopic` or a `messageActionTopicEdit` service message, applied to the topic's
@@ -136,7 +149,7 @@ extension ReplayContext {
     }
 
     func applyUpdatePinnedTopicOrder(_ peerId: PeerId, _ threadIds: [Int64]) {
-        transaction.setPeerPinnedThreads(peerId: peerId, threadIds: threadIds)
+        self.setPinnedTopics(peerId, threadIds)
     }
     
     func applyResetForumTopic(_ topicId: PeerAndBoundThreadId, _ data: StoreMessageHistoryThreadData) {

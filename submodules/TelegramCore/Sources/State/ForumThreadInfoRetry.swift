@@ -69,7 +69,8 @@ func addPendingForumThreadInfos(postbox: Postbox, peerId: PeerId, threadIds: [In
 }
 
 /// The same inside a transaction: the first launch's write registers the topics its page did not resolve with the
-/// write (M8b), and the account reset the topics whose records it kept, to `refresh`.
+/// write (M8b), the account reset the topics whose records it kept, to `refresh`, and a pushed pin the topics it names
+/// that are not stored.
 func addPendingForumThreadInfos(transaction: Transaction, peerId: PeerId, threadIds: [Int64], refresh: Bool = false) {
     updatePendingForumThreadInfos(transaction: transaction, { current in
         var result = current

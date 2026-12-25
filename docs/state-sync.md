@@ -1037,6 +1037,8 @@ answered: its info stored (`storeFetchedForumThreads`), or the server answering 
 forum (M5c, owner's option 1, both paths: Postbox lists a thread only with its info, so the topic stayed out of its
 forum's list; the topic lists' truth sessions found it; `ForumThreadInfoRetryTests`,
 `TruthSessionTests.testAPushedTopicWhoseInfoFailsTwiceIsListed`).
+A topic pinned elsewhere that is not stored is kept there too when the forum's list is loaded: the pin carries only its id
+(`PinnedForumTopicInfoTests`).
 
 `finalStateWithChannelRecovery` recovers channels ("Channels"), runs `resolveForumThreads` ->
 `resolveAssociatedMessages` -> `resolveAssociatedStories` -> `resolveMissingPeerChatInfos` in order, and returns an
