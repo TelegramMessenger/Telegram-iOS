@@ -807,7 +807,8 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
     /// Processed on `engineQueue`, so no completion runs after it: an answer scheduled before the
     /// cancellation may still be delivered, as with a real engine whose answer arrived first.
     private func cancel(_ entry: Entry) {
-        self.engineQueue.async {
+        // Never inline: `add` may not have held the entry yet.
+        self.engineQueue.justDispatch {
             entry.cancelled = true
             guard let index = self.held.firstIndex(where: { $0 === entry }) else {
                 return
