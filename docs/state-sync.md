@@ -1103,6 +1103,8 @@ the latter. `replayFinalState` runs, in order:
    does (`BroadcastChannelTypingTests`): its header showed the channel's own typing while someone wrote as the channel in
    its discussion group (#385), which only an update addressed to the broadcast itself can do (inferred from the code,
    no server log seen).
+   `applyUpdateMessagesPinned` tags the stored messages; a pin of one that is not stored becomes a hole of its id in the
+   pinned tag, so the chat fetches it when it shows its pins (`PinnedMessagesUpdateTests`).
 6. `applyStateAdvance`, after all content: the account state (`applyUpdateState` force-casts the stored state and keeps
    the stored date and seq under `keepsStoredDate`), then every channel pts, every `invalidatedPts`, every
    `synchronizedUntilMessageId`. Channel writes create a missing `ChannelState` (pts 0 for the last two) and overwrite

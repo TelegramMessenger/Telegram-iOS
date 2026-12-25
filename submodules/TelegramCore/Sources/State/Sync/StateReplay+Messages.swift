@@ -474,6 +474,10 @@ extension ReplayContext {
 
                 return .update(StoreMessage(updating: currentMessage, attributes: attributes, tags: tags))
             })
+            // The update holds only ids: a message that is not stored is left to the pinned list's next fill.
+            if pinned && !transaction.messageExists(id: id) {
+                transaction.addHole(peerId: id.peerId, threadId: nil, namespace: id.namespace, space: .tag(.pinned), range: id.id ... id.id)
+            }
         }
     }
     
