@@ -1854,7 +1854,7 @@ func synchronizeChatListFilters(transaction: Transaction, accountPeerId: PeerId,
                     deleteSignals = deleteSignals
                     |> then(
                         _internal_requestUpdateChatListFilter(postbox: postbox, network: network, id: filter.id, filter: nil, retryingTransientErrors: true, once: once)
-                        |> afterCompleted {
+                        |> beforeCompleted {
                             let _ = succeededDeletions.modify { $0.union([id]) }
                         }
                         |> then(storeAnswered({ state in
@@ -1882,7 +1882,7 @@ func synchronizeChatListFilters(transaction: Transaction, accountPeerId: PeerId,
                     addSignals = addSignals
                     |> then(
                         _internal_requestUpdateChatListFilter(postbox: postbox, network: network, id: filter.id, filter: filter, retryingTransientErrors: true, once: once)
-                        |> afterCompleted {
+                        |> beforeCompleted {
                             let _ = succeededUpdates.modify { $0.union([id]) }
                         }
                         |> then(storeAnswered({ state in
@@ -1907,7 +1907,7 @@ func synchronizeChatListFilters(transaction: Transaction, accountPeerId: PeerId,
             if reorderNeeded {
                 reorderFilters = requestRetryingTransientErrors(network.request(Api.functions.messages.updateDialogFiltersOrder(order: mergedFilters.map { $0.id })), once: once, logTag: "SynchronizeChatListFilters", describe: { "messages.updateDialogFiltersOrder" })
                 |> ignoreValues
-                |> afterCompleted {
+                |> beforeCompleted {
                     let _ = reorderSucceeded.swap(true)
                 }
                 |> `catch` { _ -> Signal<Never, NoError> in
@@ -1940,7 +1940,7 @@ func synchronizeChatListFilters(transaction: Transaction, accountPeerId: PeerId,
             if tagsNeeded {
                 updateTagsEnabled = requestRetryingTransientErrors(network.request(Api.functions.messages.toggleDialogFilterTags(enabled: localDisplayTags ? .boolTrue : .boolFalse)), once: once, logTag: "SynchronizeChatListFilters", describe: { "messages.toggleDialogFilterTags" })
                 |> ignoreValues
-                |> afterCompleted {
+                |> beforeCompleted {
                     let _ = tagsSucceeded.swap(true)
                 }
                 |> `catch` { _ -> Signal<Never, NoError> in
