@@ -416,22 +416,22 @@ private func apiInputPeerNotifySettings(_ settings: MessageNotificationSettings)
 }
 
 private func pushedNotificationSettings(network: Network, settings: GlobalNotificationSettingsSet) -> Signal<Void, NoError> {
-    let pushedChats = network.request(Api.functions.account.updateNotifySettings(peer: Api.InputNotifyPeer.inputNotifyChats, settings: apiInputPeerNotifySettings(settings.groupChats)))
+    let pushedChats = requestRetryingTransientErrors(network.request(Api.functions.account.updateNotifySettings(peer: Api.InputNotifyPeer.inputNotifyChats, settings: apiInputPeerNotifySettings(settings.groupChats))), logTag: "GlobalNotificationSettings", describe: { "account.updateNotifySettings of groups" })
     |> `catch` { _ -> Signal<Api.Bool, NoError> in
         return .single(.boolFalse)
     }
     
-    let pushedUsers = network.request(Api.functions.account.updateNotifySettings(peer: Api.InputNotifyPeer.inputNotifyUsers, settings: apiInputPeerNotifySettings(settings.privateChats)))
+    let pushedUsers = requestRetryingTransientErrors(network.request(Api.functions.account.updateNotifySettings(peer: Api.InputNotifyPeer.inputNotifyUsers, settings: apiInputPeerNotifySettings(settings.privateChats))), logTag: "GlobalNotificationSettings", describe: { "account.updateNotifySettings of private chats" })
     |> `catch` { _ -> Signal<Api.Bool, NoError> in
         return .single(.boolFalse)
     }
     
-    let pushedChannels = network.request(Api.functions.account.updateNotifySettings(peer: Api.InputNotifyPeer.inputNotifyBroadcasts, settings: apiInputPeerNotifySettings(settings.channels)))
+    let pushedChannels = requestRetryingTransientErrors(network.request(Api.functions.account.updateNotifySettings(peer: Api.InputNotifyPeer.inputNotifyBroadcasts, settings: apiInputPeerNotifySettings(settings.channels))), logTag: "GlobalNotificationSettings", describe: { "account.updateNotifySettings of channels" })
     |> `catch` { _ -> Signal<Api.Bool, NoError> in
         return .single(.boolFalse)
     }
     
-    let pushedContactsJoined = network.request(Api.functions.account.setContactSignUpNotification(silent: settings.contactsJoined ? .boolFalse : .boolTrue))
+    let pushedContactsJoined = requestRetryingTransientErrors(network.request(Api.functions.account.setContactSignUpNotification(silent: settings.contactsJoined ? .boolFalse : .boolTrue)), logTag: "GlobalNotificationSettings", describe: { "account.setContactSignUpNotification" })
     |> `catch` { _ -> Signal<Api.Bool, NoError> in
         return .single(.boolFalse)
     }
@@ -472,7 +472,7 @@ private func pushedNotificationSettings(network: Network, settings: GlobalNotifi
         sound: settings.reactionSettings.sound.apiSound,
         showPreviews: settings.reactionSettings.hideSender == .hide ? .boolFalse : .boolTrue
     ))
-    let pushedReactions = network.request(Api.functions.account.setReactionsNotifySettings(settings: inputReactionSettings))
+    let pushedReactions = requestRetryingTransientErrors(network.request(Api.functions.account.setReactionsNotifySettings(settings: inputReactionSettings)), logTag: "GlobalNotificationSettings", describe: { "account.setReactionsNotifySettings" })
     |> map(Optional.init)
     |> `catch` { _ -> Signal<Api.ReactionsNotifySettings?, NoError> in
         return .single(nil)

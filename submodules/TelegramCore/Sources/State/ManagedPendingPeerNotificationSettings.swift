@@ -238,7 +238,7 @@ func pushPeerNotificationSettings(postbox: Postbox, network: Network, peerId: Pe
                     }
                     
                     let inputSettings = Api.InputPeerNotifySettings.inputPeerNotifySettings(.init(flags: flags, showPreviews: showPreviews, silent: nil, muteUntil: muteUntil, sound: sound, storiesMuted: storiesMuted, storiesHideSender: storiesHideSender, storiesSound: storiesSound))
-                    return network.request(Api.functions.account.updateNotifySettings(peer: .inputNotifyPeer(.init(peer: inputPeer)), settings: inputSettings))
+                    return requestRetryingTransientErrors(network.request(Api.functions.account.updateNotifySettings(peer: .inputNotifyPeer(.init(peer: inputPeer)), settings: inputSettings)), logTag: "PeerNotificationSettings", describe: { "account.updateNotifySettings of a chat" })
                     |> `catch` { _ -> Signal<Api.Bool, NoError> in
                         return .single(.boolFalse)
                     }
