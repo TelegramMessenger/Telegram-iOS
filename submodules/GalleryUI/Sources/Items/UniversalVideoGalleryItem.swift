@@ -3789,6 +3789,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                                                 return
                                             }
                                             saveScreen.content = .progress(stringSaving, progress)
+                                        }, error: { [weak saveScreen, context = self.context] error in
+                                            saveScreen?.dismiss()
+                                            presentSaveToCameraRollError(context: context, error: error)
                                         }, completed: { [weak saveScreen] in
                                             guard let saveScreen else {
                                                 return
@@ -3828,7 +3831,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                             switch self.fetchStatus {
                             case .Local:
                                 let _ = (SaveToCameraRoll.saveToCameraRoll(context: self.context, userLocation: .peer(message.id.peerId), mediaReference: .message(message: MessageReference(message), media: file))
-                                |> deliverOnMainQueue).start(completed: { [weak self] in
+                                |> deliverOnMainQueue).start(error: { [context = self.context] error in
+                                    presentSaveToCameraRollError(context: context, error: error)
+                                }, completed: { [weak self] in
                                     guard let self else {
                                         return
                                     }
@@ -3885,7 +3890,9 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
                         f(.default)
                         
                         let _ = (SaveToCameraRoll.saveToCameraRoll(context: context, userLocation: .peer(message.id.peerId), mediaReference: .message(message: MessageReference(message), media: image), video: videoReference)
-                        |> deliverOnMainQueue).start(completed: { [weak self] in
+                        |> deliverOnMainQueue).start(error: { error in
+                            presentSaveToCameraRollError(context: context, error: error)
+                        }, completed: { [weak self] in
                             guard let strongSelf = self else {
                                 return
                             }

@@ -771,7 +771,9 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
                         f(.default)
                                                 
                         let _ = (SaveToCameraRoll.saveToCameraRoll(context: context, userLocation: .peer(message.id.peerId), mediaReference: media)
-                        |> deliverOnMainQueue).start(completed: { [weak self] in
+                        |> deliverOnMainQueue).start(error: { error in
+                            presentSaveToCameraRollError(context: context, error: error)
+                        }, completed: { [weak self] in
                             guard let strongSelf = self else {
                                 return
                             }
