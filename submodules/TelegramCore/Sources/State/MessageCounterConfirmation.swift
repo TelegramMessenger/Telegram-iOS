@@ -265,23 +265,28 @@ final class MessageCounterConfirmations {
                 return (ended, stats)
             }
         }
-        |> deliverOn(self.queue)
         let requestId = self.nextRequestId
         self.nextRequestId += 1
         let disposable = MetaDisposable()
         self.requestDisposables[requestId] = disposable
+        let queue = self.queue
+        // No trailing `deliverOn(queue)`: a completion sent on the queue would overtake the result and drop it.
         disposable.set(signal.start(next: { [weak self] result in
-            guard let self else {
-                return
+            queue.async {
+                guard let self else {
+                    return
+                }
+                self.inFlight.subtract(keys)
+                if !result.ended.isEmpty {
+                    Logger.shared.log("MessageCounterConfirmation", "\(result.ended.count) keys ended on a definite error")
+                    self.ended.formUnion(result.ended.filter { self.visible.contains($0) })
+                }
+                self.takeStats(result.stats)
             }
-            self.inFlight.subtract(keys)
-            if !result.ended.isEmpty {
-                Logger.shared.log("MessageCounterConfirmation", "\(result.ended.count) keys ended on a definite error")
-                self.ended.formUnion(result.ended.filter { self.visible.contains($0) })
-            }
-            self.takeStats(result.stats)
         }, completed: { [weak self] in
-            self?.requestDisposables.removeValue(forKey: requestId)
+            queue.async {
+                self?.requestDisposables.removeValue(forKey: requestId)
+            }
         }))
     }
 
