@@ -1724,7 +1724,7 @@ struct ChatListViewState {
                         messageCounters: messageCounterStats(postbox: postbox, peerId: index.messageIndex.id.peerId, threadId: nil, kinds: self.summaryComponents.counterKinds),
                         forumTopicData: forumTopicData,
                         topForumTopics: topForumTopics,
-                        hasFailedMessages: false,
+                        hasFailedMessages: postbox.messageHistoryFailedTable.contains(peerId: index.messageIndex.id.peerId),
                         isContact: postbox.contactsTable.isContact(peerId: index.messageIndex.id.peerId),
                         autoremoveTimeout: autoremoveTimeout,
                         storyStats: storyStats,
