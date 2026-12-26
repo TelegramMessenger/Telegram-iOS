@@ -6859,6 +6859,8 @@ Sorry for the inconvenience.";
 "Gallery.SaveToGallery" = "Save to Gallery";
 "Gallery.ImageSaved" = "Image Saved";
 "Gallery.VideoSaved" = "Video Saved";
+"Gallery.SaveFailed" = "Couldn’t save to Photos.";
+"Gallery.SaveBatchFailed" = "Couldn’t save %1$@ of %2$@ items to Photos.";
 "Gallery.ImagesAndVideosSaved" = "Media Saved";
 "Gallery.WaitForVideoDownoad" = "Please wait for the video to be fully downloaded.";
 

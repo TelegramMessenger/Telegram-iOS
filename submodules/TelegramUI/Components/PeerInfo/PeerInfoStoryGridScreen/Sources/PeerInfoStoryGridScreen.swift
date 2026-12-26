@@ -223,7 +223,6 @@ final class PeerInfoStoryGridScreenComponent: Component {
                     return
                 }
                 
-                var signals: [Signal<Float, NoError>] = []
                 let sortedItems = paneNode.selectedItems.sorted(by: { lhs, rhs in return lhs.key < rhs.key })
                 if sortedItems.isEmpty {
                     return
@@ -233,28 +232,18 @@ final class PeerInfoStoryGridScreenComponent: Component {
                 let saveScreen = SaveProgressScreen(context: component.context, content: .progress(strings.Story_TooltipSaving, 0.0))
                 self.environment?.controller()?.present(saveScreen, in: .current)
                 
-                let valueNorm: Float = 1.0 / Float(sortedItems.count)
-                var progressStart: Float = 0.0
-                for (_, item) in sortedItems {
-                    let itemOffset = progressStart
-                    progressStart += valueNorm
-                    signals.append(saveToCameraRoll(context: component.context, userLocation: .other, mediaReference: .story(peer: peerReference, id: item.id, media: item.media._asMedia()))
-                    |> map { progress -> Float in
-                        return itemOffset + progress * valueNorm
-                    })
+                let items: [(MediaResourceUserLocation, AnyMediaReference)] = sortedItems.map { _, item in
+                    return (.other, .story(peer: peerReference, id: item.id, media: item.media._asMedia()))
                 }
-                
-                var allSignal: Signal<Float, NoError> = .single(0.0)
-                for signal in signals {
-                    allSignal = allSignal |> then(signal)
-                }
-                
-                let disposable = (allSignal
+                let disposable = (saveToCameraRoll(context: component.context, items: items, sequential: true)
                 |> deliverOnMainQueue).start(next: { [weak saveScreen] progress in
                     guard let saveScreen else {
                         return
                     }
                     saveScreen.content = .progress(strings.Story_TooltipSaving, progress)
+                }, error: { [weak saveScreen, context = component.context] error in
+                    saveScreen?.dismiss()
+                    presentSaveToCameraRollError(context: context, error: error)
                 }, completed: { [weak saveScreen] in
                     guard let saveScreen else {
                         return

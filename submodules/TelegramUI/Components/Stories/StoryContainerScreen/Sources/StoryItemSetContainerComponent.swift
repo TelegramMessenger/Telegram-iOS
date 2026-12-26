@@ -6150,6 +6150,9 @@ public final class StoryItemSetContainerComponent: Component {
                     return
                 }
                 saveScreen.content = .progress(stringSaving, progress)
+            }, error: { [weak saveScreen, context = component.context] error in
+                saveScreen?.dismiss()
+                presentSaveToCameraRollError(context: context, error: error)
             }, completed: { [weak saveScreen] in
                 guard let saveScreen else {
                     return

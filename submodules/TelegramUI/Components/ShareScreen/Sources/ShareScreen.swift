@@ -655,6 +655,7 @@ public final class ShareScreen: ViewControllerComponentContainer {
     fileprivate func close(animated: Bool = true) {
         guard !self.sender.isEnqueuing, !self.isClosing else { return }
         self.isClosing = true
+        self.saveDisposable.set(nil)
         self.sender.cancelPreparation(notify: false)
         if animated && self.externalConfiguration == nil {
             self.endEditing()
@@ -668,6 +669,7 @@ public final class ShareScreen: ViewControllerComponentContainer {
     override public func dismiss(completion: (() -> Void)? = nil) {
         if !self.didNotifyDismiss {
             self.didNotifyDismiss = true
+            self.saveDisposable.set(nil)
             self.dismissed?()
         }
         if self.externalConfiguration != nil {
@@ -732,14 +734,17 @@ public final class ShareScreen: ViewControllerComponentContainer {
         }
         guard !references.isEmpty else { return }
         self.isSaving = true
-        self.saveDisposable.set((combineLatest(references.map { location, reference in
-            SaveToCameraRoll.saveToCameraRoll(context: self.context, userLocation: location, mediaReference: reference) |> takeLast
-        }) |> filter { values in values.allSatisfy { $0 >= 1.0 } } |> take(1) |> deliverOnMainQueue).start(next: { [weak self] _ in
+        self.saveDisposable.set((SaveToCameraRoll.saveToCameraRoll(context: self.context, items: references, sequential: false)
+        |> deliverOnMainQueue).start(error: { [weak self] error in
+            guard let self else { return }
+            self.isSaving = false
+            presentSaveToCameraRollError(context: self.context, error: error)
+        }, completed: { [weak self] in
             guard let self else { return }
             self.isSaving = false
             self.actionCompleted?()
             self.close()
-        }, completed: { [weak self] in self?.isSaving = false }))
+        }))
     }
 
     /// Content that went to another app through the system's share sheet is shared, so the sheet closes behind it; a
