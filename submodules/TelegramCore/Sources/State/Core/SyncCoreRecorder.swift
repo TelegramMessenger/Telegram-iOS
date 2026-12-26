@@ -17,6 +17,7 @@ final class SyncCoreRecordedHandle {
 
 final class SyncCoreRecorder {
     static let capacity = 4096
+    static let minimumHandlePruneCount = 4096
 
     struct Entry {
         var input: SyncCoreInput
@@ -40,9 +41,10 @@ final class SyncCoreRecorder {
     /// The numbers handed out, by object; the weak reference tells an object from a later one at the same address.
     private var handles: [ObjectIdentifier: (id: Int, object: WeakObject)] = [:]
     private var nextHandleId = 0
+    private var handlePruneCount = SyncCoreRecorder.minimumHandlePruneCount
 
-    /// The handle table's size (its tests). Bounded by the objects alive at once: a gone object's entry is taken over
-    /// by the next object at its address.
+    /// The handle table's size (its tests). At most twice the objects alive at the last prune, or the minimum: an
+    /// allocator may not reuse a gone object's address, so its entry isn't left for the next object to take over.
     var handleCount: Int {
         return self.handles.count
     }
@@ -111,6 +113,10 @@ final class SyncCoreRecorder {
         let key = ObjectIdentifier(object)
         if let known = self.handles[key], known.object.value === object {
             return SyncCoreRecordedHandle(id: known.id)
+        }
+        if self.handles.count >= self.handlePruneCount {
+            self.handles = self.handles.filter { $0.value.object.value != nil }
+            self.handlePruneCount = max(SyncCoreRecorder.minimumHandlePruneCount, self.handles.count * 2)
         }
         let id = self.nextHandleId
         self.nextHandleId += 1
