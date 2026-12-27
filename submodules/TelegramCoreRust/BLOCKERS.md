@@ -46,3 +46,5 @@ In Postbox/Sources/StorageBox/StorageBox.swift, all(completion:) emits a resourc
 
 - TelegramEngine/Peers/InvitationLinks.swift only saves a persistent replacement for a group with existing CachedGroupData. The channel path creates its cache if missing. Tests verify both cases and the group return value independently.
 - TelegramEngine/Peers/AddressNames.swift passes a nil slug with bit zero set when updating a theme. Keep this potential serialization trap out of the shared process pending an isolated test. Theme availability is covered.
+- Sending 3 then 4 Stars to a story yields counts of 6 then 11 in the local story cache and 3 then 7 in the list. The offline fixture checks both stored copies. It does not establish a server-side charge or balance change.
+- The legacy sticker cache returns IDs [42, 41, 42, 41] for two seeded files on both warm and recovered reads. The test records order and duplicates in the current implementation.

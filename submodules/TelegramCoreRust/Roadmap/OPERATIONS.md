@@ -47,3 +47,15 @@ python3 -B Roadmap/variants.py "$results"/{default,LeanSyncCore,OneMachine,Swift
 ```
 
 An empty supplemental column means the test was outside that selection. The script rejects duplicate results, incomplete logs and totals inconsistent with the XCTest summary. Never combine release profiles with debug profiles. When LLVM counters exceed the signed 64-bit range, coverage_report.py lists them under untrusted_counters and keeps those lines unconfirmed unless a valid positive hit exists in another profile.
+
+## Fast offline checks
+
+Build the linked macOS test bundle once. From TelegramCoreRust run selected classes in separate XCTest processes, with one temporary home and log per suite. Use a private output path in the worktree. The module invocation prevents Roadmap/queue.py shadowing the Python standard library.
+
+```sh
+python3 -B -m Roadmap.groups "$bundle" --out "$results/groups" \
+  --xctest "$DEVELOPER_DIR/usr/bin/xctest" --jobs 4 \
+  PrivacyModelContracts SessionModelContracts GroupCallNetworkContracts CacheUsageContracts
+```
+
+Each group must report at least one test, match the requested class and finish with no skips or failures. Inspect each test.log for diagnostics. Use the fast run to isolate failures. The complete linked run in one process still checks shared state, and only the combined compatible simulator profiles update the Swift coverage report.
