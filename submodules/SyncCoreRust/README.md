@@ -35,17 +35,23 @@ python3 -B coverage.py --out .build/coverage-1
 
 The runner writes generated.json and coverage.csv to the selected output directory. The instrumented library contains the generated C for all 62 production modules. Only those paths enter generated.json. Test adapters, model drivers, the Lean runtime and proofs are outside this denominator. The handle sentinel represents a null Swift object. The tests do not simulate the lifetime of a live Swift object. The linked simulator configurations check additional integration behavior.
 
+Use `unhit-functions.csv` in the same directory to assign remaining work. Each row identifies an uncalled generated function, its owning Lean module, and the first and last lines of its outer region in the generated C file. The runner checks the row count against LLVM's function totals. The span helps prioritize review. It can include blank lines, overlap other regions and omit branches in partially hit functions, so never add spans to calculate coverage.
+
+For example, symbols containing `instRepr` generally format diagnostic output. Verify those strings independently of transition rules. Keep all compiler helpers in the raw totals, including specializations that the probe compiler may bypass.
+
 Lean can specialize generic definitions inside a probe. Code emitted into the probe is excluded even when the definition lives in SyncCore. Generated C includes compiler helpers and specialized functions. Its percentage measures neither original Lean source lines nor proof completeness. Track its branch, function and line results separately from the Swift report and from the number of Lean modules checked. See the [joint run report](../TelegramCoreRust/Roadmap/RESULTS.md).
+
+The equality, formatting and scheduler test helpers use `@[noinline, nospecialize]` where the compiler could otherwise emit specialized copies in a test binary. The same 388 tests passed in native coverage mode before and after that change. Measured production hits rose from 100,954 to 107,068 lines. The difference is due to code placement. No additional behavior cases were introduced in that comparison.
 
 ## Reference measurement
 
-At TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`, 324 Rust tests passed in debug, release and compiled coverage mode using 37 probes. All 62 production modules had hits. The [per-module report](coverage.csv) uses the original module names to identify the corresponding generated C files.
+At TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`, 388 Rust tests passed in debug, release and compiled coverage mode using 47 probes. All 62 production modules had hits. The [per-module report](coverage.csv) uses the original module names to identify the corresponding generated C files.
 
 | Generated C | Hit | Total | Coverage |
 |---|---:|---:|---:|
-| Lines | 79,497 | 227,927 | 34.88% |
-| Functions | 1,517 | 8,561 | 17.72% |
-| Branches | 7,438 | 15,814 | 47.03% |
-| Regions | 15,348 | 40,442 | 37.95% |
+| Lines | 107,068 | 227,927 | 46.97% |
+| Functions | 2,061 | 8,561 | 24.07% |
+| Branches | 9,442 | 15,814 | 59.71% |
+| Regions | 19,435 | 40,442 | 48.06% |
 
 Coverage runs use the original 4.36.0 compiler and unoptimized generated code. Review generated helpers separately before attributing a gap to a source decision. Keep the full raw denominator. The ordinary interpreter runs and compiled runs share the same assertions. Each probe projects selected fields, so a pass does not guarantee unobserved side effects or every possible event order.

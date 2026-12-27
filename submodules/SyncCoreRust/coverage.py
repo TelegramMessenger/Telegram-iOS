@@ -86,11 +86,29 @@ def main():
         parser.error(f"No raw LLVM profiles under {profiles}")
     merged = out / "generated.profdata"
     run("llvm-profdata", "merge", "-sparse", profiles, "-o", merged)
-    cmd = ["llvm-cov", "export", library, "-instr-profile", merged, "-summary-only", *sources]
+    cmd = ["llvm-cov", "export", library, "-instr-profile", merged, "-skip-expansions", *sources]
     report = json.loads(subprocess.check_output(cmd))["data"][0]
     files = {Path(f["filename"]): f["summary"] for f in report["files"]}
     if set(files) != set(sources):
         parser.error("LLVM file list differs from the production SyncCore module list")
+    gaps = []
+    for function in report["functions"]:
+        if function["count"]:
+            continue
+        region = function["regions"][0]
+        source = Path(function["filenames"][region[5]])
+        if source not in files:
+            continue
+        start, end = region[0], region[2]
+        module = (Path("SyncCore") / source.relative_to(ir)).with_suffix(".lean")
+        gaps.append((end - start + 1, module.as_posix(), start, end, function["name"]))
+    functions = report["totals"]["functions"]
+    if len(gaps) != functions["count"] - functions["covered"]:
+        parser.error("Function gap inventory does not match the LLVM summary")
+    with (out / "unhit-functions.csv").open("w", newline="") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(["span", "module", "first_c_line", "last_c_line", "symbol"])
+        writer.writerows(sorted(gaps, key=lambda row: (-row[0], *row[1:])))
     summary = {"scope": "Generated C from production SyncCore modules", "totals": report["totals"],
                "profile_count": len(list(profiles.glob("*.profraw"))),
                "files": {p.relative_to(ir).as_posix(): files[p] for p in sources}}

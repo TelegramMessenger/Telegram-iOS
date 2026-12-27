@@ -6,6 +6,7 @@ private def state : AccountState := ⟨17, 19, 23, 29⟩
 private def message : MessageRecord Nat := ⟨⟨.user ⟨37⟩, 41⟩, 43, none, 47⟩
 private def update : UpdateRecord Nat := ⟨some ⟨18, 1⟩, .edit message, 53⟩
 
+@[noinline, nospecialize]
 private def matchesAt [DecidableEq α] (xs ys : List α) : String :=
   String.intercalate "/" (xs.map fun x =>
     String.intercalate "," (ys.zipIdx.filterMap fun (y, i) =>

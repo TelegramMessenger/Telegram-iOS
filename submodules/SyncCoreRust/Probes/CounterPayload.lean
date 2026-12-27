@@ -69,6 +69,7 @@ private def effectOf (s : String) : Option (Effect (List Nat)) := do
   | ["cancel", t] => return .cancel ⟨← t.toNat?⟩
   | _ => none
 
+@[noinline, nospecialize]
 private def compareParsed {α : Type} [DecidableEq α] (parse : String → Option α)
     (a b : String) : Option String := do
   return toString (decide ((← parse a) = (← parse b)))

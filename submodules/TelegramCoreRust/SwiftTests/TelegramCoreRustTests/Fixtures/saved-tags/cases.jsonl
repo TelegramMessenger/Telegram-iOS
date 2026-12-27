@@ -1,0 +1,12 @@
+{"id":"saved-tags.legacy","input":{"record":{"hash":123,"tags":[]}},"expected":{"newHash":0,"tags":[]}}
+{"id":"saved-tags.null","input":{"record":{"newHash":null,"tags":[{"reaction":{"v":"🧩"},"title":null,"count":0}]}},"expected":{"newHash":0,"tags":[{"reaction":{"v":"🧩"},"count":0}]}}
+{"id":"saved-tags.variants","input":{"record":{"newHash":-5,"tags":[{"reaction":{"v":"x","star":1,"cfid":9},"title":"","count":-1},{"reaction":{"star":-1,"cfid":9},"count":1},{"reaction":{"cfid":-7},"title":"🪐","count":2147483647}]}},"expected":{"newHash":-5,"tags":[{"reaction":{"v":"x"},"title":"","count":-1},{"reaction":{"star":0},"count":1},{"reaction":{"cfid":-7},"title":"🪐","count":2147483647}]}}
+{"id":"saved-tags.missing","input":{"record":{"newHash":55}},"expected":{"invalid":true}}
+{"id":"saved-tags.overflow","input":{"record":{"tags":[{"reaction":{"v":"ok"},"count":2147483648}]}},"expected":{"invalid":true}}
+{"id":"saved-tags.unknown","input":{"record":{"tags":[{"reaction":{},"count":1}]}},"expected":{"invalid":true}}
+{"id":"saved-tags.hash","input":{"record":{"tags":[]},"other":{"newHash":1,"tags":[]}},"expected":false}
+{"id":"saved-tags.reaction","input":{"record":{"tags":[{"reaction":{"v":"a"},"count":1}]},"other":{"tags":[{"reaction":{"v":"b"},"count":1}]}},"expected":false}
+{"id":"saved-tags.title","input":{"record":{"tags":[{"reaction":{"v":"a"},"count":1}]},"other":{"tags":[{"reaction":{"v":"a"},"title":"","count":1}]}},"expected":false}
+{"id":"saved-tags.count","input":{"record":{"tags":[{"reaction":{"v":"a"},"count":1}]},"other":{"tags":[{"reaction":{"v":"a"},"count":2}]}},"expected":false}
+{"id":"saved-tags.same","input":{"record":{"tags":[{"reaction":{"star":-4},"count":1}]},"other":{"newHash":0,"tags":[{"reaction":{"star":0},"count":1}]}},"expected":true}
+{"id":"saved-tags.order","input":{"order":true,"record":{"tags":[{"reaction":{"star":0},"count":7},{"reaction":{"v":"a"},"count":2},{"reaction":{"cfid":2},"count":8}]}},"expected":[[false,true,true],[false,false,true],[false,false,false]]}

@@ -98,9 +98,11 @@ private def policyOf : String → Option Policy
   | "cooldownZero" => some { basicPolicy with cooldown := some 0 }
   | _ => none
 
+@[noinline, nospecialize]
 private def eqText [DecidableEq α] (parse : String → Option α) (left right : String) : Option String := do
   return toString (decide ((← parse left) = (← parse right)))
 
+@[noinline, nospecialize]
 private def reprText [Repr α] (parse : String → Option α) (input : String) : Option String := do
   return String.ofList ((reprStr (← parse input)).toList.filter (!·.isWhitespace))
 

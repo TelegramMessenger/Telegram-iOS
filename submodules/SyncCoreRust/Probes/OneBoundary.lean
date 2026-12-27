@@ -24,6 +24,7 @@ private def timers (t : Token) (ms : Nat) : List (MachineEffect Nat) :=
    .outbox (.startTimer t ms), .priority (.startTimer t ms), .refs (.startTimer t ms),
    .counters (.startTimer t ms), .refresh (.startTimer t ms)]
 
+@[noinline, nospecialize]
 private def matchesAt [DecidableEq α] (xs ys : List α) : String :=
   String.intercalate "/" (xs.map fun x =>
     String.intercalate "," (ys.zipIdx.filterMap fun (y, i) =>
