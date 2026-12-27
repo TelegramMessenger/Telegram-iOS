@@ -1,0 +1,7 @@
+{"id":"reply-record.empty","input":{},"expected":{"messages":[["0",0,0]],"fields":{"i":"0","p":"0","qu":null,"iq":false,"tid":null,"pid":null}}}
+{"id":"reply-record.max","input":{"p":"41","i":"9223372034707292159","ti":"8589934595","tp":"42","tid":-2147483648,"pid":[0,255],"qu":"test"},"expected":{"messages":[["41",2147483647,2147483647]],"thread":["42",3,2],"fields":{"p":"41","i":"9223372034707292159","ti":"8589934595","tp":"42","tid":-2147483648,"pid":null,"qu":"test","iq":true}}}
+{"id":"reply-record.poll","input":{"p":"5","i":"4294967297","pid":[0,128,255],"qu":"🙂","iq":false,"ti":"77"},"expected":{"messages":[["5",1,1]],"fields":{"p":"5","i":"4294967297","pid":[0,128,255],"tid":null,"qu":"🙂","iq":false}}}
+{"id":"reply-record.missing-thread-id","input":{"tp":"5","iq":true},"expected":{"messages":[["0",0,0]],"fields":{"p":"0","i":"0","pid":null,"tid":null,"qu":null,"iq":true}}}
+{"id":"reply-record.quoted-empty","input":{"quoted":true},"expected":{"messages":[],"peers":[],"fields":{"iq":true,"a":null,"p":null,"qu":null}}}
+{"id":"reply-record.quoted","input":{"quoted":true,"p":"41","a":"Ada","qu":"Hi","iq":false},"expected":{"messages":[],"peers":["41"],"fields":{"p":"41","a":"Ada","qu":"Hi","iq":false}}}
+{"id":"reply-record.empty-option","input":{"pid":[]},"expected":{"messages":[["0",0,0]],"fields":{"p":"0","i":"0","pid":[],"tid":null,"qu":null,"iq":false}}}

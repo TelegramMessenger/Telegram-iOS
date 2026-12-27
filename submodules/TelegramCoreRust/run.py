@@ -55,6 +55,11 @@ def verify_failure(cmd, directory, row, candidate, origins):
         verify([row], result.stdout.splitlines())
         return
     expected = row["expected"]
+    if expected == {"failure": "integerConversion"}:
+        if (result.returncode not in (-signal.SIGTRAP, -signal.SIGILL) or result.stdout
+                or "Fatal error: Not enough bits to represent the passed value" not in result.stderr):
+            raise ValueError(f'Unexpected conversion failure for {row["id"]}: {result.returncode} {result.stderr[:240]}')
+        return
     if expected["failure"] in ("assertion", "precondition"):
         index = origins.index((expected["source"], expected["line"])) + 1
         if (result.returncode not in (-signal.SIGTRAP, -signal.SIGILL) or result.stdout

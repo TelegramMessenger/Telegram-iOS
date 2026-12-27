@@ -58,7 +58,7 @@ SwiftTests/TelegramCoreRustTests/Fixtures holds the shared contract. Each record
 
 - cases.jsonl contains ordinary behavior.
 - release.jsonl contains fallbacks after debug-only assertions. Never send them through the debug reference.
-- debug-traps.jsonl covers Swift assertions and preconditions in a separate child per case. The reference must terminate at the specified source line. A candidate reports the fixture failure object instead of terminating.
+- debug-traps.jsonl covers Swift assertions and preconditions in a separate child per case. For explicit assertions and preconditions the reference must terminate at the specified source line. For checked integer conversion, Swift reports a standard library location. The runner checks the process signal, empty output and the exact conversion diagnostic. These crash cases are verified in debug only. A candidate reports the fixture failure object instead of terminating.
 - failures.jsonl contains isolated exceptional cases. On the reference Mac, non-finite JSON values raise an Objective-C exception. The runner checks both the process signal and the exception reason. Return the explicit failure object from a candidate process. A crash in the candidate is a failure.
 
 To extend coverage, identify a source decision and derive both sides of its boundary from the pinned reference. Add an independent expected observation, a case that would expose a plausible regression, and a linked XCTest where feasible. Inspect any discrepancy before updating fixtures. Never bless candidate output automatically.

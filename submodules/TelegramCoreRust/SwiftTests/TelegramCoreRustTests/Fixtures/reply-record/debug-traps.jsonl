@@ -1,0 +1,4 @@
+{"id":"reply-record.negative-id","input":{"i":"-4294967296"},"expected":{"failure":"integerConversion"}}
+{"id":"reply-record.namespace-overflow","input":{"i":"2147483648"},"expected":{"failure":"integerConversion"}}
+{"id":"reply-record.negative-thread","input":{"ti":"-4294967296","tp":"33"},"expected":{"failure":"integerConversion"}}
+{"id":"reply-record.thread-namespace-overflow","input":{"ti":"2147483648","tp":"33"},"expected":{"failure":"integerConversion"}}

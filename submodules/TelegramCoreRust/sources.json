@@ -44,6 +44,7 @@
   "Sources/SyncCore/SyncCore_PixelDimensions.swift": "186168c3a62e78c48fd9d13a600f71e3a890f1936ca474cd45d78b733b7c365e",
   "Sources/SyncCore/SyncCore_ProxySettings.swift": "98c12349e1feaed3072d125cdb114bbc4d8ce241a38fdc559dfdcb133efe11ff",
   "Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift": "2a377149b8f88662858d91d574fd26d43569d60e05d751656a2fcbbf64d5077f",
+  "Sources/SyncCore/SyncCore_ReplyMessageAttribute.swift": "a8e1fe591f43e322ec89d42772f25173880d5d253bd3922a7ee314d19c2d6f8e",
   "Sources/SyncCore/SyncCore_SecretChatEncryptionConfig.swift": "274e42c7a786369a33377ed8fc10e0740183e41b9b78f51efa52c2a92f5d6ccb",
   "Sources/SyncCore/SyncCore_SecretChatKeychain.swift": "8154e31d352dcc34dcdf47d2463812893864eccb8d0d667c1f91167f670c3f7d",
   "Sources/SyncCore/SyncCore_SecretChatOutgoingOperation.swift": "644b5fd139845c6a6b9c5f6ca99b142db954a0b9c93d051e73b81f8937ab1fae",

@@ -1,7 +1,10 @@
 import json
 import unittest
+import signal
+import subprocess
+from unittest.mock import patch
 from copy import deepcopy
-from run import fixtures, canonical, verify
+from run import fixtures, canonical, verify, verify_failure
 
 
 class ComparatorTests(unittest.TestCase):
@@ -29,6 +32,18 @@ class ComparatorTests(unittest.TestCase):
 
     def test_event_order(self):
         self.reject_change("currency.cache_expired_at_ttl", lambda x: x["events"].reverse())
+
+    def test_conversion_trap(self):
+        row = {"id": "reply-record.negative-id", "input": {"i": "-4294967296"}, "expected": {"failure": "integerConversion"}}
+        reason = "Fatal error: Not enough bits to represent the passed value"
+        def check(code, stdout, stderr):
+            process = subprocess.CompletedProcess([], code, stdout, stderr)
+            with patch("run.subprocess.run", return_value=process):
+                verify_failure([], fixtures, row, False, [])
+        check(-signal.SIGTRAP, "", reason)
+        for args in [(0, "", reason), (-signal.SIGABRT, "", reason), (-signal.SIGTRAP, "{}", reason), (-signal.SIGILL, "", "Fatal error: out of bounds")]:
+            with self.assertRaisesRegex(ValueError, row["id"]):
+                check(*args)
 
     def test_protocol(self):
         rows = [{"id": "a", "expected": {"x": 1, "y": None}}]
