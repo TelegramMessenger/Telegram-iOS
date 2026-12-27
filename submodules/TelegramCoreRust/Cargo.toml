@@ -6,3 +6,10 @@ publish = false
 
 [dev-dependencies]
 serde_json = "1"
+
+[features]
+linked = []
+
+[[test]]
+name = "linked"
+required-features = ["linked"]

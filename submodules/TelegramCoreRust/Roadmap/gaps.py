@@ -39,15 +39,27 @@ def rows(reference, combined):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("baseline", type=Path)
+    parser.add_argument("baseline", type=Path, nargs="?")
+    parser.add_argument("--rust-only", action="store_true")
     parser.add_argument("union", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    data = list(rows(json.loads(args.baseline.read_text()), json.loads(args.union.read_text())))
+    if args.rust_only == (args.baseline is not None):
+        parser.error("Provide a baseline or --rust-only")
+    profile = json.loads(args.union.read_text())
+    if args.rust_only:
+        reference = {"files": {}, "omitted": list(profile["files"]) + list(profile["omitted"])}
+    else:
+        reference = json.loads(args.baseline.read_text())
+    data = list(rows(reference, profile))
     with args.output.open("w", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
-        writer.writerow(["packet", "source", "status", "lines", "baseline_hits", "new_hits", "remaining", "missing_ranges"])
-        writer.writerows(data)
+        if args.rust_only:
+            writer.writerow(["packet", "source", "status", "lines", "rust_hits", "remaining", "missing_ranges"])
+            writer.writerows(row[:4] + row[5:] for row in data)
+        else:
+            writer.writerow(["packet", "source", "status", "lines", "baseline_hits", "new_hits", "remaining", "missing_ranges"])
+            writer.writerows(data)
 
 
 if __name__ == "__main__":

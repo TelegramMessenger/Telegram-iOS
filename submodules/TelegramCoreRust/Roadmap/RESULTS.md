@@ -2,6 +2,12 @@
 
 The implementation under test is TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6` at `32c67f0439d687ab81fb288ec40ca7df5f9d5e8b`. The inventory verification matched all 1,591 files across 520 packets. No Rust replacement has been measured.
 
+## Rust-driven measurement
+
+The first 25 Rust tests run against the complete linked module passed on both macOS and the simulator. This includes 48 shared records and direct Rust calls across composer, reply records, secret state and suggested posts. The simulator recorded 1,119 of 203,451 instrumented TelegramCore lines (0.55%). Only the bridge entry ran in each of 46 fresh processes. The [Rust-only inventory](rust-gaps.csv) excludes prior Swift test profiles and standalone extracts. Other Rust suites have yet to be measured against the full module. Use this measurement to track progress toward portable contracts. Lean coverage is reported separately below.
+
+## Standalone and historical Swift measurements
+
 | Check | Result |
 |---|---|
 | Cargo integration tests | 292 passed in debug and 293 in release, including one shared corpus traversal per build |

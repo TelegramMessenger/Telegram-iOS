@@ -1,5 +1,6 @@
 // swift-tools-version:5.7
 import PackageDescription
+import Foundation
 
 let package = Package(
     name: "TelegramCoreRust",
@@ -20,7 +21,8 @@ let package = Package(
                 .product(name: "NetworkPrimitives", package: "NetworkPrimitives")
             ],
             path: "SwiftTests/TelegramCoreRustTests",
-            resources: [.copy("Fixtures")]
+            resources: [.copy("Fixtures")],
+            swiftSettings: ProcessInfo.processInfo.environment["TELEGRAM_CORE_BRIDGE"] == "1" ? [.define("RUST_REFERENCE")] : []
         )
     ]
 )

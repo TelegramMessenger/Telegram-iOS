@@ -4,6 +4,25 @@ This package contains tests only. The Swift implementation remains in the siblin
 
 See [SyncCoreRust](../SyncCoreRust/README.md) for the Lean decision core and [measured results](Roadmap/RESULTS.md) for both packages.
 
+## Run Rust tests against the compiled module
+
+All new behavior expectations belong in Rust. The linked bridge receives only inputs and returns observations. Keep expected values, ordering and failure decisions out of the Swift bridge. Existing XCTest suites remain a separate characterization baseline. A Swift-only assertion still needs a Rust contract before it can count toward the rewrite.
+
+With the same generated dependencies as TelegramCore, build the test bundle with `TELEGRAM_CORE_BRIDGE=1 swift build --build-tests` using a worktree-local scratch path. Set `TELEGRAM_CORE_LINKED_BUNDLE` to the absolute path to the resulting TelegramCoreRustTests.xctest. The bridge uses XCTest as a host for the linked module. Run only the registered suites in this mode. Missing observations or an unknown suite fail the Rust test.
+
+```sh
+cargo test --locked --features linked --test linked --test composer --test reply_record --test secret_state --test suggested_post
+```
+
+For a simulator build, add `--@build_bazel_rules_swift//swift:per_module_swiftcopt=@@//submodules/TelegramCoreRust:TelegramCoreRustTestsLib=-DRUST_REFERENCE` to the instrumented Bazel build. Use the resulting simulator bundle, set `TELEGRAM_CORE_SIMULATOR` to an existing simulator UDID and set `TELEGRAM_CORE_PROFILES` to a fresh empty worktree-local directory. Run the same Cargo command with `-- --test-threads=1`. Merge only the raw profiles from that directory using llvm-profdata, export LCOV from that bundle using llvm-cov and run the following commands.
+
+```sh
+python3 -B coverage_report.py --output rust.json rust.lcov
+python3 -B Roadmap/gaps.py --rust-only rust.json Roadmap/rust-gaps.csv
+```
+
+To exercise a future executable, unset the linked bundle, simulator and profile variables. Set `TELEGRAM_CORE_CANDIDATE` to the executable and run `cargo test --locked --features linked`. The candidate takes the suite name as an argument and exchanges JSON lines. This path requires no Apple test host. Use the ordinary standalone suite separately for comparisons with extracted Swift code.
+
 ## Run the Rust contracts
 
 From this directory, use a current Rust toolchain, Python 3.9 or newer and Xcode on macOS. The reference uses the sibling Swift sources at the recorded revision.
@@ -17,7 +36,7 @@ TELEGRAM_CORE_CANDIDATE=/absolute/path/to/adapter cargo test --locked
 
 The files in `tests/` group explicit inputs, calls and expected results by domain. `tests/common/mod.rs` selects either the pinned Swift probes or an executable implementing the protocol below. `tests/corpus.rs` also replays ordinary JSONL cases and adds the optimized fallbacks in release mode. Cargo also checks failure objects when a candidate is selected. Use the Python runner for isolated crashes, strict protocol checks and repeated execution. The Cargo target contains no replacement implementation. The Rust tests can run against a candidate without Xcode.
 
-See the [roadmap](Roadmap/README.md) for the source inventory, work assignments and acceptance criteria. A green replay covers only the selected operations. The linked suite measures how much of the complete Swift module those tests exercise.
+See the [roadmap](Roadmap/README.md) for the source inventory, work assignments and acceptance criteria. A green replay covers only the selected operations. See [Rust-only gaps](Roadmap/rust-gaps.csv) for the independently measured linked Rust batch.
 
 ## Run the linked tests
 

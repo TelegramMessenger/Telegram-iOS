@@ -40,6 +40,12 @@ pub fn batch(suite: &str, inputs: &[Value]) -> Vec<Value> {
         let mut cmd = Command::new(candidate);
         cmd.arg(suite);
         cmd
+    } else if std::env::var_os("TELEGRAM_CORE_LINKED_BUNDLE").is_some() {
+        let mut cmd = Command::new("python3");
+        cmd.arg("-B")
+            .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("linked.py"))
+            .arg(suite);
+        cmd
     } else {
         let binary = swift_probe(suite);
         let mut cmd = Command::new(&binary);
