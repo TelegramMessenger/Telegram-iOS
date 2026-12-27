@@ -32,6 +32,8 @@ bazel test --ios_multi_cpus=sim_arm64 \
 
 The SwiftPM target is also named TelegramCoreRustTests. It requires the same generated FlatSerialization, Lean bindings and local dependencies as TelegramCore. There is no library product yet. XCTest imports TelegramCore with testing enabled and exercises the real models, algorithms and Postbox codecs. Tests load the ordinary cases from bundled resources. A test that selects zero fixtures fails. Some fixtures require a scripted clock, network or database and are only exercised in the standalone runner.
 
+The offline privacy and session tests use scripted transport replies and isolated Postbox stores. Cache tests use temporary files. Keep TMPDIR under the worktree. The directory report test also requires TELEGRAM_CORE_TEST_HOME to point to a dedicated fixture home containing Documents and Library/Caches. It skips unless both system search paths resolve under that home. Set HOME and CFFIXED_USER_HOME for the test process and pass the equivalent SIMCTL_CHILD_ variables to simctl spawn. Never point the fixture home at a real profile.
+
 ## Replay from this directory
 
 ```sh

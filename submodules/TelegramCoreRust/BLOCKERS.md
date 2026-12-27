@@ -30,4 +30,14 @@ The simulator export contains 854 of 864 tracked Swift files. Keep all ten omiss
 
 In a supplemental debug run of the instrumented TelegramCoreTests bundle with TELEGRAM_CORE_BENCHMARK=1, testBenchmarkAccountReset passed. testBenchmarkFillCommit and testBenchmarkTooLongAnswer each terminated with SIGBUS in l_SyncCore_Index_newItems. The fill crash report identifies a stack guard and repeated frames during setUpChannel. SyncCore/Index/Store.lean lines 46–48 build the result recursively for fresh items. The benchmark setup loads batches of 5,000 records. The repository prescribes optimized TelegramCoreBenchmarks for these cases. Keep these debug crashes separate from the four unmodified reference configurations. No assertion, stack limit or production implementation was changed.
 
-The reference simulator logs also repeatedly report SQLite error 1 for missing table t19. These diagnostics occurred in the preexisting reference suites. The passing assertions do not rule out a storage issue. The logs alone do not identify the exact database or operation. Keep this open pending a separate storage investigation.
+All three cases subsequently passed using TelegramCoreBenchmarks with Bazel -c opt, --features=swift.enable_testing and --@build_bazel_rules_swift//swift:per_module_swiftcopt=@@//submodules/TelegramCore:TelegramCore=-DDEBUG. Without the last flag, six references to the debug-only queueForTesting accessor prevented compilation of the shared test library. Keep the debug stack issue open.
+
+The reference simulator logs also repeatedly report SQLite error 1 for missing table t19. These diagnostics occurred in the preexisting reference suites and also in the new offline account tests. The passing assertions do not rule out a storage issue. The logs alone do not identify the exact database or operation. Keep this open pending a separate storage investigation.
+
+## Invitation cache
+
+CachedPeerInvitationImporters in TelegramEngine/Peers/InvitationLinks.swift iterates the joinedViaFolderLink array length but reads both elements from datesArray. A nonzero date can change a false membership flag to true. A longer folder array could index beyond the dates. Keep this behavior under review before porting the codec.
+
+## Cache enumeration
+
+In Postbox/Sources/StorageBox/StorageBox.swift, all(completion:) emits a resource group when a different ID arrives. It does not flush the final group after scanning. The eviction fixture observed a missing retained ID with bulk enumeration. It uses get(ids:) for all seeded IDs and verifies file contents separately. No Postbox implementation was changed.

@@ -6,12 +6,19 @@ let package = Package(
     platforms: [.macOS(.v10_13), .iOS(.v15)],
     dependencies: [
         .package(path: "../TelegramCore"),
-        .package(path: "../Postbox")
+        .package(path: "../Postbox"),
+        .package(path: "../EncryptionProvider"),
+        .package(name: "SSignalKit", path: "../SSignalKit"),
+        .package(name: "NetworkPrimitives", path: "../MTProtoRustEngine/Primitives")
     ],
     targets: [
         .testTarget(
             name: "TelegramCoreRustTests",
-            dependencies: ["TelegramCore", "Postbox"],
+            dependencies: [
+                "TelegramCore", "Postbox", "EncryptionProvider",
+                .product(name: "SwiftSignalKit", package: "SSignalKit"),
+                .product(name: "NetworkPrimitives", package: "NetworkPrimitives")
+            ],
             path: "SwiftTests/TelegramCoreRustTests",
             resources: [.copy("Fixtures")]
         )

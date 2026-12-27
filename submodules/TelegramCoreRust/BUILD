@@ -16,6 +16,9 @@ swift_library(
     deps = [
         "//submodules/TelegramCore:TelegramCore",
         "//submodules/Postbox:Postbox",
+        "//submodules/EncryptionProvider:EncryptionProvider",
+        "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
+        "//submodules/MTProtoRustEngine/Primitives:NetworkPrimitives",
     ],
 )
 
