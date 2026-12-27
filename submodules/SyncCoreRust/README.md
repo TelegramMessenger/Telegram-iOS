@@ -47,13 +47,13 @@ The three scheduler probes apply a local Lean reducibility attribute to `State.s
 
 ## Reference measurement
 
-At TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`, 429 Rust tests passed in debug, release and compiled coverage mode using 53 probes. All 62 production modules had hits. The [per-module report](coverage.csv) uses the original module names to identify the corresponding generated C files.
+At TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`, 471 Rust tests passed in debug, release and compiled coverage mode using 59 probes. All 62 production modules had hits. The [per-module report](coverage.csv) uses the original module names to identify the corresponding generated C files.
 
 | Generated C | Hit | Total | Coverage |
 |---|---:|---:|---:|
-| Lines | 130,976 | 227,927 | 57.46% |
-| Functions | 2,546 | 8,561 | 29.74% |
-| Branches | 10,743 | 15,814 | 67.93% |
-| Regions | 22,456 | 40,442 | 55.53% |
+| Lines | 145,426 | 227,927 | 63.80% |
+| Functions | 2,903 | 8,561 | 33.91% |
+| Branches | 11,510 | 15,814 | 72.78% |
+| Regions | 24,354 | 40,442 | 60.22% |
 
 Coverage runs use the original 4.36.0 compiler and unoptimized generated code. Review generated helpers separately before attributing a gap to a source decision. Keep the full raw denominator. The ordinary interpreter runs and compiled runs share the same assertions. Each probe projects selected fields, so a pass does not guarantee unobserved side effects or every possible event order.

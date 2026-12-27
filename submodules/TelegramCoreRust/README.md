@@ -46,6 +46,8 @@ python3 -B run.py --candidate /absolute/path/to/adapter
 
 The native runner uses Xcode on macOS. It checks full-file SHA-256 digests in sources.json, extracts the exact one-based inclusive ranges in Replay/*/source.json and compiles them with test-only dependencies. Each adapter defines a single operation dispatcher. In-memory stores, synchronous signals, simplified identifiers, clocks, atomic containers and typed wire fields exercise local decisions. They cannot establish scheduler, persistence, binary transport or integration parity. The build and reports live in .build/replay. Atomic file tests require a writable filesystem that supports atomic replacement.
 
+For a dispatcher shared with XCTest, put the observation function in `SwiftTests/TelegramCoreRustTests/Replay_<suite>.swift`, replacing hyphens with underscores. The standalone runner includes that file after the adapter and defines `STANDALONE_REPLAY`. Keep imports for the linked module inside `#if !STANDALONE_REPLAY` and use the same function body in both builds. See `secret-state` for an example.
+
 Every suite runs in two fresh processes. The compiler profiles include adapter code. The reported line counts map back to the selected original lines only, with shared lines counted once. A filtered run replaces the reports for its mode. Always run all suites before recording totals. Keep these figures separate from linked-module coverage.
 
 ## Candidate protocol

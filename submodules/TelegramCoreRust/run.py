@@ -83,7 +83,11 @@ def compile_suite(suite, source, directory, hashes, release):
         pieces.extend(line.rstrip("\r\n") for line in lines[start - 1:end])
         origins.extend((path, n) for n in range(start, end+1))
     main = directory / "main.swift"
-    contents = "\n".join(pieces) + "\n" + (suite / "adapter.swift").read_text() + driver
+    shared = fixtures.parent / ("Replay_" + suite.name.replace("-", "_") + ".swift")
+    adapter = (suite / "adapter.swift").read_text()
+    if shared.is_file():
+        adapter += "\n" + shared.read_text()
+    contents = "\n".join(pieces) + "\n" + adapter + driver
     digest = hashlib.sha256((contents + str(release) + str(flags) + str((tools / "swiftc").stat().st_mtime_ns) + Path(__file__).read_text()).encode()).hexdigest()
     stamp = directory / "fingerprint"
     binary = directory / "probe"
@@ -91,7 +95,7 @@ def compile_suite(suite, source, directory, hashes, release):
         return binary, origins
     stamp.unlink(missing_ok=True)
     main.write_text(contents)
-    execute([tools / "swiftc", "-swift-version", "5", "-O" if release else "-Onone", *flags, "-module-cache-path", work / "cache",
+    execute([tools / "swiftc", "-D", "STANDALONE_REPLAY", "-swift-version", "5", "-O" if release else "-Onone", *flags, "-module-cache-path", work / "cache",
              "-profile-generate", "-profile-coverage-mapping", main, "-o", binary])
     stamp.write_text(digest)
     return binary, origins

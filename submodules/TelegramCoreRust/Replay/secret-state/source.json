@@ -1,0 +1,19 @@
+[
+  ["SyncCore/SyncCore_SecretChatEncryptionConfig.swift", 3, 12],
+  ["SyncCore/SyncCore_SecretChatEncryptionConfig.swift", 25, 25],
+  ["SyncCore/SyncCore_SecretChatOutgoingOperation.swift", 149, 167],
+  ["SyncCore/SyncCore_SecretChatState.swift", 4, 15],
+  ["SyncCore/SyncCore_SecretChatState.swift", 194, 198],
+  ["SyncCore/SyncCore_SecretChatState.swift", 207, 210],
+  ["SyncCore/SyncCore_SecretChatState.swift", 235, 263],
+  ["SyncCore/SyncCore_SecretChatState.swift", 284, 308],
+  ["SyncCore/SyncCore_SecretChatState.swift", 317, 322],
+  ["SyncCore/SyncCore_SecretChatState.swift", 355, 393],
+  ["SyncCore/SyncCore_SecretChatState.swift", 404, 429],
+  ["SyncCore/SyncCore_SecretChatState.swift", 458, 515],
+  ["SyncCore/SyncCore_SecretChatState.swift", 547, 575],
+  ["SyncCore/SyncCore_SecretChatKeychain.swift", 4, 7],
+  ["SyncCore/SyncCore_SecretChatKeychain.swift", 30, 60],
+  ["SyncCore/SyncCore_SecretChatKeychain.swift", 75, 99],
+  ["SyncCore/SyncCore_SecretChatKeychain.swift", 108, 184]
+]

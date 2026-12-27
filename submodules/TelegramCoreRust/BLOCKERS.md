@@ -4,6 +4,7 @@ Reference commit `32c67f0439d687ab81fb288ec40ca7df5f9d5e8b`. Paths below are rel
 
 | Source | Evidence | Disposition |
 |---|---|---|
+| SyncCore/SyncCore_CachedUserData.swift 1427, 1531 | In ContactNetworkContracts the offline account loses editable bot info after the seeded record goes through Postbox. The decoder uses dynamic dispatch for `ebi`. Successful bot edits send the expected RPCs but leave public fields unchanged. | Review decoder registration in other hosts. No test-only registration or coverage exclusion. |
 | TelegramEngine/Peers/TogglePeerChatPinned.swift 39–40 | Postbox/Sources/PinnedItemId.swift defines only the peer case. The fallback requires a different case. | Unreachable at this pin |
 | TelegramEngine/Peers/ChatListFiltering.swift 254–255 | addIncludePeer rejects membership in either list before calling addPeer. Its only two false returns check the same lists, with no intervening mutation. | Unreachable at this pin |
 | SyncCore/SyncCore_AccountBackupDataAttribute.swift 212 | After a sealing failure the code falls back to a fresh JSONEncoder for AccountBackupData. The fixed data, integer and collection fields have no known throwing input. | No reproducer at this pin. Review before any exclusion. |
