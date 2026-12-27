@@ -178,3 +178,33 @@ fn commit_identity_distinguishes_stale_and_guarded_results_from_a_raced_write() 
         ]
     );
 }
+
+#[test]
+fn reconciliation_rejects_wrong_stage_callbacks_even_with_the_current_token() {
+    let request = "flow want/check";
+    let reading = format!("{request};page/0/77/290,310");
+    let confirming = format!("{reading};stored/1/299");
+    let committing = format!("{confirming};gone/2/299");
+    let sent = "send:0:19/-/0:300";
+    let read = format!("{sent};read:1:19/-/0:290..310:290,310:77");
+    let confirm = format!("{read};confirm:2:19/-/0:299:77");
+    let commit = format!("{confirm};commit:3:19/-/0:290..310:299:77");
+    let cases = [
+        format!("{request};stored/0/299;gone/0/299;commit/0/applied;fire/0"),
+        format!("{reading};fail/1;gone/1/299;commit/1/raced;fire/1;page/0/33/-"),
+        format!("{confirming};unavailable/2;stored/2/-;commit/2/guarded;fire/2;stored/1/-"),
+        format!("{committing};unchanged/3;stored/3/-;gone/3/-;fire/3;gone/2/-"),
+        format!("{committing};commit/3/applied;commit/3/raced;fire/3"),
+    ];
+    let actual = common::run("HistoryEdges", &cases.each_ref().map(String::as_str));
+    assert_eq!(
+        actual,
+        [
+            format!("{sent}|R=0:19/-/0:request/0|P=|W=|N=1"),
+            format!("{read}|R=1:19/-/0:read/290..310/0|P=|W=|N=2"),
+            format!("{confirm}|R=2:19/-/0:confirm/290..310/0|P=|W=|N=3"),
+            format!("{commit}|R=3:19/-/0:commit|P=|W=|N=4"),
+            format!("{commit};timer:4:20000|R=|P=19/-/0:4|W=|N=5"),
+        ]
+    );
+}
