@@ -17,12 +17,16 @@ mod files;
 mod folders;
 #[path = "linked/forums_rpc.rs"]
 mod forums_rpc;
+#[path = "linked/gifts.rs"]
+mod gifts;
 #[path = "linked/groups.rs"]
 mod groups;
 #[path = "linked/input_pages.rs"]
 mod input_pages;
 #[path = "linked/message_actions.rs"]
 mod message_actions;
+#[path = "linked/payments.rs"]
+mod payments;
 #[path = "linked/pins.rs"]
 mod pins;
 #[path = "linked/poll_requests.rs"]
@@ -31,6 +35,8 @@ mod poll_requests;
 mod polls;
 #[path = "linked/reactions_rpc.rs"]
 mod reactions_rpc;
+#[path = "linked/stars.rs"]
+mod stars;
 #[path = "linked/sticker_requests.rs"]
 mod sticker_requests;
 #[path = "linked/stories.rs"]

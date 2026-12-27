@@ -10,6 +10,12 @@ Track TelegramCore through [rust-gaps.csv](rust-gaps.csv) and Lean through [cove
 
 **Status** — Inventory created at parent revision `b46c9710736a395bc97f3624475cfdfddbde6b32`. The reference is `submodules/telegram-ios` at `32c67f0439d687ab81fb288ec40ca7df5f9d5e8b`, subtree `submodules/TelegramCore` at tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`. Rust parity is unmeasured. The fixture corpus is under review.
 
+## Overall progress
+
+Report the two module percentages alongside one weighted line metric. Sum `rust_hits` in the TelegramCore inventory and `lines_hit` in the Lean inventory. Divide by the sum of `lines` and `lines_total` from those same files. Use the latest verified runs and round only the final percentages. Leave uninstrumented files listed as gaps.
+
+This metric mixes instrumented Swift source lines and generated C lines from Lean. Code generation affects the weight of each module. Report branch outcomes, behavior checks, and candidate parity separately. A passing focused test changes the verified line metric only after a fresh coverage run.
+
 ## Start here
 
 1. Read [the pilot](PILOT.md). Dispatch PIN and FORMAT independently. Use [the coordinator guide](OPERATIONS.md) for every handoff.
