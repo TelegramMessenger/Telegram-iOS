@@ -4,9 +4,9 @@ The implementation under test is TelegramCore tree `a7449d315b1c19a110b715d5a279
 
 ## Rust-driven measurement
 
-All 307 linked Rust tests passed on macOS and the simulator. The suite includes 1,323 ordinary fixture records across 59 suites and explicit Rust scenarios for account state, user and group models, peer caches, channel permissions, offline pin requests, channel boosts, folder synchronization, invite links, forum topics, reactions, web views, story updates, message actions, sticker searches, poll requests, gifts, Stars, payment forms, entities, media files, structured documents, polls, composer edits, reply records, secret state and suggested posts.
+All 353 linked Rust tests passed on macOS and the simulator. The suite includes 1,325 ordinary fixture records across 59 suites and explicit Rust scenarios for account state, user and group models, peer caches, channel permissions, offline pin requests, channel boosts, folder synchronization, invite links, forum topics, reactions, web views, story updates, message actions, sticker searches, poll requests, gifts, Stars, payment forms, cached peer refreshes, translations, invitations, reply threads, entities, media files, structured documents, polls, composer edits, reply records, secret state and suggested posts.
 
-The simulator recorded 32,170 of 203,451 instrumented TelegramCore lines (15.8122%) with hits in 253 files. Only the bridge entry ran in the 325 fresh processes. The [Rust-only inventory](rust-gaps.csv) excludes prior Swift test profiles and standalone extracts. The remaining 285 ordinary records still need linked verification. Use this measurement to track progress toward portable contracts. Lean coverage is reported separately below.
+The simulator recorded 38,311 of 203,451 instrumented TelegramCore lines (18.8306%) with hits in 280 files. Only the bridge entry ran in the 371 fresh processes. The [Rust-only inventory](rust-gaps.csv) excludes prior Swift test profiles and standalone extracts. The remaining 283 ordinary records still need linked verification. Use this measurement to track progress toward portable contracts. Lean coverage is reported separately below.
 
 The original 1,179 macOS methods passed independently across 169 classes after sharing the observer functions with Rust. Their hits are excluded from the Rust-only inventory.
 

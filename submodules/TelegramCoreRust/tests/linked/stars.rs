@@ -799,3 +799,26 @@ fn balance_refresh_replaces_optimistic_entries_and_keeps_ton_separate() {
         })
     );
 }
+
+#[test]
+fn api_amounts_preserve_unscaled_signed_fields_outside_the_json_safe_integer_range() {
+    super::require_linked_backend();
+    let inputs = [
+        json!({"op":"apiStars","fields":{"value":"-9007199254740993","nanos":2147483647}}),
+        json!({"op":"apiStars","fields":{"value":"9007199254740993","nanos":-2147483648_i32}}),
+        json!({"op":"apiTon","value":"9007199254740993"}),
+        json!({"op":"apiStars","fields":{"value":"0","nanos":-1}}),
+        json!({"op":"apiTon","value":"0"}),
+    ];
+    let actual = batch("stars", &inputs);
+    assert_eq!(
+        actual,
+        [
+            json!({"value":"-9007199254740993","nanos":2147483647}),
+            json!({"value":"9007199254740993","nanos":-2147483648_i32}),
+            json!({"value":"9007199254740993","nanos":0}),
+            json!({"value":"0","nanos":-1}),
+            json!({"value":"0","nanos":0}),
+        ]
+    );
+}

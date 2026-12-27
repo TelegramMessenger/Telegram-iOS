@@ -4,6 +4,8 @@ mod accounts;
 mod boosts;
 #[path = "linked/cached_channels.rs"]
 mod cached_channels;
+#[path = "linked/cached_peers.rs"]
+mod cached_peers;
 #[path = "linked/cached_users.rs"]
 mod cached_users;
 #[path = "linked/channels.rs"]
@@ -23,6 +25,8 @@ mod gifts;
 mod groups;
 #[path = "linked/input_pages.rs"]
 mod input_pages;
+#[path = "linked/invitations.rs"]
+mod invitations;
 #[path = "linked/message_actions.rs"]
 mod message_actions;
 #[path = "linked/payments.rs"]
@@ -35,12 +39,16 @@ mod poll_requests;
 mod polls;
 #[path = "linked/reactions_rpc.rs"]
 mod reactions_rpc;
+#[path = "linked/reply_threads.rs"]
+mod reply_threads;
 #[path = "linked/stars.rs"]
 mod stars;
 #[path = "linked/sticker_requests.rs"]
 mod sticker_requests;
 #[path = "linked/stories.rs"]
 mod stories;
+#[path = "linked/translations.rs"]
+mod translations;
 #[path = "linked/users.rs"]
 mod users;
 #[path = "linked/web_views.rs"]
@@ -68,10 +76,7 @@ fn supported(suite: &str, input: &Value) -> bool {
         "proxy-settings" => operation != Some("update"),
         "session-review" => matches!(operation, Some("codec" | "compare" | "key")),
         "settings-defaults" => operation != Some("api"),
-        "stars" => !matches!(
-            input["op"].as_str(),
-            Some("flatBuffers" | "apiStars" | "apiTon")
-        ),
+        "stars" => !matches!(input["op"].as_str(), Some("flatBuffers")),
         _ => true,
     }
 }
@@ -158,7 +163,7 @@ linked_suite!(settings_defaults, "settings-defaults", 12);
 linked_suite!(sparse_calendar, "sparse-calendar", 28);
 linked_suite!(sparse_list, "sparse-list", 61);
 linked_suite!(speed_limit, "speed-limit", 6);
-linked_suite!(stars, "stars", 38);
+linked_suite!(stars, "stars", 40);
 linked_suite!(statequeue, "statequeue", 34);
 linked_suite!(statistics, "statistics", 14);
 linked_suite!(stickers, "stickers", 7);

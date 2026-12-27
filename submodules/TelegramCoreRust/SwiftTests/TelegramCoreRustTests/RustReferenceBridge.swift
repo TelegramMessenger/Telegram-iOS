@@ -16,6 +16,10 @@ final class RustReferenceBridge: OfflineAccountCase {
         }
         let observe: ([String: Any]) throws -> Any
         switch suite {
+        case "linked-reply_threads": observe = { try observeLinkedReplyThreads($0, host: self) }
+        case "linked-cached_peers": observe = { try observeLinkedCachedPeers($0, host: self) }
+        case "linked-translations": observe = { try observeLinkedTranslations($0, host: self) }
+        case "linked-invitations": observe = { try observeLinkedInvitations($0, host: self) }
         case "linked-payments": observe = { try observeLinkedPayments($0, host: self) }
         case "linked-gifts": observe = { try observeLinkedGifts($0, host: self) }
         case "linked-stars": observe = { try observeLinkedStars($0, host: self) }
@@ -112,7 +116,19 @@ final class RustReferenceBridge: OfflineAccountCase {
         case "sparse-calendar": observe = CalendarTests().observeCalendarPaging
         case "sparse-list": observe = SparseTests().observeSparseMessageList
         case "speed-limit": observe = SpeedTests().observeSpeedLimitNotificationClaims
-        case "stars": observe = StarsTests().observeStarsAmountReplay
+        case "stars":
+            observe = { input in
+                let amount: StarsAmount
+                switch input["op"] as? String {
+                case "apiStars":
+                    let fields = input["fields"] as! [String: Any]
+                    amount = StarsAmount(apiAmount: .starsAmount(.init(amount: Int64(fields["value"] as! String)!, nanos: fields["nanos"] as! Int32)))
+                case "apiTon":
+                    amount = StarsAmount(apiAmount: .starsTonAmount(.init(amount: Int64(input["value"] as! String)!)))
+                default: return try StarsTests().observeStarsAmountReplay(input)
+                }
+                return ["value": String(amount.value), "nanos": amount.nanos] as [String: Any]
+            }
         case "statequeue": observe = QueueTests().observeStateQueue
         case "statistics": observe = StatisticsTests().observeGraphWireFormat
         case "stickers": observe = observeStickerThumbnails
