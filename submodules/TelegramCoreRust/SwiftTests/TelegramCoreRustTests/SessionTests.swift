@@ -38,36 +38,38 @@ private func sessionMetadata(_ session: RecentAccountSession) -> [String: Any] {
 
 final class SessionTests: XCTestCase {
     func testAccountSessionFlags() throws {
-        try replay("account-session") { input in
-            if input["emptyFlags"] as? Bool == true {
-                return AccountSessionFlags().rawValue
-            }
-            let original = try accountSession(input)
-            if let comparisons = input["comparisons"] as? [[String: Any]] {
-                return try comparisons.map { changes in
-                    let changedInput = input.merging(changes, uniquingKeysWith: { _, change in change })
-                    return original == (try accountSession(changedInput))
-                }
-            }
+        try replay("account-session", evaluate: observeAccountSessionFlags)
+    }
 
-            var session = original
-            var steps: [Int32] = []
-            for update in input["updates"] as? [[String: Bool]] ?? [] {
-                if let accepts = update["secretChats"] {
-                    session = session.withUpdatedAcceptsSecretChats(accepts)
-                } else {
-                    session = session.withUpdatedAcceptsIncomingCalls(try XCTUnwrap(update["incomingCalls"]))
-                }
-                steps.append(session.flags.rawValue)
-            }
-            var result: [String: Any] = ["hash": String(session.hash), "isCurrent": session.isCurrent, "flags": session.flags.rawValue]
-            if !steps.isEmpty {
-                result["steps"] = steps
-            }
-            if input["includeMetadata"] as? Bool == true {
-                result["metadata"] = sessionMetadata(session)
-            }
-            return result
+    func observeAccountSessionFlags(_ input: [String: Any]) throws -> Any {
+        if input["emptyFlags"] as? Bool == true {
+            return AccountSessionFlags().rawValue
         }
+        let original = try accountSession(input)
+        if let comparisons = input["comparisons"] as? [[String: Any]] {
+            return try comparisons.map { changes in
+                let changedInput = input.merging(changes, uniquingKeysWith: { _, change in change })
+                return original == (try accountSession(changedInput))
+            }
+        }
+
+        var session = original
+        var steps: [Int32] = []
+        for update in input["updates"] as? [[String: Bool]] ?? [] {
+            if let accepts = update["secretChats"] {
+                session = session.withUpdatedAcceptsSecretChats(accepts)
+            } else {
+                session = session.withUpdatedAcceptsIncomingCalls(try XCTUnwrap(update["incomingCalls"]))
+            }
+            steps.append(session.flags.rawValue)
+        }
+        var result: [String: Any] = ["hash": String(session.hash), "isCurrent": session.isCurrent, "flags": session.flags.rawValue]
+        if !steps.isEmpty {
+            result["steps"] = steps
+        }
+        if input["includeMetadata"] as? Bool == true {
+            result["metadata"] = sessionMetadata(session)
+        }
+        return result
     }
 }

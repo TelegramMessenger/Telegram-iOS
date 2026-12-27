@@ -12,42 +12,44 @@ final class StarsTests: XCTestCase {
             case "flatBuffers", "apiStars", "apiTon": return false
             default: return true
             }
-        }) { input in
-            func amount(_ key: String) throws -> StarsAmount {
-                let fields = try XCTUnwrap(input[key] as? [String: Any])
-                let value = try XCTUnwrap(Int64(try XCTUnwrap(fields["value"] as? String)))
-                let nanos = try XCTUnwrap(fields["nanos"] as? Int32)
-                return StarsAmount(value: value, nanos: nanos)
-            }
+        }, evaluate: observeStarsAmountReplay)
+    }
 
-            func fields(_ amount: StarsAmount) -> [String: Any] {
-                ["value": String(amount.value), "nanos": amount.nanos]
-            }
+    func observeStarsAmountReplay(_ input: [String: Any]) throws -> Any {
+        func amount(_ key: String) throws -> StarsAmount {
+            let fields = try XCTUnwrap(input[key] as? [String: Any])
+            let value = try XCTUnwrap(Int64(try XCTUnwrap(fields["value"] as? String)))
+            let nanos = try XCTUnwrap(fields["nanos"] as? Int32)
+            return StarsAmount(value: value, nanos: nanos)
+        }
 
-            let operation = try XCTUnwrap(input["op"] as? String)
-            switch operation {
-            case "add":
-                return try fields(amount("lhs") + amount("rhs"))
-            case "subtract":
-                return try fields(amount("lhs") - amount("rhs"))
-            case "zero":
-                return fields(.zero)
-            case "format":
-                let value = try amount("amount")
-                return ["stringValue": value.stringValue, "description": value.description, "totalValueBits": String(value.totalValue.bitPattern)]
-            case "compare":
-                let lhs = try amount("lhs")
-                let rhs = try amount("rhs")
-                return ["less": lhs < rhs, "reverseLess": rhs < lhs, "equal": lhs == rhs, "distinctCount": Set([lhs, rhs]).count] as [String: Any]
-            case "codable":
-                let data = try JSONEncoder().encode(amount("amount"))
-                var encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-                encoded["value"] = try XCTUnwrap(encoded["value"] as? NSNumber).stringValue
-                let decoded = try JSONDecoder().decode(StarsAmount.self, from: data)
-                return ["encoded": encoded, "decoded": fields(decoded)]
-            default:
-                throw ReplayError.unknownOperation(operation)
-            }
+        func fields(_ amount: StarsAmount) -> [String: Any] {
+            ["value": String(amount.value), "nanos": amount.nanos]
+        }
+
+        let operation = try XCTUnwrap(input["op"] as? String)
+        switch operation {
+        case "add":
+            return try fields(amount("lhs") + amount("rhs"))
+        case "subtract":
+            return try fields(amount("lhs") - amount("rhs"))
+        case "zero":
+            return fields(.zero)
+        case "format":
+            let value = try amount("amount")
+            return ["stringValue": value.stringValue, "description": value.description, "totalValueBits": String(value.totalValue.bitPattern)]
+        case "compare":
+            let lhs = try amount("lhs")
+            let rhs = try amount("rhs")
+            return ["less": lhs < rhs, "reverseLess": rhs < lhs, "equal": lhs == rhs, "distinctCount": Set([lhs, rhs]).count] as [String: Any]
+        case "codable":
+            let data = try JSONEncoder().encode(amount("amount"))
+            var encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            encoded["value"] = try XCTUnwrap(encoded["value"] as? NSNumber).stringValue
+            let decoded = try JSONDecoder().decode(StarsAmount.self, from: data)
+            return ["encoded": encoded, "decoded": fields(decoded)]
+        default:
+            throw ReplayError.unknownOperation(operation)
         }
     }
 }

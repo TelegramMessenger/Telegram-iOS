@@ -46,7 +46,7 @@ private func cacheFields<T: Encodable>(_ value: T, field: String) throws -> [Str
     return stored
 }
 
-private func observeCacheSettings(_ input: [String: Any]) throws -> Any {
+func observeCacheSettings(_ input: [String: Any]) throws -> Any {
     do {
         switch input["operation"] as? String {
         case "global":

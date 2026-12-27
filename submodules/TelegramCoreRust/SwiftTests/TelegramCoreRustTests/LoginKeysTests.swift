@@ -18,7 +18,7 @@ private func normalizedKeyJSON(_ data: Data) throws -> Any {
     return normalize(try JSONSerialization.jsonObject(with: data))
 }
 
-private func observeLoginKeys(_ input: [String: Any]) throws -> Any {
+func observeLoginKeys(_ input: [String: Any]) throws -> Any {
     if input["operation"] as? String == "makeDatacenterKey" {
         let key = AccountBackupData.DatacenterKey(
             id: input["id"] as! Int32,

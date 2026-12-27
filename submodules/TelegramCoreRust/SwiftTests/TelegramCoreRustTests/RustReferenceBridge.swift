@@ -16,10 +16,89 @@ final class RustReferenceBridge: OfflineAccountCase {
         }
         let observe: ([String: Any]) throws -> Any
         switch suite {
+        case "linked-polls": observe = observeLinkedPolls
+        case "linked-input_pages": observe = observeLinkedInputPages
+        case "linked-channels": observe = observeLinkedChannels
+        case "linked-accounts": observe = observeLinkedAccounts
+        case "linked-files": observe = observeLinkedFiles
+        case "linked-entities": observe = observeLinkedEntities
+        case "account-session": observe = SessionTests().observeAccountSessionFlags
+        case "admin-errors": observe = AdminErrorsTests().observeChannelAdminRightsErrorClassification
+        case "app-log": observe = LogPrivacyTests().observeAppLogEvents
+        case "auth":
+            observe = { input in
+                if input["operation"] as? String == "code" { return try AuthorizationTests().observeAuthorizationCodePostboxRoundTrip(input) }
+                return try AuthorizationTests().observeSIMSignUpFlags(input)
+            }
+        case "batches": observe = CoreBehaviorTests().observeBatches
+        case "billing": observe = linkedBillingReplay
+        case "cache-settings": observe = observeCacheSettings
+        case "calls": observe = CallsTests().observeDisplayAsPeerCacheCodec
+        case "chat-list-filter-include-peers": observe = FolderTests().observeIncludedPeers
+        case "chat-list-filter-sync": observe = FolderTests().observeFilterSync
         case "composer": observe = observeComposer
+        case "drafts": observe = DraftsTests().observeDraftFixtures
+        case "feed": observe = FeedTests().observeFeed
+        case "fetch": observe = FetchTests().observeFetchV2PrioritySelection
+        case "giveaway": observe = GiveawayTests().observeGiveawayResultsReplay
+        case "global-privacy": observe = PrivacyTests().observeGlobalPrivacySettings
+        case "gram-transfer":
+            observe = { input in
+                if input["operation"] == nil { return try TransferTests().observeGramTransferMatching(input) }
+                return try TransferTests().observePendingTransferAttribute(input)
+            }
+        case "image-representations": observe = RepresentationTests().observeImageAndVideoRepresentationSelection
+        case "invoice": observe = InvoiceTests().observeInvoiceMapping
+        case "json":
+            let model = JSONTests()
+            observe = { input in
+                switch input["operation"] as? String {
+                case "string", "data", "dictionary", "dictionaryLiteral", "arrayLiteral": return try model.observeFoundationConversion(input)
+                case "codec", "codingKey": return try model.observeTaggedCodableValuesAndCodingKeys(input)
+                case "lookup", "collect", "nullIndex": return try model.observeCollectionAndLookup(input)
+                default: throw CocoaError(.featureUnsupported)
+                }
+            }
+        case "localization": observe = LocalizationTests().observeCountryListPersistenceAndEquality
+        case "login-keys": observe = observeLoginKeys
+        case "message-rules": observe = MessageRulesTests().observeVoiceTranscriptionSearch
+        case "namespaces": observe = NamespaceTests().observeStoredKeyShapeAndCollectionOffsets
+        case "network-rules": observe = NetworkRulesTests().observeCDNPartLengthRules
+        case "network-telemetry": observe = CoreBehaviorTests().observeNetworkTelemetry
+        case "notification-sounds": observe = observeSound
+        case "peer-rules": observe = PeerRulesTests().observeAddressNameFormat
+        case "pending-references": observe = PendingTests().observePendingMessageReferences
+        case "policy": observe = CoreBehaviorTests().observePolicy
+        case "proxy-settings": observe = ProxyTests().observeProxySettingsPersistenceAndSelection
+        case "reference":
+            observe = { input in
+                if input["op"] as? String != "equality" { return try ReferenceTests().observePeerReferencePostbox(input) }
+                return try ReferenceTests().observePeerReferenceEqualityAfterDecoding(input)
+            }
+        case "removechat": observe = ReferenceTests().observeRemoveChatPostbox
+        case "replay-batching": observe = BatchingTests().observeBatchContentAndDeferStateOperations
+        case "reply-quote": observe = QuoteTests().observeQuoteRangesAndSelectionBoundaries
         case "reply-record": observe = observeReplyRecord
+        case "replypeer": observe = PendingTests().observeOutgoingReplyPeer
+        case "saved-tags": observe = SavedTagContracts().observeSavedTagStorageMatchesPortableFixtures
         case "secret-state": observe = observeSecretState
+        case "sequence": observe = CoreBehaviorTests().observeSequence
+        case "session-review": observe = observeReviewModel
+        case "settings-defaults": observe = observeSettingsDefaults
+        case "sparse-calendar": observe = CalendarTests().observeCalendarPaging
+        case "sparse-list": observe = SparseTests().observeSparseMessageList
+        case "speed-limit": observe = SpeedTests().observeSpeedLimitNotificationClaims
+        case "stars": observe = StarsTests().observeStarsAmountReplay
+        case "statequeue": observe = QueueTests().observeStateQueue
+        case "statistics": observe = StatisticsTests().observeGraphWireFormat
+        case "stickers": observe = observeStickerThumbnails
+        case "strings": observe = StringsTests().observeLocalizationPackWireAndEquality
         case "suggested-post": observe = observeSuggestedPost
+        case "thread": observe = ThreadTests().observeReplyThreadOpenPlan
+        case "throughput": observe = CoreBehaviorTests().observeThroughput
+        case "utils-text": observe = UtilsTextTests().observeRestrictionPlatformMatching
+        case "video-metadata": observe = observeVideoMetadata
+        case "widget-polling": observe = WidgetPollingTests().observeWidgetPublicDataPolling
         default: throw CocoaError(.featureUnsupported)
         }
         let observations = try inputs.map(observe)

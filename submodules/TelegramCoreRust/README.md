@@ -14,6 +14,8 @@ With the same generated dependencies as TelegramCore, build the test bundle with
 cargo test --locked --features linked --test linked --test composer --test reply_record --test secret_state --test suggested_post
 ```
 
+The linked target replays the supported ordinary records from 56 suites. Each suite pins its record count. The explicit filters in `tests/linked.rs` identify operations still requiring an extracted reference, such as simulated login-key sealing failures. The files under `tests/linked/` add Rust-defined scenarios independent of the fixture directories. Use byte arrays for input text that must preserve a leading U+FEFF because Foundation's JSON reader can strip it. The poll option test sends literal UTF-8 bytes and expects the decoded string to retain the marker.
+
 For a simulator build, add `--@build_bazel_rules_swift//swift:per_module_swiftcopt=@@//submodules/TelegramCoreRust:TelegramCoreRustTestsLib=-DRUST_REFERENCE` to the instrumented Bazel build. Use the resulting simulator bundle, set `TELEGRAM_CORE_SIMULATOR` to an existing simulator UDID and set `TELEGRAM_CORE_PROFILES` to a fresh empty worktree-local directory. Run the same Cargo command with `-- --test-threads=1`. Merge only the raw profiles from that directory using llvm-profdata, export LCOV from that bundle using llvm-cov and run the following commands.
 
 ```sh
@@ -71,7 +73,7 @@ Every suite runs in two fresh processes. The compiler profiles include adapter c
 
 ## Candidate protocol
 
-The runner calls the candidate executable with one argument, the suite directory name. Read one JSON object per line on stdin. Write exactly one JSON value per line on stdout, in input order. Only input values go to the process. Keep diagnostics on stderr. Exit successfully at EOF. Choose the debug or release candidate binary when invoking the runner. The release flag adds the release-only inputs.
+The runner calls the candidate executable with one argument, the suite name. For standalone replay this is the fixture directory name. Linked Rust modules also use explicit suite names such as `linked-entities` and `linked-polls`. Read one JSON object per line on stdin. Write exactly one JSON value per line on stdout, in input order. Only input values go to the process. Keep diagnostics on stderr. Exit successfully at EOF. Choose the debug or release candidate binary when invoking the runner. The release flag adds the release-only inputs.
 
 SwiftTests/TelegramCoreRustTests/Fixtures holds the shared contract. Each record has a stable id, input and expected value. The suite and operation determine the schema. Preserve decimal strings for wide integers and bit patterns, array order, duplicates, missing keys, null, booleans and numeric types. Object key order is immaterial. A missing or extra response, duplicate key, differing value, timeout or nonzero exit fails the suite.
 

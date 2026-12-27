@@ -34,32 +34,34 @@ private func appLogStoredResult(_ input: [String: Any]) throws -> [String: Any] 
 
 final class LogPrivacyTests: XCTestCase {
     func testAppLogEvents() throws {
-        try replay("app-log") { input in
-            switch input["operation"] as? String {
-            case "limits":
-                return ["eventBytes": AppLogEventLimits.eventBytes, "queueCount": AppLogEventLimits.queueCount, "queueBytes": AppLogEventLimits.queueBytes, "lifetime": AppLogEventLimits.lifetime, "futureTolerance": AppLogEventLimits.futureTolerance, "requestTimeout": AppLogEventLimits.requestTimeout] as [String: Any]
-            case "accepts":
-                let time = try appLogTime(XCTUnwrap(input["time"]))
-                let now = try appLogTime(XCTUnwrap(input["now"]))
-                let bytes = try XCTUnwrap(input["bytes"] as? Int)
-                return AppLogEventLimits.accepts(time: time, now: now, bytes: bytes)
-            case "stored":
-                let stored = try XCTUnwrap(input["stored"] as? [String: Any])
-                do { return try appLogStoredResult(stored) }
-                catch DecodingError.typeMismatch(_, _) { return ["error": "typeMismatch"] }
-            case "payloadSize":
-                let payload = String(repeating: "a", count: try XCTUnwrap(input["length"] as? Int))
-                let operation = SynchronizeAppLogEventsOperation(content: .add(time: 100000, type: "app.foreground", peerId: nil, data: .string(payload)), collectionId: "session-a")
-                let bytes = try XCTUnwrap(appLogEventSize(operation))
-                return ["bytes": bytes, "accepted": AppLogEventLimits.accepts(time: 100000, now: 100000, bytes: bytes)] as [String: Any]
-            case "unencodable":
-                let time = try appLogTime(XCTUnwrap(input["time"]))
-                let operation = SynchronizeAppLogEventsOperation(content: .add(time: time, type: "app.foreground", peerId: nil, data: .null))
-                return appLogEventSize(operation).map { $0 as Any } ?? NSNull()
-            default:
-                XCTFail("Unknown app log operation")
-                return NSNull()
-            }
+        try replay("app-log", evaluate: observeAppLogEvents)
+    }
+
+    func observeAppLogEvents(_ input: [String: Any]) throws -> Any {
+        switch input["operation"] as? String {
+        case "limits":
+            return ["eventBytes": AppLogEventLimits.eventBytes, "queueCount": AppLogEventLimits.queueCount, "queueBytes": AppLogEventLimits.queueBytes, "lifetime": AppLogEventLimits.lifetime, "futureTolerance": AppLogEventLimits.futureTolerance, "requestTimeout": AppLogEventLimits.requestTimeout] as [String: Any]
+        case "accepts":
+            let time = try appLogTime(XCTUnwrap(input["time"]))
+            let now = try appLogTime(XCTUnwrap(input["now"]))
+            let bytes = try XCTUnwrap(input["bytes"] as? Int)
+            return AppLogEventLimits.accepts(time: time, now: now, bytes: bytes)
+        case "stored":
+            let stored = try XCTUnwrap(input["stored"] as? [String: Any])
+            do { return try appLogStoredResult(stored) }
+            catch DecodingError.typeMismatch(_, _) { return ["error": "typeMismatch"] }
+        case "payloadSize":
+            let payload = String(repeating: "a", count: try XCTUnwrap(input["length"] as? Int))
+            let operation = SynchronizeAppLogEventsOperation(content: .add(time: 100000, type: "app.foreground", peerId: nil, data: .string(payload)), collectionId: "session-a")
+            let bytes = try XCTUnwrap(appLogEventSize(operation))
+            return ["bytes": bytes, "accepted": AppLogEventLimits.accepts(time: 100000, now: 100000, bytes: bytes)] as [String: Any]
+        case "unencodable":
+            let time = try appLogTime(XCTUnwrap(input["time"]))
+            let operation = SynchronizeAppLogEventsOperation(content: .add(time: time, type: "app.foreground", peerId: nil, data: .null))
+            return appLogEventSize(operation).map { $0 as Any } ?? NSNull()
+        default:
+            XCTFail("Unknown app log operation")
+            return NSNull()
         }
     }
 

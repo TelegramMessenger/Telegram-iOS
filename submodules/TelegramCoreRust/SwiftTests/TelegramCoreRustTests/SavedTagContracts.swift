@@ -6,24 +6,26 @@ import XCTest
 
 final class SavedTagContracts: OfflineAccountCase {
     func testSavedTagStorageMatchesPortableFixtures() throws {
+        try replay("saved-tags", evaluate: observeSavedTagStorageMatchesPortableFixtures)
+    }
+
+    func observeSavedTagStorageMatchesPortableFixtures(_ input: [String: Any]) throws -> Any {
         func decoded(_ object: Any) throws -> SavedMessageTags {
             let data = try JSONSerialization.data(withJSONObject: object)
             return try JSONDecoder().decode(SavedMessageTags.self, from: data)
         }
-        try replay("saved-tags") { input in
-            let record = try XCTUnwrap(input["record"])
-            do {
-                let tags = try decoded(record)
-                if let other = input["other"] {
-                    return try tags == decoded(other)
-                }
-                if input["order"] != nil {
-                    return tags.tags.map { lhs in tags.tags.map { lhs.reaction < $0.reaction } }
-                }
-                return try JSONSerialization.jsonObject(with: JSONEncoder().encode(tags))
-            } catch is DecodingError {
-                return ["invalid": true]
+        let record = try XCTUnwrap(input["record"])
+        do {
+            let tags = try decoded(record)
+            if let other = input["other"] {
+                return try tags == decoded(other)
             }
+            if input["order"] != nil {
+                return tags.tags.map { lhs in tags.tags.map { lhs.reaction < $0.reaction } }
+            }
+            return try JSONSerialization.jsonObject(with: JSONEncoder().encode(tags))
+        } catch is DecodingError {
+            return ["invalid": true]
         }
     }
 

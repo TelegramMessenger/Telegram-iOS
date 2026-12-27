@@ -32,7 +32,7 @@ private func browserSnapshot(_ settings: AccountWebBrowserSettings) -> [String: 
             "inAppExceptions": settings.inAppExceptions.map(snapshot)]
 }
 
-private func observeSettingsDefaults(_ input: [String: Any]) throws -> Any {
+func observeSettingsDefaults(_ input: [String: Any]) throws -> Any {
     switch input["operation"] as! String {
     case "default":
         return browserSnapshot(.defaultSettings)

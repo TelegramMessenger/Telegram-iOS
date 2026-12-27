@@ -4,74 +4,78 @@ import Postbox
 
 final class TransferTests: XCTestCase {
     func testGramTransferMatching() throws {
-        try replay("gram-transfer", where: { $0["operation"] == nil }) { input in
-            let peerValue = try XCTUnwrap(Int64(input["peerId"] as? String ?? "42"))
-            let messagePeerValue = try XCTUnwrap(Int64(input["messagePeerId"] as? String ?? String(peerValue)))
-            let peer = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(peerValue))
-            let messagePeer = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(messagePeerValue))
-            let namespace = input["namespace"] as? Int32 ?? Namespaces.Message.Cloud
-            let messageId = EngineMessage.Id(peerId: messagePeer, namespace: namespace, id: input["messageId"] as? Int32 ?? 7)
-            var pendingInput = input["pending"] as? [String: Any] ?? [:]
-            if let transactionId = input["transactionId"] as? String {
-                pendingInput["transactionId"] = transactionId
-            }
-            let pending = self.attribute(pendingInput)
-            let entries = try XCTUnwrap(input["media"] as? [[String: String]])
-            return try walletTransferMessageMatches(
-                .init(
-                    id: input["partial"] as? Bool == true ? .Partial(messagePeer, namespace) : .Id(messageId),
-                    customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: 0,
-                    flags: input["incoming"] as? Bool == true ? [.Incoming] : [], tags: [], globalTags: [], localTags: [],
-                    forwardInfo: input["forwarded"] as? Bool == true ? .init(authorId: nil, sourceId: nil, sourceMessageId: nil, date: 0, authorSignature: nil, psaType: nil, flags: []) : nil,
-                    authorId: nil, text: "", attributes: [], media: entries.map { entry in
-                        switch try XCTUnwrap(entry["kind"]) {
-                        case "transfer":
-                            let transactionId = try XCTUnwrap(entry["transactionId"])
-                            return try XCTUnwrap(telegramMediaActionFromApiAction(.messageActionGramTransfer(.init(
-                                flags: 0, amount: 5, peerAddress: "recipient", transactionId: transactionId, comment: nil, onrampProviderName: nil
-                            ))))
-                        case "otherAction":
-                            return TelegramMediaAction(action: .historyScreenshot)
-                        case "otherMedia":
-                            return TelegramMediaUnsupported()
-                        default:
-                            XCTFail("Unknown transfer replay media")
-                            return TelegramMediaUnsupported()
-                        }
-                    }
-                ),
-                peerId: peer, pending: pending
-            )
+        try replay("gram-transfer", where: { $0["operation"] == nil }, evaluate: observeGramTransferMatching)
+    }
+
+    func observeGramTransferMatching(_ input: [String: Any]) throws -> Any {
+        let peerValue = try XCTUnwrap(Int64(input["peerId"] as? String ?? "42"))
+        let messagePeerValue = try XCTUnwrap(Int64(input["messagePeerId"] as? String ?? String(peerValue)))
+        let peer = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(peerValue))
+        let messagePeer = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(messagePeerValue))
+        let namespace = input["namespace"] as? Int32 ?? Namespaces.Message.Cloud
+        let messageId = EngineMessage.Id(peerId: messagePeer, namespace: namespace, id: input["messageId"] as? Int32 ?? 7)
+        var pendingInput = input["pending"] as? [String: Any] ?? [:]
+        if let transactionId = input["transactionId"] as? String {
+            pendingInput["transactionId"] = transactionId
         }
+        let pending = self.attribute(pendingInput)
+        let entries = try XCTUnwrap(input["media"] as? [[String: String]])
+        return try walletTransferMessageMatches(
+            .init(
+                id: input["partial"] as? Bool == true ? .Partial(messagePeer, namespace) : .Id(messageId),
+                customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: 0,
+                flags: input["incoming"] as? Bool == true ? [.Incoming] : [], tags: [], globalTags: [], localTags: [],
+                forwardInfo: input["forwarded"] as? Bool == true ? .init(authorId: nil, sourceId: nil, sourceMessageId: nil, date: 0, authorSignature: nil, psaType: nil, flags: []) : nil,
+                authorId: nil, text: "", attributes: [], media: entries.map { entry in
+                    switch try XCTUnwrap(entry["kind"]) {
+                    case "transfer":
+                        let transactionId = try XCTUnwrap(entry["transactionId"])
+                        return try XCTUnwrap(telegramMediaActionFromApiAction(.messageActionGramTransfer(.init(
+                            flags: 0, amount: 5, peerAddress: "recipient", transactionId: transactionId, comment: nil, onrampProviderName: nil
+                        ))))
+                    case "otherAction":
+                        return TelegramMediaAction(action: .historyScreenshot)
+                    case "otherMedia":
+                        return TelegramMediaUnsupported()
+                    default:
+                        XCTFail("Unknown transfer replay media")
+                        return TelegramMediaUnsupported()
+                    }
+                }
+            ),
+            peerId: peer, pending: pending
+        )
     }
 
     func testPendingTransferAttribute() throws {
-        try replay("gram-transfer", where: { $0["operation"] != nil }) { input in
-            let original = self.attribute(input["value"] as? [String: Any] ?? [:])
-            let updated: PendingWalletTransferMessageAttribute
-            switch try XCTUnwrap(input["operation"] as? String) {
-            case "codec":
-                return try self.codec(XCTUnwrap(input["fields"] as? [[String: Any]]))
-            case "accept":
-                updated = try original.accepting(msgHash: XCTUnwrap(input["msgHash"] as? String), receivedAt: XCTUnwrap(input["receivedAt"] as? Int32))
-            case "renew":
-                updated = try original.renewingPreparation(expiresAt: XCTUnwrap(input["expiresAt"] as? Int32))
-            case "resolveTransaction":
-                updated = try original.resolving(transactionId: XCTUnwrap(input["transactionId"] as? String))
-            case "resolveTrace":
-                updated = try original.resolving(chainTraceId: XCTUnwrap(input["chainTraceId"] as? String))
-            case "resolveServer":
-                updated = try original.resolving(serverMessageId: XCTUnwrap(input["serverMessageId"] as? Int32))
-            case "equal":
-                return try original.isEqual(to: self.attribute(XCTUnwrap(input["other"] as? [String: Any])))
-            case "otherAction":
-                return original.isEqual(to: ConsumePersonalMessageAction())
-            default:
-                XCTFail("Unknown pending transfer replay operation")
-                return NSNull()
-            }
-            return ["value": self.snapshot(updated), "sameInstance": original === updated] as [String: Any]
+        try replay("gram-transfer", where: { $0["operation"] != nil }, evaluate: observePendingTransferAttribute)
+    }
+
+    func observePendingTransferAttribute(_ input: [String: Any]) throws -> Any {
+        let original = self.attribute(input["value"] as? [String: Any] ?? [:])
+        let updated: PendingWalletTransferMessageAttribute
+        switch try XCTUnwrap(input["operation"] as? String) {
+        case "codec":
+            return try self.codec(XCTUnwrap(input["fields"] as? [[String: Any]]))
+        case "accept":
+            updated = try original.accepting(msgHash: XCTUnwrap(input["msgHash"] as? String), receivedAt: XCTUnwrap(input["receivedAt"] as? Int32))
+        case "renew":
+            updated = try original.renewingPreparation(expiresAt: XCTUnwrap(input["expiresAt"] as? Int32))
+        case "resolveTransaction":
+            updated = try original.resolving(transactionId: XCTUnwrap(input["transactionId"] as? String))
+        case "resolveTrace":
+            updated = try original.resolving(chainTraceId: XCTUnwrap(input["chainTraceId"] as? String))
+        case "resolveServer":
+            updated = try original.resolving(serverMessageId: XCTUnwrap(input["serverMessageId"] as? Int32))
+        case "equal":
+            return try original.isEqual(to: self.attribute(XCTUnwrap(input["other"] as? [String: Any])))
+        case "otherAction":
+            return original.isEqual(to: ConsumePersonalMessageAction())
+        default:
+            XCTFail("Unknown pending transfer replay operation")
+            return NSNull()
         }
+        return ["value": self.snapshot(updated), "sameInstance": original === updated] as [String: Any]
     }
 
     private func attribute(_ fields: [String: Any]) -> PendingWalletTransferMessageAttribute {

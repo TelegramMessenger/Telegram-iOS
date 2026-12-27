@@ -3,37 +3,39 @@ import XCTest
 
 final class LocalizationTests: XCTestCase {
     func testCountryListPersistenceAndEquality() throws {
-        try replay("localization") { input in
-            func decode(_ field: String) throws -> CountriesList {
-                let raw = try XCTUnwrap(input[field])
-                let data = try JSONSerialization.data(withJSONObject: raw, options: .fragmentsAllowed)
-                return try JSONDecoder().decode(CountriesList.self, from: data)
-            }
+        try replay("localization", evaluate: observeCountryListPersistenceAndEquality)
+    }
 
-            do {
-                let operation = input["op"] as? String ?? "codec"
-                switch operation {
-                case "codec", "construct":
-                    let original: CountriesList
-                    if operation == "construct" {
-                        original = try self.construct(input)
-                    } else {
-                        original = try decode("record")
-                    }
-                    let data = try JSONEncoder().encode(original)
-                    let restored = try JSONDecoder().decode(CountriesList.self, from: data)
-                    return ["accepted": true, "encoded": try JSONSerialization.jsonObject(with: data), "roundTrip": restored == original] as [String: Any]
-                case "compare":
-                    let left = try decode("left")
-                    let right = try decode("right")
-                    return ["equal": left == right]
-                default:
-                    XCTFail("Unknown country list fixture operation")
-                    return NSNull()
+    func observeCountryListPersistenceAndEquality(_ input: [String: Any]) throws -> Any {
+        func decode(_ field: String) throws -> CountriesList {
+            let raw = try XCTUnwrap(input[field])
+            let data = try JSONSerialization.data(withJSONObject: raw, options: .fragmentsAllowed)
+            return try JSONDecoder().decode(CountriesList.self, from: data)
+        }
+
+        do {
+            let operation = input["op"] as? String ?? "codec"
+            switch operation {
+            case "codec", "construct":
+                let original: CountriesList
+                if operation == "construct" {
+                    original = try self.construct(input)
+                } else {
+                    original = try decode("record")
                 }
-            } catch is DecodingError {
-                return ["accepted": false]
+                let data = try JSONEncoder().encode(original)
+                let restored = try JSONDecoder().decode(CountriesList.self, from: data)
+                return ["accepted": true, "encoded": try JSONSerialization.jsonObject(with: data), "roundTrip": restored == original] as [String: Any]
+            case "compare":
+                let left = try decode("left")
+                let right = try decode("right")
+                return ["equal": left == right]
+            default:
+                XCTFail("Unknown country list fixture operation")
+                return NSNull()
             }
+        } catch is DecodingError {
+            return ["accepted": false]
         }
     }
 

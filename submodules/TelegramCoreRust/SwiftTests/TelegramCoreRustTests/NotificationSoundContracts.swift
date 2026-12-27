@@ -30,7 +30,7 @@ private func fromAPI(_ raw: String) -> PeerMessageSound {
     PeerMessageSound(apiSound: .notificationSoundLocal(.init(title: "ignored", data: raw)))
 }
 
-private func observeSound(_ x: [String: Any]) -> Any {
+func observeSound(_ x: [String: Any]) -> Any {
     if let value = x["file"] as? String, let id = Int64(value) {
         let lookup = getCloudLegacySound(id: id)
         let builtin = CloudSoundBuiltinCategory(id: id)

@@ -3,27 +3,29 @@ import XCTest
 
 final class StatisticsTests: XCTestCase {
     func testGraphWireFormat() throws {
-        try replay("statistics") { input -> Any in
-            let data = try JSONSerialization.data(withJSONObject: input)
-            let graph: StatsGraph
-            do {
-                graph = try JSONDecoder().decode(StatsGraph.self, from: data)
-            } catch DecodingError.keyNotFound(let key, _) {
-                return ["missing": key.stringValue]
-            } catch DecodingError.typeMismatch(_, let context) {
-                return ["typeMismatch": try XCTUnwrap(context.codingPath.last).stringValue]
-            } catch DecodingError.valueNotFound(_, let context) {
-                return ["null": try XCTUnwrap(context.codingPath.last).stringValue]
-            }
-            let encoded = try JSONEncoder().encode(graph)
-            let restored = try JSONDecoder().decode(StatsGraph.self, from: encoded)
-            return [
-                "empty": graph.isEmpty,
-                "token": graph.token as Any? ?? NSNull(),
-                "encoded": try JSONSerialization.jsonObject(with: encoded),
-                "preserved": graph == restored
-            ] as [String: Any]
+        try replay("statistics", evaluate: observeGraphWireFormat)
+    }
+
+    func observeGraphWireFormat(_ input: [String: Any]) throws -> Any {
+        let data = try JSONSerialization.data(withJSONObject: input)
+        let graph: StatsGraph
+        do {
+            graph = try JSONDecoder().decode(StatsGraph.self, from: data)
+        } catch DecodingError.keyNotFound(let key, _) {
+            return ["missing": key.stringValue]
+        } catch DecodingError.typeMismatch(_, let context) {
+            return ["typeMismatch": try XCTUnwrap(context.codingPath.last).stringValue]
+        } catch DecodingError.valueNotFound(_, let context) {
+            return ["null": try XCTUnwrap(context.codingPath.last).stringValue]
         }
+        let encoded = try JSONEncoder().encode(graph)
+        let restored = try JSONDecoder().decode(StatsGraph.self, from: encoded)
+        return [
+            "empty": graph.isEmpty,
+            "token": graph.token as Any? ?? NSNull(),
+            "encoded": try JSONSerialization.jsonObject(with: encoded),
+            "preserved": graph == restored
+        ] as [String: Any]
     }
 
     func testMessageGraphUpdateKeepsCountersAndSamplingInterval() {

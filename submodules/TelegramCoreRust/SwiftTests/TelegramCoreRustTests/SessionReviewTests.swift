@@ -19,7 +19,7 @@ private func reviewSnapshot(_ review: NewSessionReview) -> [String: Any] {
     ["id": String(review.id), "device": review.device, "location": review.location, "timestamp": review.timestamp]
 }
 
-private func observeReviewModel(_ input: [String: Any]) throws -> Any {
+func observeReviewModel(_ input: [String: Any]) throws -> Any {
     switch input["operation"] as! String {
     case "key":
         return (input["ids"] as! [String]).map { Array(NewSessionReview.Id(id: Int64($0)!).rawValue.makeData()) }

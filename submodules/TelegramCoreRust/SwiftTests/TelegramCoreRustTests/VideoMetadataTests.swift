@@ -7,7 +7,7 @@ final class VideoMetadataTests: XCTestCase {
     }
 }
 
-private func observeVideoMetadata(_ input: [String: Any]) -> Any {
+func observeVideoMetadata(_ input: [String: Any]) -> Any {
     let inputEvents = input["events"] as! [[String: Any]]
     let metadata = TelegramMediaVideoDisplayMetadata(apiDisplayMetadata: .videoMessageDisplayMetadata(.init(events: inputEvents.map { event in
         let flags = Int32(event["flags"] as! Int)

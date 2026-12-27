@@ -52,48 +52,50 @@ private func snapshot(_ entry: StateOperationQueue.Entry) -> [Any] {
 
 final class QueueTests: XCTestCase {
     func testStateQueue() throws {
-        try replay("statequeue") { x in
-            var queue = StateOperationQueue()
-            var results: [Any] = []
-            for args in x["steps"] as! [[Any]] {
-                let step = args[0] as! String
-                switch step {
-                case "first", "last": results.append(queue.add(operation(args), at: step == "first" ? .first : .last))
-                case "start": results.append(queue.startHead().map(snapshot) as Any? ?? NSNull())
-                case "empty": results.append(queue.isEmpty)
-                case "head": results.append(queue.first.map(snapshot) as Any? ?? NSNull())
-                case "inspect": results.append(queue.entries.map(snapshot))
-                case "absorb": results.append(queue.absorbUpdateGroups(updates(args[1])))
-                case "replace":
-                    var calls = 0
-                    queue.replace(with: .fetchDifference(args[1] as! Int32, event(args[2]))) {
-                        calls += 1
-                        return args[3] as! Int32
-                    }
-                    results.append(calls)
-                case "insertEvents": queue.insertEvents(id: args[1] as! Int32, events: event(args[2]))
-                case "stepAside": results.append(queue.barrierStepsAside())
-                case "assertLast": queue.assertBarrierIsLast()
-                case "subscribe": results.append(queue.addBarrierSubscriber(id: args[1] as! Int32) { _ in })
-                case "cancel": queue.removeBarrierSubscriber(id: args[1] as! Int32)
-                case "incoming": queue.addIncomingMessageIdsToBarriers((args[1] as! [Int32]).map(message))
-                case "popFetch": results.append(queue.popFetchDifference())
-                case "popBatch": results.append(queue.popBatchUpdates()?.map(pts) as Any? ?? NSNull())
-                case "popGap": results.append(queue.popGapWait())
-                case "popProcess": results.append(queue.popProcessBatch())
-                case "popCustom": results.append(queue.popCustom(id: args[1] as! Int32))
-                case "popEvents": results.append(queue.popDispatchEvents(id: args[1] as! Int32))
-                case "popBarrier":
-                    if let (ids, subs) = queue.popStateBarrier(id: args[1] as! Int32) {
-                        results.append([ids.map { $0.id }, subs.map { $0.0 }])
-                    } else {
-                        results.append(NSNull())
-                    }
-                case "popReplay": results.append(queue.popReplayPrebuilt())
-                default: fatalError()
+        try replay("statequeue", evaluate: observeStateQueue)
+    }
+
+    func observeStateQueue(_ x: [String: Any]) throws -> Any {
+        var queue = StateOperationQueue()
+        var results: [Any] = []
+        for args in x["steps"] as! [[Any]] {
+            let step = args[0] as! String
+            switch step {
+            case "first", "last": results.append(queue.add(operation(args), at: step == "first" ? .first : .last))
+            case "start": results.append(queue.startHead().map(snapshot) as Any? ?? NSNull())
+            case "empty": results.append(queue.isEmpty)
+            case "head": results.append(queue.first.map(snapshot) as Any? ?? NSNull())
+            case "inspect": results.append(queue.entries.map(snapshot))
+            case "absorb": results.append(queue.absorbUpdateGroups(updates(args[1])))
+            case "replace":
+                var calls = 0
+                queue.replace(with: .fetchDifference(args[1] as! Int32, event(args[2]))) {
+                    calls += 1
+                    return args[3] as! Int32
                 }
+                results.append(calls)
+            case "insertEvents": queue.insertEvents(id: args[1] as! Int32, events: event(args[2]))
+            case "stepAside": results.append(queue.barrierStepsAside())
+            case "assertLast": queue.assertBarrierIsLast()
+            case "subscribe": results.append(queue.addBarrierSubscriber(id: args[1] as! Int32) { _ in })
+            case "cancel": queue.removeBarrierSubscriber(id: args[1] as! Int32)
+            case "incoming": queue.addIncomingMessageIdsToBarriers((args[1] as! [Int32]).map(message))
+            case "popFetch": results.append(queue.popFetchDifference())
+            case "popBatch": results.append(queue.popBatchUpdates()?.map(pts) as Any? ?? NSNull())
+            case "popGap": results.append(queue.popGapWait())
+            case "popProcess": results.append(queue.popProcessBatch())
+            case "popCustom": results.append(queue.popCustom(id: args[1] as! Int32))
+            case "popEvents": results.append(queue.popDispatchEvents(id: args[1] as! Int32))
+            case "popBarrier":
+                if let (ids, subs) = queue.popStateBarrier(id: args[1] as! Int32) {
+                    results.append([ids.map { $0.id }, subs.map { $0.0 }])
+                } else {
+                    results.append(NSNull())
+                }
+            case "popReplay": results.append(queue.popReplayPrebuilt())
+            default: fatalError()
             }
-            return ["results": results, "entries": queue.entries.map(snapshot)] as [String: Any]
         }
+        return ["results": results, "entries": queue.entries.map(snapshot)] as [String: Any]
     }
 }

@@ -3,6 +3,10 @@ import XCTest
 
 final class QuoteTests: XCTestCase {
     func testQuoteRangesAndSelectionBoundaries() throws {
+        try replay("reply-quote", evaluate: observeQuoteRangesAndSelectionBoundaries)
+    }
+
+    func observeQuoteRangesAndSelectionBoundaries(_ input: [String: Any]) throws -> Any {
         func nodeId(_ fields: [Any]) -> InstantPageTextNodeId {
             let path = fields[0] as! [Int]
             let part: InstantPageTextNodeId.Part
@@ -27,25 +31,23 @@ final class QuoteTests: XCTestCase {
             }
         }
 
-        try replay("reply-quote") { input in
-            let nodes = (input["nodes"] as! [[String: Any]]).map { record in
-                InstantPageQuotableNode(id: nodeId(record["id"] as! [Any]), text: .plain(record["text"] as! String))
+        let nodes = (input["nodes"] as! [[String: Any]]).map { record in
+            InstantPageQuotableNode(id: nodeId(record["id"] as! [Any]), text: .plain(record["text"] as! String))
+        }
+        if let quote = input["quote"] as? String {
+            let offset = (input["offset"] as? String).map { Int($0)! }
+            let hits = richReplyQuoteNodeRanges(nodes: nodes, quoteText: quote, offset: offset)
+            return hits.map { hit -> [Any] in
+                [nodeRecord(hit.id), [String(hit.range.lowerBound), String(hit.range.upperBound)]]
             }
-            if let quote = input["quote"] as? String {
-                let offset = (input["offset"] as? String).map { Int($0)! }
-                let hits = richReplyQuoteNodeRanges(nodes: nodes, quoteText: quote, offset: offset)
-                return hits.map { hit -> [Any] in
-                    [nodeRecord(hit.id), [String(hit.range.lowerBound), String(hit.range.upperBound)]]
-                }
-            }
-            let runs = (input["runs"] as! [[String: Any]]).map { record -> (id: InstantPageTextNodeId, range: Range<Int>) in
-                let range = record["range"] as! [String]
-                return (nodeId(record["id"] as! [Any]), Int(range[0])! ..< Int(range[1])!)
-            }
-            guard let selection = richQuoteSelectionBoundaries(nodes: nodes, runs: runs) else { return NSNull() }
-            return [selection.start, selection.end].map { boundary -> [Any] in
-                [nodeRecord(boundary.node), String(boundary.flatOffset)]
-            }
+        }
+        let runs = (input["runs"] as! [[String: Any]]).map { record -> (id: InstantPageTextNodeId, range: Range<Int>) in
+            let range = record["range"] as! [String]
+            return (nodeId(record["id"] as! [Any]), Int(range[0])! ..< Int(range[1])!)
+        }
+        guard let selection = richQuoteSelectionBoundaries(nodes: nodes, runs: runs) else { return NSNull() }
+        return [selection.start, selection.end].map { boundary -> [Any] in
+            [nodeRecord(boundary.node), String(boundary.flatOffset)]
         }
     }
 }

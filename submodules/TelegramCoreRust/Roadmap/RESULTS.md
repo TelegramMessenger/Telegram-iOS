@@ -4,7 +4,11 @@ The implementation under test is TelegramCore tree `a7449d315b1c19a110b715d5a279
 
 ## Rust-driven measurement
 
-The first 25 Rust tests run against the complete linked module passed on both macOS and the simulator. This includes 48 shared records and direct Rust calls across composer, reply records, secret state and suggested posts. The simulator recorded 1,119 of 203,451 instrumented TelegramCore lines (0.55%). Only the bridge entry ran in each of 46 fresh processes. The [Rust-only inventory](rust-gaps.csv) excludes prior Swift test profiles and standalone extracts. Other Rust suites have yet to be measured against the full module. Use this measurement to track progress toward portable contracts. Lean coverage is reported separately below.
+All 132 linked Rust tests passed on macOS and the simulator. The suite includes 1,246 ordinary fixture records across 56 suites and explicit Rust scenarios for account state, channel permissions, entities, media files, structured documents, polls, composer edits, reply records, secret state and suggested posts.
+
+The simulator recorded 9,583 of 203,451 instrumented TelegramCore lines (4.7102%) with hits in 109 files. Only the bridge entry ran in the 150 fresh processes. The [Rust-only inventory](rust-gaps.csv) excludes prior Swift test profiles and standalone extracts. The remaining 362 ordinary records still need linked verification. Use this measurement to track progress toward portable contracts. Lean coverage is reported separately below.
+
+The original 1,179 macOS methods passed independently across 169 classes after sharing the observer functions with Rust. Their hits are excluded from the Rust-only inventory.
 
 ## Standalone and historical Swift measurements
 

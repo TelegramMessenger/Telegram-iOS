@@ -65,42 +65,44 @@ private func encode(_ state: SparseMessageList.State) -> SparseInput {
 
 final class SparseTests: XCTestCase {
     func testSparseMessageList() throws {
-        try replay("sparse-list") { x in
-            let main = x["main"] as? SparseInput
-            let legacy = x["legacy"] as? SparseInput
-            let focus = (x["focus"] as? [Any]).map { MessageIndex(id: messageId($0), timestamp: $0[2] as! Int32) }
-            func long(_ key: String) -> Int64? { (x[key] as? String).map { Int64($0)! } }
-            func peer(_ key: String) -> PeerId? { long(key).map { PeerId($0) } }
-            switch x["op"] as! String {
-            case "anchors":
-                let value = skeleton(main!)!
-                return [value.firstAnchorIsLoaded, value.lastAnchorIsLoaded]
-            case "equal":
-                return skeleton(main!) == skeleton(legacy!)
-            case "segment":
-                let value = segment(main!)
-                var result = encode(value.state)
-                result["final"] = value.final
-                return result
-            case "merge":
-                let value = main.map(segment)
-                let state = mergedSparseMessageListState(main: value?.state, mainCountIsFinal: value?.final ?? false, legacy: legacy.map(segment)?.state, holdForLegacyFocus: x["hold"] as! Bool)
-                guard let state else { return NSNull() }
-                var result = encode(state)
-                result["held"] = focusValue(sparseMessageListHeldFocus(afterPublishing: state, focus: focus))
-                return result
-            case "focus":
-                let value = sparseMessageListFocus(initialMessageIndex: focus, peerId: peer("peer")!, threadId: long("thread"))
-                return [focusValue(value.main), focusValue(value.legacy)]
-            case "change":
-                let value = sparseMessageListLegacyPeerChange(currentPeerId: peer("current"), updatedPeerId: peer("updated"), focus: focus)
-                return [value.replacesSegment, focusValue(value.focus)] as [Any]
-            case "hole":
-                let target = sparseMessageListHoleTarget(requested: messageId(x["requested"] as! [Any]), mainPeerId: sparsePeer(main!), mainSkeleton: main.flatMap(skeleton), legacyPeerId: legacy.map(sparsePeer), legacySkeleton: legacy.flatMap(skeleton))
-                guard let target else { return NSNull() }
-                return [target.segment == .main ? "main" : "legacy", pair(target.anchor)] as [Any]
-            default: fatalError()
-            }
+        try replay("sparse-list", evaluate: observeSparseMessageList)
+    }
+
+    func observeSparseMessageList(_ x: [String: Any]) throws -> Any {
+        let main = x["main"] as? SparseInput
+        let legacy = x["legacy"] as? SparseInput
+        let focus = (x["focus"] as? [Any]).map { MessageIndex(id: messageId($0), timestamp: $0[2] as! Int32) }
+        func long(_ key: String) -> Int64? { (x[key] as? String).map { Int64($0)! } }
+        func peer(_ key: String) -> PeerId? { long(key).map { PeerId($0) } }
+        switch x["op"] as! String {
+        case "anchors":
+            let value = skeleton(main!)!
+            return [value.firstAnchorIsLoaded, value.lastAnchorIsLoaded]
+        case "equal":
+            return skeleton(main!) == skeleton(legacy!)
+        case "segment":
+            let value = segment(main!)
+            var result = encode(value.state)
+            result["final"] = value.final
+            return result
+        case "merge":
+            let value = main.map(segment)
+            let state = mergedSparseMessageListState(main: value?.state, mainCountIsFinal: value?.final ?? false, legacy: legacy.map(segment)?.state, holdForLegacyFocus: x["hold"] as! Bool)
+            guard let state else { return NSNull() }
+            var result = encode(state)
+            result["held"] = focusValue(sparseMessageListHeldFocus(afterPublishing: state, focus: focus))
+            return result
+        case "focus":
+            let value = sparseMessageListFocus(initialMessageIndex: focus, peerId: peer("peer")!, threadId: long("thread"))
+            return [focusValue(value.main), focusValue(value.legacy)]
+        case "change":
+            let value = sparseMessageListLegacyPeerChange(currentPeerId: peer("current"), updatedPeerId: peer("updated"), focus: focus)
+            return [value.replacesSegment, focusValue(value.focus)] as [Any]
+        case "hole":
+            let target = sparseMessageListHoleTarget(requested: messageId(x["requested"] as! [Any]), mainPeerId: sparsePeer(main!), mainSkeleton: main.flatMap(skeleton), legacyPeerId: legacy.map(sparsePeer), legacySkeleton: legacy.flatMap(skeleton))
+            guard let target else { return NSNull() }
+            return [target.segment == .main ? "main" : "legacy", pair(target.anchor)] as [Any]
+        default: fatalError()
         }
     }
 }

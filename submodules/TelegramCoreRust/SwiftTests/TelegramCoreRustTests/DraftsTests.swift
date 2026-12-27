@@ -65,9 +65,11 @@ private func observeDraft(_ input: Fields) throws -> Any {
 
 final class DraftsTests: XCTestCase {
     func testDraftFixtures() throws {
-        try replay("drafts") { input in
-            do { return try observeDraft(input) } catch { return "invalid" }
-        }
+        try replay("drafts", evaluate: observeDraftFixtures)
+    }
+
+    func observeDraftFixtures(_ input: [String: Any]) throws -> Any {
+        do { return try observeDraft(input) } catch { return "invalid" }
     }
 
     func testStructuredDraftKeepsPageAndExposesPlainFallback() throws {

@@ -72,7 +72,7 @@ private func billingReplay(_ input: [String: Any]) throws -> Any {
     return ["decoded": billingSnapshot(option), "encoded": billingOutput(try billingJSON(option))]
 }
 
-private func linkedBillingReplay(_ input: [String: Any]) throws -> Any {
+func linkedBillingReplay(_ input: [String: Any]) throws -> Any {
     do {
         return try billingReplay(input)
     } catch DecodingError.keyNotFound(let key, _) {

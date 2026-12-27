@@ -4,35 +4,37 @@ import Postbox
 
 final class GiveawayTests: XCTestCase {
     func testGiveawayResultsReplay() throws {
-        try replay("giveaway") { input in
-            let operation = input["op"] as? String ?? "postbox"
-            switch operation {
-            case "postbox":
-                let value = try self.decode(input["fields"])
-                let encoder = PostboxEncoder()
-                value.encode(encoder)
-                return ["decoded": self.describe(value), "encoded": try self.readFields(encoder)] as [String: Any]
-            case "metadata":
-                let value = try self.decode(input["fields"])
-                return [
-                    "peerIds": value.peerIds.map { String($0.toInt64()) },
-                    "hasMediaId": value.id != nil,
-                    "isLikelyToBeUpdated": value.isLikelyToBeUpdated()
-                ] as [String: Any]
-            case "compare":
-                let left = try self.decode(input["left"])
-                let right = try self.decode(input["right"])
-                return ["equal": left == right, "mediaEqual": left.isEqual(to: right), "semanticEqual": left.isSemanticallyEqual(to: right)]
-            case "otherMedia":
-                let value = try self.decode(input["fields"])
-                let other = TelegramMediaUnsupported()
-                return ["mediaEqual": value.isEqual(to: other), "semanticEqual": value.isSemanticallyEqual(to: other)]
-            case "namespaceRoundTrip":
-                return try self.roundTrip(input)
-            default:
-                XCTFail("Unknown giveaway replay operation \(operation)")
-                return NSNull()
-            }
+        try replay("giveaway", evaluate: observeGiveawayResultsReplay)
+    }
+
+    func observeGiveawayResultsReplay(_ input: [String: Any]) throws -> Any {
+        let operation = input["op"] as? String ?? "postbox"
+        switch operation {
+        case "postbox":
+            let value = try self.decode(input["fields"])
+            let encoder = PostboxEncoder()
+            value.encode(encoder)
+            return ["decoded": self.describe(value), "encoded": try self.readFields(encoder)] as [String: Any]
+        case "metadata":
+            let value = try self.decode(input["fields"])
+            return [
+                "peerIds": value.peerIds.map { String($0.toInt64()) },
+                "hasMediaId": value.id != nil,
+                "isLikelyToBeUpdated": value.isLikelyToBeUpdated()
+            ] as [String: Any]
+        case "compare":
+            let left = try self.decode(input["left"])
+            let right = try self.decode(input["right"])
+            return ["equal": left == right, "mediaEqual": left.isEqual(to: right), "semanticEqual": left.isSemanticallyEqual(to: right)]
+        case "otherMedia":
+            let value = try self.decode(input["fields"])
+            let other = TelegramMediaUnsupported()
+            return ["mediaEqual": value.isEqual(to: other), "semanticEqual": value.isSemanticallyEqual(to: other)]
+        case "namespaceRoundTrip":
+            return try self.roundTrip(input)
+        default:
+            XCTFail("Unknown giveaway replay operation \(operation)")
+            return NSNull()
         }
     }
 

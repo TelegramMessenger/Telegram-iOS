@@ -3,10 +3,12 @@ import XCTest
 
 final class AdminErrorsTests: XCTestCase {
     func testChannelAdminRightsErrorClassification() throws {
-        try replay("admin-errors") { input in
-            let description = try XCTUnwrap(input["errorDescription"] as? String)
-            return observation(updateChannelAdminRightsError(errorDescription: description))
-        }
+        try replay("admin-errors", evaluate: observeChannelAdminRightsErrorClassification)
+    }
+
+    func observeChannelAdminRightsErrorClassification(_ input: [String: Any]) throws -> Any {
+        let description = try XCTUnwrap(input["errorDescription"] as? String)
+        return observation(updateChannelAdminRightsError(errorDescription: description))
     }
 }
 

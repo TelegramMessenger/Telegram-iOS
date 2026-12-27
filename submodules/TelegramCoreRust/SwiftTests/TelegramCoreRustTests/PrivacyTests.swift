@@ -38,40 +38,42 @@ private func privacyResult(_ privacy: GlobalPrivacySettings.NonContactChatsPriva
 
 final class PrivacyTests: XCTestCase {
     func testGlobalPrivacySettings() throws {
-        try replay("global-privacy") { input in
-            typealias ChatPrivacy = GlobalPrivacySettings.NonContactChatsPrivacy
-            let stored = input["stored"] as? [String: Any] ?? [:]
-            switch input["operation"] as? String {
-            case "default":
-                return try privacyStoredObject(GlobalPrivacySettings.default)
-            case "settings":
-                var settings = stored
-                settings["nonContactChatsPrivacy"] = privacyStoredInput(try XCTUnwrap(stored["nonContactChatsPrivacy"] as? [String: Any]))
-                var result = try privacyStoredObject(privacyDecode(GlobalPrivacySettings.self, settings))
-                result["nonContactChatsPrivacy"] = privacyCanonicalRecord(try XCTUnwrap(result["nonContactChatsPrivacy"] as? [String: Any]))
-                return result
-            case "privacy":
-                do {
-                    return try privacyResult(privacyDecode(ChatPrivacy.self, privacyStoredInput(stored)))
-                } catch DecodingError.typeMismatch(_, _) {
-                    return ["error": "typeMismatch"]
-                }
-            case "paidRoundTrip":
-                let stars = try XCTUnwrap((input["stars"] as? String).flatMap { Int64($0) })
-                let nanos = try XCTUnwrap(input["nanos"] as? Int32)
-                let record = try privacyStoredObject(ChatPrivacy.paidMessages(StarsAmount(value: stars, nanos: nanos)))
-                return try privacyResult(privacyDecode(ChatPrivacy.self, record))
-            case "giftWireFlags":
-                let gifts = TelegramDisallowedGifts(apiDisallowedGifts: (input["flags"] as? Int32).map { .disallowedGiftsSettings(.init(flags: $0)) })
-                return try privacyStoredObject(gifts)
-            case "giftStoredFlags":
-                return try privacyStoredObject(privacyDecode(TelegramDisallowedGifts.self, stored))
-            case "giftDefaults":
-                return ["empty": TelegramDisallowedGifts().rawValue, "all": TelegramDisallowedGifts.All.rawValue]
-            default:
-                XCTFail("Unknown global privacy operation")
-                return NSNull()
+        try replay("global-privacy", evaluate: observeGlobalPrivacySettings)
+    }
+
+    func observeGlobalPrivacySettings(_ input: [String: Any]) throws -> Any {
+        typealias ChatPrivacy = GlobalPrivacySettings.NonContactChatsPrivacy
+        let stored = input["stored"] as? [String: Any] ?? [:]
+        switch input["operation"] as? String {
+        case "default":
+            return try privacyStoredObject(GlobalPrivacySettings.default)
+        case "settings":
+            var settings = stored
+            settings["nonContactChatsPrivacy"] = privacyStoredInput(try XCTUnwrap(stored["nonContactChatsPrivacy"] as? [String: Any]))
+            var result = try privacyStoredObject(privacyDecode(GlobalPrivacySettings.self, settings))
+            result["nonContactChatsPrivacy"] = privacyCanonicalRecord(try XCTUnwrap(result["nonContactChatsPrivacy"] as? [String: Any]))
+            return result
+        case "privacy":
+            do {
+                return try privacyResult(privacyDecode(ChatPrivacy.self, privacyStoredInput(stored)))
+            } catch DecodingError.typeMismatch(_, _) {
+                return ["error": "typeMismatch"]
             }
+        case "paidRoundTrip":
+            let stars = try XCTUnwrap((input["stars"] as? String).flatMap { Int64($0) })
+            let nanos = try XCTUnwrap(input["nanos"] as? Int32)
+            let record = try privacyStoredObject(ChatPrivacy.paidMessages(StarsAmount(value: stars, nanos: nanos)))
+            return try privacyResult(privacyDecode(ChatPrivacy.self, record))
+        case "giftWireFlags":
+            let gifts = TelegramDisallowedGifts(apiDisallowedGifts: (input["flags"] as? Int32).map { .disallowedGiftsSettings(.init(flags: $0)) })
+            return try privacyStoredObject(gifts)
+        case "giftStoredFlags":
+            return try privacyStoredObject(privacyDecode(TelegramDisallowedGifts.self, stored))
+        case "giftDefaults":
+            return ["empty": TelegramDisallowedGifts().rawValue, "all": TelegramDisallowedGifts.All.rawValue]
+        default:
+            XCTFail("Unknown global privacy operation")
+            return NSNull()
         }
     }
 }

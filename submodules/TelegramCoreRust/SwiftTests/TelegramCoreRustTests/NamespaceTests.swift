@@ -4,31 +4,33 @@ import XCTest
 
 final class NamespaceTests: XCTestCase {
     func testStoredKeyShapeAndCollectionOffsets() throws {
-        try replay("namespaces") { input in
-            typealias M = Namespaces.Message
-            typealias P = PreferencesKeys
-            switch input["op"] as! String {
-            case "messages":
-                return [M.allScheduled.sorted(), M.allQuickReply.sorted(), M.allEphemeral.sorted(), M.allWelcomeMessages.sorted(), M.allNonRegular.sorted(), M.allLocal]
-            case "offsets":
-                let raw = input["raw"] as! Int32
-                return [Int32(applicationSpecificItemCacheCollectionId(Int8(raw))), applicationSpecificOrderedItemListCollectionId(raw), applicationSpecificPreferencesKey(raw).getInt32(0), applicationSpecificSharedDataKey(raw).getInt32(0)]
-            case "peer":
-                let id = PeerId(Int64(input["id"] as! String)!)
-                let keys = [P.botBiometricsState(peerId: id), P.botStorageState(peerId: id), P.persistentChatInterfaceData(peerId: id), P.aiComposeChatStyle(peerId: id)]
-                return keys.map { key -> [Any] in
-                    [key.length, key.getInt32(0), String(key.getInt64(4)), P.extractBotBiometricsStatePeerId(key: key).map { String($0.toInt64()) as Any } ?? NSNull()]
-                }
-            case "thread":
-                let key = P.didCacheSavedMessageTags(threadId: (input["id"] as? String).map { Int64($0)! })
-                return [key.length, key.getInt32(0), String(key.getInt64(4))] as [Any]
-            case "prefix":
-                let key = P.botBiometricsStatePrefix()
-                return [key.length, key.getInt32(0), P.extractBotBiometricsStatePeerId(key: key) == nil] as [Any]
-            case "cache":
-                return [Namespaces.CachedItemCollection.cachedAgent, Namespaces.CachedItemCollection.transcriptionModels, applicationSpecificItemCacheCollectionId(0)]
-            default: preconditionFailure()
+        try replay("namespaces", evaluate: observeStoredKeyShapeAndCollectionOffsets)
+    }
+
+    func observeStoredKeyShapeAndCollectionOffsets(_ input: [String: Any]) throws -> Any {
+        typealias M = Namespaces.Message
+        typealias P = PreferencesKeys
+        switch input["op"] as! String {
+        case "messages":
+            return [M.allScheduled.sorted(), M.allQuickReply.sorted(), M.allEphemeral.sorted(), M.allWelcomeMessages.sorted(), M.allNonRegular.sorted(), M.allLocal]
+        case "offsets":
+            let raw = input["raw"] as! Int32
+            return [Int32(applicationSpecificItemCacheCollectionId(Int8(raw))), applicationSpecificOrderedItemListCollectionId(raw), applicationSpecificPreferencesKey(raw).getInt32(0), applicationSpecificSharedDataKey(raw).getInt32(0)]
+        case "peer":
+            let id = PeerId(Int64(input["id"] as! String)!)
+            let keys = [P.botBiometricsState(peerId: id), P.botStorageState(peerId: id), P.persistentChatInterfaceData(peerId: id), P.aiComposeChatStyle(peerId: id)]
+            return keys.map { key -> [Any] in
+                [key.length, key.getInt32(0), String(key.getInt64(4)), P.extractBotBiometricsStatePeerId(key: key).map { String($0.toInt64()) as Any } ?? NSNull()]
             }
+        case "thread":
+            let key = P.didCacheSavedMessageTags(threadId: (input["id"] as? String).map { Int64($0)! })
+            return [key.length, key.getInt32(0), String(key.getInt64(4))] as [Any]
+        case "prefix":
+            let key = P.botBiometricsStatePrefix()
+            return [key.length, key.getInt32(0), P.extractBotBiometricsStatePeerId(key: key) == nil] as [Any]
+        case "cache":
+            return [Namespaces.CachedItemCollection.cachedAgent, Namespaces.CachedItemCollection.transcriptionModels, applicationSpecificItemCacheCollectionId(0)]
+        default: preconditionFailure()
         }
     }
 

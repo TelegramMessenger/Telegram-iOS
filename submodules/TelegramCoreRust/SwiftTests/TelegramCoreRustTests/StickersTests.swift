@@ -8,7 +8,7 @@ final class StickersTests: XCTestCase {
     }
 }
 
-private func observeStickerThumbnails(_ input: [String: Any]) -> Any {
+func observeStickerThumbnails(_ input: [String: Any]) -> Any {
     let sizes = input["sizes"] as! [[String: Any]]
     let result = telegramStickerPackThumbnailRepresentationFromApiSizes(
         datacenterId: Int32(input["datacenterId"] as! Int),

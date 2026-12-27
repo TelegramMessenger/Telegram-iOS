@@ -21,20 +21,22 @@ private func calendarPage(_ page: CalendarInput) -> SparseCalendarPagingState.Pa
 
 final class CalendarTests: XCTestCase {
     func testCalendarPaging() throws {
-        try replay("sparse-calendar") { x in
-            func peers(_ input: CalendarInput) -> [EnginePeer.Id] { (input["peers"] as! [String]).map { EnginePeer.Id(Int64($0)!) } }
-            var state = SparseCalendarPagingState(mainPeerId: EnginePeer.Id(Int64(x["main"] as! String)!))
-            for step in x["steps"] as! [CalendarInput] {
-                if let range = step["remove"] as? [Int32] {
-                    state.removeMessages(minTimestamp: range[0], maxTimestamp: range[1])
-                } else {
-                    state.apply(peerIds: peers(step), pages: (step["pages"] as! [CalendarInput]).map(calendarPage))
-                }
+        try replay("sparse-calendar", evaluate: observeCalendarPaging)
+    }
+
+    func observeCalendarPaging(_ x: [String: Any]) throws -> Any {
+        func peers(_ input: CalendarInput) -> [EnginePeer.Id] { (input["peers"] as! [String]).map { EnginePeer.Id(Int64($0)!) } }
+        var state = SparseCalendarPagingState(mainPeerId: EnginePeer.Id(Int64(x["main"] as! String)!))
+        for step in x["steps"] as! [CalendarInput] {
+            if let range = step["remove"] as? [Int32] {
+                state.removeMessages(minTimestamp: range[0], maxTimestamp: range[1])
+            } else {
+                state.apply(peerIds: peers(step), pages: (step["pages"] as! [CalendarInput]).map(calendarPage))
             }
-            let requests: [[Any]] = state.requests(peerIds: peers(x)).map { [String($0.peerId.toInt64()), $0.offset] }
-            let cursors: [[Any]] = state.cursors.map { [String($0.peerId.toInt64()), $0.nextOffset.map { $0 as Any } ?? NSNull()] }
-            let days: [[Any]] = state.messagesByDay.sorted { $0.key < $1.key }.map { [$0.key, $0.value.message.timestamp, $0.value.count] }
-            return ["loaded": state.hasLoaded, "more": state.hasMore, "min": state.minTimestamp.map { $0 as Any } ?? NSNull(), "requests": requests, "cursors": cursors, "days": days] as [String: Any]
         }
+        let requests: [[Any]] = state.requests(peerIds: peers(x)).map { [String($0.peerId.toInt64()), $0.offset] }
+        let cursors: [[Any]] = state.cursors.map { [String($0.peerId.toInt64()), $0.nextOffset.map { $0 as Any } ?? NSNull()] }
+        let days: [[Any]] = state.messagesByDay.sorted { $0.key < $1.key }.map { [$0.key, $0.value.message.timestamp, $0.value.count] }
+        return ["loaded": state.hasLoaded, "more": state.hasMore, "min": state.minTimestamp.map { $0 as Any } ?? NSNull(), "requests": requests, "cursors": cursors, "days": days] as [String: Any]
     }
 }

@@ -4,93 +4,97 @@ import XCTest
 
 final class FolderTests: XCTestCase {
     func testIncludedPeers() throws {
-        try replay("chat-list-filter-include-peers") { input in
-            let peers = Self.peers(input["peers"])
-            let pinned = Self.peers(input["pinned"])
-            var state: ChatListFilterIncludePeers
-            switch input["initializer"] as? String {
-            case "raw":
-                state = ChatListFilterIncludePeers(rawPeers: peers, rawPinnedPeers: pinned)
-            case "empty":
-                state = ChatListFilterIncludePeers()
-            default:
-                state = ChatListFilterIncludePeers(peers: peers, pinnedPeers: pinned)
-            }
+        try replay("chat-list-filter-include-peers", evaluate: observeIncludedPeers)
+    }
 
-            var steps: [[String: Any]] = []
-            for operation in input["operations"] as? [[String: Any]] ?? [] {
-                var result: Any = NSNull()
-                switch operation["kind"] as! String {
-                case "addPinnedPeer":
-                    result = state.addPinnedPeer(Self.peer(operation["peer"] as! String))
-                case "removePinnedPeer":
-                    state.removePinnedPeer(Self.peer(operation["peer"] as! String))
-                case "addPeer":
-                    result = state.addPeer(Self.peer(operation["peer"] as! String))
-                case "removePeer":
-                    result = state.removePeer(Self.peer(operation["peer"] as! String))
-                case "setPeers":
-                    state.setPeers(Self.peers(operation["peers"]))
-                case "reorderPinnedPeers":
-                    state.reorderPinnedPeers(Self.peers(operation["peers"]))
-                default:
-                    preconditionFailure("Unknown folder peer operation")
-                }
-                steps.append(["return": result, "peers": Self.tokens(state.peers), "pinned": Self.tokens(state.pinnedPeers)])
-            }
-            return ["peers": Self.tokens(state.peers), "pinned": Self.tokens(state.pinnedPeers), "steps": steps]
+    func observeIncludedPeers(_ input: [String: Any]) throws -> Any {
+        let peers = Self.peers(input["peers"])
+        let pinned = Self.peers(input["pinned"])
+        var state: ChatListFilterIncludePeers
+        switch input["initializer"] as? String {
+        case "raw":
+            state = ChatListFilterIncludePeers(rawPeers: peers, rawPinnedPeers: pinned)
+        case "empty":
+            state = ChatListFilterIncludePeers()
+        default:
+            state = ChatListFilterIncludePeers(peers: peers, pinnedPeers: pinned)
         }
+
+        var steps: [[String: Any]] = []
+        for operation in input["operations"] as? [[String: Any]] ?? [] {
+            var result: Any = NSNull()
+            switch operation["kind"] as! String {
+            case "addPinnedPeer":
+                result = state.addPinnedPeer(Self.peer(operation["peer"] as! String))
+            case "removePinnedPeer":
+                state.removePinnedPeer(Self.peer(operation["peer"] as! String))
+            case "addPeer":
+                result = state.addPeer(Self.peer(operation["peer"] as! String))
+            case "removePeer":
+                result = state.removePeer(Self.peer(operation["peer"] as! String))
+            case "setPeers":
+                state.setPeers(Self.peers(operation["peers"]))
+            case "reorderPinnedPeers":
+                state.reorderPinnedPeers(Self.peers(operation["peers"]))
+            default:
+                preconditionFailure("Unknown folder peer operation")
+            }
+            steps.append(["return": result, "peers": Self.tokens(state.peers), "pinned": Self.tokens(state.pinnedPeers)])
+        }
+        return ["peers": Self.tokens(state.peers), "pinned": Self.tokens(state.pinnedPeers), "steps": steps]
     }
 
     func testFilterSync() throws {
-        try replay("chat-list-filter-sync") { input in
-            func filters(_ key: String) -> [ChatListFilter] {
-                (input[key] as? [[String: Any]] ?? []).map(Self.filter)
-            }
+        try replay("chat-list-filter-sync", evaluate: observeFilterSync)
+    }
 
-            func ids(_ key: String) -> Set<Int32> {
-                Set((input[key] as? [Int] ?? []).map { Int32($0) })
-            }
+    func observeFilterSync(_ input: [String: Any]) throws -> Any {
+        func filters(_ key: String) -> [ChatListFilter] {
+            (input[key] as? [[String: Any]] ?? []).map(Self.filter)
+        }
 
-            switch input["operation"] as! String {
-            case "mergeOntoCurrent":
-                return chatListFiltersMergedOntoCurrent(current: filters("current"), read: filters("read"), merged: filters("merged")).map(Self.fields)
-            case "knownToServer":
-                return chatListFiltersKnownToServer(
-                    remoteFilters: filters("remote"),
-                    mergedFilters: filters("merged"),
-                    deletedIds: ids("deletions"),
-                    succeededDeletions: ids("deleted"),
-                    updatedIds: ids("updates"),
-                    succeededUpdates: ids("updated"),
-                    reordered: input["reordered"] as! Bool
-                ).map(Self.fields)
-            case "graftLocalPeers":
-                let remote = Self.filter(input["remote"] as! [String: Any])
-                let local = (input["local"] as? [String: Any]).map(Self.filter)
-                return Self.fields(remote.withLocalOnlyPeers(from: local))
-            case "editMembership":
-                guard case let .filter(id, title, emoticon, initialData) = Self.filter(input["folder"] as! [String: Any]) else {
-                    preconditionFailure("Membership edits require a folder")
-                }
-                var data = initialData
-                return (input["edits"] as! [[String: String]]).map { edit -> [String: Any] in
-                    let peerId = Self.peer(edit["peer"]!)
-                    let changed: Bool
-                    switch edit["kind"] {
-                    case "include":
-                        changed = data.addIncludePeer(peerId: peerId)
-                    case "exclude":
-                        changed = data.addExcludePeer(peerId: peerId)
-                    default:
-                        preconditionFailure("Unknown folder membership edit")
-                    }
-                    let folder = ChatListFilter.filter(id: id, title: title, emoticon: emoticon, data: data)
-                    return ["changed": changed, "folder": Self.fields(folder)]
-                }
-            default:
-                preconditionFailure("Unknown folder sync operation")
+        func ids(_ key: String) -> Set<Int32> {
+            Set((input[key] as? [Int] ?? []).map { Int32($0) })
+        }
+
+        switch input["operation"] as! String {
+        case "mergeOntoCurrent":
+            return chatListFiltersMergedOntoCurrent(current: filters("current"), read: filters("read"), merged: filters("merged")).map(Self.fields)
+        case "knownToServer":
+            return chatListFiltersKnownToServer(
+                remoteFilters: filters("remote"),
+                mergedFilters: filters("merged"),
+                deletedIds: ids("deletions"),
+                succeededDeletions: ids("deleted"),
+                updatedIds: ids("updates"),
+                succeededUpdates: ids("updated"),
+                reordered: input["reordered"] as! Bool
+            ).map(Self.fields)
+        case "graftLocalPeers":
+            let remote = Self.filter(input["remote"] as! [String: Any])
+            let local = (input["local"] as? [String: Any]).map(Self.filter)
+            return Self.fields(remote.withLocalOnlyPeers(from: local))
+        case "editMembership":
+            guard case let .filter(id, title, emoticon, initialData) = Self.filter(input["folder"] as! [String: Any]) else {
+                preconditionFailure("Membership edits require a folder")
             }
+            var data = initialData
+            return (input["edits"] as! [[String: String]]).map { edit -> [String: Any] in
+                let peerId = Self.peer(edit["peer"]!)
+                let changed: Bool
+                switch edit["kind"] {
+                case "include":
+                    changed = data.addIncludePeer(peerId: peerId)
+                case "exclude":
+                    changed = data.addExcludePeer(peerId: peerId)
+                default:
+                    preconditionFailure("Unknown folder membership edit")
+                }
+                let folder = ChatListFilter.filter(id: id, title: title, emoticon: emoticon, data: data)
+                return ["changed": changed, "folder": Self.fields(folder)]
+            }
+        default:
+            preconditionFailure("Unknown folder sync operation")
         }
     }
 

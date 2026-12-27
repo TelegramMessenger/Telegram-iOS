@@ -4,49 +4,55 @@ import Postbox
 
 final class ReferenceTests: XCTestCase {
     func testPeerReferencePostbox() throws {
-        try replay("reference", where: { ($0["op"] as? String ?? "postbox") == "postbox" }) { input in
-            let reference = PeerReference(decoder: try self.fixtureDecoder(input["fields"]))
-            let encoder = PostboxEncoder()
-            reference.encode(encoder)
-            return [
-                "decoded": self.describe(reference),
-                "encoded": try self.readFields(encoder, keys: ["_r", "i", "h"])
-            ] as [String: Any]
-        }
+        try replay("reference", where: { ($0["op"] as? String ?? "postbox") == "postbox" }, evaluate: observePeerReferencePostbox)
+    }
+
+    func observePeerReferencePostbox(_ input: [String: Any]) throws -> Any {
+        let reference = PeerReference(decoder: try self.fixtureDecoder(input["fields"]))
+        let encoder = PostboxEncoder()
+        reference.encode(encoder)
+        return [
+            "decoded": self.describe(reference),
+            "encoded": try self.readFields(encoder, keys: ["_r", "i", "h"])
+        ] as [String: Any]
     }
 
     func testPeerReferenceEqualityAfterDecoding() throws {
-        try replay("reference", where: { $0["op"] as? String == "equality" }) { input in
-            let left = PeerReference(decoder: try self.fixtureDecoder(input["left"]))
-            let right = PeerReference(decoder: try self.fixtureDecoder(input["right"]))
-            return ["equal": left == right, "setCount": Set([left, right]).count] as [String: Any]
-        }
+        try replay("reference", where: { $0["op"] as? String == "equality" }, evaluate: observePeerReferenceEqualityAfterDecoding)
+    }
+
+    func observePeerReferenceEqualityAfterDecoding(_ input: [String: Any]) throws -> Any {
+        let left = PeerReference(decoder: try self.fixtureDecoder(input["left"]))
+        let right = PeerReference(decoder: try self.fixtureDecoder(input["right"]))
+        return ["equal": left == right, "setCount": Set([left, right]).count] as [String: Any]
     }
 
     func testRemoveChatPostbox() throws {
-        try replay("removechat") { input in
-            let values = input["values"] as? [String: Any]
-            let operation: CloudChatRemoveChatOperation
-            if let values {
-                operation = try self.constructRemoval(values)
-            } else {
-                operation = CloudChatRemoveChatOperation(decoder: try self.fixtureDecoder(input["fields"]))
-            }
+        try replay("removechat", evaluate: observeRemoveChatPostbox)
+    }
 
-            let encoder = PostboxEncoder()
-            operation.encode(encoder)
-            let fields = try self.readFields(encoder, keys: ["p", "r", "deleteGloballyIfPossible", "m.p", "m.n", "m.i"])
-            if values != nil {
-                let decoder = PostboxDecoder(buffer: MemoryBuffer(data: encoder.makeData()))
-                let roundTrip = CloudChatRemoveChatOperation(decoder: decoder)
-                return [
-                    "constructed": self.describe(operation),
-                    "decoded": self.describe(roundTrip),
-                    "encoded": fields
-                ] as [String: Any]
-            }
-            return ["decoded": self.describe(operation), "encoded": fields] as [String: Any]
+    func observeRemoveChatPostbox(_ input: [String: Any]) throws -> Any {
+        let values = input["values"] as? [String: Any]
+        let operation: CloudChatRemoveChatOperation
+        if let values {
+            operation = try self.constructRemoval(values)
+        } else {
+            operation = CloudChatRemoveChatOperation(decoder: try self.fixtureDecoder(input["fields"]))
         }
+
+        let encoder = PostboxEncoder()
+        operation.encode(encoder)
+        let fields = try self.readFields(encoder, keys: ["p", "r", "deleteGloballyIfPossible", "m.p", "m.n", "m.i"])
+        if values != nil {
+            let decoder = PostboxDecoder(buffer: MemoryBuffer(data: encoder.makeData()))
+            let roundTrip = CloudChatRemoveChatOperation(decoder: decoder)
+            return [
+                "constructed": self.describe(operation),
+                "decoded": self.describe(roundTrip),
+                "encoded": fields
+            ] as [String: Any]
+        }
+        return ["decoded": self.describe(operation), "encoded": fields] as [String: Any]
     }
 
     private func fixtureDecoder(_ input: Any?) throws -> PostboxDecoder {
