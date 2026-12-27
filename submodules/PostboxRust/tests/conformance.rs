@@ -1,0 +1,756 @@
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, env, fs, path::Path, process::Command, time::Duration};
+use wait_timeout::ChildExt;
+
+fn backend_paths() -> Vec<String> {
+    let swift = || {
+        env::var("POSTBOX_SWIFT")
+            .unwrap_or_else(|_| ".build/postbox-conformance/swift/debug/PostboxProbe".into())
+    };
+    let candidate =
+        || env::var("POSTBOX_CANDIDATE").expect("set POSTBOX_CANDIDATE to an executable");
+    match env::var("POSTBOX_BACKEND").as_deref().unwrap_or("swift") {
+        "swift" => vec![swift()],
+        "candidate" => vec![candidate()],
+        "both" => vec![swift(), candidate()],
+        name => panic!("unsupported backend {name}"),
+    }
+}
+
+fn compare(expected: &[Value], observed: &[Value]) -> Result<(), String> {
+    for (i, want) in expected.iter().enumerate() {
+        if observed.get(i) != Some(want) {
+            return Err(format!(
+                "{}/{} expected {} observed {}",
+                want["case"],
+                want["step"],
+                want,
+                observed.get(i).unwrap_or(&Value::Null)
+            ));
+        }
+    }
+    if observed.len() != expected.len() {
+        return Err("extra reply".into());
+    }
+    Ok(())
+}
+
+fn run_batch(exe: &str, root: &Path, rows: &[Value]) -> Vec<Value> {
+    if let Some(folder) = env::var_os("POSTBOX_EXPORT") {
+        let name = std::thread::current().name().unwrap().replace("::", ".");
+        let file = std::path::PathBuf::from(folder).join(format!("{name}.jsonl"));
+        use std::io::Write;
+        let mut out = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(file)
+            .unwrap();
+        for row in rows {
+            writeln!(out, "{row}").unwrap();
+        }
+    }
+    let input = root.join("requests");
+    let output = root.join("replies");
+    let mut requests = String::new();
+    for row in rows {
+        let mut request = row.clone();
+        request.as_object_mut().unwrap().remove("expect").unwrap();
+        requests.push_str(&request.to_string());
+        requests.push('\n');
+    }
+    fs::write(&input, requests).unwrap();
+    let mut command = Command::new(exe);
+    if rows[0]["op"][0] == "mediaaudit" && rows[0]["op"][1] == "copy" {
+        command.env("TMPDIR", root);
+    }
+    if rows[0]["op"] == json!(["storeaudit", "strict"]) {
+        command.env("POSTBOX_PROBE_STRICT_TRANSACTIONS", "1");
+    } else {
+        command.env_remove("POSTBOX_PROBE_STRICT_TRANSACTIONS");
+    }
+    let profiles = env::var_os("POSTBOX_PROFILES").map(std::path::PathBuf::from);
+    if let Some(folder) = &profiles {
+        command.env("LLVM_PROFILE_FILE", folder.join("%p-%m.profraw"));
+    }
+    let mut child = command
+        .arg(root.join("db"))
+        .arg(if rows[0]["step"] == 1 {
+            "create"
+        } else {
+            "reopen"
+        })
+        .stdin(fs::File::open(input).unwrap())
+        .stdout(fs::File::create(&output).unwrap())
+        .spawn()
+        .unwrap_or_else(|e| panic!("start {exe}: {e}"));
+    let deadline = match rows[0]["case"].as_str() {
+        Some("D02-owner-timeout" | "D02-migration-timeout" | "CORE-TRIM") => 350,
+        Some("D11-scheduled") => 60,
+        _ => 35,
+    };
+    let Some(status) = child.wait_timeout(Duration::from_secs(deadline)).unwrap() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("{exe} timeout at batch starting {}", rows[0]);
+    };
+    if rows.last().unwrap()["op"][0] == "interrupt" {
+        assert_eq!(status.code(), Some(77));
+    } else {
+        assert!(
+            status.success(),
+            "{exe} {status} at batch starting {}",
+            rows[0]
+        );
+    }
+    if status.success() {
+        if let Some(folder) = profiles {
+            fs::write(
+                folder.join(format!("{}.completed", child.id())),
+                format!("{}:{}", rows[0]["case"], rows[0]["step"]),
+            )
+            .unwrap();
+        }
+    }
+    assert!(fs::metadata(&output).unwrap().len() <= 8_388_608);
+    fs::read_to_string(output)
+        .unwrap()
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap_or_else(|e| panic!("{e}: {s}")))
+        .collect()
+}
+
+fn expected(rows: &[Value]) -> Vec<Value> {
+    rows.iter()
+        .enumerate()
+        .map(|(i, row)| {
+            assert_eq!(row["version"], 1);
+            assert_eq!(row["step"], i + 1);
+            assert_eq!(row["case"], rows[0]["case"]);
+            let mut reply = row["expect"].clone();
+            for k in ["case", "version", "step"] {
+                reply[k] = row[k].clone();
+            }
+            reply
+        })
+        .collect()
+}
+
+fn check(rows: Vec<Value>) {
+    assert!(!rows.is_empty());
+    let want = expected(&rows);
+    for exe in backend_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("db")).unwrap();
+        let mut actual = Vec::new();
+        for batch in rows.split_inclusive(|r| r["op"][0] == "restart") {
+            let replies = run_batch(&exe, dir.path(), batch);
+            let start = actual.len();
+            compare(&want[start..start + batch.len()], &replies)
+                .unwrap_or_else(|e| panic!("{exe}: {e}"));
+            actual.extend(replies);
+        }
+        assert_eq!(actual.len(), want.len());
+    }
+}
+
+#[path = "domains/preferences.rs"]
+mod preferences;
+
+#[test]
+fn preferences_commit_events_and_reopen() {
+    check(preferences::commit_and_reopen());
+}
+
+#[test]
+fn detects_broken_observations() {
+    let good = expected(&preferences::commit_and_reopen());
+    for (i, field, value) in [
+        (4, "events", json!([])),
+        (5, "events", json!([])),
+        (8, "reads", json!([null, "aa"])),
+        (1, "step", json!(3)),
+        (1, "reads", json!(["aa", null, "bb", []])),
+    ] {
+        let mut bad = good.clone();
+        bad[i][field] = value;
+        assert!(compare(&good, &bad)
+            .unwrap_err()
+            .starts_with(&format!("\"P01\"/{} ", i + 1)));
+    }
+    assert!(compare(&good, &good[..8]).is_err());
+    assert!(compare(&good[..8], &good).is_err());
+}
+
+fn push(rows: &mut Vec<Value>, id: &str, op: Value, reads: Value, events: Value) {
+    rows.push(json!({"version":1,"case":id,"step":rows.len()+1,"op":op,"expect":{"status":"ok","reads":reads,"events":events}}));
+}
+
+#[test]
+fn exact_coding_bytes_and_independent_decoding() {
+    let mut rows = vec![];
+    for (n, s, bytes) in [
+        (-42, "é", "016e00d6ffffff01730402000000c3a9017a0b"),
+        (i32::MIN, "", "016e000000008001730400000000017a0b"),
+        (
+            i32::MAX,
+            "\u{feff}é",
+            "016e00ffffff7f01730405000000efbbbfc3a9017a0b",
+        ),
+        (0, "a\0b", "016e000000000001730403000000610062017a0b"),
+    ] {
+        push(
+            &mut rows,
+            "C01",
+            json!([
+                "encode",
+                n,
+                s.as_bytes()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            ]),
+            json!([bytes]),
+            json!([]),
+        );
+        push(
+            &mut rows,
+            "C01",
+            json!(["decode", bytes]),
+            json!([n, s, true]),
+            json!([]),
+        );
+    }
+    check(rows);
+}
+
+#[test]
+fn generated_preference_transactions() {
+    let mut state = BTreeMap::<String, String>::new();
+    let mut rows = vec![];
+    let mut seed = 0x50_42_01_u64;
+    let mut next = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        seed >> 32
+    };
+    let snapshot = |db: &BTreeMap<String, String>| {
+        db.iter()
+            .filter(|(k, _)| k.as_str() <= "03")
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    for round in 0..4 {
+        if round > 0 {
+            push(&mut rows, "P02", json!(["restart"]), json!([]), json!([]));
+        }
+        push(
+            &mut rows,
+            "P02",
+            json!(["watch", "01", "02", "03"]),
+            json!([]),
+            json!([snapshot(&state)]),
+        );
+        for step in 0..128 {
+            if step == 120 {
+                push(&mut rows, "P02", json!(["unwatch"]), json!([]), json!([]));
+            }
+            let mut ops = vec![json!("tx")];
+            let mut reads = vec![];
+            let mut changed = false;
+            let committed = state.clone();
+            for _ in 0..(1 + next() % 6) {
+                let key = format!("{:02x}", 1 + next() % 6);
+                let old = state.get(&key).cloned();
+                let data = format!("{:02x}", next() % 8);
+                let action = next() % 5;
+                match action {
+                    0 => {
+                        ops.push(json!(["get", key]));
+                        reads.push(json!(old));
+                    }
+                    1 => {
+                        ops.push(json!(["scan"]));
+                        reads.push(json!(committed.values().collect::<Vec<_>>()));
+                    }
+                    2 => {
+                        ops.push(json!(["delete", key]));
+                        state.remove(&key);
+                    }
+                    _ => {
+                        let name = if action == 3 {
+                            reads.push(json!(old));
+                            "replace"
+                        } else {
+                            "put"
+                        };
+                        ops.push(json!([name, key, data]));
+                        state.insert(key.clone(), data);
+                    }
+                }
+                changed |= key.as_str() <= "03" && old.as_ref() != state.get(&key);
+            }
+            let events = if changed && step < 120 {
+                json!([snapshot(&state)])
+            } else {
+                json!([])
+            };
+            push(
+                &mut rows,
+                "P02",
+                Value::Array(ops),
+                Value::Array(reads),
+                events,
+            );
+        }
+    }
+    check(rows);
+}
+
+#[test]
+fn callback_order() {
+    let mut rows = vec![];
+    push(
+        &mut rows,
+        "T01",
+        json!(["callbacks"]),
+        json!(["body", "first", "second", "result", "next"]),
+        json!([]),
+    );
+    check(rows);
+}
+
+#[test]
+fn interruption_before_commit_preserves_previous_value() {
+    let mut rows = vec![];
+    push(
+        &mut rows,
+        "P03",
+        json!(["tx", ["put", "01", "aa"]]),
+        json!([]),
+        json!([]),
+    );
+    push(
+        &mut rows,
+        "P03",
+        json!(["interrupt", "01", "ff"]),
+        json!([]),
+        json!([]),
+    );
+    push(
+        &mut rows,
+        "P03",
+        json!(["tx", ["get", "01"]]),
+        json!(["aa"]),
+        json!([]),
+    );
+    for exe in backend_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("db")).unwrap();
+        let want = expected(&rows);
+        let first = run_batch(&exe, dir.path(), &rows[..2]);
+        compare(&want[..1], &first).unwrap();
+        let after = run_batch(&exe, dir.path(), &rows[2..]);
+        compare(&want[2..], &after).unwrap();
+    }
+}
+
+#[path = "domains/chats.rs"]
+mod chats;
+
+#[path = "domains/history.rs"]
+mod history;
+
+#[path = "domains/messages.rs"]
+mod messages;
+
+#[path = "domains/media.rs"]
+mod media;
+
+#[path = "domains/storage.rs"]
+mod storage;
+
+#[path = "domains/counters.rs"]
+mod counters;
+
+#[path = "domains/lists.rs"]
+mod lists;
+
+#[path = "domains/coding.rs"]
+mod coding;
+
+#[path = "domains/upgrades.rs"]
+mod upgrades;
+
+#[path = "domains/ops.rs"]
+mod ops;
+
+#[path = "domains/peers.rs"]
+mod peers;
+
+#[path = "domains/stories.rs"]
+mod stories;
+
+#[path = "domains/adapted.rs"]
+mod adapted;
+
+#[path = "domains/references.rs"]
+mod references;
+
+#[path = "domains/files.rs"]
+mod files;
+
+#[path = "domains/tags.rs"]
+mod tags;
+
+#[path = "domains/threads.rs"]
+mod threads;
+
+#[path = "domains/durability.rs"]
+mod durability;
+
+#[path = "domains/index.rs"]
+mod index;
+
+#[path = "domains/content.rs"]
+mod content;
+
+#[path = "domains/encryption.rs"]
+mod encryption;
+
+#[path = "domains/folders.rs"]
+mod folders;
+
+#[path = "domains/global.rs"]
+mod global;
+
+#[path = "domains/misc.rs"]
+mod misc;
+
+#[path = "domains/legacy.rs"]
+mod legacy;
+
+#[path = "domains/states.rs"]
+mod states;
+
+#[path = "domains/timing.rs"]
+mod timing;
+
+#[path = "domains/windows.rs"]
+mod windows;
+
+#[path = "domains/external.rs"]
+mod external;
+
+#[path = "domains/fetch.rs"]
+mod fetch;
+
+#[path = "domains/groups.rs"]
+mod groups;
+
+#[path = "domains/holes.rs"]
+mod holes;
+
+#[path = "domains/pages.rs"]
+mod pages;
+
+#[path = "domains/anchor.rs"]
+mod anchor;
+
+#[path = "domains/codec.rs"]
+mod codec;
+
+#[path = "domains/queries.rs"]
+mod queries;
+
+#[path = "domains/ranges.rs"]
+mod ranges;
+
+#[path = "domains/cache.rs"]
+mod cache;
+
+#[path = "domains/early.rs"]
+mod early;
+
+#[path = "domains/holdback.rs"]
+mod holdback;
+
+#[path = "domains/maintenance.rs"]
+mod maintenance;
+
+#[path = "domains/purge.rs"]
+mod purge;
+
+#[path = "domains/convert.rs"]
+mod convert;
+
+#[path = "domains/drafts.rs"]
+mod drafts;
+
+#[path = "domains/reindex.rs"]
+mod reindex;
+
+#[path = "domains/partial.rs"]
+mod partial;
+
+#[path = "domains/recovery.rs"]
+mod recovery;
+
+#[path = "domains/replay.rs"]
+mod replay;
+
+#[path = "domains/unread.rs"]
+mod unread;
+
+#[path = "domains/values.rs"]
+mod values;
+
+#[path = "domains/identity.rs"]
+mod identity;
+
+#[path = "domains/open.rs"]
+mod open;
+
+#[path = "domains/protected.rs"]
+mod protected;
+
+#[path = "domains/replaychats.rs"]
+mod replaychats;
+
+#[path = "domains/retention.rs"]
+mod retention;
+
+#[path = "domains/spaces.rs"]
+mod spaces;
+
+#[path = "domains/watchers.rs"]
+mod watchers;
+
+#[path = "domains/collections.rs"]
+mod collections;
+
+#[path = "domains/mediaextra.rs"]
+mod mediaextra;
+
+#[path = "domains/tableextra.rs"]
+mod tableextra;
+
+#[path = "domains/tagextra.rs"]
+mod tagextra;
+
+#[path = "domains/txextra.rs"]
+mod txextra;
+
+#[path = "domains/codegaps.rs"]
+mod codegaps;
+
+#[path = "domains/mediagaps.rs"]
+mod mediagaps;
+
+#[path = "domains/badgegaps.rs"]
+mod badgegaps;
+
+#[path = "domains/listgaps.rs"]
+mod listgaps;
+
+#[path = "domains/messagegaps.rs"]
+mod messagegaps;
+
+#[path = "domains/peergaps.rs"]
+mod peergaps;
+
+#[path = "domains/postgaps.rs"]
+mod postgaps;
+
+#[path = "domains/threadgaps.rs"]
+mod threadgaps;
+
+#[path = "domains/historygaps.rs"]
+mod historygaps;
+
+#[path = "domains/storegaps.rs"]
+mod storegaps;
+
+#[path = "domains/chatgaps.rs"]
+mod chatgaps;
+
+#[path = "domains/filegaps.rs"]
+mod filegaps;
+
+#[path = "domains/queuegaps.rs"]
+mod queuegaps;
+
+#[path = "domains/storygaps.rs"]
+mod storygaps;
+
+#[path = "domains/viewgaps.rs"]
+mod viewgaps;
+
+#[path = "domains/holegaps.rs"]
+mod holegaps;
+
+#[path = "domains/taggaps.rs"]
+mod taggaps;
+
+#[path = "domains/rulegaps.rs"]
+mod rulegaps;
+
+#[path = "domains/refreshgaps.rs"]
+mod refreshgaps;
+
+#[path = "domains/corelast.rs"]
+mod corelast;
+
+#[path = "domains/countlast.rs"]
+mod countlast;
+
+#[path = "domains/viewlast.rs"]
+mod viewlast;
+
+#[path = "domains/chatlast.rs"]
+mod chatlast;
+
+#[path = "domains/historylast.rs"]
+mod historylast;
+
+#[path = "domains/medialast.rs"]
+mod medialast;
+
+#[path = "domains/peerlast.rs"]
+mod peerlast;
+
+#[path = "domains/taglast.rs"]
+mod taglast;
+
+#[path = "domains/messagelast.rs"]
+mod messagelast;
+
+#[path = "domains/storeedge.rs"]
+mod storeedge;
+
+#[path = "domains/valueedge.rs"]
+mod valueedge;
+
+#[path = "domains/interestedge.rs"]
+mod interestedge;
+
+#[path = "domains/mediaedge.rs"]
+mod mediaedge;
+
+#[path = "domains/openedge.rs"]
+mod openedge;
+
+#[path = "domains/chataudit.rs"]
+mod chataudit;
+
+#[path = "domains/codeaudit.rs"]
+mod codeaudit;
+
+#[path = "domains/countaudit.rs"]
+mod countaudit;
+
+#[path = "domains/storeaudit.rs"]
+mod storeaudit;
+
+#[path = "domains/historyaudit.rs"]
+mod historyaudit;
+
+#[path = "domains/mediaaudit.rs"]
+mod mediaaudit;
+
+#[path = "domains/messageaudit.rs"]
+mod messageaudit;
+
+#[path = "domains/opaudit.rs"]
+mod opaudit;
+
+#[path = "domains/peeraudit.rs"]
+mod peeraudit;
+
+#[path = "domains/fileaudit.rs"]
+mod fileaudit;
+
+#[path = "domains/tagaudit.rs"]
+mod tagaudit;
+
+#[path = "domains/leasenext.rs"]
+mod leasenext;
+
+#[path = "domains/sqlnext.rs"]
+mod sqlnext;
+
+#[path = "domains/walnext.rs"]
+mod walnext;
+
+#[path = "domains/partialnext.rs"]
+mod partialnext;
+
+#[path = "domains/snapshotnext.rs"]
+mod snapshotnext;
+
+#[path = "domains/coding_boundaries.rs"]
+mod coding_boundaries;
+
+#[path = "domains/hole_boundaries.rs"]
+mod hole_boundaries;
+
+#[path = "domains/hole_matrix.rs"]
+mod hole_matrix;
+
+#[path = "domains/list_boundaries.rs"]
+mod list_boundaries;
+
+#[path = "domains/list_matrix.rs"]
+mod list_matrix;
+
+#[path = "domains/message_boundaries.rs"]
+mod message_boundaries;
+
+#[path = "domains/message_matrix.rs"]
+mod message_matrix;
+
+#[path = "domains/peer_boundaries.rs"]
+mod peer_boundaries;
+
+#[path = "domains/peer_matrix.rs"]
+mod peer_matrix;
+
+#[path = "domains/queue_boundaries.rs"]
+mod queue_boundaries;
+
+#[path = "domains/queue_matrix.rs"]
+mod queue_matrix;
+
+#[path = "domains/story_boundaries.rs"]
+mod story_boundaries;
+
+#[path = "domains/coding_matrix.rs"]
+mod coding_matrix;
+
+#[path = "domains/storage_matrix.rs"]
+mod storage_matrix;
+
+#[path = "domains/story_matrix.rs"]
+mod story_matrix;
+
+#[path = "domains/unread_matrix.rs"]
+mod unread_matrix;
+
+#[path = "domains/preference_matrix.rs"]
+mod preference_matrix;
+
+#[path = "domains/single_checks.rs"]
+mod single_checks;
+
+#[path = "domains/history_checks.rs"]
+mod history_checks;
+
+#[path = "domains/database_checks.rs"]
+mod database_checks;
+
+#[path = "domains/view_checks.rs"]
+mod view_checks;
+
+#[path = "domains/media_checks.rs"]
+mod media_checks;
+
+#[path = "domains/index_checks.rs"]
+mod index_checks;

@@ -1,0 +1,8 @@
+[package]
+name = "postbox-conformance"
+version = "0.1.0"
+edition = "2021"
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"
+wait-timeout = "0.2"

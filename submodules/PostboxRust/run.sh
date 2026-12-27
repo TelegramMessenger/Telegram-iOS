@@ -1,0 +1,83 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+export POSTBOX_BACKEND="${POSTBOX_BACKEND:-swift}"
+case "${1:-}" in
+  "") ;;
+  list) shift; exec python3 -B cases.py "$@" ;;
+  test) [[ $# -ge 2 ]] || { echo 'Provide a domain or case filter' >&2; exit 2; } ;;
+  targets|regressions|strict|coverage) [[ "$POSTBOX_BACKEND" == swift ]] || exit 2 ;;
+  *) exit 2 ;;
+esac
+run_conformance() (
+  export POSTBOX_EXPORT
+  POSTBOX_EXPORT="$(mktemp -d)"
+  trap 'rm -rf -- "$POSTBOX_EXPORT"' EXIT
+  if [[ "$POSTBOX_BACKEND" == swift ]]; then
+    python3 -B parallel.py
+  else
+    cargo test --locked --test conformance
+  fi
+  python3 report.py "$POSTBOX_EXPORT" corpus.csv
+)
+case "$POSTBOX_BACKEND" in
+  swift) ;;
+  candidate|both) : "${POSTBOX_CANDIDATE:?Set POSTBOX_CANDIDATE to the test executable}" ;;
+  *) exit 2 ;;
+esac
+run_selected() {
+  shift
+  local names
+  names="$(python3 -B cases.py "$@")"
+  local selected=()
+  while IFS= read -r name; do selected+=("$name"); done <<< "$names"
+  unset POSTBOX_PROFILES POSTBOX_EXPORT
+  export LLVM_PROFILE_FILE=/dev/null
+  cargo test --locked --test conformance -- --exact "${selected[@]}"
+}
+if [[ "$POSTBOX_BACKEND" == candidate ]]; then
+  if [[ "${1:-}" == test ]]; then run_selected "$@"; exit 0; fi
+  unset LLVM_PROFILE_FILE POSTBOX_PROFILES
+  run_conformance
+  exit 0
+fi
+test -f "../Postbox/Sources/SwiftPMGenerated/SyncIndexBindings.swift"
+python3 baseline.py
+work="$PWD/.build/postbox-conformance"
+mkdir -p "$work"
+if [[ "${POSTBOX_ISOLATED_BUILD:-0}" == 1 ]]; then
+  work="$(mktemp -d "$work/isolated.XXXXXXXX")"
+fi
+export CARGO_TARGET_DIR="$work/rust"
+peers="../Postbox/Tests/FixturePeers.swift"
+if ! cmp -s "$peers" TestSupport/adapter/FixturePeers.swift; then cp "$peers" TestSupport/adapter/FixturePeers.swift; fi
+swift build --package-path TestSupport --build-system native --scratch-path "$work/swift" -j 8 -Xswiftc -enable-testing -Xswiftc -profile-generate -Xswiftc -profile-coverage-mapping
+export POSTBOX_SWIFT="$work/swift/debug/PostboxProbe"
+if [[ "${1:-}" == test ]]; then run_selected "$@"; exit 0; fi
+if [[ "${1:-}" == targets ]]; then exec python3 individual.py; fi
+if [[ "${1:-}" == regressions ]]; then exec cargo test --locked --test regressions; fi
+if [[ "$POSTBOX_BACKEND" == both ]]; then
+  unset POSTBOX_PROFILES POSTBOX_EXPORT
+  export LLVM_PROFILE_FILE=/dev/null
+  exec cargo test --locked --test conformance
+fi
+profiles="$(mktemp -d "$work/profiles.XXXXXXXX")"
+export POSTBOX_PROFILES="$profiles"
+run_conformance
+if [[ "${1:-}" == coverage || "${1:-}" == strict ]]; then
+  cargo test --locked --test swift_guards -- --ignored --test-threads=2
+fi
+python3 measure.py "$profiles" "$work/swift/debug"
+python3 classify.py
+if [[ "${POSTBOX_KEEP_RAW:-0}" != 1 ]]; then
+  find "$profiles" -type f \( -name '*.profraw' -o -name '*.completed' -o -name 'profiles.txt' \) -delete
+fi
+printf 'Profile directory %s\n' "$profiles"
+if [[ "${1:-}" == strict ]]; then
+  result=0
+  python3 -B verify_references.py --strict || result=1
+  python3 progress.py --strict || result=1
+  cargo test --locked --test regressions || result=1
+  exit "$result"
+fi
+python3 progress.py

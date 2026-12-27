@@ -1,0 +1,5 @@
+layout binary compact int64
+transition overwrite insert_ignore erase erase_span erase_singleton
+bounds ascending descending interior reverse_interior missing equal
+follow_up refill replace_edges clear_reseed
+persistence reopen restart

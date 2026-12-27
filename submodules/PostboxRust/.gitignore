@@ -1,0 +1,6 @@
+.build/
+target/
+*.profraw
+*.profdata
+TestSupport/adapter/FixturePeers.swift
+.DS_Store

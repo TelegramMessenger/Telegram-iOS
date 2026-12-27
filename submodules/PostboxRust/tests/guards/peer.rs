@@ -1,0 +1,17 @@
+guards! {
+    peer_negative_legacy_id => ("Peer.swift", 208),
+    peer_behavior_missing_reset => ("PeerNotificationSettings.swift", 21),
+    peer_behavior_unknown_case => ("PeerNotificationSettings.swift", 25),
+    peer_table_missing_updated => ("PeerTable.swift", 80),
+    peer_table_missing_dependent => ("PeerTable.swift", 99),
+    peer_table_missing_commit => ("PeerTable.swift", 123),
+    peer_settings_missing_commit => ("PeerNotificationSettingsTable.swift", 307),
+    peer_settings_invalid_current => ("PeerNotificationSettingsTable.swift", 91, "Assertion failed"),
+    peer_settings_invalid_pending => ("PeerNotificationSettingsTable.swift", 101, "Assertion failed"),
+    peer_pending_view_missing_settings => ("PendingPeerNotificationSettingsView.swift", 10),
+    peer_contacts_clear_updated => ("ContactTable.swift", 51, "Assertion failed"),
+    peer_reverse_duplicate => ("ReverseAssociatedPeerTable.swift", 55),
+    peer_reverse_missing => ("ReverseAssociatedPeerTable.swift", 66),
+    peer_reverse_clear_updated => ("ReverseAssociatedPeerTable.swift", 76, "Assertion failed"),
+    peer_reverse_invalid_length => ("ReverseAssociatedPeerTable.swift", 4, "Assertion failed"),
+}

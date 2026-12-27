@@ -1,0 +1,5 @@
+initial sent unsent sending failed failed_unsent
+transition sent unsent sending failed
+neighbor adjacent namespace peer
+followup delete_target delete_neighbor clear_action replace_action
+persistence live reopen

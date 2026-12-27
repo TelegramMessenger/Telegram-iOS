@@ -1,0 +1,246 @@
+task,source,classification,lines,line_ranges,evidence_or_next_check
+D04,Sources/Postbox.swift,lifetime guard,79,71-72 148 167 191 359-360 367-368 383-384 554-555 568-569 676 684 709 728 742 763-764 772-773 814 855-856 864-865 903-904 957-958 971-972 986-987 1029-1030 1048-1049 1057-1058 1135 1143 1176-1177 1195-1196 1249-1250 1265-1266 1272 1301-1302 1320-1321 1329-1330 1343-1344 1358-1359 1367-1368 1376-1377 1385-1386 1438 1608 1620 1628 1636 1663 1737 1745 1766,These missed returns require a released Postbox during a live Transaction. The transaction closure retains it.
+D04,Sources/Postbox.swift,explicit trap,3,612 3750 5244,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D04,Sources/Postbox.swift,trap aftermath,2,613-614,The nil-postbox branch ends at the unconditional preconditionFailure on line 612.
+D04,Sources/Postbox.swift,order dependent,1,1018,TA07 compares registered collections with an orphan. Dictionary iteration determines which is the left argument of the comparison.
+D04,Sources/Postbox.swift,unused,2,2027 2038,debugSaveState and debugRestoreState have only commented-out calls in openPostbox.
+D04,Sources/Postbox.swift,fault injection,2,2058-2059,System random data failure.
+D04,Sources/Postbox.swift,fault injection,2,2065-2066,Persisted key readback mismatch.
+D04,Sources/Postbox.swift,invalid version,4,2148-2151,Future schema version triggers a Debug assertion.
+D04,Sources/Postbox.swift,no producer,2,2165-2166,"The only registered standalone upgrade, 21 to 22, neither invokes the progress callback nor returns a replacement path."
+D04,Sources/Postbox.swift,no producer,11,2168-2178,Registered standalone 21 to 22 upgrade returns nil instead of a replacement path.
+D04,Sources/Postbox.swift,invalid version,4,2186-2189,Missing upgrade triggers a Debug assertion.
+D04,Sources/Postbox.swift,lifetime timing,1,2759,The scheduled weak callback must outlive PostboxImpl. No public signal acknowledges execution of this no-op.
+D04,Sources/Postbox.swift,index invariant,2,2810-2811,MessageHistoryTable inserts in the unsent index only when Unsent is present and Failed absent. Updates remove the row on failure.
+D04,Sources/Postbox.swift,unused,5,2825-2829,Private takeNextViewId has no caller.
+D04,Sources/Postbox.swift,input invariant,3,2980 3056 3059,The per-namespace array is populated only by concrete .Id messages and consumed only for a populated dictionary entry.
+D04,Sources/Postbox.swift,input invariant,1,3007,The only mayJoinASpace caller already matches .Id in the anchored-store prepass.
+D04,Sources/Postbox.swift,control flow,1,3186,The enclosing unconditional search loop can leave only through an explicit return.
+D04,Sources/Postbox.swift,index invariant,5,3807 5423-5424 6136-6137,A history index must point to a readable history row. These paths require a missing row behind an existing index.
+D04,Sources/Postbox.swift,lifetime race,1,4141,"The timer handler must have begun before PostboxImpl deinitializes and invalidates its timer, then reach the weak reference after deinit."
+D04,Sources/Postbox.swift,no producer,2,4977-4978,"Only becomeMasterClient sets currentUpdatedMasterClientId, within a normal transaction. The supplied transactionSignal closure has no setter for it."
+D04,Sources/Postbox.swift,trap aftermath,3,5039-5040 5245,"These returns, branch terminators and breaks follow a Debug assertion without an intervening recoverable path."
+D14,Sources/MessageHistoryViewState.swift,caller invariant,2,84 133,The inclusive ascending filter needs an item before the lower bound. HG10 reaches that direction for external index lists but not for stored chat or thread rows.
+D14,Sources/MessageHistoryViewState.swift,explicit trap,3,271 2128 2147,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D14,Sources/MessageHistoryViewState.swift,after trap,4,272-273 2129 2148,Each range immediately follows an unconditional assertionFailure or preconditionFailure in its branch in the Debug configuration.
+D14,Sources/MessageHistoryViewState.swift,caller invariant,1,282,Private getMessageCountInRange is called only inside the automatic input guard in fillSpace.
+D14,Sources/MessageHistoryViewState.swift,unused,34,318-323 325-328 330-336 338-344 346-352 355-357,Private month indexing has no caller.
+D14,Sources/MessageHistoryViewState.swift,unused,16,431-446,No calls to this private insertion overload.
+D14,Sources/MessageHistoryViewState.swift,unused,15,528-542,No calls to this mutable entry overload.
+D14,Sources/MessageHistoryViewState.swift,unused,39,631-669,No caller for private anchor distance comparison.
+D14,Sources/MessageHistoryViewState.swift,range invariant,4,773-774 842-843,An intersecting closed interval already guarantees an index on the requested side of its starting endpoint.
+D14,Sources/MessageHistoryViewState.swift,guarded,2,781 854,The guard at 726 handles empty partitions before either directional loop.
+D14,Sources/MessageHistoryViewState.swift,range invariant,2,801 874,The previous iteration included this adjacent id in the same directional scan and would already have broken on a hit.
+D14,Sources/MessageHistoryViewState.swift,index invariant,3,1843 1902 1928,Intermediate entries return no associated ids. OrderedHistoryViewEntries updates its reverse index when replacing a rendered entry so these lookups find rendered entries only.
+D14,Sources/MessageHistoryViewState.swift,early return,1,2213,fetchHoles returns from both branches of the external messages case in its first switch.
+D14,Sources/MessageHistoryViewState.swift,closing brace,1,2271,checkAndSample ends in a while true loop with explicit returns and no break to this brace.
+D08,Sources/ChatListViewState.swift,duplicate repair,11,320-322 326 343-344 347-351,Both scans require duplicate keys or entities in a single space. Investigate separate from archive-move trap.
+D08,Sources/ChatListViewState.swift,message keys,3,382 1116 1825,The peers space and readdEntryFromTable use getEntry which constructs only a message key. Hole insertion also skips peers spaces.
+D08,Sources/ChatListViewState.swift,filter invariant,8,581-582 588-589 810-811 817-818,Both filtered rescans require a missing peer. The predicate and insertion path already discard missing peers and metadata updates do not delete peers.
+D08,Sources/ChatListViewState.swift,unused,7,1076-1082,Debug mapEntry helper has no active caller.
+D08,Sources/ChatListViewState.swift,duplicate guard,8,1254-1255 1263-1264 1331-1332 1344-1345,Appending an existing reverse index requires two message rows for one peer in one space. Fill deduplicates group entities and the table keeps a single top index per peer.
+D08,Sources/ChatListViewState.swift,identity invariant,28,1280-1293 1307-1320,In-place render and metadata updates retain the message index and peer. Moving a row uses removal and insertion.
+D08,Sources/ChatListViewState.swift,unused,9,1373-1381,Private ordered entry lookup has no caller.
+D08,Sources/ChatListViewState.swift,unused,3,1387-1389,Private ordered first property is unused.
+D08,Sources/ChatListViewState.swift,unused,16,1408-1423,No calls to this ordered entry update method.
+D08,Sources/ChatListViewState.swift,explicit trap,1,1804,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D08,Sources/ChatListViewState.swift,after trap,1,1805,Immediately follows unconditional assertionFailure on duplicate insertion or an invalid sampled hole in Debug.
+D03,Sources/PostboxUpgrade_15to16.swift,unused,95,104-106 112-148 150-204,Private notification and read-state parsers have no caller in this migration.
+D03,Sources/PostboxUpgrade_16to17.swift,unused,95,104-106 112-148 150-204,Private notification and read-state parsers have no caller in this migration.
+D01,Sources/Coding.swift,control flow,1,331,"The only caller is decodeObjectDataForKey, which handles .Object separately before converting any other tag."
+D01,Sources/Coding.swift,encoding invariant,3,434-436,Swift String has a UTF-8 representation and encodeString asks Foundation to allow lossy conversion.
+D01,Sources/Coding.swift,unused,81,1032-1078 1081-1114,Private positionOnStringKey and Int16 positionOnKey overloads have no callers.
+D01,Sources/Coding.swift,control flow,3,1936-1937 1943,The custom dictionary overload starts with failed=false and both nonthrowing closures supply a value on every iteration so the failure branch cannot start.
+D01,Sources/Coding.swift,open,1,2010,This SDK supplies a nonnil base address even for empty Foundation Data. The empty input reaches the length guard at 2012.
+D14,Sources/MessageHistoryTable.swift,guard invariant,4,28-29 34-35,The outer optional binding already verified the same immutable message groupInfo before both nested checks.
+D14,Sources/MessageHistoryTable.swift,unused,14,166-179,Unused private messagesGroupedByPeerId overload.
+D14,Sources/MessageHistoryTable.swift,group invariant,2,236-237,Combining distinct neighbors scans upward from the gap for the lower group ID. The first item is the upper neighbor whose group ID must differ so no updates are appended.
+D14,Sources/MessageHistoryTable.swift,caller invariant,12,410-411 448-449 466-467 2360-2365,The sole justUpdate call to updateMovingGroupInfoInNamespace at 1888 passes updatedIndex twice. Both adjacency reads match and no group updates reach existing inserts or edits or timestamp rewrites.
+D14,Sources/MessageHistoryTable.swift,table invariant,4,623-624 655-656,Thread clearing scans keys in the history table and looks up those same keys in that transaction before any deletion or callback.
+D14,Sources/MessageHistoryTable.swift,caller invariant,2,1137 1157,The right predicate argument is always the central message. Its forward info or Failed flag has already passed initialPredicate.
+D14,Sources/MessageHistoryTable.swift,encoding invariant,21,1457-1459 1468-1470 1497-1499 2211-2213 2222-2224 2582-2584 2593-2595,The fallback requires failure to encode a valid Swift String as UTF-8. Every Swift Unicode scalar is representable.
+D14,Sources/MessageHistoryTable.swift,caller invariant,1,1577,The only continuousIndexIntervalsForRemoving call at 211 is inside the nonempty accumulatedRemoveIndices check.
+D14,Sources/MessageHistoryTable.swift,unused,9,2642-2650,Unused private extractIntermediateEntryIsMessage.
+D14,Sources/MessageHistoryTable.swift,explicit trap,4,3186 3213 3240 3811,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D14,Sources/MessageHistoryTable.swift,after trap,3,3187 3214 3241,The preceding assertionFailure requires globalTagsIntermediateEntry to return nil but its sole return is a message.
+D14,Sources/MessageHistoryTable.swift,guard invariant,3,3691-3693,The untagged thread branch is the else of the same optional tag binding. No nonnil tag can enter the inner check.
+D14,Sources/MessageHistoryTable.swift,after trap,1,3812,Each fetch lookup failure immediately calls assertionFailure before the uncovered brace.
+D02,Sources/SqliteValueBox.swift,fault injection,2,32-33,Transaction failure with strict handling enabled terminates the child.
+D02,Sources/SqliteValueBox.swift,API invariant,2,87-88,Bundled sqlite3_errmsg returns a fallback UTF-8 C string even for a null handle.
+D02,Sources/SqliteValueBox.swift,step fault,7,118-119 866-870,These paths require sqlite_master preparation to succeed and its first step to fail. The existing contention fixtures fail during preparation.
+D02,Sources/SqliteValueBox.swift,debug guard,5,458 462 475-477,Failed writable open can delete the store and always ends in a precondition failure.
+D02,Sources/SqliteValueBox.swift,race or fault,3,520 544-545,The keyed schema probe needs to become unavailable after an earlier probe has reached the encrypted-store branch.
+D02,Sources/SqliteValueBox.swift,trap dominated,2,537 632,"The call only runs for an owning connection. All reencryptOwnedDatabase nil-producing branches call failForUnavailableDatabase, which traps for an owner."
+D02,Sources/SqliteValueBox.swift,race or fault,3,565-566 605,Database replacement during open or failed fallback. Needs a controlled filesystem or a test seam.
+D02,Sources/SqliteValueBox.swift,setup fault,9,655 658-665,A freshly keyed empty database must fail the first schema probe. This requires failure injection beyond a normal missing or empty path.
+D02,Sources/SqliteValueBox.swift,trap dominated,2,772-773,Debug checkTransactionResult asserts before commit can enter its failed-commit reload branch.
+D02,Sources/SqliteValueBox.swift,timeout,2,842-843,Opening must remain blocked past the lock diagnostic threshold.
+D02,Sources/SqliteValueBox.swift,filesystem fault,2,852-853,The connection must open successfully but its schema preparation must return SQLITE_CANTOPEN to reach the descriptor diagnostic.
+D02,Sources/SqliteValueBox.swift,schema invariant,1,1478,The Int64 schema always sets hasPrimaryKey. Only tables treated as non-primary-key call the separate update statement.
+D02,Sources/SqliteValueBox.swift,unused branch,15,1561-1568 1570-1575 2501,"Only the hasPrimaryKey arm calls insertOrIgnoreStatement. The legacy arm uses update or insert-or-replace, so the non-primary ignore cache is never populated."
+D02,Sources/SqliteValueBox.swift,explicit trap,2,1569 2614,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D02,Sources/SqliteValueBox.swift,open,1,1823,The built-in page_size read returns an integer at sqlcipher/Sources/sqlite3.c 152033–152038. The guard needs a missing or nonnumeric result on a successfully opened connection.
+D02,Sources/SqliteValueBox.swift,unsafe API,2,1879-1880,Completing the BLOB callback requires a raw destination pointer.
+D02,Sources/SqliteValueBox.swift,unsafe API,4,1899-1902,Read and write closures require raw buffers.
+D02,Sources/SqliteValueBox.swift,control-flow invariant,1,1996,"The values callback sets hadStop as soon as it reaches limit, so the outer loop exits before testing its initial acceptedCount guard again."
+D02,Sources/SqliteValueBox.swift,encoding invariant,3,2296 2337 2355,"Swift String has a UTF-8 representation for query text, collection and item identifiers, content and tags."
+D02,Sources/SqliteValueBox.swift,caller invariant,2,2613 2615,The only callers check owner eligibility before invoking reencryptOwnedDatabase. The guard itself terminates on violation.
+D02,Sources/SqliteValueBox.swift,close fault,2,2639-2640,"The privately owned connection must return a close error, such as a live SQLite statement left on the connection. No public hook retains that statement."
+D03,Sources/PostboxUpgrade_18to19.swift,unused,4,10-13,The private namespace-and-id initializer has no caller. The migration uses the packed Int64 initializer at 56.
+D03,Sources/PostboxUpgrade_18to19.swift,unsafe migration,7,15-18 20-22,PrivatePeerId conversion is only used for populated history.
+D03,Sources/PostboxUpgrade_18to19.swift,unsafe migration,53,55-58 60-108,Advancing the eight-byte key at offsets 8 and 12 violates ValueBoxKey.setInt32 preconditions.
+D02,Sources/SqliteValueBoxReencryption.swift,platform fault,3,60-62,flock must fail with an errno other than EWOULDBLOCK or EINTR after opening a regular lock file.
+D02,Sources/SqliteValueBoxReencryption.swift,timing,1,76,Successful delayed acquisition requires at least 0.1 seconds of contention. Repeated wait reporting begins after 5 seconds. The existing zero-timeout fixture returns before these paths.
+D02,Sources/SqliteValueBoxReencryption.swift,setup fault,3,177-179,A successfully opened connection must reject a fixed SQLCipher setup PRAGMA. Credential mismatch is checked later by schema reads.
+D02,Sources/SqliteValueBoxReencryption.swift,API invariant,8,211-212 244-246 317-319,These defensive finalizers need sqlite3_prepare_v2 failure with a nonnull output statement. SQLite clears that output for ordinary preparation errors.
+D02,Sources/SqliteValueBoxReencryption.swift,control flow,1,219,The only continue requires attempt zero. Attempt one always returns from inside the loop.
+D02,Sources/SqliteValueBoxReencryption.swift,query fault,5,247 320 332 338 420,"Fixed schema or row-count SQL must fail to prepare or step, or a table count read must fail during migration after exclusive open."
+D02,Sources/SqliteValueBoxReencryption.swift,query invariant,3,254 264-265,Migration callers supply PRAGMAs that return values or COUNT queries that yield a non-null row for a healthy store.
+D02,Sources/SqliteValueBoxReencryption.swift,filesystem fault,2,280 288,Synchronizing an existing export requires open and fullfsync. These fallback paths need a missing descriptor or a volume that rejects fullfsync.
+D02,Sources/SqliteValueBoxReencryption.swift,setup fault,3,386 406 409,"The opened source must reject a fixed sync, journal, lock mode or exclusive transaction operation after the earlier prerequisites succeed."
+D02,Sources/SqliteValueBoxReencryption.swift,filesystem fault,2,461 464,Verification has successfully truncated the export WAL and closed it. The residual-WAL and failed-fsync arms require a side effect or filesystem failure after that point.
+D02,Sources/SqliteValueBoxReencryption.swift,encoding invariant,1,512,The file URI is built from a valid Swift String and percent-encoded via Foundation before SQLite sees it.
+D02,Sources/SqliteValueBoxReencryption.swift,setup fault,15,541-545 648-652 692-696,"SQLite opens the file, then a fixed connection setup PRAGMA must fail. Schema and credential errors after setup do not enter these guards."
+D02,Sources/SqliteValueBoxReencryption.swift,filesystem fault,1,609,Failure requires creating or writing the helper's temporary probe copy to fail after reading its source page.
+D02,Sources/SqliteValueBoxReencryption.swift,open,2,627-628,The bundled integrity check emits text diagnostics. No SQL NULL was observed or identified as a normal result. Inspect sqlcipher/Sources/sqlite3.c 112975–113056.
+D02,Sources/SqliteValueBoxReencryption.swift,open,3,637-639,The private integrity check would need an exceptional diagnostic such as a read failure on its temporary copy. The ordinary input and filesystem failures tested here do not produce that diagnostic.
+D02,Sources/SqliteValueBoxReencryption.swift,API invariant,2,642-643,Preparing a supported integrity PRAGMA on the configured SQLCipher connection normally returns a statement on SQLITE_OK. This guard handles a successful preparation with no statement.
+D02,Sources/SqliteValueBoxReencryption.swift,concurrent I/O,1,660,The bounded loop returns here only after repeatedly observing changed page bytes that all fail validation. Identical failed bytes return earlier.
+D02,Sources/SqliteValueBoxReencryption.swift,open,1,735,"After successful page-one validation, the immutable schema reader must return SQLITE_NOTADB. SNAP-1 reports SQLITE_CORRUPT directly. No valid reproduction of the conversion has been verified."
+D02,Sources/SqliteValueBoxReencryption.swift,concurrent I/O,1,803,A missing-state result here requires the source to disappear after the initial existence check and before the locked probe.
+D02,Sources/SqliteValueBoxReencryption.swift,control-flow invariant,1,819,The probe can return previous only after adding an actual previous credential to its candidate list. The immutable parameters are the same when unwrapped later.
+D11,Sources/TimeBasedCleanup.swift,regression timeout,25,18-28 30-43,The isolated descriptor scan timed out after 35 seconds. EBADF retries the same descriptor without advancing. Failed regression runs do not supply coverage profiles.
+D11,Sources/TimeBasedCleanup.swift,descriptor fault,1,29,This early return requires fcntl F_GETFD to produce an error other than EBADF.
+D11,Sources/TimeBasedCleanup.swift,database fault,5,70 410-413,The scan opens an isolated in-memory SQLite database. These branches need initialization failure rather than an absent backing file.
+D11,Sources/TimeBasedCleanup.swift,filesystem dependent,3,226-228,The symlink fallback needs readdir to return DT_UNKNOWN. The local APFS fixtures return explicit types.
+D11,Sources/TimeBasedCleanup.swift,open,1,314,The synthetic test directory uses the fallback after the fast dirstat_np call returns -1. A filesystem that supports the fast path is required.
+D11,Sources/TimeBasedCleanup.swift,platform availability,10,324-333,This fallback runs only before macOS 10.13. The current probe targets a newer system.
+D11,Sources/TimeBasedCleanup.swift,concurrency race,3,401-402 528,These branches require cancellation after scheduling but before the scan closure starts or while the age-ordered eviction walk is in progress. The private worker queue has no deterministic cancellation seam.
+D11,Sources/TimeBasedCleanup.swift,Foundation invariant,1,450,The URL-based FileManager enumerator produces URL entries. The defensive cast rejects a non-URL object that it does not supply.
+D11,Sources/TimeBasedCleanup.swift,open,1,596,The timer callback requires an already released owner. Teardown invalidates the timer on its own queue. There is no deterministic public fixture for this ordering.
+D11,Sources/MediaBox.swift,unused,7,18-20 23 25-27,Private ResourceDataContext is never created.
+D11,Sources/MediaBox.swift,unused,4,207-208 210-211,StorageBox.Impl retains its logger but never invokes it.
+D11,Sources/MediaBox.swift,integer bound,1,321,Nonnegative clipped Int64 length cannot exceed Int.max on the 64-bit target.
+D11,Sources/MediaBox.swift,unused,3,372-374,No calls to private pathForId.
+D11,Sources/MediaBox.swift,unreachable,1,1037,MediaBoxFileContextV2Impl.init? assigns fields without any nil exit.
+D11,Sources/MediaBox.swift,unreachable,2,1055-1056,Context lookup either assigns an existing or new context or returns earlier.
+D11,Sources/MediaBox.swift,unreachable,4,1621-1622 1820-1821,Done results remove the context from the dictionary before storing currentData so a new subscriber cannot replay a completed item.
+D11,Sources/MediaBox.swift,race,4,1654-1655 1848-1849,Queued fetch delivery must outlive its owning box and context disposal.
+D11,Sources/MediaBox.swift,unreachable,9,1722-1730,The signal wraps nonoptional fetch results using map Optional.init and has no nil producer.
+D11,Sources/MediaBox.swift,race,2,1991 2032,Index cancellation flag must change before the background job or a subsequent batch runs.
+D11,Sources/MediaBox.swift,unused,3,2423-2425,pathsToDelete is a constant empty array and its population loop is commented out.
+D11,Sources/MediaBox.swift,race,2,2501 2719,Requires stale candidate metadata or the partial to disappear or change between enumeration and verification or a stat failure.
+D11,Sources/MediaBox.swift,race,2,2595-2596,Cancellation must follow ScanFilesContext construction and precede the first processNext callback. nextBatch ignores count and closes at EOF.
+D11,Sources/MediaBox.swift,unreachable,2,2619 2622,Directory entries dot and dot-dot already failed the DT_REG check.
+D06,Sources/GlobalMessageTagsView.swift,private comparison,3,54-56,Insertion compares the new entry with both boundaries at line 267. Sorting uses indices directly. Check which boundary variants can occur.
+D06,Sources/GlobalMessageTagsView.swift,control flow,6,250-255,The same later boundary must be both less than and greater than the new index.
+D06,Sources/GlobalMessageTagsView.swift,unused,34,441-474,The only reference to groupedIndices is in a block comment at line 414.
+D06,Sources/GlobalMessageTagsView.swift,explicit trap,1,503,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D06,Sources/GlobalMessageTagsView.swift,after trap,1,504,The preceding Debug assertion is reached only if an intermediate message escapes render before projection.
+D11,Sources/MediaBoxFileCipher.swift,format invariant,1,31,Both callers compare slices whose fixed lengths were checked before computing a 32-byte MAC.
+D11,Sources/MediaBoxFileCipher.swift,cryptor fault,10,81 91-92 117 122-125 567 753,Valid headers and keys create a supported CommonCrypto CTR context. These returns require creation or update failure with normal buffer sizes.
+D11,Sources/MediaBoxFileCipher.swift,unsafe API,1,100,The Data overload handles empty input before reaching the raw pointer overload. Its zero-count branch has no safe caller in the fixture API.
+D11,Sources/MediaBoxFileCipher.swift,I/O fault,10,285 303 308 320-323 326 623-624,These branches require an interrupted or failed I/O operation after the descriptor opens or a successful zero-byte write on nonempty input. Existing staging fixtures exercise open and rename errors.
+D11,Sources/MediaBoxFileCipher.swift,filesystem dependent,9,706-714,Successful clone bypasses the fallback. Data-copy success and failure require a clone-ineligible filesystem or controlled syscall failure after opening a valid destination.
+D11,Sources/MediaBoxFileCipher.swift,descriptor fault,2,724-725,fstat is called immediately on a newly opened descriptor held locally. A failure needs descriptor or kernel fault injection.
+D11,Sources/MediaBoxFileCipher.swift,architecture guard,1,777,On the supported 64-bit targets Int and Int64 have the same maximum so the signed file size cannot exceed Int.max.
+D13,Sources/ItemCacheMetaTable.swift,unused,20,27-30 32-43 45-48,Private get and set have no active callers.
+D13,Sources/ItemCacheMetaTable.swift,no producer,11,57-67,Only the unused setter inserts an updated collection ID.
+D13,Sources/OrderedItemListTable.swift,unused,12,36-41 43-48,Unused index to ID bounds.
+D13,Sources/OrderedItemListTable.swift,unused,12,58-63 65-70,Unused ID to index bounds.
+D11,Sources/MediaBoxEncryptionMigration.swift,filesystem dependent,1,232,Requires two provisioned directory paths on different devices. The isolated migration fixture does not assume a second mounted volume.
+D11,Sources/MediaBoxEncryptionMigration.swift,filesystem race,3,262 278 281,Stat and rename inspect a fresh private probe file. Errors or changed inode require another operation between creation and validation.
+D11,Sources/MediaBoxEncryptionMigration.swift,filesystem dependent,9,268-274 286-287,The second probe attempt requires a filesystem whose first same-directory rename leaves ctime unchanged. The local APFS fixture normally exits on the first attempt.
+D11,Sources/MediaBoxEncryptionMigration.swift,concurrency race,4,483-484 487-488,A resource must be invalidated by another thread after the idle check and before performNow. The available willCommit closure precedes both operations.
+D11,Sources/MediaBoxEncryptionMigration.swift,filesystem race,3,500-502,Final alias rename must fail after both the group checks and successful staging hard-link creation. The existing alias collision fixture fails the preceding link call.
+D11,Sources/MediaBoxEncryptionMigration.swift,I/O fault,2,566-567,The output was opened and written successfully. These returns require an injected ftruncate or fsync failure on that live staging descriptor.
+D07,Sources/MessageHistoryReadStateTable.swift,disabled trace,18,130-131 168-169 198-199 207-208 225-226 274-275 287-288 318-319 337-338,The file sets private let traceReadStates to false. These print blocks require true.
+D10,Sources/PeerNotificationSettingsTable.swift,unused,17,7-23,The private entry type declares Equatable but its setters compare the current and pending settings components directly. No call compares whole entries.
+D11,Sources/StorageBox/StorageBox.swift,unused helper,3,81-83,StorageBox retains the Logger but its implementation uses postboxLog directly. Source search found no calls to this helper.
+D11,Sources/StorageBox/StorageBox.swift,database fault,6,190-193 196-197,All ordinary open retries must fail. The owner may retry after discarding its own path and the final failure terminates Debug execution.
+D11,Sources/StorageBox/StorageBox.swift,explicit trap,1,198,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D11,Sources/StorageBox/StorageBox.swift,accounting invariant,6,321-323 347-349,Size debits normally match prior credits in both aggregate tables. These clamps require inconsistent totals or a negative size outside the storage contract.
+D13,Sources/ItemCacheTable.swift,unused,14,52-58 60-66,Private access index key helpers have no active caller.
+D11,Sources/MediaBoxFileContextV2Impl.swift,unreachable,3,282 895-896,updateStatusRequest always returns false even when it reports Local.
+D11,Sources/MediaBoxFileContextV2Impl.swift,unreachable,2,592-593,PartialState assigns destinationFile from MediaBoxFileManager.open which always constructs an Item.
+D11,Sources/MediaBoxFileContextV2Impl.swift,fault injection,2,706-707,Keystream application must fail for an initialized cipher and a valid new range.
+D11,Sources/MediaBoxFileContextV2Impl.swift,fault injection,2,710-711,Plain or encrypted destination access must succeed before seek or write fails.
+D11,Sources/MediaBoxFileContextV2Impl.swift,fault injection,5,781 796-797 800-801,Rotation requires a failed header write or failed fsync or rename on a successfully created sibling file.
+D08,Sources/ChatListIndexTable.swift,unused,5,70-74,Private key overload for PeerGroupId has no callers. The table addresses rows by PeerId.
+D08,Sources/ChatListIndexTable.swift,index invariant,2,510-511,addedToGroupPeerIds is populated from the same current included index whose group was just appended. The membership check therefore succeeds.
+D08,Sources/ChatListIndexTable.swift,overflow guard,4,767-768 788-789,Reindex adds nonnegative unread counts with wrapping Int32 arithmetic. A negative result requires overflow or a negative input.
+D08,Sources/ChatListIndexTable.swift,reserved namespace,1,823,forEachPeer visits message rows only. This branch skips a reserved maximum namespace used for sentinel indices.
+D08,Sources/ChatListTable.swift,key range,1,231,getPinnedItemIds scans only keys with a pinning index. Holes are always stored with nil pinning index.
+D08,Sources/ChatListTable.swift,unused,8,367-374,No calls to private topGroupMessageIndex.
+D14,Sources/MessageHistoryView.swift,state invariant,5,413-414 436 445 1260,HistoryViewState initializes loading only after checkAndSample returned loadHole. Immediate rechecks see the same hole and replay converts ready to loaded before sampling.
+D14,Sources/MessageHistoryView.swift,explicit trap,2,513 1452,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D14,Sources/MessageHistoryView.swift,guarded,1,654,The outer nil tag branch already set matchesTag true so the group fallback cannot run with a nil tag.
+D14,Sources/MessageHistoryView.swift,caller invariant,1,1112,Both reloadTypingDraft and the replay call site require single peer input before invoking renderTypingDraft.
+D06,Sources/ProvedIndexRules.swift,explicit trap,1,72,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D06,Sources/ProvedIndexRules.swift,after trap,1,73,The preceding initialization failure calls preconditionFailure.
+D06,Sources/ProvedIndexRules.swift,after trap,5,260 301 350 369 422,The nil arms require leanCustomTag to return nil. Its only nil return follows assertionFailure for an unregistered custom identifier.
+D06,Sources/ProvedIndexRules.swift,no producer,2,334 339,decideAddHole supplies zero for custom in addThreadEverywhere and no other decision emits that primitive.
+D06,Sources/ReverseIndexReferenceTable.swift,control flow,1,40,The binary search is an unconditional loop and its only exits return directly.
+D06,Sources/ReverseIndexReferenceTable.swift,control flow,6,158-163,addToCache becomes true only when remove constructs an empty ReverseIndexReferencesEntry. Removing a reference from that empty entry cannot succeed.
+D06,Sources/ReverseIndexReferenceTable.swift,transaction invariant,2,235 238,External refresh runs at transaction start. beforeCommit empties both maps and all stored inner entries are created with at least one entry.
+D11,Sources/MediaBoxContent.swift,integer bound,1,99,Clipped Int64 range length cannot exceed Int.max on the 64-bit target.
+D11,Sources/MediaBoxContent.swift,fault injection,2,166-167,Export requires close to fail on the just-written descriptor.
+D11,Sources/MediaBoxContent.swift,race,1,322,Plain destination must appear between the initial lstat and exclusive copy.
+D11,Sources/MediaBoxContent.swift,fault injection,2,758-759,Append writer requires fstat failure immediately after successful open.
+D11,Sources/MediaBoxContent.swift,fault injection,1,798,An initialized keystream must reject a nonempty append at a valid file offset.
+D10,Sources/PendingPeerNotificationSettingsIndexTable.swift,unused,7,16-22,The private single-ID lookup has no caller. Pending views enumerate getAll and writes call set.
+D03,Sources/PostboxUpgrade_14to15.swift,unused,7,11-17,Migration uses the shared keyValueForChatListPinningIndex instead of this private helper.
+D03,Sources/PostboxUpgrade_19to20.swift,unused,4,10-13,The private namespace-and-id initializer has no caller. The migration uses the packed Int64 initializer at 164.
+D03,Sources/PostboxUpgrade_19to20.swift,unused,3,53-55,The zero-argument MessageDataFlags initializer has no caller. The migration uses the rawValue initializer for the decoded flags and masks.
+D03,Sources/PostboxUpgrade_20to21.swift,unused,4,10-13,The private namespace-and-id initializer has no caller. The migration uses the packed Int64 initializer at 165.
+D03,Sources/PostboxUpgrade_20to21.swift,unused,3,53-55,The zero-argument MessageDataFlags initializer has no caller. The migration uses the rawValue initializer for the decoded flags and masks.
+D02,Sources/MappedFile.swift,unsafe API,6,40-42 44-46,Mapped range transfer requires raw pointers.
+D11,Sources/MediaBoxFile.swift,unreachable,1,84,MediaBoxFileManager.open always returns an Item and defers actual open until access.
+D11,Sources/MediaBoxFile.swift,explicit trap,2,208 311,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D11,Sources/MediaBoxFile.swift,explicit trap,2,209 312,Adjacent to Debug assertionFailure in failed move or copy or invalid truncation. The move catch logs before trapping.
+D11,Sources/MediaBoxFile.swift,race,1,655,Fetch error must arrive after the partial file is released despite disposal in deinit.
+D11,Sources/MediaBoxFileMap.swift,control flow,3,39 206-207,MediaBoxFileManager.open constructs a nonnil Item without touching the filesystem. Its later accessor can throw but these optional-open error branches cannot run.
+D11,Sources/MediaBoxFileMap.swift,filesystem race,1,85,The read is already bounded by the observed file size and valid range count. Short data requires truncation or a read fault during parsing.
+D11,Sources/MediaBoxFileMap.swift,control flow,1,199,Each successful format branch assigns result before leaving the accessor. Error exits throw before reaching the final optional check.
+D06,Sources/MessageHistoryTagsSummaryTable.swift,explicit trap,2,281 285,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D06,Sources/MessageHistoryTagsSummaryTable.swift,after trap,3,282-283 286,beforeCommit asserts when a changed key lacks a cached entry or its cached summary is nil. set marks an updated key only with a nonnil summary.
+D14,Sources/MessageThreadIndexTable.swift,unused helper,3,55-57,File-private extractKey has no call sites. Thread index reads use MessageHistoryThreadIndexTable.extract instead.
+D14,Sources/MessageThreadIndexTable.swift,trap,2,219-220,Replay asserts false when the reverse index has a previous entry missing from the forward table.
+D07,Sources/GroupMessageStatsTable.swift,cache invariant,2,215-216,Only set marks a group dirty and it stores a nonoptional summary. removeAll writes empty summaries for previous keys.
+D07,Sources/GroupMessageStatsTable.swift,explicit trap,1,219,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D07,Sources/GroupMessageStatsTable.swift,after assertion,1,220,Committing dirty groups without a loaded cache asserts at 219 before this exit in Debug.
+D05,Sources/MessageOfInterestHolesView.swift,view invariant,1,111,makeWrappedView disables entry rendering. completeAndSample appends intermediate entries before its rendering switch. The private render helper only receives this unrendered sample.
+D05,Sources/MessageOfInterestHolesView.swift,view invariant,2,250-251,MessageOfInterestViewLocation only supports peer. peerIdsForLocation resolves that input to single or associated and external requires an external location.
+D05,Sources/MessageOfInterestHolesView.swift,view invariant,1,274,unreadAnchor selects a message ID or index or upper bound. MessageHistoryViewState resolves a loading message ID to index or upper bound at 2263 and 2268.
+D07,Sources/MessageCountersIndex.swift,cache invariant,2,144-145,Stats set requires a nonoptional value and caches it before marking the key dirty. clearMemoryCache asserts that updatedKeys is empty.
+D07,Sources/MessageCountersIndex.swift,cache invariant,1,623,fillHole already checked for stats at 611. Its synchronous membership updates only write nonoptional stats and cannot remove that key.
+D14,Sources/MessageHistoryMetadataTable.swift,cache invariant,3,591 701-702,Namespace allocation stores each next ID before marking it dirty. Cache eviction clears both dictionaries and commit clears dirty markers. A dirty peer or namespace cannot lack its cached ID.
+D07,Sources/UnreadMessageCountsView.swift,view invariant,1,19,refreshDueToExternalTransaction rebuilds entries from the same immutable items array. A total retains its preferences key across refreshes.
+D07,Sources/UnreadMessageCountsView.swift,view invariant,2,29-30,The private equality operator compares entries at matching positions derived from immutable items. Replay preserves each item variant.
+D04,Sources/ViewTracker.swift,no producer,2,264-265,PeerView.reset returns false.
+D04,Sources/ViewTracker.swift,explicit trap,1,302,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D08,Sources/AdditionalChatListItemsTable.swift,explicit trap,1,102,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D08,Sources/AdditionalChatListItemsTable.swift,after trap,1,103,End of the assertionFailure branch when committing changed items without a cached item array.
+D15,Sources/BinarySearch.swift,control flow,2,27 51,End of an infinite loop whose only exits return directly.
+D08,Sources/ChatListView.swift,explicit trap,2,1035 1070,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D10,Sources/ContactTable.swift,explicit trap,1,88,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D10,Sources/ContactTable.swift,debug guard,1,89,The scope exit follows assertionFailure if a replacement was recorded without a corresponding cached peer ID set.
+D02,Sources/Database.swift,API invariant,2,118-119,"Bundled sqlite3_errmsg provides a UTF-8 fallback for all result codes, including a null handle. currentError therefore has a message under the linked SQLite implementation."
+D13,Sources/ItemCollectionInfoTable.swift,control flow,2,116 139,Both collection-neighbor searches are unconditional loops. Their only exits return from the function.
+D10,Sources/Peer.swift,explicit trap,1,173,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D10,Sources/Peer.swift,debug guard,1,174,The exit follows preconditionFailure in an impossible conversion. The low bits were already masked to fit UInt32.
+D10,Sources/PeerThreadCombinedStateTable.swift,explicit trap,2,84 210,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D09,Sources/PendingMessageActionsMetadataTable.swift,explicit trap,1,80,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D09,Sources/PendingMessageActionsMetadataTable.swift,after assertion,1,81,Committing a changed key with no cached count asserts at 80 before the branch exits in Debug.
+D10,Sources/ReverseAssociatedPeerTable.swift,explicit trap,1,92,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D10,Sources/ReverseAssociatedPeerTable.swift,debug guard,1,93,The missing cached update branch calls assertionFailure before reaching this scope exit.
+D12,Sources/StoryStatesView.swift,explicit trap,1,30,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D12,Sources/StoryStatesView.swift,debug guard,1,31,MutableStoryGeneralStatesView rejects peer story keys with assertionFailure. The peer key uses MutableStoryPeerStatesView.
+D13,Sources/UnorderedItemListTable.swift,explicit trap,1,208,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D13,Sources/UnorderedItemListTable.swift,after trap,1,209,These closing lines follow assertionFailure for a missing old entry or a key absent from both sides of the computed addition split.
+D01,Sources/Utils/Decoder/AdaptedPostboxKeyedDecodingContainer.swift,format invariant,2,52-53,decodeObjectDataForKey returns a bytes field only after validating its length and copying exactly its prefix plus payload. parseDataRaw checks that same slice.
+D14,Sources/Message.swift,buffer invariant,1,122,A valid encoded message ID array includes at least its four-byte length. Empty Data cannot guarantee a nil base address and a nonnil address would allow an out-of-bounds count read.
+D05,Sources/MessageHistoryAnchorTable.swift,cache invariant,1,65,Only set inserts updated keys and stores a nonoptional anchor including the none case. clearMemoryCache clears both collections.
+D04,Sources/PostboxTransaction.swift,duplicate guard,1,128,The condition is identical to line 124 and no mutation occurs between the checks.
+D04,Sources/PostboxView.swift,explicit trap,1,45,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D04,Sources/PreferencesTable.swift,cache invariant,1,91,"set inserts the matching cached entry. Cache clear retains updated keys, cache ageing skips pending writes, and beforeCommit clears the pending key set."

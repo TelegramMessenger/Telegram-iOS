@@ -1,0 +1,5 @@
+history incoming outgoing alternating clustered reversed
+initial fresh partial stale
+bound first tie_start tie_end gap last past
+followup replay finish remark
+boundary atomic separate

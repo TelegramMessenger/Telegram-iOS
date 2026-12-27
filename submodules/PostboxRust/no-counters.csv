@@ -1,0 +1,13 @@
+source,review
+Sources/AdditionalMessageHistoryViewData.swift,Enum declarations for history inputs and associated data
+Sources/CachedPeerData.swift,Protocol requirements
+Sources/InitialMessageHistoryData.swift,Stored properties with a synthesized initializer
+Sources/MediaBoxFileContext.swift,Protocol requirements
+Sources/MediaResourceStatus.swift,Enum cases with synthesized equality
+Sources/MessageHistoryOperation.swift,Enum cases for history changes
+Sources/OrderStatisticTable.swift,Import only
+Sources/OrderedList.swift,Import only
+Sources/PinnedItemId.swift,Enum case with synthesized hashing and equality
+Sources/PostboxAccess.swift,Blank file
+Sources/RedBlackTree.swift,Empty file
+Sources/Utils/PostboxCodingAdapter.swift,Blank file
