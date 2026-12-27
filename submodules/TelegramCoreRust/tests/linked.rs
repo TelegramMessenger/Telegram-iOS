@@ -2,8 +2,12 @@
 mod accounts;
 #[path = "linked/admin_logs.rs"]
 mod admin_logs;
+#[path = "linked/authorization.rs"]
+mod authorization;
 #[path = "linked/boosts.rs"]
 mod boosts;
+#[path = "linked/browser.rs"]
+mod browser;
 #[path = "linked/cached_channels.rs"]
 mod cached_channels;
 #[path = "linked/cached_peers.rs"]
@@ -29,6 +33,8 @@ mod folders;
 mod forums_rpc;
 #[path = "linked/gifts.rs"]
 mod gifts;
+#[path = "linked/group_calls.rs"]
+mod group_calls;
 #[path = "linked/groups.rs"]
 mod groups;
 #[path = "linked/input_pages.rs"]
@@ -39,6 +45,12 @@ mod invitations;
 mod message_actions;
 #[path = "linked/payments.rs"]
 mod payments;
+#[path = "linked/peer_facade.rs"]
+mod peer_facade;
+#[path = "linked/peer_membership.rs"]
+mod peer_membership;
+#[path = "linked/peer_photos.rs"]
+mod peer_photos;
 #[path = "linked/pins.rs"]
 mod pins;
 #[path = "linked/poll_requests.rs"]
@@ -53,6 +65,8 @@ mod reactions_rpc;
 mod reply_threads;
 #[path = "linked/stars.rs"]
 mod stars;
+#[path = "linked/statistics_requests.rs"]
+mod statistics_requests;
 #[path = "linked/sticker_requests.rs"]
 mod sticker_requests;
 #[path = "linked/stories.rs"]

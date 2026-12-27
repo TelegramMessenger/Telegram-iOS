@@ -16,6 +16,13 @@ final class RustReferenceBridge: OfflineAccountCase {
         }
         let observe: ([String: Any]) throws -> Any
         switch suite {
+        case "linked-peer_facade": observe = { try observeLinkedPeerFacade($0, host: self) }
+        case "linked-statistics_requests": observe = { try observeLinkedStatisticsRequests($0, host: self) }
+        case "linked-peer_membership": observe = { try observeLinkedPeerMembership($0, host: self) }
+        case "linked-authorization": observe = { try observeLinkedAuthorization($0, host: self) }
+        case "linked-peer_photos": observe = { try observeLinkedPeerPhotos($0, host: self) }
+        case "linked-browser": observe = { try observeLinkedBrowser($0, host: self) }
+        case "linked-group_calls": observe = { try observeLinkedGroupCalls($0, host: self) }
         case "linked-quick_replies": observe = { try observeLinkedQuickReplies($0, host: self) }
         case "linked-enqueue": observe = { try observeLinkedEnqueue($0, host: self) }
         case "linked-themes": observe = { try observeLinkedThemes($0, host: self) }
