@@ -30,9 +30,9 @@ SyncCore/One/Launch.lean,1978,2721,35,75,180,232,412,544
 SyncCore/One/Start.lean,1122,1716,17,63,97,116,202,313
 SyncCore/One/Step.lean,3723,4864,49,93,289,386,642,828
 SyncCore/One/Timers.lean,3905,4483,38,64,407,442,751,838
-SyncCore/Outbox/Boundary.lean,4435,7538,96,394,411,498,747,1430
+SyncCore/Outbox/Boundary.lean,4544,7538,96,394,426,498,762,1430
 SyncCore/Outbox/Host.lean,58,76,3,3,7,14,22,29
-SyncCore/Outbox/Step.lean,4091,5734,110,214,295,388,730,1057
+SyncCore/Outbox/Step.lean,4156,5734,111,214,309,388,742,1057
 SyncCore/Priority/Boundary.lean,1775,3082,54,162,169,228,339,616
 SyncCore/Priority/Hold.lean,167,335,7,25,24,32,54,98
 SyncCore/Priority/Host.lean,124,199,6,12,11,18,35,54
@@ -47,7 +47,7 @@ SyncCore/Refs/Boundary.lean,2386,3783,68,217,187,208,393,712
 SyncCore/Refs/Host.lean,58,85,3,4,7,14,22,31
 SyncCore/Refs/Step.lean,4065,5514,121,224,292,360,765,1049
 SyncCore/Sched/Policy.lean,2734,3972,76,186,186,228,417,689
-SyncCore/Sched/Step.lean,9011,12181,221,461,646,776,1441,2051
+SyncCore/Sched/Step.lean,9033,12181,221,461,651,776,1446,2051
 SyncCore/Sequence.lean,243,430,12,32,13,18,48,93
 SyncCore/Smoke.lean,88,106,5,5,7,12,25,30
 SyncCore/Sync.lean,3407,5424,49,212,263,332,477,872
