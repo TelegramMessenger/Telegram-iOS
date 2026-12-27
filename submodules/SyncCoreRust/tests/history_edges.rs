@@ -208,3 +208,32 @@ fn reconciliation_rejects_wrong_stage_callbacks_even_with_the_current_token() {
         ]
     );
 }
+
+#[test]
+fn capped_history_retries_survive_a_raced_write_but_restart_after_acknowledgment() {
+    let delays = [
+        200, 400, 600, 800, 1000, 1200, 1400, 1600, 1800, 2000, 2200, 2400, 2600, 2800, 3000, 3200,
+        3400, 3600, 3800, 4000, 4200, 4400, 4600, 4800, 5000, 5000,
+    ];
+    let mut events = String::from("flow want/a");
+    let mut effects = String::from("send:0:7/-/0:30");
+    for (i, delay) in delays.into_iter().enumerate() {
+        let request = i * 2;
+        let timer = request + 1;
+        events.push_str(&format!(";fail/{request};fire/{timer};fire/{timer}"));
+        effects.push_str(&format!(
+            ";timer:{timer}:{delay};send:{}:7/-/0:30",
+            request + 2
+        ));
+    }
+    events.push_str(
+        ";unchanged/52;commit/53/raced;fire/54;unchanged/55;commit/56/applied;fire/57;fail/58",
+    );
+    let actual = common::run("HistoryEdges", &[&events]);
+    effects.push_str(concat!(
+        ";commit:53:7/-/0:1..2147483646::-;timer:54:5000;send:55:7/-/0:30",
+        ";commit:56:7/-/0:1..2147483646::-;timer:57:20000;send:58:7/-/0:30",
+        ";timer:59:200|R=|P=|W=7/-/0:59:1|N=60"
+    ));
+    assert_eq!(actual, [effects]);
+}

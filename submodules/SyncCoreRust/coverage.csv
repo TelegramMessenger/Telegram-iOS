@@ -13,9 +13,9 @@ SyncCore/Core.lean,41,49,4,5,4,6,15,19
 SyncCore/Counters/Boundary.lean,3364,4951,66,226,299,336,540,897
 SyncCore/Counters/Host.lean,58,76,3,3,7,14,22,29
 SyncCore/Counters/Step.lean,9724,12531,214,355,696,868,1659,2121
-SyncCore/History/Boundary.lean,6041,8315,105,306,518,592,984,1460
+SyncCore/History/Boundary.lean,6063,8315,105,306,521,592,987,1460
 SyncCore/History/Host.lean,551,1028,14,47,49,78,118,207
-SyncCore/History/Step.lean,4844,6822,114,289,366,430,837,1251
+SyncCore/History/Step.lean,4857,6822,114,289,368,430,839,1251
 SyncCore/Index/Anchor.lean,510,540,11,14,45,48,102,111
 SyncCore/Index/Clear.lean,521,640,7,7,46,64,113,131
 SyncCore/Index/Holes.lean,513,598,9,13,50,60,107,125
@@ -47,7 +47,7 @@ SyncCore/Refs/Boundary.lean,2386,3783,68,217,187,208,393,712
 SyncCore/Refs/Host.lean,58,85,3,4,7,14,22,31
 SyncCore/Refs/Step.lean,4065,5514,121,224,292,360,765,1049
 SyncCore/Sched/Policy.lean,2734,3972,76,186,186,228,417,689
-SyncCore/Sched/Step.lean,8968,12181,217,461,644,776,1430,2051
+SyncCore/Sched/Step.lean,9011,12181,221,461,646,776,1441,2051
 SyncCore/Sequence.lean,243,430,12,32,13,18,48,93
 SyncCore/Smoke.lean,88,106,5,5,7,12,25,30
 SyncCore/Sync.lean,3407,5424,49,212,263,332,477,872
