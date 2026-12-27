@@ -1,7 +1,7 @@
 module,lines_hit,lines_total,functions_hit,functions_total,branches_hit,branches_total,regions_hit,regions_total
 SyncCore/Account/Boundary.lean,5333,7989,71,308,462,558,762,1331
 SyncCore/Account/Host.lean,48,74,2,3,7,14,20,29
-SyncCore/Account/Sequencing.lean,2121,3218,62,142,151,198,378,591
+SyncCore/Account/Sequencing.lean,2267,3218,64,142,164,198,401,591
 SyncCore/Account/Step.lean,10364,14178,190,485,916,1076,1795,2542
 SyncCore/Channels/Boundary.lean,4440,6649,91,306,337,396,659,1147
 SyncCore/Channels/Host.lean,48,92,2,5,7,14,20,33
@@ -24,11 +24,11 @@ SyncCore/Index/Store.lean,3169,3647,44,55,245,292,565,636
 SyncCore/Index/Types.lean,4392,5471,106,161,261,334,596,799
 SyncCore/One/Boundary.lean,9478,13703,182,590,729,836,1355,2277
 SyncCore/One/Coordinator.lean,572,858,8,15,49,72,102,145
-SyncCore/One/Hold.lean,2927,4155,32,85,261,366,539,757
+SyncCore/One/Hold.lean,3030,4155,32,85,277,366,562,757
 SyncCore/One/Host.lean,122,185,5,10,11,20,34,53
 SyncCore/One/Launch.lean,1978,2721,35,75,180,232,412,544
 SyncCore/One/Start.lean,1122,1716,17,63,97,116,202,313
-SyncCore/One/Step.lean,3632,4864,49,93,280,386,623,828
+SyncCore/One/Step.lean,3723,4864,49,93,289,386,642,828
 SyncCore/One/Timers.lean,3905,4483,38,64,407,442,751,838
 SyncCore/Outbox/Boundary.lean,4435,7538,96,394,411,498,747,1430
 SyncCore/Outbox/Host.lean,58,76,3,3,7,14,22,29
@@ -58,6 +58,6 @@ SyncCore/Types.lean,2631,4934,83,262,203,276,410,863
 SyncCore/Writes/Fill.lean,3313,4110,68,112,234,294,548,695
 SyncCore/Writes/Host.lean,5198,6233,94,163,416,480,782,988
 SyncCore/Writes/Prev.lean,399,529,12,17,25,40,78,104
-SyncCore/Writes/Reset.lean,1793,2656,34,62,152,226,307,455
+SyncCore/Writes/Reset.lean,1915,2656,35,62,167,226,326,455
 SyncCore/Writes/Top.lean,449,638,15,25,25,46,75,124
 SyncCore/Writes/Types.lean,1538,2027,20,59,152,178,217,321

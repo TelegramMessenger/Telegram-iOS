@@ -12,6 +12,8 @@ Track TelegramCore through [rust-gaps.csv](rust-gaps.csv) and Lean through [cove
 
 ## Overall progress
 
+Run `python3 -B progress.py` here to reproduce the percentages from both Rust coverage reports. The command rejects missing or duplicate rows and changes to either baseline denominator. Review any instrumentation changes before updating the denominators.
+
 Report the two module percentages alongside one weighted line metric. Sum `rust_hits` in the TelegramCore inventory and `lines_hit` in the Lean inventory. Divide by the sum of `lines` and `lines_total` from those same files. Use the latest verified runs and round only the final percentages. Leave uninstrumented files listed as gaps.
 
 This metric mixes instrumented Swift source lines and generated C lines from Lean. Code generation affects the weight of each module. Report branch outcomes, behavior checks, and candidate parity separately. A passing focused test changes the verified line metric only after a fresh coverage run.
