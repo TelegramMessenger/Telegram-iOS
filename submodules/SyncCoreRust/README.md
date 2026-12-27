@@ -49,13 +49,13 @@ A separate control reran the 545 Rust tests from `e7d3bd21` with typed generic h
 
 ## Reference measurement
 
-At TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`, 729 Rust tests passed in debug, release and compiled coverage mode using 97 probes. All 62 production modules had hits. The [per-module report](coverage.csv) uses the original module names to identify the corresponding generated C files.
+At TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`, 746 Rust tests passed in debug, release and compiled coverage mode using 99 probes. All 62 production modules had hits. The [per-module report](coverage.csv) uses the original module names to identify the corresponding generated C files.
 
 | Generated C | Hit | Total | Coverage |
 |---|---:|---:|---:|
-| Lines | 163,558 | 227,927 | 71.76% |
+| Lines | 163,688 | 227,927 | 71.82% |
 | Functions | 3,471 | 8,561 | 40.54% |
-| Branches | 13,062 | 15,814 | 82.60% |
-| Regions | 27,351 | 40,442 | 67.63% |
+| Branches | 13,078 | 15,814 | 82.70% |
+| Regions | 27,367 | 40,442 | 67.67% |
 
 Coverage runs use the original 4.36.0 compiler and unoptimized generated code. Review generated helpers separately before attributing a gap to a source decision. Keep the full raw denominator. The ordinary interpreter runs and compiled runs share the same assertions. Each probe projects selected fields, so a pass does not guarantee unobserved side effects or every possible event order.

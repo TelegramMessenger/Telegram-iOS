@@ -1,8 +1,8 @@
 module,lines_hit,lines_total,functions_hit,functions_total,branches_hit,branches_total,regions_hit,regions_total
-SyncCore/Account/Boundary.lean,5333,7989,71,308,462,558,762,1331
+SyncCore/Account/Boundary.lean,5365,7989,71,308,466,558,766,1331
 SyncCore/Account/Host.lean,48,74,2,3,7,14,20,29
 SyncCore/Account/Sequencing.lean,2267,3218,64,142,164,198,401,591
-SyncCore/Account/Step.lean,10364,14178,190,485,916,1076,1795,2542
+SyncCore/Account/Step.lean,10402,14178,190,485,921,1076,1800,2542
 SyncCore/Channels/Boundary.lean,4440,6649,91,306,337,396,659,1147
 SyncCore/Channels/Host.lean,48,92,2,5,7,14,20,33
 SyncCore/Channels/Step.lean,7206,9309,131,313,524,594,1103,1536
@@ -12,7 +12,7 @@ SyncCore/ChatList/Step.lean,3024,3915,89,148,218,268,561,737
 SyncCore/Core.lean,41,49,4,5,4,6,15,19
 SyncCore/Counters/Boundary.lean,3364,4951,66,226,299,336,540,897
 SyncCore/Counters/Host.lean,58,76,3,3,7,14,22,29
-SyncCore/Counters/Step.lean,9724,12531,214,355,696,868,1659,2121
+SyncCore/Counters/Step.lean,9784,12531,214,355,703,868,1666,2121
 SyncCore/History/Boundary.lean,6063,8315,105,306,521,592,987,1460
 SyncCore/History/Host.lean,631,1028,14,47,57,78,126,207
 SyncCore/History/Step.lean,4857,6822,114,289,368,430,839,1251
