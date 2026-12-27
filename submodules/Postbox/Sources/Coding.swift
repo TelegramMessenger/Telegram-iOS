@@ -973,11 +973,11 @@ public final class PostboxDecoder {
         while (offset < maxOffset) {
             let keyOffset = offset
             let readKeyLength = bytes[offset]
-            assert(readKeyLength >= 0)
+            // A negative length would move the scan backwards and loop it forever.
             offset += 1
             offset += Int(readKeyLength)
 
-            guard offset < length, let readValueType = ValueType(rawValue: bytes[offset]) else {
+            guard readKeyLength >= 0, offset < length, let readValueType = ValueType(rawValue: bytes[offset]) else {
                 offset = 0
                 return false
             }
