@@ -4,9 +4,9 @@ The implementation under test is TelegramCore tree `a7449d315b1c19a110b715d5a279
 
 ## Rust-driven measurement
 
-All 227 linked Rust tests passed on macOS and the simulator. The suite includes 1,323 ordinary fixture records across 59 suites and explicit Rust scenarios for account state, user and group models, peer caches, channel permissions, offline pin requests, channel boosts, folder synchronization, invite links, forum topics, reactions, web views, entities, media files, structured documents, polls, composer edits, reply records, secret state and suggested posts.
+All 269 linked Rust tests passed on macOS and the simulator. The suite includes 1,323 ordinary fixture records across 59 suites and explicit Rust scenarios for account state, user and group models, peer caches, channel permissions, offline pin requests, channel boosts, folder synchronization, invite links, forum topics, reactions, web views, story updates, message actions, sticker searches, poll requests, entities, media files, structured documents, polls, composer edits, reply records, secret state and suggested posts.
 
-The simulator recorded 23,849 of 203,451 instrumented TelegramCore lines (11.7222%) with hits in 232 files. Only the bridge entry ran in the 245 fresh processes. The [Rust-only inventory](rust-gaps.csv) excludes prior Swift test profiles and standalone extracts. The remaining 285 ordinary records still need linked verification. Use this measurement to track progress toward portable contracts. Lean coverage is reported separately below.
+The simulator recorded 29,043 of 203,451 instrumented TelegramCore lines (14.2752%) with hits in 250 files. Only the bridge entry ran in the 287 fresh processes. The [Rust-only inventory](rust-gaps.csv) excludes prior Swift test profiles and standalone extracts. The remaining 285 ordinary records still need linked verification. Use this measurement to track progress toward portable contracts. Lean coverage is reported separately below.
 
 The original 1,179 macOS methods passed independently across 169 classes after sharing the observer functions with Rust. Their hits are excluded from the Rust-only inventory.
 

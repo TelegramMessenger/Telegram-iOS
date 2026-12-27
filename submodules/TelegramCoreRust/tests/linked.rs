@@ -21,12 +21,20 @@ mod forums_rpc;
 mod groups;
 #[path = "linked/input_pages.rs"]
 mod input_pages;
+#[path = "linked/message_actions.rs"]
+mod message_actions;
 #[path = "linked/pins.rs"]
 mod pins;
+#[path = "linked/poll_requests.rs"]
+mod poll_requests;
 #[path = "linked/polls.rs"]
 mod polls;
 #[path = "linked/reactions_rpc.rs"]
 mod reactions_rpc;
+#[path = "linked/sticker_requests.rs"]
+mod sticker_requests;
+#[path = "linked/stories.rs"]
+mod stories;
 #[path = "linked/users.rs"]
 mod users;
 #[path = "linked/web_views.rs"]
