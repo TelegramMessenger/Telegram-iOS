@@ -50,6 +50,6 @@ We count unique file and line pairs in LLVM DA records. Compiler function summar
 
 ## Lean SyncCore
 
-The [SyncCoreRust package](../../SyncCoreRust/README.md) measured 63,895 of 227,927 generated C lines (28.03%) across 62 of 62 production modules and 5,680 of 15,814 branches (35.92%). All 231 Rust tests passed in each of three configurations. These include real Lean model worlds and state-machine decisions, separate from simulator host integration. Keep this denominator separate from Swift. No candidate implementation has been evaluated.
+The [SyncCoreRust package](../../SyncCoreRust/README.md) measured 66,796 of 227,927 generated C lines (29.31%) across 62 of 62 production modules and 6,007 of 15,814 branches (37.99%). All 264 Rust tests passed in each of three configurations. These include real Lean model worlds and state-machine decisions, separate from simulator host integration. Keep this denominator separate from Swift. No candidate implementation has been evaluated.
 
 The full Lake run completed all 667 build jobs for SyncCore, SyncCoreTests, ModelTests, SchedEquiv, Proofs and BindingsFixture. This includes the long HistoryWorldTests run and 195 proof modules. Existing lint warnings were present. The optimized Bazel build also passed the proof axiom check. These results do not add hits to the generated C profile.

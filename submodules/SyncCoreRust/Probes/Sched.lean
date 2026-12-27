@@ -7,6 +7,14 @@ private def basePolicy : Policy :=
     onDefinite := .reject, cancel := .onUnwant 0, delay := 0, settle := none, lease := none,
     reask := none, period := none }
 
+private def lane : Nat → Class
+  | 0 => .catchUp
+  | 1 => .visible
+  | 2 => .edit
+  | 3 => .refs
+  | 4 => .background
+  | _ => .pull
+
 private def specFor (mode : String) : Option (Spec Nat Nat) := do
   let policy ← match mode with
     | "ranked" => some { basePolicy with order := .ranked }
@@ -21,10 +29,21 @@ private def specFor (mode : String) : Option (Spec Nat Nat) := do
     | "pause" => some { basePolicy with onDefinite := .pause 90, cancel := .never }
     | "interest" => some { basePolicy with cooldown := some 70, requeue := .keep }
     | "idle" => some { basePolicy with limit := 2 }
+    | "parallel" => some { basePolicy with limit := 2, perKey := false }
+    | "keep" => some { basePolicy with requeue := .keep }
+    | "shown" => some { basePolicy with requeue := .backIfShown, onDefinite := .rejectAndEnd }
+    | "clock" => some { basePolicy with delay := 10, lease := some 25, cooldown := some 60 }
+    | "arrival" => some { basePolicy with
+        settle := some (40, 100)
+        period := some 500
+        reask := some { steps := [20, 60, 120], settleMillis := 1000 } }
+    | "lanes" => some basePolicy
     | "batch" | "atomic" => some basePolicy
     | _ => none
   return {
-    policy := fun key _ => { policy with idleOnly := mode == "idle" && key == 0 }
+    policy := fun key _ =>
+      if mode == "lanes" then { policy with cls := lane (key % 10), group := key / 10 }
+      else { policy with idleOnly := mode == "idle" && key == 0 }
     merge := max
     rank := fun _ want => want
     keepWants := mode == "batch"
@@ -57,6 +76,8 @@ private def parseEvent (event : String) : Option (Input Nat Nat) :=
   | ["clear", key] => key.toNat?.map Input.clearCooldown
   | ["h"] => some (.hold .refs true)
   | ["l"] => some (.hold .refs false)
+  | ["hold", key] => key.toNat?.map fun n => .hold (lane n) true
+  | ["release", key] => key.toNat?.map fun n => .hold (lane n) false
   | ["t", token] => do
     let token ← token.toNat?
     return .timerFired ⟨token⟩
@@ -122,13 +143,20 @@ private def observation (actual : Stepped Nat Nat) : String :=
   let timers := String.intercalate "," (actual.state.timers.map fun (token, key) => s!"{token.n}:{key}")
   s!"E={effects}|Q={queue}|R={running}|W={waiting}|T={timers}|N={actual.state.nextToken}"
 
-private def perform (arg : String) : Option String := do
-  let [mode, commands] := arg.splitOn ";" | none
+private def runEvents (mode commands : String) : Option (Stepped Nat Nat) := do
   let spec ← specFor mode
   let events ← (commands.splitOn ",").mapM parseEvent
-  let actual := if mode == "atomic" then initial.stepAll spec events else
+  return if mode == "atomic" then initial.stepAll spec events else
     events.foldl (fun stepped event => stepped.andThen (fun state => state.step spec event)) (Stepped.none initial)
-  return observation actual
+
+private def perform (arg : String) : Option String := do
+  match arg.splitOn ";" with
+  | [mode, commands] => return observation (← runEvents mode commands)
+  | [mode, before, after] =>
+    let a ← runEvents mode before
+    let b ← runEvents mode after
+    return s!"state={decide (a.state = b.state)} effects={decide (a.effects = b.effects)}"
+  | _ => none
 
 def main (args : List String) : IO Unit := do
   for arg in args do

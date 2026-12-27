@@ -1,4 +1,4 @@
-import SyncCore.History.Step
+import SyncCore.History.Host
 
 open SyncCore.History
 
@@ -80,6 +80,37 @@ private def runSteps (reconcile : Bool) (commands : List String) : String := Id.
     outputs := (if effects.isEmpty then "-" else String.intercalate "+" effects) :: outputs
   return String.intercalate "|" outputs.reverse
 
+private def renderHost {H : Type} (payload : Option H → String) : HostEffect H → String
+  | .send t entry b => s!"send{t.n}:{entry.key.peer}:{showBounds b}"
+  | .readCandidates t entry r ids content =>
+    s!"read{t.n}:{entry.key.peer}:{r.lo}..{r.hi}:{printIds ids}:{payload content}"
+  | .confirm t entry ids content => s!"confirm{t.n}:{entry.key.peer}:{printIds ids}:{payload content}"
+  | .commit t plan =>
+    s!"commit{t.n}:{plan.entry.key.peer}:{plan.closed.lo}..{plan.closed.hi}:{printIds plan.gone}:{payload plan.content}"
+  | .startTimer t ms => s!"timer{t.n}:{ms}"
+  | .cancel t => s!"cancel{t.n}"
+
+private def runHost (commands : List String) : String := Id.run do
+  let entry := makeEntry (.around 30) 9 { reconciles := true }
+  let mut state := Host.historyInitial
+  let mut outputs : Array String := #[]
+  for command in commands do
+    let input : Input SyncCore.Handle := match command.splitOn ":" with
+      | ["want"] => .wanted .view entry
+      | ["drop"] => .unwanted .view entry
+      | ["fail", t] => .answered ⟨number t⟩ (.failed .transient)
+      | ["fire", t] => .timerFired ⟨number t⟩
+      | ["unchanged", t] => .answered ⟨number t⟩ .notModified
+      | ["stored", t, ids] => .candidates ⟨number t⟩ (idsOf ids)
+      | ["gone", t, ids] => .confirmed ⟨number t⟩ (idsOf ids)
+      | ["apply", t] => .committed ⟨number t⟩ .applied
+      | _ => panic! "Unknown host event"
+    let result := Host.historyStep state input
+    state := result.1
+    let effects := result.2.toList.map (renderHost (fun value => if value.isSome then "present" else "-"))
+    outputs := outputs.push (if effects.isEmpty then "-" else String.intercalate "+" effects)
+  return String.intercalate "|" outputs.toList
+
 private def observeHistory (arg : String) : String :=
   match arg.splitOn " " with
   | ["bounds", a, b, count] => showBounds (bounds (directionOf a b) (number count))
@@ -91,6 +122,7 @@ private def observeHistory (arg : String) : String :=
   | ["plan", a, b, lo, hi, limit, ids] =>
     let result := confirmPlan (directionOf a b) (number lo, number hi) (idsOf ids) (number limit)
     s!"{printIds result.1}:{spanText result.2}"
+  | "host" :: commands => runHost commands
   | "flow" :: mode :: commands => runSteps (mode == "check") commands
   | _ => "invalid"
 

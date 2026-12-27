@@ -20,6 +20,7 @@ private def parseInput (value : String) : Input Nat :=
   | ["page", t, content] => .answered ⟨number t⟩ (.page (number content))
   | ["unchanged", t] => .answered ⟨number t⟩ .notModified
   | ["stale", t] => .answered ⟨number t⟩ .stale
+  | ["flood", t, seconds] => .answered ⟨number t⟩ (.failed (.floodWait (number seconds)))
   | ["offline", t] => .answered ⟨number t⟩ (.failed .transient)
   | ["denied", t] => .answered ⟨number t⟩ (.failed (.definite 403 "FORBIDDEN"))
   | ["gone", t] => .committed ⟨number t⟩ .holeGone
@@ -35,7 +36,39 @@ private def effectText : Effect Nat → String
   | .startTimer t ms => s!"timer{t.n}:{ms}"
   | .cancel t => s!"cancel{t.n}"
 
-private def timeline (commands : List String) : String := Id.run do
+private def fullName (h : Hole) : String :=
+  let (date, msg, peer) := h.index.key
+  s!"{h.folder}@{date}:{msg}:{peer}"
+
+private def describeState (state : State) : String :=
+  let active := match state.running with
+    | none => "-"
+    | some op =>
+      let stage := match op with
+        | .request _ _ failures => s!"request{failures}"
+        | .commit .. => "commit"
+      s!"{stage}#{op.token.n}={fullName op.hole}"
+  let next := (state.nextHole.map fullName).getD "-"
+  let waiting := state.waiting.map fun w =>
+    let timer := (w.timer.map (fun t => toString t.n)).getD "ready"
+    s!"{fullName w.hole}={w.failures}:{timer}"
+  let queue := String.intercalate "," waiting
+  s!"{active}/{next}/{queue}/{state.nextToken}"
+
+private def retryTrace (count : Nat) : String := Id.run do
+  let h := parseHole "1,80"
+  let mut state := (initial.step (.wanted h : Input Nat)).state
+  let mut timers : Array String := #[]
+  for _ in [:count] do
+    let some running := state.running | return "missing request"
+    let fail := state.step (.answered running.token (.failed .transient) : Input Nat)
+    let [.startTimer t ms] := fail.effects.toList | return "missing timer"
+    timers := timers.push s!"{t.n}:{ms}"
+    state := (fail.state.step (.timerFired t : Input Nat)).state
+  let tailTimers := timers.toList.drop (count - 3)
+  return String.intercalate "," tailTimers ++ "/" ++ describeState state
+
+private def timeline (commands : List String) (inspect : Bool := false) : String := Id.run do
   let mut state := initial
   let mut events : Array String := #[]
   for input in commands do
@@ -43,10 +76,13 @@ private def timeline (commands : List String) : String := Id.run do
     state := result.state
     let names := result.effects.toList.map effectText
     events := events.push (if names.isEmpty then "-" else String.intercalate "+" names)
+  if inspect then return describeState state
   return String.intercalate "|" events.toList ++ s!"/{state.wanted.length}/{state.waiting.length}"
 
 private def observe (arg : String) : String :=
   match arg.splitOn " " with
+  | "inspect" :: commands => timeline commands true
+  | ["retry", count] => retryTrace (number count)
   | "highest" :: holes =>
     match highest (holes.map parseHole) with
     | none => "none"

@@ -125,3 +125,116 @@ fn an_expired_backoff_behind_an_active_page_is_discarded_on_withdrawal() {
         ]
     );
 }
+
+#[test]
+fn the_full_index_distinguishes_neighbouring_pages_during_cancellation_and_commit() {
+    let actual = common::run(
+        "ChatList",
+        &[
+            "inspect want:0,50,9,3 want:0,50,9,4 want:0,50,10,1 drop:0,50,9,4",
+            "inspect want:0,50,9,3 want:0,50,9,4 want:0,50,10,1 drop:0,50,9,3",
+            "inspect want:0,50,9,3 want:0,50,9,4 page:0:12 drop:0,50,9,3",
+            "inspect want:0,50,9,3 want:0,50,9,4 page:0:12 drop:0,50,9,3 gone:1",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "request0#0=0@50:9:3/0@50:10:1//1",
+            "request0#1=0@50:10:1/0@50:10:1//2",
+            "commit#1=0@50:9:3/0@50:9:4//2",
+            "request0#2=0@50:9:4/0@50:9:4//3",
+        ]
+    );
+}
+
+#[test]
+fn reappearing_during_a_commit_does_not_duplicate_a_guarded_write() {
+    let actual = common::run(
+        "ChatList",
+        &[
+            "want:1,80 unchanged:0 drop:1,80 want:1,80 apply:1 apply:1 want:1,80",
+            "want:0,7 page:0:77 want:1,80 drop:0,7 want:0,7 denied:1 gone:1",
+            "want:0,7 page:0:77 want:1,80 drop:1,80 unchanged:0 apply:1",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "send0:1@80|write1:1@80:none|-|-|-|-|send2:1@80/1/0",
+            "send0:0@7|write1:0@7:77|-|-|-|-|send2:1@80/1/0",
+            "send0:0@7|write1:0@7:77|-|-|-|-/0/0",
+        ]
+    );
+}
+
+#[test]
+fn two_expired_backoffs_wait_for_the_busy_commit_then_resume_in_index_order() {
+    let actual = common::run("ChatList", &[
+        "inspect want:1,60 want:0,90 want:0,20 stale:0 offline:2 page:4:11 fire:1 fire:3",
+        "inspect want:1,60 want:0,90 want:0,20 stale:0 offline:2 page:4:11 fire:3 fire:1 apply:5",
+        "inspect want:1,60 want:0,90 want:0,20 stale:0 offline:2 page:4:11 fire:3 fire:1 apply:5 drop:0,90",
+    ]);
+    assert_eq!(
+        actual,
+        [
+            "commit#5=0@20:0:1/0@90:0:1/0@90:0:1=1:ready,1@60:0:1=1:ready/6",
+            "request1#6=0@90:0:1/0@90:0:1/0@90:0:1=1:ready,1@60:0:1=1:ready/7",
+            "request1#7=1@60:0:1/1@60:0:1/1@60:0:1=1:ready/8",
+        ]
+    );
+}
+
+#[test]
+fn flood_waits_use_the_same_per_hole_backoff_and_ignore_late_answers() {
+    let actual = common::run(
+        "ChatList",
+        &[
+            "want:0,9 flood:0:0 page:0:19 fire:1 flood:2:9999 fire:1 unchanged:2 fire:3",
+            "want:1,9 flood:0:120 want:0,8 drop:1,9 fire:1 drop:0,8 want:1,9 stale:3",
+            "want:0,9 drop:0,9 flood:0:90 stale:0 gone:0 fire:0",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "send0:0@9|timer1:200|-|send2:0@9|timer3:400|-|-|send4:0@9/1/1",
+            "send0:1@9|timer1:200|send2:0@8|-|-|cancel2|send3:1@9|timer4:200/1/1",
+            "send0:0@9|cancel0|-|-|-|-/0/0",
+        ]
+    );
+}
+
+#[test]
+fn retry_delay_saturates_at_five_seconds_while_failure_count_keeps_growing() {
+    let actual = common::run("ChatList", &["retry 0", "retry 1", "retry 26", "retry 51"]);
+    assert_eq!(
+        actual,
+        [
+            "/request0#0=1@80:0:1/1@80:0:1//1",
+            "1:200/request1#2=1@80:0:1/1@80:0:1/1@80:0:1=1:ready/3",
+            "47:4800,49:5000,51:5000/request26#52=1@80:0:1/1@80:0:1/1@80:0:1=26:ready/53",
+            "97:5000,99:5000,101:5000/request51#102=1@80:0:1/1@80:0:1/1@80:0:1=51:ready/103",
+        ]
+    );
+}
+
+#[test]
+fn an_unwanted_timed_hole_expires_without_clearing_another_pending_retry() {
+    let actual = common::run(
+        "ChatList",
+        &[
+            "inspect want:1,15 want:0,12 denied:0 offline:2 drop:1,15",
+            "inspect want:1,15 want:0,12 denied:0 offline:2 drop:1,15 fire:1",
+            "inspect want:1,15 want:0,12 denied:0 offline:2 drop:1,15 fire:1 fire:3 drop:0,12",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "-/-/0@12:0:1=1:3,1@15:0:1=1:1/4",
+            "-/-/0@12:0:1=1:3/4",
+            "-/-//5",
+        ]
+    );
+}

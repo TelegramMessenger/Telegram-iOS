@@ -194,3 +194,148 @@ fn background_waits_for_both_queued_and_running_foreground_despite_free_capacity
         "E=send0:1:8[],send1:2:9[],timer2:200,end:2:9:done,send3:1:8[],end:1:8:done,send4:0:5[]|Q=|R=4:0:5:0:live:0|W=|T=|N=5",
     ]);
 }
+
+#[test]
+fn held_classes_do_not_reserve_group_capacity_and_releases_are_independent() {
+    let actual = common::run("Sched", &[
+        "lanes;hold:0,hold:1,hold:2,hold:4,hold:5,w:0:7,w:11:8,w:22:9,w:34:10,w:45:11,w:3:2,release:0,release:1,release:2,release:4,release:5,e:0:0:d",
+        "lanes;h,h,w:3:10,w:13:20,w:14:30,l,l",
+    ]);
+    assert_eq!(actual, [
+        "E=send0:3:2[],send1:11:8[],send2:22:9[],send3:34:10[],send4:45:11[],end:3:2:done,send5:0:7[]|Q=|R=1:11:8:0:live:0,2:22:9:0:live:0,3:34:10:0:live:0,4:45:11:0:live:0,5:0:7:0:live:0|W=|T=|N=6",
+        "E=send0:14:30[],send1:3:10[]|Q=13:20|R=0:14:30:0:live:0,1:3:10:0:live:0|W=|T=|N=2",
+    ]);
+}
+
+#[test]
+fn simultaneous_same_key_jobs_are_distinguished_by_token_and_stage() {
+    let actual = common::run(
+        "Sched",
+        &[
+            "parallel;w:1:2,w:1:3,w:1:4,w:1:5,e:1:0:d,e:1:0:f",
+            "parallel;w:1:2,w:1:3,w:1:4,e:0:0:c,u:1,e:2:0:r,e:2:c:d",
+        ],
+    );
+    assert_eq!(actual, [
+        "E=send0:1:2[],send1:1:3[],end:1:3:done,send2:1:5[]|Q=|R=0:1:2:0:live:0,2:1:5:0:live:0|W=|T=|N=3",
+        "E=send0:1:2[],send1:1:3[],advance0/2:1,end:1:2:done|Q=|R=1:1:3:0:live:0|W=|T=|N=3",
+    ]);
+}
+
+#[test]
+fn keep_requeues_consumed_wants_behind_pending_work_and_merges_without_moving() {
+    let actual = common::run(
+        "Sched",
+        &[
+            "keep;w:1:7,w:2:8,e:0:0:f,t:1,e:2:0:d",
+            "keep;w:1:7,w:1:2,w:2:8,h,e:0:0:f",
+            "keep;w:1:7,w:1:9,w:2:8,h,e:0:0:f",
+        ],
+    );
+    assert_eq!(actual, [
+        "E=send0:1:7[],timer1:200,send2:2:8[],end:2:8:done,send3:1:7[]|Q=|R=3:1:7:0:live:1|W=1:-:retry:1|T=|N=4",
+        "E=send0:1:7[],timer1:200|Q=1:7,2:8|R=|W=1:1:retry:1|T=|N=2",
+        "E=send0:1:7[],timer1:200|Q=1:9,2:8|R=|W=1:1:retry:1|T=|N=2",
+    ]);
+}
+
+#[test]
+fn shown_retry_is_withdrawable_while_a_definite_answer_ends_without_backoff() {
+    let actual = common::run(
+        "Sched",
+        &[
+            "shown;w:1:9,w:2:8,e:0:0:f,withdraw:1,t:1,e:2:0:r",
+            "shown;w:1:9,w:2:8,e:0:0:f,t:1,e:2:0:r,e:3:0:r",
+        ],
+    );
+    assert_eq!(actual, [
+        "E=send0:1:9[],timer1:200,send2:2:8[],end:2:8:definite|Q=|R=|W=1:-:retry:1|T=|N=3",
+        "E=send0:1:9[],timer1:200,send2:2:8[],end:2:8:definite,send3:1:9[],end:1:9:definite|Q=|R=|W=|T=|N=4",
+    ]);
+}
+
+#[test]
+fn domain_arrival_clocks_can_fire_out_of_order_without_releasing_held_wants() {
+    let actual = common::run(
+        "Sched",
+        &[
+            "arrival;h,timer:4:40,w:4:1,timer:4:100,timer:4:40,w:4:9,t:2,t:0,t:2,l,t:1,e:3:0:d",
+            "arrival;timer:7:0,timer:7:500,w:7:9,u:7,t:2,t:0,t:0",
+            "arrival;w:1:1,e:0:0:d,w:1:2,e:1:0:r",
+        ],
+    );
+    assert_eq!(actual, [
+        "E=timer0:40,timer1:100,timer2:40,fire2:4,fire0:4,send3:4:9[],fire1:4,end:4:9:done|Q=|R=|W=|T=|N=4",
+        "E=timer0:0,timer1:500,send2:7:9[],cancel2,fire0:7|Q=|R=|W=|T=1:7|N=3",
+        "E=send0:1:1[],end:1:1:done,send1:1:2[],end:1:2:definite|Q=|R=|W=|T=|N=2",
+    ]);
+}
+
+#[test]
+fn lease_delay_cooldown_and_domain_timer_share_tokens_without_stealing_each_others_fires() {
+    let actual = common::run(
+        "Sched",
+        &[
+            "clock;w:1:2,timer:1:10,t:1,t:0,w:2:4,t:3,t:2,e:2:0:d,w:1:7,t:5,t:2,t:4",
+            "clock;w:1:2,t:0,e:1:0:n:1,w:2:3,t:3,t:1,e:1:0:d",
+        ],
+    );
+    assert_eq!(actual, [
+        "E=timer0:10,timer1:10,fire1:1,send2:1:2[],timer2:25,timer3:10,send4:2:4[],timer4:25,end:1:2:done,timer5:60,send6:1:7[],timer6:25|Q=|R=4:2:4:0:expired:0,6:1:7:0:live:0|W=2:-:retry:0|T=|N=7",
+        "E=timer0:10,send1:1:2[],timer1:25,advance1/2:1,timer3:10|Q=2:3|R=2:1:2:1:live:0|W=2:-:retry:0,1:-:retry:0|T=|N=4",
+    ]);
+}
+
+#[test]
+fn batch_retry_forgets_withdrawn_members_only_when_the_shared_timer_fires() {
+    let actual = common::run(
+        "Sched",
+        &[
+            "batch;h,w:1:1,w:2:2,l,e:0:0:f,u:2",
+            "batch;h,w:1:1,w:2:2,l,e:0:0:f,u:2,t:1",
+            "batch;h,w:1:1,w:2:2,l,e:0:0:f,u:2,w:2:7,t:1",
+        ],
+    );
+    assert_eq!(actual, [
+        "E=send0:1:1[2:2],timer1:200|Q=1:1|R=|W=1:1:retry:1,2:1:retry:1|T=|N=2",
+        "E=send0:1:1[2:2],timer1:200,send2:1:1[]|Q=1:1|R=2:1:1:0:live:1|W=1:-:retry:1|T=|N=3",
+        "E=send0:1:1[2:2],timer1:200,send2:1:1[2:7]|Q=1:1,2:7|R=2:1:1:0:live:1|W=1:-:retry:1,2:-:retry:1|T=|N=3",
+    ]);
+}
+
+#[test]
+fn stale_tokens_and_duplicate_fires_preserve_every_state_field_and_effect() {
+    let actual = common::run("Sched", &[
+        "clock;w:1:4,t:0,e:1:0:c,timer:3:50;w:1:4,t:0,e:1:0:c,timer:3:50,t:0,t:1,e:1:0:r,e:2:0:f",
+        "arrival;timer:9:10,t:0;timer:9:10,t:0,t:0,t:3",
+        "batch;h,w:1:2,w:2:3,l,e:0:0:f;h,w:1:2,w:2:3,l,e:0:0:f,e:0:0:d,t:0",
+        "lanes;hold:4,w:4:8,w:11:5;hold:4,w:4:8,w:11:5,hold:4,release:2",
+    ]);
+    assert_eq!(actual, ["state=true effects=true"; 4]);
+}
+
+#[test]
+fn holds_pending_batch_members_and_domain_deadlines_have_distinct_observable_contracts() {
+    let actual = common::run(
+        "Sched",
+        &[
+            "lanes;hold:1;hold:2",
+            "batch;h,w:1:5,w:2:8,l;h,w:1:5,w:2:9,l",
+            "arrival;timer:9:10;timer:9:50",
+            "arrival;timer:9:10;timer:8:10",
+            "lease;w:1:1;w:1:1,t:0",
+            "retry;w:1:1,e:0:0:r;w:1:1,e:0:0:f",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "state=false effects=true",
+            "state=false effects=false",
+            "state=true effects=false",
+            "state=false effects=true",
+            "state=false effects=true",
+            "state=true effects=true",
+        ]
+    );
+}

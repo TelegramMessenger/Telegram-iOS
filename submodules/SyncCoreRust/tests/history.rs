@@ -273,3 +273,28 @@ fn flood_wait_uses_transient_retry_history_and_a_definite_error_resets_it() {
         ["send0:30|timer1:200|send2:30|timer3:400|send4:30|timer5:20000|send6:30|timer7:200"]
     );
 }
+
+#[test]
+fn host_preserves_full_candidate_range_and_absent_payload_through_confirmation() {
+    let steps = "host want unchanged:0 stored:1:7,9 gone:2:7 apply:3";
+    let actual = common::run("History", &[steps]);
+    assert_eq!(
+        actual,
+        [concat!(
+            "send0:17:30,-4,9,2147483647,0,1,2147483646|read1:17:1..2147483646::-|",
+            "confirm2:17:9,7:-|commit3:17:1..2147483646:7:-|timer4:20000"
+        )]
+    );
+}
+
+#[test]
+fn host_cancels_the_active_retry_and_never_reuses_a_dropped_token() {
+    let actual = common::run(
+        "History",
+        &["host want fail:0 fire:1 drop", "host want drop want"],
+    );
+    assert_eq!(actual, [
+        "send0:17:30,-4,9,2147483647,0,1,2147483646|timer1:200|send2:17:30,-4,9,2147483647,0,1,2147483646|cancel2",
+        "send0:17:30,-4,9,2147483647,0,1,2147483646|cancel0|send1:17:30,-4,9,2147483647,0,1,2147483646"
+    ]);
+}
