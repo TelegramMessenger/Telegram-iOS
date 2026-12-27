@@ -418,4 +418,234 @@ final class GroupCallNetworkContracts: OfflineAccountCase {
             XCTAssertEqual(engine.payloads("phone.sendConferenceCallBroadcast"), Array(repeating: wireWords(0xc6701900) + inputCall + stringWire("A"), count: 2))
         }
     }
+
+    func testInlineRefreshReplacesOnlyConferenceDurationsInStoredMessage() throws {
+        try withAccount { account, engine in
+            try seedUsers([7, 8, 9], in: account)
+            let id = MessageId(peerId: PeerId(7), namespace: Namespaces.Message.Cloud, id: 601)
+            let first = TelegramMediaActionType.ConferenceCall(callId: 41, duration: 38, flags: [.isVideo, .isActive], otherParticipants: [PeerId(8), PeerId(9)])
+            let second = TelegramMediaActionType.ConferenceCall(callId: 42, duration: 16, flags: [.isMissed], otherParticipants: [PeerId(9)])
+            let message = StoreMessage(
+                id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: 7050,
+                flags: [.Incoming], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: PeerId(8),
+                text: "Meeting record", attributes: [TextEntitiesMessageAttribute(entities: [.init(range: 0 ..< 7, type: .Bold)])],
+                media: [TelegramMediaAction(action: .conferenceCall(first)), TelegramMediaAction(action: .historyCleared),
+                    TelegramMediaAction(action: .conferenceCall(second))]
+            )
+            _ = try self.first(account.postbox.transaction { $0.addMessages([message], location: .Random) })
+            let method = "phone.getGroupCall"
+            engine.enqueue(method, [.value(callPage(discarded)), .value(callPage(active)), .value(callPage(discarded)), .error("GROUPCALL_INVALID")])
+
+            for duration in [93, nil, 93, nil] as [Int32?] {
+                XCTAssertTrue(try terminal(_internal_refreshInlineGroupCall(account: account, messageId: id)))
+                let stored = try XCTUnwrap(self.first(account.postbox.transaction { $0.getMessage(id) }))
+                let actions = stored.media.compactMap { ($0 as? TelegramMediaAction)?.action }
+                XCTAssertEqual(actions.count, 3)
+                guard actions.count == 3, case .historyCleared = actions[1],
+                      case let .conferenceCall(leading) = actions[0], case let .conferenceCall(trailing) = actions[2] else {
+                    return XCTFail("Expected conference calls and the untouched service action")
+                }
+                XCTAssertEqual(leading, .init(callId: 41, duration: duration, flags: [.isVideo, .isActive], otherParticipants: [PeerId(8), PeerId(9)]))
+                XCTAssertEqual(trailing, .init(callId: 42, duration: duration, flags: [.isMissed], otherParticipants: [PeerId(9)]))
+                XCTAssertEqual(stored.text, "Meeting record")
+                XCTAssertEqual(stored.timestamp, 7050)
+                XCTAssertEqual(stored.author?.id, PeerId(8))
+                XCTAssertEqual((stored.attributes.first as? TextEntitiesMessageAttribute)?.entities, [.init(range: 0 ..< 7, type: .Bold)])
+            }
+            XCTAssertEqual(engine.payloads(method), Array(repeating: wireWords(0x041845db, 0x8c10603f, 601, 4), count: 4))
+        }
+    }
+
+    func testChannelCallCacheTracksSummarySubscriptionActivationAndDiscard() throws {
+        try withAccount { account, engine in
+            let channel = networkChannel(61, flags: [.isVerified, .hasVoiceChat, .hasActiveVoiceChat])
+            let saveTitle = "Town Hall"
+            let method = "phone.getGroupCall"
+            let call = CachedChannelData.ActiveCall(id: 65, accessHash: 75, title: "Cached", scheduleTimestamp: 75, subscribedToScheduled: true, isStream: false)
+            try seedNetworkChannel(channel, activeCall: call, joinAs: PeerId(7), in: account)
+            engine.enqueue(method, [.value(callPage(active)), .value(callPage(discarded))])
+            XCTAssertEqual(try value(_internal_getCurrentGroupCall(account: account, reference: reference, peerId: channel.id))?.info.title, saveTitle)
+            let populated = try XCTUnwrap(channelCallCache(channel.id, in: account).activeCall)
+            XCTAssertEqual(populated.id, 41)
+            XCTAssertEqual(populated.accessHash, 72)
+            XCTAssertEqual(populated.title, saveTitle)
+            XCTAssertEqual(populated.scheduleTimestamp, 90)
+            XCTAssertTrue(populated.subscribedToScheduled)
+            XCTAssertEqual(populated.isStream, true)
+            XCTAssertNil(try value(_internal_getCurrentGroupCall(account: account, reference: reference, peerId: channel.id)))
+            XCTAssertEqual(try channelCallCache(channel.id, in: account).activeCall?.id, 41)
+
+            let scheduledOff = wireWords(0xefb2b617, 0x80) + wireLong(41) + wireLong(72) + wireWords(2, 90, 4, 10)
+            let updated = wireWords(0x9d2216e0, 0) + scheduledOff
+            let subscriptionMethod = "phone.toggleGroupCallStartSubscription"
+            engine.enqueue(subscriptionMethod, [.value(updates([updated]))])
+            XCTAssertTrue(try terminal(_internal_toggleScheduledGroupCallSubscription(account: account, peerId: channel.id, reference: reference, subscribe: false)))
+            XCTAssertEqual(try channelCallCache(channel.id, in: account).activeCall?.subscribedToScheduled, false)
+            XCTAssertEqual(try channelCallCache(channel.id, in: account).activeCall?.scheduleTimestamp, 90)
+
+            let activationMethod = "phone.startScheduledGroupCall"
+            engine.enqueue(activationMethod, [.value(updates([callUpdate]))])
+            XCTAssertEqual(try value(_internal_startScheduledGroupCall(account: account, peerId: channel.id, callId: 41, accessHash: 72)).id, 41)
+            let live = try XCTUnwrap(channelCallCache(channel.id, in: account).activeCall)
+            XCTAssertNil(live.scheduleTimestamp)
+            XCTAssertFalse(live.subscribedToScheduled)
+            engine.enqueue("phone.discardGroupCall", [.value(updates())])
+            XCTAssertTrue(try terminal(_internal_stopGroupCall(account: account, peerId: channel.id, callId: 41, accessHash: 72)))
+            let ended = try channelCallCache(channel.id, in: account)
+            XCTAssertNil(ended.activeCall)
+            XCTAssertNil(ended.callJoinPeerId)
+            XCTAssertEqual(ended.about, "Channel about")
+            let stored = try self.first(account.postbox.transaction { $0.getPeer(channel.id) as? TelegramChannel })
+            XCTAssertEqual(stored?.flags, [.isVerified])
+            XCTAssertEqual(engine.payloads(method), Array(repeating: wireWords(0x041845db) + inputCall + wireWords(4), count: 2))
+            XCTAssertEqual(engine.payloads(subscriptionMethod), [wireWords(0x219c34e6) + inputCall + wireWords(0xbc799737)])
+            XCTAssertEqual(engine.payloads(activationMethod), [wireWords(0x5680e342) + inputCall])
+            XCTAssertEqual(engine.payloads("phone.discardGroupCall"), [wireWords(0x7a777135) + inputCall])
+        }
+    }
+
+    func testChannelJoinFailureClearsOnlyRelevantCachedFieldsThenStreamJoinUsesCreatorPermissions() throws {
+        try withAccount { account, engine in
+            try seedUsers([7, 8], in: account)
+            let channel = networkChannel(71, flags: [.isCreator])
+            let cached = CachedChannelData.ActiveCall(id: 41, accessHash: 72, title: "Cached", scheduleTimestamp: 80, subscribedToScheduled: false, isStream: false)
+            try seedNetworkChannel(channel, activeCall: cached, joinAs: PeerId(7), in: account)
+            let joinMethod = "phone.joinGroupCall"
+            engine.enqueue(joinMethod, [.error("JOIN_AS_PEER_INVALID"), .error("GROUPCALL_INVALID"), .error("GROUPCALL_INVALID")])
+            func open(call: Int64, joinAs: PeerId?, peer: PeerId?, streamPeer: PeerId? = nil) -> Signal<JoinGroupCallResult, JoinGroupCallError> {
+                _internal_joinGroupCall(account: account, peerId: peer, joinAs: joinAs, callId: call,
+                    reference: .id(id: call, accessHash: 72), isStream: streamPeer != nil, streamPeerId: streamPeer,
+                    preferMuted: false, joinPayload: "{}", peerAdminIds: .single([PeerId(8)]), generateE2E: nil)
+            }
+            guard case .failure(.invalidJoinAsPeer) = try outcome(open(call: 41, joinAs: PeerId(7), peer: channel.id)) else {
+                return XCTFail("Expected invalid join identity")
+            }
+            XCTAssertNil(try channelCallCache(channel.id, in: account).callJoinPeerId)
+            XCTAssertEqual(try channelCallCache(channel.id, in: account).activeCall?.id, 41)
+            XCTAssertFalse(try terminal(open(call: 99, joinAs: nil, peer: channel.id)))
+            XCTAssertEqual(try channelCallCache(channel.id, in: account).activeCall?.id, 41)
+            XCTAssertFalse(try terminal(open(call: 41, joinAs: nil, peer: channel.id)))
+            XCTAssertNil(try channelCallCache(channel.id, in: account).activeCall)
+
+            engine.enqueue(joinMethod, [.value(updates([callUpdate, connection("{\"stream\":true}")]))])
+            engine.enqueue("phone.getGroupCall", [.value(callPage(active))])
+            engine.enqueue("phone.getGroupParticipants", [.value(participantPage([participant(8)]))])
+            let stream = try value(open(call: 41, joinAs: nil, peer: nil, streamPeer: channel.id))
+            guard case .broadcast(isExternalStream: false) = stream.connectionMode else {
+                return XCTFail("Expected an internal broadcast connection")
+            }
+            XCTAssertTrue(stream.state.isCreator)
+            XCTAssertEqual(stream.state.adminIds, [PeerId(8), account.peerId])
+            XCTAssertEqual(stream.state.participants.compactMap { $0.peer?.id }, [PeerId(8)])
+            XCTAssertNil(try channelCallCache(channel.id, in: account).activeCall)
+
+            let header = wireWords(0x8fb53057, 4)
+            let payload = wireWords(0x7d748d04) + stringWire("{}")
+            let own = wireWords(0x7da07ec9)
+            let staleReference = wireWords(0xd8aa840f) + wireLong(99) + wireLong(72)
+            let selected = header + inputCall + inputPeer + payload
+            let stale = header + staleReference + own + payload
+            let selfJoin = header + inputCall + own + payload
+            XCTAssertEqual(engine.payloads(joinMethod), [selected, stale, selfJoin, selfJoin])
+        }
+    }
+
+    func testSaveChannelJoinIdentityUsesSelectedPeerAndPreservesCacheOnRPCError() throws {
+        try withAccount { account, engine in
+            try seedUsers([7], in: account)
+            let target = networkChannel(81, flags: [])
+            let identity = networkChannel(82, flags: [])
+            try seedNetworkChannel(target, activeCall: nil, joinAs: nil, in: account)
+            try seedNetworkChannel(identity, activeCall: nil, joinAs: nil, in: account)
+            let method = "phone.saveDefaultGroupCallJoinAs"
+            engine.enqueue(method, [.value(wireWords(0xbc799737)), .error("JOIN_AS_PEER_INVALID"), .value(wireWords(0x997275b5))])
+            XCTAssertTrue(try terminal(_internal_updateGroupCallJoinAsPeer(account: account, peerId: target.id, joinAs: identity.id)))
+            XCTAssertEqual(try channelCallCache(target.id, in: account).callJoinPeerId, identity.id)
+            XCTAssertFalse(try terminal(_internal_updateGroupCallJoinAsPeer(account: account, peerId: target.id, joinAs: PeerId(7))))
+            XCTAssertEqual(try channelCallCache(target.id, in: account).callJoinPeerId, identity.id)
+            XCTAssertTrue(try terminal(_internal_updateGroupCallJoinAsPeer(account: account, peerId: target.id, joinAs: PeerId(7))))
+            XCTAssertEqual(try channelCallCache(target.id, in: account).callJoinPeerId, PeerId(7))
+            let header = wireWords(0x575e1f8c, 0x27bcbbfc) + wireLong(81) + wireLong(1081)
+            let identityInput = wireWords(0x27bcbbfc) + wireLong(82) + wireLong(1082)
+            XCTAssertEqual(engine.payloads(method), [header + identityInput, header + inputPeer, header + inputPeer])
+        }
+    }
+
+    func testConferenceInviteFetchRequestsOnlySpeakerLink() throws {
+        try withAccount { account, engine in
+            let method = "phone.exportGroupCallInvite"
+            let query = _internal_groupCallInviteLinks(account: account, reference: .link(slug: "room"), isConference: true)
+            engine.enqueue(method, [.error("GROUPCALL_INVALID"), invite("https://t.me/call/room")])
+            XCTAssertNil(try first(query))
+            let links = try XCTUnwrap(first(query))
+            XCTAssertEqual(links.listenerLink, "https://t.me/call/room")
+            XCTAssertEqual(links.speakerLink, "https://t.me/call/room")
+            let expected = wireWords(0xe6aa647f, 1, 0xfe06823f) + stringWire("room")
+            XCTAssertEqual(engine.payloads(method), [expected, expected])
+        }
+    }
+
+    func testDisplayAsRefreshesExpiredRosterAndReadingCacheUsesMemberSummary() throws {
+        try withAccount { account, engine in
+            try seedUsers([7], in: account)
+            let identity = networkChannel(91, flags: [])
+            try seedNetworkChannel(identity, activeCall: nil, joinAs: nil, in: account)
+            let key = ValueBoxKey(length: 8)
+            key.setInt64(0, value: PeerId(7).toInt64())
+            let cacheId = ItemCacheEntryId(collectionId: Namespaces.CachedItemCollection.cachedGroupCallDisplayAsPeers, key: key)
+            let expired = try XCTUnwrap(CodableEntry(CachedDisplayAsPeers(peerIds: [PeerId(7)], timestamp: 1)))
+            _ = try first(account.postbox.transaction { transaction in
+                transaction.putItemCacheEntry(id: cacheId, entry: expired)
+                transaction.updatePeerCachedData(peerIds: [identity.id]) { _, _ in
+                    CachedChannelData().withUpdatedParticipantsSummary(.init(memberCount: 73, adminCount: nil, bannedCount: nil, kickedCount: nil))
+                }
+            })
+            let identityWire = wireWords(0x7ad15240, 0x22100, 0) + wireLong(91) + wireLong(1091)
+            let counted = identityWire + stringWire("Counted channel") + wireWords(0x37c1011c, 50, 74)
+            let otherWire = wireWords(0x7ad15240, 0x2100, 0) + wireLong(92) + wireLong(1092)
+            let noCount = otherWire + stringWire("No count") + wireWords(0x37c1011c, 50)
+            let response = wireWords(0xafe5623f) + wireVector([]) + wireVector([counted, noCount]) + wireVector([])
+            let method = "phone.getGroupCallJoinAs"
+            engine.enqueue(method, [.value(response)])
+            let available = _internal_cachedGroupCallDisplayAsAvailablePeers(account: account, peerId: PeerId(7))
+            let fetched = try first(available)
+            let other = PeerId(namespace: Namespaces.Peer.CloudChannel, id: ._internalFromInt64Value(92))
+            XCTAssertEqual(fetched.map(\.peer.id), [identity.id, other])
+            XCTAssertEqual(fetched.map(\.subscribers), [74, nil])
+            let cached = try first(available)
+            XCTAssertEqual(cached.map(\.peer.id), [identity.id, other])
+            XCTAssertEqual(cached.map(\.subscribers), [73, nil])
+            let missing = _internal_groupCallDisplayAsAvailablePeers(accountPeerId: account.peerId, network: account.network,
+                postbox: account.postbox, peerId: PeerId(999))
+            let emitted = Atomic<Int>(value: 0)
+            XCTAssertTrue(try terminal(missing |> beforeNext { _ in _ = emitted.modify { $0 + 1 } }))
+            XCTAssertEqual(emitted.with { $0 }, 0)
+            XCTAssertEqual(engine.payloads(method), [wireWords(0xef7c213a) + inputPeer])
+        }
+    }
+
+    private func networkChannel(_ id: Int64, flags: TelegramChannelFlags) -> TelegramChannel {
+        TelegramChannel(
+            id: PeerId(namespace: Namespaces.Peer.CloudChannel, id: ._internalFromInt64Value(id)),
+            accessHash: .personal(id + 1000), title: "Call channel", username: nil, photo: [],
+            creationDate: 50, version: 0, participationStatus: .member, info: .group(.init(flags: [])),
+            flags: flags, restrictionInfo: nil, adminRights: nil, bannedRights: nil, defaultBannedRights: nil,
+            usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil,
+            profileBackgroundEmojiId: nil, emojiStatus: nil, approximateBoostLevel: nil, subscriptionUntilDate: nil,
+            verificationIconFileId: nil, sendPaidMessageStars: nil, linkedMonoforumId: nil, linkedCommunityId: nil
+        )
+    }
+
+    private func seedNetworkChannel(_ peer: TelegramChannel, activeCall: CachedChannelData.ActiveCall?, joinAs: PeerId?, in account: Account) throws {
+        _ = try first(account.postbox.transaction { transaction in
+            updatePeersCustom(transaction: transaction, peers: [peer], update: { _, updated in updated })
+            transaction.updatePeerCachedData(peerIds: [peer.id]) { _, _ in
+                CachedChannelData().withUpdatedAbout("Channel about").withUpdatedActiveCall(activeCall).withUpdatedCallJoinPeerId(joinAs)
+            }
+        })
+    }
+
+    private func channelCallCache(_ id: PeerId, in account: Account) throws -> CachedChannelData {
+        try XCTUnwrap(first(account.postbox.transaction { $0.getPeerCachedData(peerId: id) as? CachedChannelData }))
+    }
 }

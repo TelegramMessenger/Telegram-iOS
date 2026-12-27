@@ -246,8 +246,17 @@ final class HistoryImportNetworkContracts: OfflineAccountCase {
     func testStandaloneFileUploadsOptionalThumbnailAndReturnsCloudDocument() throws {
         try withAccount { account, rpc in
             try seedUsers([1301], in: account)
-            acceptParts(rpc)
             let thumb = Data([7, 8])
+            let thumbnailPart = tlBytes(thumb)
+            let thumbnailDelivered = DispatchGroup()
+            thumbnailDelivered.enter()
+            let firstThumbnail = Atomic<Bool>(value: true)
+            rpc.route(partMethod) { [flagTrue] payload in
+                if payload.suffix(thumbnailPart.count) == thumbnailPart, firstThumbnail.swap(false) {
+                    return .releasing(thumbnailDelivered, flagTrue)
+                }
+                return .after(thumbnailDelivered, delay: .milliseconds(100), flagTrue)
+            }
             rpc.enqueue(cloudMethod, [.value(document(2101)), .value(wireWords(0x52d8ccd9, 1, 0x36f8c871) + wireLong(2101))])
             let params: [TelegramMediaFileAttribute] = [.FileName(fileName: "client.bin")]
             let signal = standaloneUploadedFile(postbox: account.postbox, network: account.network, peerId: PeerId(1301), text: "", source: .data(sample), thumbnailData: thumb, mimeType: "application/x-fixture", attributes: params, hintFileIsLarge: false)
@@ -260,6 +269,7 @@ final class HistoryImportNetworkContracts: OfflineAccountCase {
             XCTAssertEqual(file.fileName, "server.bin")
             XCTAssertEqual(file.size, 23)
 
+            acceptParts(rpc)
             let noThumb = standaloneUploadedFile(postbox: account.postbox, network: account.network, peerId: PeerId(1301), text: "", source: .data(sample), mimeType: "application/x-fixture", attributes: params, hintFileIsLarge: false)
             let rejected = observe(noThumb)
             XCTAssertNil(standaloneMedia(rejected.values))

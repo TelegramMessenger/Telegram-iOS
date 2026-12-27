@@ -23,6 +23,8 @@ func wireVector(_ records: [Data]) -> Data {
 final class ScriptedEngine: NetworkEngineFactory, NetworkEngine, NetworkEngineSession, NetworkEngineRequestService {
     enum Reply {
         case value(Data)
+        case after(DispatchGroup, delay: DispatchTimeInterval, Data)
+        case releasing(DispatchGroup, Data)
         case error(String)
         case rpcError(Int32, String)
     }
@@ -76,7 +78,15 @@ final class ScriptedEngine: NetworkEngineFactory, NetworkEngine, NetworkEngineSe
         }
         pending[id] = request
         lock.unlock()
-        queue.async { [weak self] in self?.deliver(id, reply: reply) }
+        if case let .after(group, delay, _) = reply {
+            group.notify(queue: queue) { [weak self] in
+                self?.queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    self?.deliver(id, reply: reply)
+                }
+            }
+        } else {
+            queue.async { [weak self] in self?.deliver(id, reply: reply) }
+        }
         return ActionDisposable { [weak self] in self?.discard(id) }
     }
 
@@ -90,10 +100,13 @@ final class ScriptedEngine: NetworkEngineFactory, NetworkEngine, NetworkEngineSe
         lock.lock()
         let request = pending.removeValue(forKey: id)
         lock.unlock()
+        defer {
+            if case let .releasing(group, _) = reply { group.leave() }
+        }
         guard let request else { return }
         let info = NetworkEngineResponseInfo(timestamp: 7200, networkType: 0, duration: 0)
         switch reply {
-        case let .value(data):
+        case let .value(data), let .after(_, _, data), let .releasing(_, data):
             guard let parsed = request.parse(data) else {
                 XCTFail("Fixture could not be parsed by \(request.shortMetadata.description)")
                 request.completed(.failure(.init(error: MTRpcError(errorCode: 400, errorDescription: "FIXTURE_PARSE_ERROR"), info: info)))
