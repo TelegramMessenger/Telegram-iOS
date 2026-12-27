@@ -8,6 +8,8 @@ Reference commit `32c67f0439d687ab81fb288ec40ca7df5f9d5e8b`. Paths below are rel
 | TelegramEngine/Peers/ChatListFiltering.swift 254–255 | addIncludePeer rejects membership in either list before calling addPeer. Its only two false returns check the same lists, with no intervening mutation. | Unreachable at this pin |
 | SyncCore/SyncCore_AccountBackupDataAttribute.swift 212 | After a sealing failure the code falls back to a fresh JSONEncoder for AccountBackupData. The fixed data, integer and collection fields have no known throwing input. | No reproducer at this pin. Review before any exclusion. |
 | TelegramEngine/Messages/SearchMessages.swift 108 | Foundation enumerates words with the substring included. The nil guard needs the callback to withhold that string. | No reproducer on the tested runtime |
+| SyncCore/SyncCore_Localization.swift 43–45 | The input is a Swift String. The fallback requires conversion to UTF-8 to fail. | No failing input on this platform |
+| SyncCore/SyncCore_SynchronizeableChatInputState.swift 69 and 103 | The standalone draft adapter cannot encode or decode a structured page. The linked simulator profile hits both lines using real Postbox. | Linked coverage only. Keep the extract gap visible |
 | Utils/JSON.swift 50 | The input is already a Swift String and UTF-8 represents every Unicode scalar. | No failing conversion found on this platform |
 | Utils/JSON.swift 193 | The bytes come directly from successful Foundation JSON serialization using UTF-8. | Requires invalid output from Foundation |
 | Utils/JSON.swift 190 | Swift error return from the serializer. Non-finite test values instead cause NSInvalidArgumentException on this runtime. | Open platform-specific gap. Do not count as proven unreachable |
