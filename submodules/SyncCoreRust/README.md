@@ -43,15 +43,17 @@ Lean can specialize generic definitions inside a probe. Code emitted into the pr
 
 The equality, formatting and scheduler test helpers use `@[noinline, nospecialize]` where the compiler could otherwise emit specialized copies in a test binary. The same 388 tests passed in native coverage mode before and after that change. Measured production hits rose from 100,954 to 107,068 lines. The difference is due to code placement. No additional behavior cases were introduced in that comparison.
 
+The three scheduler probes apply a local Lean reducibility attribute to `State.step` and `State.stepAll`. This keeps calls in the instrumented production library. With identical inputs and expectations, the 429-test suite measured 1,724 scheduler lines before this change and 5,874 after it. The other 61 module reports were identical. These 4,150 additional hits reflect where the code ran.
+
 ## Reference measurement
 
-At TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`, 388 Rust tests passed in debug, release and compiled coverage mode using 47 probes. All 62 production modules had hits. The [per-module report](coverage.csv) uses the original module names to identify the corresponding generated C files.
+At TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`, 429 Rust tests passed in debug, release and compiled coverage mode using 53 probes. All 62 production modules had hits. The [per-module report](coverage.csv) uses the original module names to identify the corresponding generated C files.
 
 | Generated C | Hit | Total | Coverage |
 |---|---:|---:|---:|
-| Lines | 107,068 | 227,927 | 46.97% |
-| Functions | 2,061 | 8,561 | 24.07% |
-| Branches | 9,442 | 15,814 | 59.71% |
-| Regions | 19,435 | 40,442 | 48.06% |
+| Lines | 130,976 | 227,927 | 57.46% |
+| Functions | 2,546 | 8,561 | 29.74% |
+| Branches | 10,743 | 15,814 | 67.93% |
+| Regions | 22,456 | 40,442 | 55.53% |
 
 Coverage runs use the original 4.36.0 compiler and unoptimized generated code. Review generated helpers separately before attributing a gap to a source decision. Keep the full raw denominator. The ordinary interpreter runs and compiled runs share the same assertions. Each probe projects selected fields, so a pass does not guarantee unobserved side effects or every possible event order.

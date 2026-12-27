@@ -2,6 +2,8 @@ import SyncCore.Sched.Step
 
 open SyncCore SyncCore.Sched
 
+attribute [local instance_reducible] State.step State.stepAll
+
 private def base : Policy :=
   { cls := .refs, group := 0, limit := 1, perKey := true, order := .oldestFirst, requeue := .back,
     onDefinite := .reject, cancel := .onUnwant 0, delay := 0, settle := none, lease := none,
