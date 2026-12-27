@@ -18,14 +18,26 @@ public enum GetMessagesError {
     case privateChannel
 }
 
+func availableMessageIds(_ messageIds: [MessageId], minAvailableMessageId: (PeerId) -> MessageId?) -> [MessageId] {
+    var lastPeerId: PeerId?
+    var clearedThrough: MessageId?
+    return messageIds.filter { id in
+        if id.peerId != lastPeerId {
+            lastPeerId = id.peerId
+            clearedThrough = minAvailableMessageId(id.peerId)
+        }
+        guard let clearedThrough, id.namespace == clearedThrough.namespace else {
+            return true
+        }
+        // Postbox clears the range up to and including the boundary.
+        return id.id > clearedThrough.id
+    }
+}
+
 func _internal_getMessagesLoadIfNecessary(_ messageIds: [MessageId], postbox: Postbox, network: Network, accountPeerId: PeerId, strategy: GetMessagesStrategy = .cloud(skipLocal: false)) -> Signal<GetMessagesResult, GetMessagesError> {
     let postboxSignal = postbox.transaction { transaction -> ([Message], Set<MessageId>, SimpleDictionary<PeerId, Peer>) in
-        var ids = messageIds
-        
-        if let cachedData = transaction.getPeerCachedData(peerId: messageIds[0].peerId) as? CachedChannelData {
-            if let minAvailableMessageId = cachedData.minAvailableMessageId {
-                ids = ids.filter({$0 < minAvailableMessageId})
-            }
+        let ids = availableMessageIds(messageIds) { peerId in
+            return (transaction.getPeerCachedData(peerId: peerId) as? CachedChannelData)?.minAvailableMessageId
         }
         
         var messages:[Message] = []
