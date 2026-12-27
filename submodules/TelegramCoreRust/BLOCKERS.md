@@ -4,6 +4,8 @@ Reference commit `32c67f0439d687ab81fb288ec40ca7df5f9d5e8b`. Paths below are rel
 
 | Source | Evidence | Disposition |
 |---|---|---|
+| ChatInputContent/ChatInputContentModel.swift 1230 | flatOffset clamps the target index after guarding against an empty array. The inclusive loop returns at that index for both participating and off-axis blocks, regardless of path depth. | Unreachable at this pin |
+| ChatInputContent/ChatInputContentReplaceRange.swift 46 | Both calls to the private chatInputRebuilt helper (117 and 146) require chatInputFlatTextRuns to succeed for the same block. Only paragraphs, code and pull quotes pass that guard. | Unreachable at this pin |
 | State/ChannelBoost.swift 149–150 | The RPC emits a nonoptional MyBoosts wrapped by Optional.init on success. The error path completes without a value. Neither path emits nil to the following mapToSignal. | Unreachable at this pin |
 | State/ChannelBoost.swift 353–366 | The private updateCache method has no caller in its file. The context persists the first page through a separate code path. | Unreachable through the linked module |
 | TelegramEngine/Calls/GroupCalls.swift 1187–1201 | The only reference to the private binaryInsertionIndex helper in its file is the declaration. | Unreachable through the linked module |

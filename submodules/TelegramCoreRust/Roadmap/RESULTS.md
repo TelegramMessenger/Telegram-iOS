@@ -4,20 +4,22 @@ The implementation under test is TelegramCore tree `a7449d315b1c19a110b715d5a279
 
 | Check | Result |
 |---|---|
-| Cargo integration tests | 288 passed in debug and 289 in release, including one shared corpus traversal per build |
-| Debug replay | 1,596 ordinary cases, 21 traps and 2 exceptions passed twice |
-| Optimized replay | 1,596 ordinary cases, 16 fallbacks and 2 exceptions passed twice |
+| Cargo integration tests | 292 passed in debug and 293 in release, including one shared corpus traversal per build |
+| Debug replay | 1,608 ordinary cases, 21 traps and 2 exceptions passed twice |
+| Optimized replay | 1,608 ordinary cases, 16 fallbacks and 2 exceptions passed twice |
 | Comparator | Seven tests passed. A deliberately failing candidate also failed the Rust test as expected. |
-| Linked SwiftPM | 1,124 tests passed, including macOS audio file validation |
-| Linked simulator package | 1,123 tests passed. The package alone covered 97,909 of 203,451 instrumented source lines (48.1241%). |
+| Linked SwiftPM | 1,179 tests passed, including macOS audio file validation |
+| Linked simulator package | 1,178 tests passed. The package alone covered 101,701 of 203,451 instrumented source lines (49.988%). |
 
 Both Rust suites also check the same 300 sequence classifications using a shared expectation table. It covers cursors and endpoints from 0 through 4, counts from 0 through 5, and both values of the prior-hole flag. Swift also checks a combined span crossing zero.
 
-The macOS suite passed in one process and in 162 separate class runs. The isolated runner verified every discovered method by name. Five more runs of the theme class passed after changing temporary store cleanup. The earlier SQLite assertion remains on the review list.
+The macOS suite passed in one process and in 169 separate class runs. The isolated runner verified every discovered method by name. Five more runs of the theme class passed after changing temporary store cleanup. The earlier SQLite assertion remains on the review list.
 
-These counts overlap. Do not add them. The 69 replay suites exercise selected ranges in 86 files. They hit 6,028 of 6,080 measured lines in debug and 6,065 in release. See [review items](../BLOCKERS.md) for the 15 remaining optimized lines. None are subtracted from the totals. The full simulator export measured 854 of 864 tracked Swift files. Line hits do not establish branch, persistence, transport, timing or implementation parity.
+These counts overlap. Do not add them. The 70 replay suites exercise selected ranges in 89 files. They hit 6,587 of 6,860 measured lines in debug and 6,624 in release. Of the 236 unhit optimized lines, 221 are in the composer extracts. See [review items](../BLOCKERS.md) for earlier gaps. None are subtracted from the totals. The full simulator export measured 854 of 864 tracked Swift files. Line hits do not establish branch, persistence, transport, timing or implementation parity.
 
-The linked package alone hit at least one line in 486 source files and every instrumented line in 76. Standalone Rust contracts are portable across candidate executables. Direct XCTest assertions on Swift types still need a compatible binding or corresponding portable fixtures for the rewrite.
+The linked package alone hit at least one line in 501 source files and every instrumented line in 81. Standalone Rust contracts are portable across candidate executables. Direct XCTest assertions on Swift types still need a compatible binding or corresponding portable fixtures for the rewrite.
+
+Twelve composer records check UTF-16 edits, quote boundaries, checklist splits, code and pull quote line breaks, off-axis tables and details, caret offsets, and entity retention. The standalone adapter uses placeholder types for media and buttons. Only the linked test exercises real media files and button labels during custom emoji resolution.
 
 Twelve saved-tag fixtures run through both the Swift module and the Rust replay. They check legacy hashes, reaction precedence, ordering, title presence, count bounds and malformed records. The offline store test also checks the RPC payloads and local changes after a rejected title update.
 
@@ -58,18 +60,18 @@ All four configurations executed the same 2,365 discovered methods on the same e
 | OneMachine | 2,339 | 26 | 0 |
 | SwiftIndex | 2,092 | 273 | 0 |
 
-The four configurations cover 60,825 unique instrumented Swift lines. Their union with TelegramCoreRust covers 136,450. The three opt-in runs of ServerModelDifferentialTests.testModelAgreesLong, TruthSessionTests.testRandomSessionsLong and WorldRunTests.testWorldRunsLong all passed with MODEL_SEEDS, TRUTH_SEEDS and WORLD_SEEDS set to 1-20. They add 103 unique lines to both measurements.
+The four configurations cover 60,825 unique instrumented Swift lines. Their union with TelegramCoreRust covers 139,458. The three opt-in runs of ServerModelDifferentialTests.testModelAgreesLong, TruthSessionTests.testRandomSessionsLong and WorldRunTests.testWorldRunsLong all passed with MODEL_SEEDS, TRUTH_SEEDS and WORLD_SEEDS set to 1-20. They add 103 unique lines to both measurements.
 
 The three manual history benchmarks passed on the existing simulator under optimization. All 2,365 methods have at least one passing result across the four configurations and six supplemental cases. This measures test execution only. The optimized build used swift.enable_testing and a per-module -DDEBUG for TelegramCore because the included SimBind tests reference queueForTesting. These runs do not establish release performance.
 
-The [gap inventory](gaps.csv) includes the seeded runs in the baseline. It lists every tracked source and its unhit ranges. The baseline hits 60,928 lines. The new package adds 75,625 for a total of 136,553 of 203,451 (67.1184%). Of 864 Swift sources, 112 have every instrumented line hit, 544 have partial results, 198 have no hits, and 10 have no counters.
+The [gap inventory](gaps.csv) includes the seeded runs in the baseline. It lists every tracked source and its unhit ranges. The baseline hits 60,928 lines. The new package adds 78,633 for a total of 139,561 of 203,451 (68.5969%). Of 864 Swift sources, 118 have every instrumented line hit, 546 have partial results, 190 have no hits, and 10 have no counters.
 
 We count unique file and line pairs in LLVM DA records. Compiler function summaries can count one line many times across specializations. The six exports contain 114 counters outside the signed 64-bit range in Utils/Log.swift and ApiUtils/TelegramUser.swift. Those observations cannot establish hits. Independently valid hits still count. Generated sources, dependencies, optimized benchmarks, probes and separate macOS results are outside this simulator metric. Repeated SQLite diagnostics and the two debug benchmark crashes are in [the review list](../BLOCKERS.md).
 
 ## Lean SyncCore
 
-The [SyncCoreRust package](../../SyncCoreRust/README.md) measured 157,825 of 227,927 generated C lines (69.24%) across 62 of 62 production modules and 12,477 of 15,814 branches (78.90%). All 578 Rust tests passed in each of three configurations. These include real Lean model worlds and state-machine decisions, separate from simulator host integration. Keep this denominator separate from Swift. No candidate implementation has been evaluated.
+The [SyncCoreRust package](../../SyncCoreRust/README.md) measured 161,648 of 227,927 generated C lines (70.92%) across 62 of 62 production modules and 12,837 of 15,814 branches (81.17%). All 610 Rust tests passed in each of three configurations. These include real Lean model worlds and state-machine decisions, separate from simulator host integration. Keep this denominator separate from Swift. No candidate implementation has been evaluated.
 
-The 578 tests include exact diagnostic representations and ordinal mappings for generated Lean constructors. These are separate from network encodings. The [coverage notes](../../SyncCoreRust/README.md) explain how compiler specialization affects the results and how to generate the inventory of uncalled functions.
+The 610 tests include exact diagnostic representations and ordinal mappings for generated Lean constructors. These are separate from network encodings. The [coverage notes](../../SyncCoreRust/README.md) explain how compiler specialization affects the results and how to generate the inventory of uncalled functions.
 
 The full Lake run completed all 667 build jobs for SyncCore, SyncCoreTests, ModelTests, SchedEquiv, Proofs and BindingsFixture. This includes the long HistoryWorldTests run and 195 proof modules. Existing lint warnings were present. The optimized Bazel build also passed the proof axiom check. These results do not add hits to the generated C profile.

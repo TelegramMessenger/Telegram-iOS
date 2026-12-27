@@ -1,0 +1,12 @@
+{"id":"composer.empty","input":{"blocks":[],"at":0,"length":0,"insert":["x"]},"expected":["",0,[],"-",true]}
+{"id":"composer.heading","input":{"blocks":[["heading","xyz"]],"at":1,"length":1,"insert":["a\n\nb"]},"expected":["xa\n\nbz",5,[["heading","=x","+a"],["heading"],["heading","+b","=z"]],"=++-+==",true]}
+{"id":"composer.code","input":{"blocks":[["code","ab"]],"at":1,"length":0,"insert":["\n"]},"expected":["a\nb",2,[["rust","=a","+\n","=b"]],"=+==",true]}
+{"id":"composer.pull","input":{"blocks":[["pull","ab"]],"at":1,"length":1,"insert":["\n","c"]},"expected":["a\nc",3,[["pull","=a","+\n","+c"]],"=+++",true]}
+{"id":"composer.survivors","input":{"blocks":[["heading","ab"],["table","T"],["body","x"],["details","D"],["code","cd"]],"at":1,"length":5,"insert":["🎯"]},"expected":["a🎯d",3,[["heading","=a","+🎯","=d"],["table","=T"],["details",true,[["body","=D"]]]],"=++==",true]}
+{"id":"composer.closed","input":{"blocks":[["closed","ab"]],"at":0,"length":1,"insert":["x"]},"expected":[" ",0,[["closed",true,[["body","=ab"]]]],"--",true]}
+{"id":"composer.nested","input":{"blocks":[["quote","😀a"]],"at":2,"length":0,"insert":["\n"]},"expected":["😀\na",3,[["quote",true,[["body","=😀"],["body","=a"]]]],"-----",true]}
+{"id":"composer.tail-refusal","input":{"blocks":[["body","a"],["quote","b"]],"at":1,"length":2,"insert":["x"]},"expected":["a\nb",1,[["body","=a"],["quote",true,[["body","=b"]]]],"==--",true]}
+{"id":"composer.head-refusal","input":{"blocks":[["quote","a"],["body","b"]],"at":0,"length":2,"insert":[]},"expected":["a\nb",0,[["quote",true,[["body","=a"]]],["body","=b"]],"--==",true]}
+{"id":"composer.table","input":{"blocks":[["table","A"]],"at":8,"length":0,"insert":["p"]},"expected":["",0,[["table","=A"]],"-",true]}
+{"id":"composer.erase","input":{"blocks":[["body","abc"]],"at":-1,"length":8,"insert":[]},"expected":["",0,[["body"]],"-",true]}
+{"id":"composer.trailing","input":{"blocks":[["body","a"]],"at":9,"length":-3,"insert":["b\n"]},"expected":["ab\n",3,[["body","=a","+b"],["body"]],"=++-",true]}
