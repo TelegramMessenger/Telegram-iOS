@@ -30,6 +30,10 @@ Reference commit `32c67f0439d687ab81fb288ec40ca7df5f9d5e8b`. Paths below are rel
 
 Debug assertions in Authorization, PeerReference, StateOperationQueue, outgoing attributes, global privacy and buffered fetch remain visible in debug profiles. Optimized fixtures verify their fallback behavior separately. The standalone runner also checks each trap in a separate process against its pinned declaration line. Other gaps discovered by linked coverage remain open until independently classified.
 
+## Out-of-bounds read in incoming secret messages
+
+SecretChats/SecretChatIncomingEncryptedOperation.swift, keyFingerprintFromBytes accepts any payload of at least 4 bytes and copies 8 bytes from it. A server payload of 4 to 7 bytes is read past its end. No test pins this because the result is undefined. The check should require 8 bytes.
+
 ## Missing simulator instrumentation
 
 The simulator export contains 854 of 864 tracked Swift files. Keep all ten omissions visible when merging reports.
@@ -68,3 +72,26 @@ In Postbox/Sources/StorageBox/StorageBox.swift, all(completion:) emits a resourc
 ## Channel view polling
 
 In SyncCore/Channels/Step.lean, State.onTimerFired drops a view timer that fires while the channel is waiting in `.retry`, because its token differs from the retry token. The channel keeps `viewTimer` set to the fired token. State.viewTimer only starts a timer when that field is empty, so view polling stays off after the retry succeeds until the last watcher leaves or the channel is excluded. The Rust test `step2_channel_view_timer_firing_during_retry_is_dropped_and_never_rearmed` pins the current behavior. Review it before the rewrite copies it.
+
+## Secret chat sending
+
+The Rust tests under `tests/linked/secret_out_*.rs` pin the current behavior in each case. No production code was changed.
+
+- State/ManagedSecretChatOutgoingOperations.swift, addSecretChatOutgoingOperation converts an outgoing log index with canonicalIncomingOperationIndex before choosing the key whose use is counted.
+- In the same file, the acceptEncryption step turns an RPC error into nil and activates the chat regardless of the result. It then reports layer support 46.
+- In the same file, standalone message sending prepares thumbnail data and then passes an empty dictionary to boxedDecryptedMessage.
+- SecretChats/UpdateSecretChat.swift, an unsafe remote key marks the chat state as terminated and returns without updating the peer or sending a discard request.
+- SyncCore/SyncCore_SecretChatOutgoingOperation.swift, reportLayerSupport encodes the layer and the supported layer under the same key `l`. The second value replaces the first.
+- SyncCore/SyncCore_SecretChatState.swift, equality ignores keyFingerprint.
+
+## Wallet staking requests
+
+In TelegramEngine/Wallet/WalletStaking.swift, saved withdrawal requests are stored as a CodableEntry with an array at the root. Reading them back returns an empty list. The Rust test `staking_cache_and_withdrawal_requests_are_kept_per_address` pins this. The missing last group in StorageBox.all, described under Cache enumeration, also makes the legacy cache report ignore the entry that sorts last.
+
+## Secret chat receiving
+
+The Rust tests under `tests/linked/secret_in_*.rs` pin the current behavior.
+
+- SecretChats/SecretChatLayerNegotiation.swift, secretChatCommonSupportedLayer returns layer 144 for every layer it does not list, including lower ones such as 66.
+- State/ProcessSecretChatIncomingDecryptedOperations.swift, a resend request that covers a missing outgoing entry skips all incoming processing for that pass.
+- In the same file, the parsers for layers 73, 101 and 144 read the preview of an external document and then create the file without previews.
