@@ -2,7 +2,11 @@
 
 The release goal is one reversible adapter switch. Freeze what callers observe today, run the identical inputs against Rust, and require identical outputs, effects and durable state. A Rust implementation can change its internal structure without changing the fixtures.
 
-**Implementation** — [TelegramCoreRust](../README.md) owns the linked XCTest target, standalone runner, fixtures and [unreachable-branch review](../BLOCKERS.md). The task graph below describes the full program. Partial fixtures do not close an entire packet. Review raw and reachable coverage separately.
+## Rust test policy
+
+Write each new scenario in Rust, including its setup, ordered actions, expected values and assertions. Use the [TelegramCoreRust](../README.md) bridge and [SyncCoreRust](../../SyncCoreRust/README.md) probes only to invoke the current implementations and return observations. Existing Swift tests can identify behaviors to port. A worker must deliver a runnable Rust test to claim those behaviors.
+
+Track TelegramCore through [rust-gaps.csv](rust-gaps.csv) and Lean through [coverage.csv](../../SyncCoreRust/coverage.csv). Use the [measured Rust results](RESULTS.md) for progress updates. Keep historical Swift profiles out of both measurements. A line hit alone cannot close a packet. Keep [unreachable branches](../BLOCKERS.md) in the raw totals pending review.
 
 **Status** — Inventory created at parent revision `b46c9710736a395bc97f3624475cfdfddbde6b32`. The reference is `submodules/telegram-ios` at `32c67f0439d687ab81fb288ec40ca7df5f9d5e8b`, subtree `submodules/TelegramCore` at tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`. Rust parity is unmeasured. The fixture corpus is under review.
 
