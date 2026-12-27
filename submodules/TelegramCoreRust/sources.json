@@ -31,6 +31,7 @@
   "Sources/SyncCore/SyncCore_AccountBackupDataAttribute.swift": "41599808aca0fd51adf2723ce7b24986c3d672f9e10d4145219d4f5c6a57d56d",
   "Sources/SyncCore/SyncCore_CloudChatRemoveMessagesOperation.swift": "37713aaf63b93f0a8d782656ef9ae4843803b661d6c79f8099b091abd0cfb68e",
   "Sources/SyncCore/SyncCore_JSON.swift": "a74ddbb10ea42fde608d6bfa8b71995bb124e65a4ef4a2450e612e4c3c178e50",
+  "Sources/SyncCore/SyncCore_Namespaces.swift": "11047f8f7536ef7dcbbf3c0ae7a6e6adea8e66202a48e9c2967f48ffa5f87a3d",
   "Sources/SyncCore/SyncCore_PeerReference.swift": "28512fba0fced8d5f479d5a7ab56aa69eeb54781465094e3adfb16ea4f23e24d",
   "Sources/SyncCore/SyncCore_PendingWalletTransferMessageAttribute.swift": "2e3f6e2134819f2583b9bbd392e724bc8c2f612052097bf37289dfaa4d759abf",
   "Sources/SyncCore/SyncCore_PixelDimensions.swift": "186168c3a62e78c48fd9d13a600f71e3a890f1936ca474cd45d78b733b7c365e",

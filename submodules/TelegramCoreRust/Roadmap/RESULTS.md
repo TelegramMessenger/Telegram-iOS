@@ -4,14 +4,22 @@ The implementation under test is TelegramCore tree `a7449d315b1c19a110b715d5a279
 
 | Check | Result |
 |---|---|
-| Cargo integration tests | 218 passed in debug and 218 in release, including one shared corpus traversal per build |
-| Debug replay | 1,310 ordinary cases, 15 traps and 2 exceptions passed twice |
-| Optimized replay | 1,310 ordinary cases, 14 fallbacks and 2 exceptions passed twice |
+| Cargo integration tests | 223 passed in debug and 223 in release, including one shared corpus traversal per build |
+| Debug replay | 1,324 ordinary cases, 15 traps and 2 exceptions passed twice |
+| Optimized replay | 1,324 ordinary cases, 14 fallbacks and 2 exceptions passed twice |
 | Comparator | Six tests passed. A deliberately failing candidate also failed the Rust test as expected. |
-| Linked SwiftPM | 150 tests passed, including macOS audio file validation |
-| Linked simulator package | 149 tests passed. The package alone covered 8,779 of 203,451 instrumented source lines (4.315%). |
+| Linked SwiftPM | 236 tests passed, including macOS audio file validation |
+| Linked simulator package | 235 tests passed. The package alone covered 18,457 of 203,451 instrumented source lines (9.072%). |
 
-These counts overlap. Do not add them. The 58 replay suites exercise selected ranges in 69 files. They hit 4,477 of 4,522 measured lines in debug and 4,512 in release. See [review items](../BLOCKERS.md) for the ten remaining optimized lines. None are subtracted from the totals. The full simulator export measured 854 of 864 tracked Swift files. Line hits do not establish branch, persistence, transport, timing or implementation parity.
+These counts overlap. Do not add them. The 59 replay suites exercise selected ranges in 70 files. They hit 4,537 of 4,582 measured lines in debug and 4,572 in release. See [review items](../BLOCKERS.md) for the ten remaining optimized lines. None are subtracted from the totals. The full simulator export measured 854 of 864 tracked Swift files. Line hits do not establish branch, persistence, transport, timing or implementation parity.
+
+The linked package alone hit at least one line in 150 source files and every instrumented line in 22. Standalone Rust contracts are portable across candidate executables. Direct XCTest assertions on Swift types still need a compatible binding or corresponding portable fixtures for the rewrite.
+
+## Observations to review
+
+- The transcription cache and application collection zero both use ID 64. The namespace suite preserves that numeric overlap. Actual key conflicts depend on how callers use these collections.
+- Decoding cached groups preserves the inviter but leaves it out of the derived peer set. The cached group legacy fallback test deliberately supplies an incompatible theme payload. Postbox logs a decoding diagnostic and then reads the legacy theme.
+- An on-demand statistics graph loses its token on round trip. Updating an image's partial reference drops emoji markup. These are recorded behaviors, pending a decision on whether future code should preserve them.
 
 ## Environment
 

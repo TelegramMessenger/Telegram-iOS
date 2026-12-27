@@ -1,0 +1,14 @@
+{"id":"namespaces.ordered","input":{"op":"messages"},"expected":[[3,4],[5,6],[7,8],[9,10],[3,4,5,6,8,9,10],[1,2,4,6,7,10,8]]}
+{"id":"namespaces.low","input":{"op":"offsets","raw":-128},"expected":[-64,872,872,872]}
+{"id":"namespaces.prior","input":{"op":"offsets","raw":-1},"expected":[63,999,999,999]}
+{"id":"namespaces.zero","input":{"op":"offsets","raw":0},"expected":[64,1000,1000,1000]}
+{"id":"namespaces.max","input":{"op":"offsets","raw":63},"expected":[127,1063,1063,1063]}
+{"id":"namespaces.peer0","input":{"op":"peer","id":"0"},"expected":[[12,39,"0","0"],[12,42,"0",null],[12,45,"0",null],[12,56,"0",null]]}
+{"id":"namespaces.peer27","input":{"op":"peer","id":"27"},"expected":[[12,39,"27","27"],[12,42,"27",null],[12,45,"27",null],[12,56,"27",null]]}
+{"id":"namespaces.peer8589934609","input":{"op":"peer","id":"8589934609"},"expected":[[12,39,"8589934609","8589934609"],[12,42,"8589934609",null],[12,45,"8589934609",null],[12,56,"8589934609",null]]}
+{"id":"namespaces.prefix","input":{"op":"prefix"},"expected":[4,39,true]}
+{"id":"namespaces.absent","input":{"op":"thread"},"expected":[12,34,"0"]}
+{"id":"namespaces.thread0","input":{"op":"thread","id":"0"},"expected":[12,34,"0"]}
+{"id":"namespaces.thread1","input":{"op":"thread","id":"-9223372036854775808"},"expected":[12,34,"-9223372036854775808"]}
+{"id":"namespaces.thread2","input":{"op":"thread","id":"9223372036854775807"},"expected":[12,34,"9223372036854775807"]}
+{"id":"namespaces.collision","input":{"op":"cache"},"expected":[63,64,64]}
