@@ -64,3 +64,7 @@ In Postbox/Sources/StorageBox/StorageBox.swift, all(completion:) emits a resourc
 - The featured filter codec restores both isShared and hasSharedLinks as false even when the server supplies a shared filter with invite links. FolderNetworkContracts checks the persisted result.
 - Authorization.swift reads login tokens from NSUbiquitousKeyValueStore.default and can write them back. Keep these paths out of the offline account fixtures until the store can be isolated from real credentials.
 - The inline bot cache key includes raw JSON whose field order is unspecified. A second identical query missed the cache on both platforms. The fixture checks the actual stored value, then seeds that entry under all 24 equivalent key orders to exercise the read path deterministically. This does not guarantee an unseeded hit.
+
+## Channel view polling
+
+In SyncCore/Channels/Step.lean, State.onTimerFired drops a view timer that fires while the channel is waiting in `.retry`, because its token differs from the retry token. The channel keeps `viewTimer` set to the fired token. State.viewTimer only starts a timer when that field is empty, so view polling stays off after the retry succeeds until the last watcher leaves or the channel is excluded. The Rust test `step2_channel_view_timer_firing_during_retry_is_dropped_and_never_rearmed` pins the current behavior. Review it before the rewrite copies it.
