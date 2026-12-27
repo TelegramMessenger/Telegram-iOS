@@ -79,15 +79,22 @@ private def observeWrites (arg : String) : String :=
   | ["prev", start, anchor, top] =>
     showCalls (writePreviousState { start := number start, anchor := anchor.toNat? } (number top))
   | ["topic", thread, lower, tags] => showCalls (topicReset (idsOf tags) (number thread) (number lower))
+  | ["thread", thread, parts, answer, channel] =>
+    showCalls (writeThreadClose ⟨number thread, 0, 0⟩ (spansOf parts) (idsOf answer) (channel == "1"))
   | ["raise", anchor, target, passed] =>
     showCalls (expandRaise { anchor := anchor.toNat?, passed := spansOf passed } (number target))
   | ["close", thread, tag, custom, lo, hi, newestAtSend, proven, channel, answer, kept] =>
     let space : Space := ⟨number thread, number tag, number custom⟩
     showCalls (expandClose { proven := number proven, keptHoles := spansOf kept } space
       (idsOf answer) (spanOf lo hi) (number newestAtSend) (channel == "1"))
-  | ["reset", mode, anchor, newest, above, top, tops] =>
+  | [op, mode, anchor, newest, above, top, tops] =>
     match resetArgs mode (number top) (idsOf tops) with
-    | some args => showReset (writeResetChat { anchor := anchor.toNat?, newest := newest.toNat?, above := idsOf above } args)
+    | some args =>
+      let write := writeResetChat { anchor := anchor.toNat?, newest := newest.toNat?, above := idsOf above } args
+      match op with
+      | "reset" => showReset write
+      | "flat-reset" => showCalls write.all
+      | _ => "invalid"
     | none => "invalid"
   | ["fill", kind, lo, hi, maxFilled, state, next, candidates, batch, confirmed, reopened, page] =>
     let view : FillCommitView := {

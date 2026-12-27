@@ -15,13 +15,23 @@ private def specFor (mode : String) : Option (Spec Nat Nat) := do
     | "lease" => some { basePolicy with lease := some 15 }
     | "cooldown" => some { basePolicy with cooldown := some 500 }
     | "supersede" => some { basePolicy with cancel := .onSupersede }
+    | "delay" => some { basePolicy with delay := 35 }
+    | "preempt" => some { basePolicy with cancel := .preemptBelow, order := .ranked }
+    | "retry" => some { basePolicy with onDefinite := .retry, requeue := .front }
+    | "pause" => some { basePolicy with onDefinite := .pause 90, cancel := .never }
+    | "interest" => some { basePolicy with cooldown := some 70, requeue := .keep }
+    | "idle" => some { basePolicy with limit := 2 }
     | "batch" | "atomic" => some basePolicy
     | _ => none
   return {
-    policy := fun _ _ => policy
+    policy := fun key _ => { policy with idleOnly := mode == "idle" && key == 0 }
     merge := max
     rank := fun _ want => want
     keepWants := mode == "batch"
+    wantsPersist := mode == "interest"
+    sameWait := fun a b => mode == "delay" && a / 10 == b / 10
+    sameSlot := fun a b => mode == "preempt" && a / 10 == b / 10
+    covers := fun _ new _ old => mode == "delay" && decide (new ≤ old)
     batch := fun key _ _ => if mode == "batch" && key == 1 then [2, 3] else []
   }
 
@@ -42,6 +52,7 @@ private def parseEvent (event : String) : Option (Input Nat Nat) :=
     let want ← want.toNat?
     return .want key want
   | ["u", key] => key.toNat?.map Input.unwant
+  | ["withdraw", key] => key.toNat?.map Input.withdraw
   | ["x", key] => key.toNat?.map Input.dropSlot
   | ["clear", key] => key.toNat?.map Input.clearCooldown
   | ["h"] => some (.hold .refs true)
@@ -53,6 +64,15 @@ private def parseEvent (event : String) : Option (Input Nat Nat) :=
     let key ← key.toNat?
     let millis ← millis.toNat?
     return .timer key millis
+  | ["e", token, stage, "again", replacement, keep] => do
+    let token ← token.toNat?
+    let stage ← parseStage stage
+    let want ← if replacement == "-" then some none else replacement.toNat?.map some
+    let keep ← match keep with
+      | "keep" => some true
+      | "reset" => some false
+      | _ => none
+    return .answered ⟨token⟩ stage (.again want keep)
   | ["e", token, stage, "n", next] => do
     let token ← token.toNat?
     let stage ← parseStage stage

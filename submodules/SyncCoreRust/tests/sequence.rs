@@ -1,4 +1,6 @@
 mod common;
+#[path = "../../TelegramCoreRust/tests/common/spans.rs"]
+mod spans;
 
 use serde_json::Value;
 
@@ -45,4 +47,20 @@ fn telegram_core_span_expectations_hold_on_the_shared_natural_number_domain() {
         &inputs.iter().map(String::as_str).collect::<Vec<_>>(),
     );
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn span_table_covers_all_small_cursors_counts_endpoints_and_hole_flags() {
+    let mut inputs = Vec::new();
+    let mut expected = Vec::new();
+    for (cursor, hole, end, count, outcome) in spans::cases() {
+        inputs.push(format!("{cursor},{hole},{end},{count}"));
+        expected.push(outcome);
+    }
+    let args: Vec<_> = inputs.iter().map(String::as_str).collect();
+    let actual = common::run("Sequence", &args);
+    assert_eq!(actual.len(), 300);
+    for ((input, result), wanted) in args.iter().zip(actual).zip(expected) {
+        assert_eq!(result, wanted, "input {input}");
+    }
 }

@@ -31,18 +31,40 @@ private def showEffect : Effect Nat → String
   | .startTimer t ms => s!"timer{t.n}:{ms}"
   | .cancel t => s!"cancel{t.n}"
 
+private def sourceOf : String → Source
+  | "opener" => .opener
+  | "view" => .view
+  | "sparse" => .sparse
+  | "thread" => .thread
+  | "preload" => .preload
+  | "validation" => .validation
+  | _ => panic! "Unknown history source"
+
 private def eventOf (e : Entry) (command : String) : Input Nat :=
   match command.splitOn ":" with
   | ["want"] => .wanted .view e
   | ["drop"] => .unwanted .view e
+  | [op, src, peer, thread, space, anchor] =>
+    let key : Key := ⟨number peer, thread.toNat?, number space⟩
+    let entry := { e with key, direction := .around (number anchor) }
+    match op with
+    | "want" => .wanted (sourceOf src) entry
+    | "drop" => .unwanted (sourceOf src) entry
+    | _ => panic! "Unknown history request"
   | ["page", t, ids] => .answered ⟨number t⟩ (.page 73 (idsOf ids) none none false)
   | ["unchanged", t] => .answered ⟨number t⟩ .notModified
   | ["unavailable", t] => .answered ⟨number t⟩ .unavailable
   | ["fail", t] => .answered ⟨number t⟩ (.failed .transient)
+  | ["denied", t] => .answered ⟨number t⟩ (.failed (.definite 403 "FORBIDDEN"))
+  | ["flood", t, seconds] => .answered ⟨number t⟩ (.failed (.floodWait (number seconds)))
+  | ["confirmFail", t] => .confirmFailed ⟨number t⟩ .transient
+  | ["confirmDenied", t] => .confirmFailed ⟨number t⟩ (.definite 403 "FORBIDDEN")
   | ["stored", t, ids] => .candidates ⟨number t⟩ (idsOf ids)
   | ["gone", t, ids] => .confirmed ⟨number t⟩ (idsOf ids)
   | ["race", t] => .committed ⟨number t⟩ .raced
   | ["apply", t] => .committed ⟨number t⟩ .applied
+  | ["guarded", t] => .committed ⟨number t⟩ .guarded
+  | ["stale", t] => .committed ⟨number t⟩ .stale
   | ["fire", t] => .timerFired ⟨number t⟩
   | ["reset"] => .resetPeer 17
   | _ => panic! "Unknown history event"

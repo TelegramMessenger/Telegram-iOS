@@ -36,6 +36,10 @@ private def parseInput : List String → Option (Input Nat)
   | ["f", token] => do
     let n ← token.toNat?
     return .answered ⟨n⟩ (.failed .transient)
+  | ["flood", token, seconds] => do
+    let n ← token.toNat?
+    let seconds ← seconds.toNat?
+    return .answered ⟨n⟩ (.failed (.floodWait seconds))
   | ["x", token, code, description] => do
     let n ← token.toNat?
     let code ← code.toNat?
@@ -95,9 +99,12 @@ private def showWaiting (waiting : Waiting) : String :=
   s!"{showKey waiting.key}:{timer}:{waiting.failures}"
 
 private def observe (arg : String) : String := Id.run do
+  let (finalStepOnly, commands) := match arg.splitOn "|" with
+    | "last" :: rest => (true, rest)
+    | commands => (false, commands)
   let mut state : State := initial
   let mut trace : List String := []
-  for command in arg.splitOn "|" do
+  for command in commands do
     match parseStep (command.splitOn ":") with
     | none => return "invalid"
     | some (held, input) =>
@@ -105,7 +112,7 @@ private def observe (arg : String) : String := Id.run do
       state := result.state
       let effects := result.effects.toList.map showEffect
       trace := (if effects.isEmpty then "-" else String.intercalate "+" effects) :: trace
-  let steps := String.intercalate "|" trace.reverse
+  let steps := String.intercalate "|" (if finalStepOnly then trace.take 1 else trace.reverse)
   let wanted := String.intercalate "," (state.wanted.map showWant)
   let running := String.intercalate "," (state.running.map showOperation)
   let waiting := String.intercalate "," (state.waiting.map showWaiting)

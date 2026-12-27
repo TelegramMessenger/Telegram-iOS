@@ -1,5 +1,6 @@
 import argparse
 import concurrent.futures
+import csv
 import json
 import os
 from pathlib import Path
@@ -94,6 +95,13 @@ def main():
                "profile_count": len(list(profiles.glob("*.profraw"))),
                "files": {p.relative_to(ir).as_posix(): files[p] for p in sources}}
     (out / "generated.json").write_text(json.dumps(summary, indent=2) + "\n")
+    metrics = ("lines", "functions", "branches", "regions")
+    with (out / "coverage.csv").open("w", newline="") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(["module", *[f"{metric}_{suffix}" for metric in metrics for suffix in ("hit", "total")]])
+        for name, data in sorted(summary["files"].items()):
+            module = (Path("SyncCore") / name).with_suffix(".lean").as_posix()
+            writer.writerow([module, *[data[key][field] for key in metrics for field in ("covered", "count")]])
     print(json.dumps(summary["totals"], indent=2))
 
 

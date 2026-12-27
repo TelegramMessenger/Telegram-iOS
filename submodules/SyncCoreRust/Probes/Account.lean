@@ -38,13 +38,23 @@ def parseInput (encoded : String) : Option (Input Nat) :=
     return .answered (← parseToken t) (.difference #[] #[] (← parseState state) (← source.toNat?))
   | ["slice", t, state, source] => do
     return .answered (← parseToken t) (.differenceSlice #[] #[] (← parseState state) (← source.toNat?))
+  | ["firstPage", t, state] => do return .answered (← parseToken t) (.firstPage (← parseState state))
   | ["tooLong", t, pts] => do return .answered (← parseToken t) (.differenceTooLong (← pts.toNat?))
   | ["fail", t] => do return .answered (← parseToken t) (.failed .transient)
+  | ["rpc", t, code, description] => do
+    return .answered (← parseToken t) (.failed (.definite (← code.toNat?) description))
+  | ["push", pts, merge, source] => do
+    let endPts ← pts.toNat?
+    let update : UpdateRecord Nat := { span := some ⟨endPts, 1⟩, kind := .webPage, content := endPts }
+    return .pushed #[.withPts #[update] (← merge.toNat?)] (← source.toNat?)
   | ["applied", t, events] => do return .committed (← parseToken t) (.applied (← parseOptionalNat events) false)
+  | ["force", t, events] => do return .committed (← parseToken t) (.applied (← parseOptionalNat events) true)
+  | ["discard", t] => do return .committed (← parseToken t) .discarded
   | ["reject", t, state] => do return .committed (← parseToken t) (.rejected (← parseStored state))
   | ["timer", t] => do return .timerFired (← parseToken t)
   | ["reset", t, state] => do return .resetDone (← parseToken t) (← parseStored state)
   | ["chain", t, taken] => do return .chainEnded (← parseToken t) (taken == "1")
+  | ["channels", events] => do return .channelResetsEnded (← parseOptionalNat events)
   | ["dispatch", t, incoming] => do return .dispatched (← parseToken t) (← parseOptionalNat incoming)
   | ["custom", id] => do return .customAdded (← id.toNat?)
   | ["customDone", t] => do return .customDone (← parseToken t)

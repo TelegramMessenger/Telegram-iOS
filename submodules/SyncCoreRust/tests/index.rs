@@ -185,3 +185,81 @@ fn clears_distinguish_claimed_top_whole_chat_and_thread_writes() {
         "drop:4",
     ]);
 }
+
+#[test]
+fn repeat_random_batches_preserve_unique_rows_and_seeded_holes() {
+    let actual = common::run("Index", &[
+        "state 10 10:0:-:- 16-20 4:0:0=18-20;4:2:0=18-20;0:2:0=18-20 4:0:0,4:2:0,0:2:0 random~12:4:2:-,12:4:2:-,10:0:-:-,11:4:2:- random~12:4:2:-,11:4:2:-",
+    ]);
+
+    assert_eq!(actual, [concat!(
+        "anchor=10;rows=10,12,11;main=11-11,16-20;4:0:0+=11-11,18-20;4:2:0+=11-11,18-20;0:2:0+=11-11,18-20|",
+        "anchor=10;rows=10,12,11;main=11-11,16-20;4:0:0+=11-11,18-20;4:2:0+=11-11,18-20;0:2:0+=11-11,18-20",
+    )]);
+}
+
+#[test]
+fn in_order_delivery_closes_only_the_batch_and_keeps_held_rows() {
+    let actual = common::run("Index", &[
+        "state 5 5:0:-:-,11:0:-:- 6-7,10-12 2:0:0=6-13;2:2:0=6-13;0:2:0=6-13 2:0:0,2:2:0,0:2:0 inorder~8:2:2:-,9:2:2:- inorder~8:2:2:-",
+    ]);
+
+    assert_eq!(
+        actual,
+        [concat!(
+            "anchor=9;rows=5,11,8,9;main=10-12;2:0:0+=10-13;2:2:0+=10-13;0:2:0+=10-13|",
+            "anchor=9;rows=5,11,8,9;main=10-12;2:0:0+=10-13;2:2:0+=10-13;0:2:0+=10-13",
+        )]
+    );
+}
+
+#[test]
+fn upper_replay_and_in_order_delivery_close_different_ranges() {
+    let actual = common::run("Index", &[
+        "state 10 10:0:-:-,12:0:-:- 11-20 0:2:0=11-20 0:2:0 upper~12:0:-:- upper~11:0:2:- inorder~11:0:2:-",
+    ]);
+
+    assert_eq!(
+        actual,
+        [concat!(
+            "anchor=10;rows=10,12;main=11-11;0:2:0+=11-11|",
+            "anchor=10;rows=10,12,11;main=11-11;0:2:0+=11-11|",
+            "anchor=12;rows=10,12,11;main=;0:2:0+=",
+        )]
+    );
+}
+
+#[test]
+fn named_fill_seeds_a_tag_so_later_thread_closure_reaches_it() {
+    let actual = common::run("Index", &[
+        "state 10 10:0:-:-,11:4:2:- 11-14 - 4:2:0 fill~4:2:0~11-15~11:4:2:-,12:4:2:- close~4:0:0~11-12",
+        "state 10 10:0:-:-,11:4:2:- 11-14 - 4:2:0 close~4:0:0~11-12",
+    ]);
+
+    assert_eq!(
+        actual,
+        [
+            concat!(
+                "anchor=10;rows=10,11,12;main=11-14;4:2:0+=1-2147483646|",
+                "anchor=10;rows=10,11,12;main=11-14;4:2:0+=1-10,13-2147483646",
+            ),
+            "anchor=10;rows=10,11;main=11-14;4:2:0-=1-2147483646",
+        ]
+    );
+}
+
+#[test]
+fn history_start_keeps_custom_holes_and_limits_thread_start_scope() {
+    let actual = common::run(
+        "Index",
+        &["state 8 8:4:-:- 1-10 4:0:0=1-20;0:0:2=1-20 4:0:0,0:0:2 start~0~6 start~4~11"],
+    );
+
+    assert_eq!(
+        actual,
+        [concat!(
+            "anchor=8;rows=8;main=6-10;4:0:0+=6-20;0:0:2+=1-20|",
+            "anchor=8;rows=8;main=6-10;4:0:0+=11-20;0:0:2+=1-20",
+        )]
+    );
+}

@@ -38,7 +38,7 @@ def classify(raw, root, files):
     return "unknown", path
 
 
-def read_lcov(path, groups, root, files):
+def read_lcov(path, groups, root, files, anomalies):
     lines = None
     records = 0
     with path.open() as stream:
@@ -58,6 +58,9 @@ def read_lcov(path, groups, root, files):
                         raise ValueError
                 except ValueError as error:
                     raise ValueError(f"{path}:{index}: invalid DA record") from error
+                if count >= 1 << 63:
+                    anomalies.append({"profile": path.name, "source": source, "line": number, "counter": str(count)})
+                    count = 0
                 lines[number] = lines.get(number, False) or count > 0
             elif row == "end_of_record":
                 lines = None
@@ -80,14 +83,16 @@ def report(paths, root):
     generated = {name for name in sources if "SwiftPMGenerated" in name.split("/")}
     sources -= generated
     groups = {"files": {}, "generated": {}, "unknown": {}}
+    anomalies = []
     for path in paths:
-        read_lcov(path, groups, root, sources)
+        read_lcov(path, groups, root, sources, anomalies)
     files = groups["files"]
     measured = {name for name, lines in files.items() if lines}
     total = sum(len(lines) for lines in files.values())
     covered = sum(sum(lines.values()) for lines in files.values())
     return {
         "inventory": mode,
+        "untrusted_counters": anomalies,
         "summary": {
             "source_files": len(sources),
             "instrumented_files": len(measured),

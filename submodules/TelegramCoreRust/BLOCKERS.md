@@ -25,3 +25,9 @@ The simulator export contains 854 of 864 tracked Swift files. Keep all ten omiss
 - State/Sync/DifferenceOutcome.swift declares enum cases. TelegramEngine/Utils/TempBox.swift declares type aliases.
 - MacOS/GroupReturnAndLeft.swift, TelegramEngine/Messages/FeedHistory.swift, TelegramEngine/Stickers/InlineStickers.swift and Utils/StringFormat.swift have no executable declarations in this configuration.
 - TelegramEngine/Messages/AudioFileTranscription.swift is macOS-only. The linked macOS and replay suites check validation and server error mapping. Request, cancellation and update ordering remain separate obligations.
+
+## Simulator diagnostics to review
+
+In a supplemental debug run of the instrumented TelegramCoreTests bundle with TELEGRAM_CORE_BENCHMARK=1, testBenchmarkAccountReset passed. testBenchmarkFillCommit and testBenchmarkTooLongAnswer each terminated with SIGBUS in l_SyncCore_Index_newItems. The fill crash report identifies a stack guard and repeated frames during setUpChannel. SyncCore/Index/Store.lean lines 46–48 build the result recursively for fresh items. The benchmark setup loads batches of 5,000 records. The repository prescribes optimized TelegramCoreBenchmarks for these cases. Keep these debug crashes separate from the four unmodified reference configurations. No assertion, stack limit or production implementation was changed.
+
+The reference simulator logs also repeatedly report SQLite error 1 for missing table t19. These diagnostics occurred in the preexisting reference suites. The passing assertions do not rule out a storage issue. The logs alone do not identify the exact database or operation. Keep this open pending a separate storage investigation.

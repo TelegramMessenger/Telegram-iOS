@@ -44,6 +44,33 @@ private def drain : Nat → State → State
     | none => state
     | some token => drain fuel (Host.refreshStep state (.answered token none)).1
 
+private def expireLeases : Nat → State → State
+  | 0, state => state
+  | fuel + 1, state =>
+    match state.entries.find? (fun entry => entry.inFlight.isSome && !entry.expired) with
+    | some { inFlight := some token, .. } => expireLeases fuel (Host.refreshStep state (.timerFired token)).1
+    | _ => state
+
+private def stateFor (state : State) (entry : Entry) : Option EntryState :=
+  state.entries.find? (fun item => item.entry == entry)
+
+private def failSeries (entry : Entry) : Nat → State → State × List Nat
+  | 0, state => (state, [])
+  | fuel + 1, state =>
+    match (stateFor state entry).bind (·.inFlight) with
+    | none => (state, [])
+    | some request =>
+      let (failed, effects) := Host.refreshStep state (.failed request)
+      let waits := effects.toList.filterMap fun
+        | .startTimer _ millis => some millis
+        | .send .. => none
+      if fuel == 0 then (failed, waits) else
+        match (stateFor failed entry).bind (·.timer) with
+        | none => (failed, waits)
+        | some timer =>
+          let (final, rest) := failSeries entry fuel (Host.refreshStep failed (.timerFired timer)).1
+          (final, waits ++ rest)
+
 private def describeEntry (state : State) (name : String) : String :=
   match state.entries.find? (fun entry => entryName entry.entry == name) with
   | none => "missing"
@@ -68,6 +95,15 @@ private def probeStep (state : State) (command : String) : State × String :=
   | ["inspect", name] => (state, describeEntry state name)
   | ["rule", name] => (state, describeRule name)
   | ["quiet"] => (drain 100 (Host.refreshStep state (.launched false)).1, "quiet")
+  | ["expire", fuel] =>
+    let next := expireLeases (fuel.toNat?.getD 0) state
+    (next, s!"leases:{next.inFlight}:{next.active}:{next.nextToken}")
+  | ["backoff", name, fuel] =>
+    match entryNamed name with
+    | none => (state, "missing")
+    | some entry =>
+      let (next, waits) := failSeries entry (fuel.toNat?.getD 0) state
+      (next, "backoff:" ++ String.intercalate ":" (waits.map toString))
   | fields =>
     match parseInput fields with
     | none => (state, s!"invalid:{command}")

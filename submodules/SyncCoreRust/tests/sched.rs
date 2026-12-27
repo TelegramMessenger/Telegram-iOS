@@ -99,3 +99,98 @@ fn atomic_steps_start_once_and_domain_timer_fires_only_once_while_held() {
         ]
     );
 }
+
+#[test]
+fn shared_delay_ignores_covered_requests_and_does_not_restart_on_upgrade() {
+    let actual = common::run(
+        "Sched",
+        &[
+            "delay;w:10:5,w:11:5,w:10:8,w:11:7,w:20:1",
+            "delay;w:10:5,w:11:5,w:10:8,t:0,w:11:7,w:11:9,t:0,e:1:0:d,t:2",
+        ],
+    );
+    assert_eq!(actual, [
+        "E=timer0:35,timer1:35|Q=10:8,20:1|R=|W=20:1:retry:0,10:0:retry:0|T=|N=2",
+        "E=timer0:35,send1:10:8[],timer2:35,end:10:8:done,send3:11:9[]|Q=|R=3:11:9:0:live:0|W=11:-:retry:0|T=|N=4",
+    ]);
+}
+
+#[test]
+fn preemption_requires_a_better_rank_in_the_same_slot_and_cannot_cancel_a_commit() {
+    let actual = common::run(
+        "Sched",
+        &[
+            "preempt;w:10:5,w:11:5,w:21:1",
+            "preempt;w:10:5,w:11:3,e:0:0:d,e:1:0:c,w:12:1,x:10,e:2:c:d",
+        ],
+    );
+    assert_eq!(actual, [
+        "E=send0:10:5[]|Q=11:5,21:1|R=0:10:5:0:live:0|W=|T=|N=1",
+        "E=send0:10:5[],cancel0,send1:11:3[],advance1/2:11,end:11:3:done,send3:12:1[]|Q=|R=3:12:1:0:live:0|W=|T=|N=4",
+    ]);
+}
+
+#[test]
+fn retry_again_can_replace_the_payload_and_preserve_or_reset_failure_history() {
+    let actual = common::run(
+        "Sched",
+        &[
+            "retry;w:4:9,e:0:0:r,t:1,e:2:0:again:3:keep,e:3:0:f",
+            "retry;w:4:9,e:0:0:r,t:1,e:2:0:again:-:reset,e:3:0:f",
+            "retry;w:4:9,w:5:2,e:0:0:again:7:reset",
+        ],
+    );
+    assert_eq!(actual, [
+        "E=send0:4:9[],timer1:200,send2:4:9[],send3:4:3[],timer4:400|Q=4:3|R=|W=4:4:retry:2|T=|N=5",
+        "E=send0:4:9[],timer1:200,send2:4:9[],send3:4:9[],timer4:200|Q=4:9|R=|W=4:4:retry:1|T=|N=5",
+        "E=send0:4:9[],send1:4:7[]|Q=5:2|R=1:4:7:0:live:0|W=|T=|N=2",
+    ]);
+}
+
+#[test]
+fn uncancellable_job_pauses_after_a_definite_error_and_needs_a_new_want() {
+    let actual = common::run(
+        "Sched",
+        &[
+            "pause;w:3:7,u:3,x:3,e:0:0:r,t:1",
+            "pause;w:3:7,e:0:0:r,w:3:8,clear:3,t:0",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "E=send0:3:7[],end:3:7:definite,timer1:90|Q=|R=|W=3:-:retry:0|T=|N=2",
+            "E=send0:3:7[],end:3:7:definite,timer1:90|Q=3:8|R=|W=3:1:retry:0|T=|N=2",
+        ]
+    );
+}
+
+#[test]
+fn persistent_interest_restarts_after_cooldown_until_withdrawn_without_cancelling() {
+    let actual = common::run(
+        "Sched",
+        &[
+            "interest;w:7:5,e:0:0:d,t:1,withdraw:7,e:2:0:d,t:3",
+            "interest;w:7:5,e:0:0:f,withdraw:7,t:1",
+        ],
+    );
+    assert_eq!(actual, [
+        "E=send0:7:5[],end:7:5:done,timer1:70,send2:7:5[],end:7:5:done,timer3:70|Q=|R=|W=|T=|N=4",
+        "E=send0:7:5[],timer1:200|Q=|R=|W=7:-:retry:1|T=|N=2",
+    ]);
+}
+
+#[test]
+fn background_waits_for_both_queued_and_running_foreground_despite_free_capacity() {
+    let actual = common::run(
+        "Sched",
+        &[
+            "idle;h,w:0:5,w:1:8,w:2:9,l,e:0:0:f,e:1:0:d",
+            "idle;h,w:0:5,w:1:8,w:2:9,l,e:0:0:f,e:1:0:d,t:2,e:3:0:d",
+        ],
+    );
+    assert_eq!(actual, [
+        "E=send0:1:8[],send1:2:9[],timer2:200,end:2:9:done|Q=0:5,1:8|R=|W=1:2:retry:1|T=|N=3",
+        "E=send0:1:8[],send1:2:9[],timer2:200,end:2:9:done,send3:1:8[],end:1:8:done,send4:0:5[]|Q=|R=4:0:5:0:live:0|W=|T=|N=5",
+    ]);
+}

@@ -171,3 +171,105 @@ fn raced_commit_preserves_retry_history_and_obsolete_timers_do_nothing() {
         ]
     );
 }
+
+#[test]
+fn independent_peer_thread_and_space_keys_run_while_another_anchor_waits() {
+    let actual = common::run(
+        "History",
+        &[
+            "flow direct want want:view:17:-:0:40 want:view:17:5:0:50 want:view:17:-:1:60 want:view:18:-:0:70 unavailable:0",
+            "flow direct want want:view:17:-:0:40 want:view:17:-:0:50 fail:0",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "send0:30|-|send1:50|send2:60|send3:70|timer4:20000+send5:40",
+            "send0:30|-|-|timer1:200+send2:50"
+        ]
+    );
+}
+
+#[test]
+fn higher_priority_sources_preempt_in_order_then_resume_the_best_waiter() {
+    let actual = common::run(
+        "History",
+        &[
+            "flow direct want:validation:17:-:0:1 want:preload:17:-:0:2 want:thread:17:-:0:3 want:sparse:17:-:0:4 want want:opener:17:-:0:6 denied:5",
+            "flow direct want:preload:17:-:0:30 want drop page:0:31 apply:1",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "send0:1|cancel0+send1:2|cancel1+send2:3|cancel2+send3:4|cancel3+send4:30|cancel4+send5:6|timer6:20000+send7:30",
+            "send0:30|-|-|commit1:73:30..31:|timer2:20000"
+        ]
+    );
+}
+
+#[test]
+fn preload_slots_are_reused_on_cancellation_without_blocking_foreground_work() {
+    let actual = common::run(
+        "History",
+        &[
+            "flow direct want:preload:1:-:0:11 want:preload:2:-:0:12 want:preload:3:-:0:13 want:preload:4:-:0:14 want drop:preload:2:-:0:12 page:1:12",
+        ],
+    );
+    assert_eq!(
+        actual,
+        ["send0:11|send1:12|send2:13|-|send3:30|cancel1+send4:14|-"]
+    );
+}
+
+#[test]
+fn opener_ends_a_guarded_pause_but_cannot_preempt_an_inflight_commit() {
+    let actual = common::run(
+        "History",
+        &[
+            "flow direct want page:0:32 guarded:1 want:opener:17:-:0:30 fire:2",
+            "flow direct want page:0:32 want:opener:17:-:0:90 stale:1",
+            "flow direct want fail:0 want:opener:17:-:0:30 fire:1",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "send0:30|commit1:73:30..32:|timer2:20000|send3:30|-",
+            "send0:30|commit1:73:30..32:|-|timer2:20000+send3:90",
+            "send0:30|timer1:200|-|send2:30"
+        ]
+    );
+}
+
+#[test]
+fn failed_confirmation_does_not_commit_and_late_results_cannot_revive_it() {
+    let actual = common::run(
+        "History",
+        &[
+            "flow check want page:0:35 confirmFail:1 stored:1:34 confirmFail:2 gone:2:34 fire:3",
+            "flow check want page:0:35 stored:1:34 confirmDenied:2 gone:2:34 reset",
+            "flow check want fail:0 fire:1 page:2:35 stored:3:34 confirmFail:4",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "send0:30|read1:30..35:35|-|confirm2:34|timer3:200|-|send4:30",
+            "send0:30|read1:30..35:35|confirm2:34|timer3:20000|-|send4:30",
+            "send0:30|timer1:200|send2:30|read3:30..35:35|confirm4:34|timer5:400"
+        ]
+    );
+}
+
+#[test]
+fn flood_wait_uses_transient_retry_history_and_a_definite_error_resets_it() {
+    let actual = common::run(
+        "History",
+        &["flow direct want flood:0:60 fire:1 flood:2:1 fire:3 denied:4 fire:5 fail:6"],
+    );
+    assert_eq!(
+        actual,
+        ["send0:30|timer1:200|send2:30|timer3:400|send4:30|timer5:20000|send6:30|timer7:200"]
+    );
+}

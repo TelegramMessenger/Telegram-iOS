@@ -111,3 +111,76 @@ fn channel_retry_reuses_original_request_and_backoff_caps_at_five_seconds() {
         ]
     );
 }
+
+#[test]
+fn unknown_channel_state_fetches_from_one_without_committing_the_push() {
+    let actual = common::run("Channels", &["unknown:yes", "unknown:no"]);
+    assert_eq!(
+        actual,
+        [
+            "read:0:7;send:1:difference:7:1:100;commit:2:difference:7:->5/-:hole=-:src=90:msg=-:upd=406|5/-|held:0|watch:0|excluded:false|token:-|reset:-",
+            "-|-|held:0|watch:0|excluded:false|token:-|reset:-",
+        ]
+    );
+}
+
+#[test]
+fn stale_partial_difference_skips_writes_and_uses_the_returned_view_timeout() {
+    let actual = common::run("Channels", &["stale:50:7", "stale:49:none", "stale:50:0"]);
+    assert_eq!(
+        actual,
+        [
+            "timer:0:1000;read:1:7;send:2:difference:7:50:100;timer:3:7000|50/4|held:0|watch:1|excluded:false|token:-|reset:-",
+            "timer:0:1000;read:1:7;send:2:difference:7:50:100;timer:3:30000|50/4|held:0|watch:1|excluded:false|token:-|reset:-",
+            "timer:0:1000;read:1:7;send:2:difference:7:50:100;timer:3:0|50/4|held:0|watch:1|excluded:false|token:-|reset:-",
+        ]
+    );
+}
+
+#[test]
+fn rejected_channel_write_keeps_its_original_guard_and_polls_from_the_new_read() {
+    let actual = common::run("Channels", &["conflict:56", "conflict:none"]);
+    assert_eq!(
+        actual,
+        [
+            "read:0:7;send:1:difference:7:40:100;commit:2:difference:7:40/3>48/3:hole=-:src=92:msg=-:upd=-;read:3:7;send:4:difference:7:57:100|57/11|held:0|watch:0|excluded:false|token:4|reset:-",
+            "read:0:7;send:1:difference:7:40:100;commit:2:difference:7:40/3>48/3:hole=-:src=92:msg=-:upd=-;read:3:7;send:4:difference:7:1:100|-|held:0|watch:0|excluded:false|token:4|reset:-",
+        ]
+    );
+}
+
+#[test]
+fn queued_reset_settles_before_replaying_held_pushes_or_drops_them_without_dialog() {
+    let actual = common::run("Channels", &["queuedReset:present", "queuedReset:absent"]);
+    assert_eq!(
+        actual,
+        [
+            "read:0:7;send:1:difference:7:50:100;commit:2:difference:7:50/4>51/4:hole=-:src=93:msg=-:upd=-;read:3:7;send:4:dialog:7;commit:5:reset:7:51/4>52/52:hole=*:src=98:msg=-:upd=-;settled;commit:6:push:7:52/52>53/52:hole=-:src=75:msg=-:upd=753|53/52|held:0|watch:0|excluded:false|token:-|reset:-",
+            "read:0:7;send:1:difference:7:50:100;commit:2:difference:7:50/4>51/4:hole=-:src=93:msg=-:upd=-;read:3:7;send:4:dialog:7;settled|51/4|held:0|watch:0|excluded:true|token:-|reset:-",
+        ]
+    );
+}
+
+#[test]
+fn view_timer_firing_while_busy_defers_poll_until_commit_unless_view_leaves() {
+    let actual = common::run("Channels", &["deferredView:stay", "deferredView:leave"]);
+    assert_eq!(
+        actual,
+        [
+            "timer:0:1000;read:1:7;send:2:difference:7:50:100;commit:3:difference:7:50/->52/-:hole=-:src=94:msg=-:upd=-;read:4:7|52/-|held:0|watch:1|excluded:false|token:4|reset:-",
+            "timer:0:1000;read:1:7;send:2:difference:7:50:100;commit:3:difference:7:50/->52/-:hole=-:src=94:msg=-:upd=-|52/-|held:0|watch:0|excluded:false|token:-|reset:-",
+        ]
+    );
+}
+
+#[test]
+fn exclusion_drops_view_timer_and_equal_hint_push_resumes_polling() {
+    let actual = common::run("Channels", &["excluded:stay", "excluded:push"]);
+    assert_eq!(
+        actual,
+        [
+            "timer:0:1000;read:1:7;send:2:difference:7:53:100;settled|53/-|held:0|watch:2|excluded:true|token:-|reset:-",
+            "timer:0:1000;read:1:7;send:2:difference:7:53:100;settled;read:3:7|53/-|held:0|watch:2|excluded:false|token:3|reset:-",
+        ]
+    );
+}

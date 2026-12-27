@@ -27,13 +27,23 @@ For the same pin run `python3 -B queue.py verify PATH` against a pristine export
 
 ## Refresh the line backlog
 
-Use only compatible profiles built from the same source snapshot. From the package directory, run the following with the five LCOV exports in a private results directory. Use the first four arguments for the existing reference tests. Add the new package last.
+Use only compatible profiles built from the same source snapshot. From the package directory, run the following with the six LCOV exports in a private results directory. Use the four configurations and the additional seeded run for the reference tests. Add the new package last.
 
 ```sh
 python3 -B Roadmap/queue.py verify ../TelegramCore
-python3 -B coverage_report.py --output "$results/baseline.json" "$results"/{default,LeanSyncCore,OneMachine,SwiftIndex}.lcov
-python3 -B coverage_report.py --output "$results/combined.json" "$results"/{default,LeanSyncCore,OneMachine,SwiftIndex,linked}.lcov
+python3 -B coverage_report.py --output "$results/baseline.json" "$results"/{default,LeanSyncCore,OneMachine,SwiftIndex,seeds}.lcov
+python3 -B coverage_report.py --output "$results/combined.json" "$results"/{default,LeanSyncCore,OneMachine,SwiftIndex,seeds,linked}.lcov
 python3 -B Roadmap/gaps.py "$results/baseline.json" "$results/combined.json" "$results/gaps.csv"
 ```
 
 The CSV joins source hashes and packet owners to inclusive uncovered line ranges. The new_hits column measures lines added to the existing suite union. A file without line counters stays omitted. Check each omitted source manually. Before assigning the next worker, inspect zero-hit files and the largest remaining gaps, then check dependencies in the queue. Even a file with every line hit still needs separate branch and behavioral review.
+
+## Check discovery and skips
+
+Save complete XCTest console logs. Inspect runs separately if the test bundles were built with different module names. Run this command from the package root with logs for the four reference configurations, the seeded selection and the optimized benchmark selection.
+
+```sh
+python3 -B Roadmap/variants.py "$results"/{default,LeanSyncCore,OneMachine,SwiftIndex}.log --extra "$results/seeds.log" --extra "$results/benchmarks.log" --output "$results/matrix.csv"
+```
+
+An empty supplemental column means the test was outside that selection. The script rejects duplicate results, incomplete logs and totals inconsistent with the XCTest summary. Never combine release profiles with debug profiles. When LLVM counters exceed the signed 64-bit range, coverage_report.py lists them under untrusted_counters and keeps those lines unconfirmed unless a valid positive hit exists in another profile.

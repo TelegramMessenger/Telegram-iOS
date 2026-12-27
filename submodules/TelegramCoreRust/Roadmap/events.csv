@@ -6,3 +6,4 @@ FORMAT,done,coordinator,../README.md and ../test_runner.py
 BUILD,claimed,build,Four simulator environments from TelegramCore/BUILD
 REPLAY,claimed,coordinator,Shared reference probes and Rust contracts
 REPLAY,done,coordinator,RESULTS.md and ../tests/corpus.rs
+BUILD,done,build,RESULTS.md and matrix.csv cover the four reference environments

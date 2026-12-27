@@ -9,6 +9,7 @@ def parseSlot (tag : String) (key : Nat) : Option Slot :=
   | "v" => some ⟨.viewedStories, .peer key⟩
   | "p" => some ⟨.pinnedChats, .folder key⟩
   | "b" => some ⟨.peerStories, .peer key⟩
+  | "l" => some ⟨.appLog, .global⟩
   | "s" => some ⟨.savedStickers, .global⟩
   | _ => none
 
@@ -31,6 +32,10 @@ def parseEvent (event : String) : Option (Input Nat) :=
   | ["f", token] => do
     let token ← token.toNat?
     return .answered ⟨token⟩ (.failed .transient)
+  | ["fw", token, seconds] => do
+    let token ← token.toNat?
+    let seconds ← seconds.toNat?
+    return .answered ⟨token⟩ (.failed (.floodWait seconds))
   | ["d", token, code] => do
     let token ← token.toNat?
     let code ← code.toNat?
@@ -50,6 +55,7 @@ def renderSlot (slot : Slot) : String :=
   | .viewedStories, .peer peer => s!"v{peer}"
   | .pinnedChats, .folder folder => s!"p{folder}"
   | .peerStories, .peer peer => s!"b{peer}"
+  | .appLog, .global => "l"
   | .savedStickers, .global => "s"
   | tag, key => s!"{repr tag}/{repr key}"
 

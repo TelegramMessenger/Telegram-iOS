@@ -120,6 +120,50 @@ private def evaluate (arg : String) : String :=
     trace seeded [
       .answered ⟨0⟩ request (.failed (.floodWait 90)), .timerFired ⟨1⟩,
       .answered ⟨2⟩ request (.failed .transient)]
+  | ["unknown", reachable] =>
+    trace fresh [
+      .pushed (.updates target none (reachable == "yes") #[plain 401, update 5 1 405]) 70,
+      .stateRead ⟨0⟩ none,
+      .answered ⟨1⟩ (.difference target 1 100) (.difference 5 true none #[] #[plain 406] 90),
+      .committed ⟨2⟩ .applied]
+  | ["stale", reply, timeout] =>
+    trace fresh [
+      .watched target, .timerFired ⟨0⟩, .stateRead ⟨1⟩ (stored 50 (some 4)),
+      .answered ⟨2⟩ (.difference target 50 100)
+        (.difference (number reply) false timeout.toNat? #[message target 20 620] #[plain 621] 91)]
+  | ["conflict", found] =>
+    let foundState : Option ChannelState := found.toNat?.map fun pts => { pts, invalidated := some 10 }
+    let readAgain : Option ChannelState := found.toNat?.map fun pts => { pts := pts + 1, invalidated := some 11 }
+    trace fresh [
+      .opened target, .stateRead ⟨0⟩ (stored 40 (some 3)),
+      .storeChanged target (stored 55 (some 9)),
+      .answered ⟨1⟩ (.difference target 40 100) (.difference 48 true none #[] #[] 92),
+      .committed ⟨2⟩ (.rejected foundState), .stateRead ⟨3⟩ readAgain]
+  | ["queuedReset", result] =>
+    let dialogPts := if result == "absent" then none else some 52
+    trace fresh [
+      .opened target, .stateRead ⟨0⟩ (stored 50 (some 4)),
+      .resetAsked [target] true,
+      .pushed (.updates target (stored 50) true #[update 53 1 753, update 52 1 752]) 75,
+      .answered ⟨1⟩ (.difference target 50 100) (.difference 51 true none #[] #[] 93),
+      .committed ⟨2⟩ .applied, .stateRead ⟨3⟩ (stored 51 (some 4)),
+      .answered ⟨4⟩ (.dialog target) (.dialog dialogPts none #[] 98),
+      .committed ⟨5⟩ .applied, .committed ⟨6⟩ .applied]
+  | ["deferredView", result] =>
+    let polling : List (Input Nat) := [
+      .watched target, .opened target, .timerFired ⟨0⟩, .stateRead ⟨1⟩ (stored 50)]
+    let unwatch : List (Input Nat) := if result == "leave" then [.unwatched target] else []
+    trace fresh (polling ++ unwatch ++ [
+      .answered ⟨2⟩ (.difference target 50 100) (.difference 52 true (some 7) #[] #[] 94),
+      .committed ⟨3⟩ .applied])
+  | ["excluded", sighting] =>
+    let events : List (Input Nat) := [
+      .watched target, .opened target, .stateRead ⟨1⟩ (stored 53),
+      .answered ⟨2⟩ (.difference target 53 100) .unavailable,
+      .timerFired ⟨0⟩, .watched target, .resetAsked [target] true]
+    let resume : List (Input Nat) := if sighting == "push" then
+      [.pushed (.tooLong target (stored 53) true (some 53)) 79] else []
+    trace fresh (events ++ resume)
   | _ => "invalid input"
 
 def main (args : List String) : IO Unit := do

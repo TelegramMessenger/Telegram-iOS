@@ -33,19 +33,19 @@ After the first run, use Clang, llvm-profdata and llvm-cov from a matching LLVM 
 python3 -B coverage.py --out .build/coverage-1
 ```
 
-The instrumented library contains the generated C for all 62 production modules. Only those paths enter generated.json. Test adapters, model drivers, the Lean runtime and proofs are outside this denominator. The handle sentinel represents a null Swift object. The tests do not simulate the lifetime of a live Swift object. The linked simulator configurations check additional integration behavior.
+The runner writes generated.json and coverage.csv to the selected output directory. The instrumented library contains the generated C for all 62 production modules. Only those paths enter generated.json. Test adapters, model drivers, the Lean runtime and proofs are outside this denominator. The handle sentinel represents a null Swift object. The tests do not simulate the lifetime of a live Swift object. The linked simulator configurations check additional integration behavior.
 
 Generated C includes compiler helpers and specialized functions. Its percentage measures neither original Lean source lines nor proof completeness. Track its branch, function and line results separately from the Swift report and from the number of Lean modules checked. See the [joint run report](../TelegramCoreRust/Roadmap/RESULTS.md).
 
 ## Reference measurement
 
-At TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`, 161 Rust tests passed in debug, release and compiled coverage mode using 26 probes. All 62 production modules had hits. The [per-module report](coverage.csv) uses the original module names to identify the corresponding generated C files.
+At TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`, 231 Rust tests passed in debug, release and compiled coverage mode using 26 probes. All 62 production modules had hits. The [per-module report](coverage.csv) uses the original module names to identify the corresponding generated C files.
 
 | Generated C | Hit | Total | Coverage |
 |---|---:|---:|---:|
-| Lines | 60,431 | 227,927 | 26.51% |
-| Functions | 1,283 | 8,561 | 14.99% |
-| Branches | 5,353 | 15,814 | 33.85% |
-| Regions | 12,011 | 40,442 | 29.70% |
+| Lines | 63,895 | 227,927 | 28.03% |
+| Functions | 1,306 | 8,561 | 15.26% |
+| Branches | 5,680 | 15,814 | 35.92% |
+| Regions | 12,610 | 40,442 | 31.18% |
 
 Coverage runs use the original 4.36.0 compiler and unoptimized generated code. Review generated helpers separately before attributing a gap to a source decision. Keep the full raw denominator. The ordinary interpreter runs and compiled runs share the same assertions. Each probe projects selected fields, so a pass does not guarantee unobserved side effects or every possible event order.

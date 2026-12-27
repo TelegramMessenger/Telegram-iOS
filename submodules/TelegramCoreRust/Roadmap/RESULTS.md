@@ -4,16 +4,18 @@ The implementation under test is TelegramCore tree `a7449d315b1c19a110b715d5a279
 
 | Check | Result |
 |---|---|
-| Cargo integration tests | 252 passed in debug and 252 in release, including one shared corpus traversal per build |
+| Cargo integration tests | 254 passed in debug and 254 in release, including one shared corpus traversal per build |
 | Debug replay | 1,450 ordinary cases, 15 traps and 2 exceptions passed twice |
 | Optimized replay | 1,450 ordinary cases, 14 fallbacks and 2 exceptions passed twice |
 | Comparator | Six tests passed. A deliberately failing candidate also failed the Rust test as expected. |
-| Linked SwiftPM | 310 tests passed, including macOS audio file validation |
-| Linked simulator package | 309 tests passed. The package alone covered 21,402 of 203,451 instrumented source lines (10.5195%). |
+| Linked SwiftPM | 354 tests passed, including macOS audio file validation |
+| Linked simulator package | 353 tests passed. The package alone covered 23,614 of 203,451 instrumented source lines (11.6067%). |
+
+Both Rust suites also check the same 300 sequence classifications using a shared expectation table. It covers cursors and endpoints from 0 through 4, counts from 0 through 5, and both values of the prior-hole flag. Swift also checks a combined span crossing zero.
 
 These counts overlap. Do not add them. The 64 replay suites exercise selected ranges in 76 files. They hit 5,184 of 5,234 measured lines in debug and 5,219 in release. See [review items](../BLOCKERS.md) for the 15 remaining optimized lines. None are subtracted from the totals. The full simulator export measured 854 of 864 tracked Swift files. Line hits do not establish branch, persistence, transport, timing or implementation parity.
 
-The linked package alone hit at least one line in 172 source files and every instrumented line in 34. Standalone Rust contracts are portable across candidate executables. Direct XCTest assertions on Swift types still need a compatible binding or corresponding portable fixtures for the rewrite.
+The linked package alone hit at least one line in 185 source files and every instrumented line in 35. Standalone Rust contracts are portable across candidate executables. Direct XCTest assertions on Swift types still need a compatible binding or corresponding portable fixtures for the rewrite.
 
 ## Observations to review
 
@@ -26,3 +28,26 @@ The linked package alone hit at least one line in 172 source files and every ins
 The isolated reference build used Xcode 27.2, Bazel 9.4.0 and a reused arm64 simulator on runtime 27.2. The source pin requests Xcode 27.1 and Bazel 9.2.0. Local compatibility options included `--noincompatible_disallow_empty_glob`, `--linkopt=-fprofile-instr-generate` and per-module Swift compiler flags `-Wwarning,ImplicitStrongCapture` for Postbox and TelegramCore. No production file was patched. The SwiftPM run used generated dependencies in a private copy and the local macOS 12 deployment override. SwiftPM warned about SSignalKit paths and the newer XCTest libraries. This run does not verify deployment on macOS 10.13.
 
 Use the [runbook](OPERATIONS.md) to regenerate line gaps. The reference suites and the package share code paths. Only a union of compatible profiles can measure the total.
+
+## TelegramCore simulator runs
+
+All four configurations executed the same 2,365 discovered methods on the same existing simulator. The default ran through Bazel. The other three ran the identical instrumented XCTest bundle with the environment from their BUILD targets. The [matrix](matrix.csv) records the outcome by test.
+
+| Configuration | Passed | Skipped | Failed |
+|---|---:|---:|---:|
+| Default | 2,107 | 258 | 0 |
+| LeanSyncCore | 2,335 | 30 | 0 |
+| OneMachine | 2,339 | 26 | 0 |
+| SwiftIndex | 2,092 | 273 | 0 |
+
+The four configurations cover 60,825 unique instrumented Swift lines. Their union with TelegramCoreRust covers 74,711. The three opt-in runs of ServerModelDifferentialTests.testModelAgreesLong, TruthSessionTests.testRandomSessionsLong and WorldRunTests.testWorldRunsLong all passed with MODEL_SEEDS, TRUTH_SEEDS and WORLD_SEEDS set to 1-20. They add 103 unique lines to both measurements.
+
+The [gap inventory](gaps.csv) includes the seeded runs in the baseline. It lists every tracked source and its unhit ranges. The baseline hits 60,928 lines. The new package adds 13,886 for a total of 74,814 of 203,451 (36.7725%). Of 864 Swift sources, 78 have every instrumented line hit, 439 have partial results, 337 have no hits, and 10 have no counters.
+
+We count unique file and line pairs in LLVM DA records. Compiler function summaries can count one line many times across specializations. The five reference exports contain 96 counters outside the signed 64-bit range in Utils/Log.swift and ApiUtils/TelegramUser.swift. Those observations cannot establish hits. Independently valid hits still count. Generated sources, dependencies, optimized benchmarks, probes and separate macOS results are outside this simulator metric. Repeated SQLite diagnostics and the two debug benchmark crashes are in [the review list](../BLOCKERS.md).
+
+## Lean SyncCore
+
+The [SyncCoreRust package](../../SyncCoreRust/README.md) measured 63,895 of 227,927 generated C lines (28.03%) across 62 of 62 production modules and 5,680 of 15,814 branches (35.92%). All 231 Rust tests passed in each of three configurations. These include real Lean model worlds and state-machine decisions, separate from simulator host integration. Keep this denominator separate from Swift. No candidate implementation has been evaluated.
+
+The full Lake run completed all 667 build jobs for SyncCore, SyncCoreTests, ModelTests, SchedEquiv, Proofs and BindingsFixture. This includes the long HistoryWorldTests run and 195 proof modules. Existing lint warnings were present. The optimized Bazel build also passed the proof axiom check. These results do not add hits to the generated C profile.

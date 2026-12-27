@@ -180,3 +180,115 @@ fn account_channel_reset_tracks_close_and_unverified_calls_in_their_phases() {
         ]
     );
 }
+
+#[test]
+fn thread_close_keeps_part_order_then_marks_the_largest_answer_id() {
+    let actual = common::run(
+        "Writes",
+        &[
+            "thread 42 20:23,4:9,12:12 7,21,12 1",
+            "thread 42 20:23,4:9,12:12 7,21,12 0",
+            "thread 42 20:23 - 1",
+            "thread 42 - - 1",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "close:42/0/0:20..23+close:42/0/0:4..9+close:42/0/0:12..12+mark:42:20..23,4..9,12..12:21",
+            "close:42/0/0:20..23+close:42/0/0:4..9+close:42/0/0:12..12",
+            "close:42/0/0:20..23",
+            "-",
+        ]
+    );
+}
+
+#[test]
+fn moved_channel_anchors_at_dialog_top_before_closing_at_highest_stored_top() {
+    let actual = common::run(
+        "Writes",
+        &[
+            "flat-reset channel-moved 40 19 - 18 18,22,19",
+            "flat-reset channel-moved 40 23 23 18 18,22,19",
+            "flat-reset channel-past 40 19 - 18 18,22,19",
+            "flat-reset channel-at 22 22 - 18 18,22,19",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "all:1..2147483646+upper:18,22,19+anchor:18+close:0/0/0:22..2147483646+unverified-all",
+            "all:1..2147483646+upper:18,22,19+anchor:18+unverified-all",
+            "all:1..2147483646+upper:18,22,19",
+            "all:1..2147483646+upper:18,22,19+close:0/0/0:22..2147483646",
+        ]
+    );
+}
+
+#[test]
+fn unlisted_dialogs_and_channels_with_no_top_have_distinct_reset_effects() {
+    let actual = common::run(
+        "Writes",
+        &[
+            "flat-reset missing-chat 27 27 - 0 -",
+            "flat-reset missing-channel 27 27 - 0 -",
+            "flat-reset channel-no-top 27 27 27 0 -",
+            "flat-reset chat 27 27 25,27 0 -",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "all:1..2147483646+drop",
+            "all:1..2147483646",
+            "all:1..2147483646+drop+unverified-all",
+            "all:1..2147483646+drop+received:25,27",
+        ]
+    );
+}
+
+#[test]
+fn reset_without_storable_tops_uses_the_dialog_or_retains_a_newer_local_anchor() {
+    let actual = common::run(
+        "Writes",
+        &[
+            "flat-reset chat 7 40 27,40 22 -",
+            "flat-reset chat-past 7 40 27,40 22 -",
+            "flat-reset chat-past - - - 22 -",
+            "flat-reset chat-past - - - 0 -",
+            "flat-reset chat-past 7 11 - 22 22,25,21",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "all:1..2147483646+drop+received:27,40+anchor:22",
+            "all:1..2147483646+drop+anchor:40",
+            "all:1..2147483646+drop+anchor:22",
+            "all:1..2147483646+drop",
+            "all:1..2147483646+drop+random:22,25,21+anchor:25",
+        ]
+    );
+}
+
+#[test]
+fn stale_top_fill_marks_stored_ids_before_close_and_raises_only_main_history() {
+    let actual = common::run(
+        "Writes",
+        &[
+            "fill chan 5 11 2147483646 gap 12 ~ - 0 - 10,6",
+            "fill thread 5 11 2147483646 gap 12 ~ - 0 - 10,6",
+            "fill confirm 5 11 2147483646 gap 12 7 7 1 - 10,6",
+            "fill chan 5 11 2147483646 gap 12 ~ - 0 - -",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "stale|store:0/0/0:10,6:5..11+unverified:10,6+closeFill:0/0/0:6,10:5..11:4:1+raise:10",
+            "stale|store:7/0/0:10,6:5..11+unverified:10,6+closeFill:7/0/0:6,10:5..11:4:1",
+            "raced",
+            "stale|store:0/0/0::5..11+unverified:+closeFill:0/0/0:6,10:5..11:4:1",
+        ]
+    );
+}

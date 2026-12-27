@@ -60,15 +60,17 @@ private def eventOf (command : String) : Option (Input Nat) :=
   | ["read", k, version] => some (.readAll (keyOf k) (number version))
   | ["ans", t, content] => some (.answered ⟨number t⟩ (.answered (number content)))
   | ["fail", t] => some (.answered ⟨number t⟩ (.failed .transient))
+  | ["flood", t, seconds] => some (.answered ⟨number t⟩ (.failed (.floodWait (number seconds))))
   | ["reject", t, code, reason] => some (.answered ⟨number t⟩ (.failed (.definite (number code) reason)))
   | ["done", t] => some (.committed ⟨number t⟩ (.done [] []))
+  | ["done", t, again, ended] => some (.committed ⟨number t⟩ (.done (keysOf again) (keysOf ended)))
   | ["again", t, keys] => some (.committed ⟨number t⟩ (.done (keysOf keys) []))
   | ["more", t] => some (.committed ⟨number t⟩ .more)
   | ["fire", t] => some (.timerFired ⟨number t⟩)
   | _ => none
 
-private def runFlow (commands : List String) : String := Id.run do
-  let mut state := initial
+private def runFlow (start : State) (commands : List String) : String := Id.run do
+  let mut state := start
   let mut trace : List String := []
   for command in commands do
     match eventOf command with
@@ -96,10 +98,16 @@ private def runBatch (count : Nat) : String :=
   let effects := result.effects.toList.map batchEffectText
   String.intercalate "|" (effects ++ [s!"queued:{result.state.wanted.length}"])
 
+private def runBackoff (failures : Nat) : String :=
+  let running : Op := { token := ⟨0⟩, request := .fill (keyOf "9/p") 8 8, failures, stage := .request }
+  let state : State := { initial with nextToken := 1, running := [running] }
+  runFlow state ["fail:0", "fire:1", "fail:2", "fire:3"]
+
 private def observeCounters (argument : String) : String :=
   match argument.splitOn " " with
   | ["batch", count] => runBatch (number count)
-  | "flow" :: commands => runFlow commands
+  | ["backoff", failures] => runBackoff (number failures)
+  | "flow" :: commands => runFlow initial commands
   | _ => "invalid"
 
 def main (args : List String) : IO Unit := do

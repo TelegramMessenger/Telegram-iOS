@@ -136,3 +136,118 @@ fn held_validations_leave_no_queue_but_running_reads_can_finish() {
         ]
     );
 }
+
+#[test]
+fn new_pending_work_does_not_regress_an_announced_page_until_another_chain() {
+    let actual = common::run(
+        "Priority",
+        &[
+            "main 8 begin page:2:- end pending:2",
+            "main 8 begin page:2:- end pending:2 begin end",
+            "main 8 begin page:2:- end pending:2 begin end pending:-",
+        ],
+    );
+    assert_eq!(actual, [
+        "hold+timer0=8|-|current+release|-/current/false/-/true/false",
+        "hold+timer0=8|-|current+release|-|catch+hold+timer1=8|-/catch/true/1/true/false",
+        "hold+timer0=8|-|current+release|-|catch+hold+timer1=8|-|current+release/current/false/-/true/true",
+    ]);
+}
+
+#[test]
+fn a_new_chain_invalidates_an_earlier_commit_before_the_last_pending_read_finishes() {
+    let actual = common::run(
+        "Priority",
+        &[
+            "main 22 begin page:2:2 end begin pending:-",
+            "main 22 begin page:2:2 end begin pending:- end",
+            "main 22 begin page:2:2 end begin pending:- fire:0 end",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "hold+timer0=22|-|-|-|-/catch/true/0/false/false",
+            "hold+timer0=22|-|-|-|-|current+release/current/false/-/true/true",
+            "hold+timer0=22|-|-|-|-|cap|current/current/false/-/true/true",
+        ]
+    );
+}
+
+#[test]
+fn held_reads_retry_existing_work_but_do_not_keep_a_withdrawn_slot() {
+    let actual = common::run(
+        "Priority",
+        &[
+            "reads open fail validate retry retry",
+            "reads open fail push retry",
+            "reads open fail drop retry",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "check0|timer1=200|-|check2|-/1/0",
+            "check0|timer1=200|-|push2=31/1/0",
+            "check0|timer1=200|-|-/0/0",
+        ]
+    );
+}
+
+#[test]
+fn a_held_push_can_finish_or_be_superseded_by_a_newer_mark() {
+    let actual = common::run(
+        "Priority",
+        &[
+            "reads push pushed validate commit",
+            "reads push pushed newer supersede",
+            "reads push pushed newer drop commit",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "push0=31|commit1|-|-/0/0",
+            "push0=31|commit1|-|push2=38/1/0",
+            "push0=31|commit1|-|-|-/0/0",
+        ]
+    );
+}
+
+#[test]
+fn visible_history_preempts_a_running_preload_and_ignores_its_late_answer() {
+    let actual = common::run(
+        "Priority",
+        &[
+            "fills released view answer withdraw close",
+            "fills preload view answer close",
+            "fills preload withdraw released",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "send0=20|cancel0+send1=70|-|-|cancel1/0/0/0",
+            "-|send0=70|commit1|-/1/0/0",
+            "-|-|send0=20/1/1/0",
+        ]
+    );
+}
+
+#[test]
+fn a_started_preload_can_commit_during_the_hold_before_the_view_starts() {
+    let actual = common::run(
+        "Priority",
+        &[
+            "fills released answer view stored",
+            "fills released answer withdraw stored",
+        ],
+    );
+    assert_eq!(
+        actual,
+        [
+            "send0=20|commit1|-|timer2=20000+send3=70/1/2/1",
+            "send0=20|commit1|-|timer2=20000/0/0/1",
+        ]
+    );
+}

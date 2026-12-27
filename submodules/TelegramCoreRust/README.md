@@ -2,6 +2,8 @@
 
 This package contains tests only. The Swift implementation remains in the sibling TelegramCore package. Keep the same inputs and expected observations when a Rust implementation becomes available.
 
+See [SyncCoreRust](../SyncCoreRust/README.md) for the Lean decision core and [measured results](Roadmap/RESULTS.md) for both packages.
+
 ## Run the Rust contracts
 
 From this directory, use a current Rust toolchain, Python 3.9 or newer and Xcode on macOS. The reference uses the sibling Swift sources at the recorded revision.
@@ -33,7 +35,7 @@ The SwiftPM target is also named TelegramCoreRustTests. It requires the same gen
 ## Replay from this directory
 
 ```sh
-python3 -B test_runner.py
+python3 -B -m unittest test_runner test_coverage
 python3 -B run.py
 python3 -B run.py --release
 python3 -B run.py sequence batches currency reference

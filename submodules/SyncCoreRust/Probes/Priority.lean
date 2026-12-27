@@ -80,6 +80,11 @@ private def readFlow (commands : List String) : String := Id.run do
     let input : ReadState.Input Nat := match command with
       | "validate" | "open" => .validate key 25
       | "push" => .changed key 31
+      | "fail" => .answered ⟨0⟩ (.failed .transient)
+      | "retry" => .timerFired ⟨1⟩
+      | "pushed" => .answered ⟨0⟩ (.pushed 9)
+      | "supersede" => .committed ⟨1⟩ .superseded
+      | "newer" => .changed key 38
       | "behind" => .answered ⟨0⟩ (.state 24 1)
       | "equal" => .answered ⟨0⟩ (.state 25 1)
       | "commit" => .committed ⟨1⟩ .applied
@@ -92,15 +97,43 @@ private def readFlow (commands : List String) : String := Id.run do
       | .send t _ (.push mark) => s!"push{t.n}={mark}"
       | .commit t _ => s!"commit{t.n}"
       | .cancel t => s!"cancel{t.n}"
-      | .startTimer t _ => s!"timer{t.n}"
+      | .startTimer t ms => s!"timer{t.n}={ms}"
     events := events.push (if names.isEmpty then "-" else String.intercalate "+" names)
   return String.intercalate "|" events.toList ++ s!"/{state.running.length}/{state.wanted.length}"
+
+private def historyFlow (commands : List String) : String := Id.run do
+  let preload : History.Entry := { key := ⟨42, none, 0⟩, direction := .around 20, count := 30 }
+  let view := { preload with direction := .around 70 }
+  let mut state : History.State Nat := History.initial
+  let mut events : Array String := #[]
+  for command in commands do
+    let input : History.Input Nat := match command with
+      | "preload" | "released" => .wanted .preload preload
+      | "view" => .wanted .view view
+      | "close" => .unwanted .view view
+      | "withdraw" => .unwanted .preload preload
+      | "answer" => .answered ⟨0⟩ (.page 9 [20] none none false)
+      | "stored" => .committed ⟨1⟩ .applied
+      | _ => panic! "unknown history input"
+    let result := state.stepHeld (command != "released") input
+    state := result.state
+    let names := result.effects.toList.map fun e => match e with
+      | .send t entry _ => match entry.direction with
+        | .around n => s!"send{t.n}={n}"
+        | _ => "range"
+      | .cancel t => s!"cancel{t.n}"
+      | .commit t _ => s!"commit{t.n}"
+      | .startTimer t ms => s!"timer{t.n}={ms}"
+      | _ => "other"
+    events := events.push (if names.isEmpty then "-" else String.intercalate "+" names)
+  return String.intercalate "|" events.toList ++ s!"/{state.running.length}/{state.wanted.length}/{state.paused.length}"
 
 private def observe (arg : String) : String :=
   match arg.splitOn " " with
   | ["channels", mode, page, id, token] => channelView mode page id token
   | ["history", mode] => history mode
   | ["outbox", mode, kind] => outbox mode kind
+  | "fills" :: commands => historyFlow commands
   | "reads" :: commands => readFlow commands
   | mode :: cap :: commands => timeline mode cap commands
   | _ => "invalid"
