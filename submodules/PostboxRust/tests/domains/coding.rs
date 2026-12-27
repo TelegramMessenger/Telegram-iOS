@@ -777,3 +777,17 @@ fn keyed_required_optional_and_array_strings_preserve_the_leading_mark() {
     );
     check(rows);
 }
+
+#[test]
+fn negative_key_length_ends_the_search_and_keeps_earlier_fields() {
+    let mut rows = vec![];
+    let wire = [field("a", 0, &le32(7)), field("n", 11, &[]), vec![0xfe]].concat();
+    decode(
+        &mut rows,
+        "C19",
+        &wire,
+        json!([["i32", "b"], ["contains", "b"], ["i32", "a"]]),
+        json!([null, false, 7]),
+    );
+    check(rows);
+}

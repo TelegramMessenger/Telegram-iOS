@@ -77,6 +77,7 @@ coding.bounded_readers_reject_incomplete_payloads,C06,D01,bounded readers reject
 coding.codable_array_frames_are_independently_compatible,C07,D01,codable array frames are independently compatible,tests/domains/coding.rs,tests/domains/coding.rs,passed-swift
 coding.decoder_cursor_wraps_and_respects_matching_nil,C05,D01,decoder cursor wraps and respects matching nil,tests/domains/coding.rs,tests/domains/coding.rs,passed-swift
 coding.keyed_required_optional_and_array_strings_preserve_the_leading_mark,C18,D01,keyed required optional and array strings preserve the leading mark,tests/domains/coding.rs,tests/domains/coding.rs,passed-swift
+coding.negative_key_length_ends_the_search_and_keeps_earlier_fields,C19,D01,negative key length ends the search and keeps earlier fields,tests/domains/coding.rs,tests/domains/coding.rs,passed-swift
 coding.object_headers_custom_decoders_and_dictionaries,C04,D01,object headers custom decoders and dictionaries,tests/domains/coding.rs,tests/domains/coding.rs,passed-swift
 coding.primitive_arrays_preserve_order_and_distinguish_missing_from_empty,C03,D01,primitive arrays preserve order and distinguish missing from empty,tests/domains/coding.rs,tests/domains/coding.rs,passed-swift
 coding.read_and_write_buffers_keep_independent_cursors,C08,D01,read and write buffers keep independent cursors,tests/domains/coding.rs,tests/domains/coding.rs,passed-swift
