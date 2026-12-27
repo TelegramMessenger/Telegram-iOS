@@ -1,0 +1,1 @@
+{"id":"buffered-fetch.release.reset_ignored","input":{"events":[{"kind":"reset"},{"kind":"complete"}]},"expected":{"events":[{"kind":"file","after":2,"name":"data","bytes":[]},{"kind":"complete","after":2}],"allocated":["data"]}}

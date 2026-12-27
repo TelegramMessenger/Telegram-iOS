@@ -1,0 +1,19 @@
+{"id":"admin-errors.mutual-contact-required","input":{"errorDescription":"USER_NOT_MUTUAL_CONTACT"},"expected":{"kind":"addMemberError","cause":"notMutualContact"}}
+{"id":"admin-errors.privacy-restricted","input":{"errorDescription":"USER_PRIVACY_RESTRICTED"},"expected":{"kind":"addMemberError","cause":"restricted","hasForbiddenPeer":false}}
+{"id":"admin-errors.target-channel-limit","input":{"errorDescription":"USER_CHANNELS_TOO_MUCH"},"expected":{"kind":"addMemberError","cause":"tooMuchJoined"}}
+{"id":"admin-errors.channel-user-limit","input":{"errorDescription":"USERS_TOO_MUCH"},"expected":{"kind":"addMemberError","cause":"limitExceeded"}}
+{"id":"admin-errors.channel-bot-limit","input":{"errorDescription":"BOTS_TOO_MUCH"},"expected":{"kind":"addMemberError","cause":"tooMuchBots"}}
+{"id":"admin-errors.bot-groups-blocked","input":{"errorDescription":"BOT_GROUPS_BLOCKED"},"expected":{"kind":"addMemberError","cause":"botDoesntSupportGroups"}}
+{"id":"admin-errors.user-kicked","input":{"errorDescription":"USER_KICKED"},"expected":{"kind":"addMemberError","cause":"kicked"}}
+{"id":"admin-errors.ban-rights-required","input":{"errorDescription":"CHAT_ADMIN_BAN_REQUIRED"},"expected":{"kind":"addMemberError","cause":"kicked"}}
+{"id":"admin-errors.invite-rights-required","input":{"errorDescription":"CHAT_ADMIN_INVITE_REQUIRED"},"expected":{"kind":"notMemberCannotInvite"}}
+{"id":"admin-errors.user-blocked","input":{"errorDescription":"USER_BLOCKED"},"expected":{"kind":"userBlocked"}}
+{"id":"admin-errors.channel-admin-limit","input":{"errorDescription":"ADMINS_TOO_MUCH"},"expected":{"kind":"adminsTooMuch"}}
+{"id":"admin-errors.not-participant-at-classifier-boundary","input":{"errorDescription":"USER_NOT_PARTICIPANT"},"expected":{"kind":"generic"}}
+{"id":"admin-errors.missing-admin-rights","input":{"errorDescription":"CHAT_ADMIN_REQUIRED"},"expected":{"kind":"generic"}}
+{"id":"admin-errors.channel-limit-without-target-prefix","input":{"errorDescription":"CHANNELS_TOO_MUCH"},"expected":{"kind":"generic"}}
+{"id":"admin-errors.rate-limited","input":{"errorDescription":"FLOOD_WAIT_30"},"expected":{"kind":"generic"}}
+{"id":"admin-errors.case-sensitive","input":{"errorDescription":"user_blocked"},"expected":{"kind":"generic"}}
+{"id":"admin-errors.no-suffix-stripping","input":{"errorDescription":"ADMINS_TOO_MUCH_2"},"expected":{"kind":"generic"}}
+{"id":"admin-errors.no-whitespace-trimming","input":{"errorDescription":" USER_BLOCKED "},"expected":{"kind":"generic"}}
+{"id":"admin-errors.empty","input":{"errorDescription":""},"expected":{"kind":"generic"}}

@@ -1,0 +1,25 @@
+public struct PeerId {}
+
+public struct TelegramForbiddenInvitePeer {}
+
+func observation(_ error: UpdateChannelAdminRightsError) -> Any {
+    switch error {
+    case .generic:
+        return ["kind": "generic"]
+    case .adminsTooMuch:
+        return ["kind": "adminsTooMuch"]
+    case .notMemberCannotInvite:
+        return ["kind": "notMemberCannotInvite"]
+    case .userBlocked:
+        return ["kind": "userBlocked"]
+    case let .addMemberError(cause):
+        if case let .restricted(peer) = cause {
+            return ["kind": "addMemberError", "cause": "restricted", "hasForbiddenPeer": peer != nil]
+        }
+        return ["kind": "addMemberError", "cause": String(describing: cause)]
+    }
+}
+
+func run(_ x: [String: Any]) -> Any {
+    observation(updateChannelAdminRightsError(errorDescription: x["errorDescription"] as! String))
+}

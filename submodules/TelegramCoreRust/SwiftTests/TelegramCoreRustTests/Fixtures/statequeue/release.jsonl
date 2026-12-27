@@ -1,0 +1,8 @@
+{"id":"statequeue.release.popBatch","input":{"steps":[["last","fetch",7,10],["popBatch",7]]},"expected":{"results":[true,null],"entries":[]}}
+{"id":"statequeue.release.popGap","input":{"steps":[["last","fetch",7,10],["popGap",7]]},"expected":{"results":[true,false],"entries":[]}}
+{"id":"statequeue.release.popProcess","input":{"steps":[["last","fetch",7,10],["popProcess",7]]},"expected":{"results":[true,false],"entries":[]}}
+{"id":"statequeue.release.popCustom","input":{"steps":[["last","fetch",7,10],["popCustom",7]]},"expected":{"results":[true,false],"entries":[]}}
+{"id":"statequeue.release.popEvents","input":{"steps":[["last","fetch",7,10],["popEvents",7]]},"expected":{"results":[true,false],"entries":[]}}
+{"id":"statequeue.release.popBarrier","input":{"steps":[["last","fetch",7,10],["popBarrier",7]]},"expected":{"results":[true,null],"entries":[]}}
+{"id":"statequeue.release.popReplay","input":{"steps":[["last","fetch",7,10],["popReplay",7]]},"expected":{"results":[true,false],"entries":[]}}
+{"id":"statequeue.release.barrierPosition","input":{"steps":[["last","barrier",1,[],[]],["last","gap"],["assertLast"]]},"expected":{"results":[true,false],"entries":[[false,"barrier",1,[],[]],[false,"gap"]]}}

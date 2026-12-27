@@ -1,0 +1,1 @@
+{"id":"fetch.debug.unsatisfiable","input":{"required":[{"range":["0","12"],"priority":0}],"excluded":[],"selection":{"count":1,"partSize":"12","minPartSize":"2","maxPartSize":"4","alignment":"2","boundaryLimit":"32"}},"expected":{"failure":"precondition","source":"Network/FetchV2.swift","line":43}}

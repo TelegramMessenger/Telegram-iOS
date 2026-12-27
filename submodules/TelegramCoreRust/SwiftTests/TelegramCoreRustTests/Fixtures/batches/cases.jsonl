@@ -1,0 +1,12 @@
+{"id":"batches.empty","input":{"groupingKeys":[]},"expected":[]}
+{"id":"batches.ungroupedSingleton","input":{"groupingKeys":[null]},"expected":[[0,1]]}
+{"id":"batches.keyedSingleton","input":{"groupingKeys":["0"]},"expected":[[0,1]]}
+{"id":"batches.adjacentUngrouped","input":{"groupingKeys":[null,null,null]},"expected":[[0,1],[1,2],[2,3]]}
+{"id":"batches.sameKeyAfterGap","input":{"groupingKeys":["7","7",null,"7","7"]},"expected":[[0,2],[2,3],[3,5]]}
+{"id":"batches.sameKeyAfterDifferentKey","input":{"groupingKeys":["7","7","8","8","7","7"]},"expected":[[0,2],[2,4],[4,6]]}
+{"id":"batches.nineConsecutive","input":{"groupingKeys":["7","7","7","7","7","7","7","7","7"]},"expected":[[0,9]]}
+{"id":"batches.tenConsecutive","input":{"groupingKeys":["7","7","7","7","7","7","7","7","7","7"]},"expected":[[0,10]]}
+{"id":"batches.elevenThenUngroupedThenKeyed","input":{"groupingKeys":["7","7","7","7","7","7","7","7","7","7","7",null,null,"7","7"]},"expected":[[0,10],[10,11],[11,12],[12,13],[13,15]]}
+{"id":"batches.multipleFullBatchesAndRemainder","input":{"groupingKeys":["7","7","7","7","7","7","7","7","7","7","7","7","7","7","7","7","7","7","7","7","7"]},"expected":[[0,10],[10,20],[20,21]]}
+{"id":"batches.keyChangeAtLimit","input":{"groupingKeys":[null,"7","7","7","7","7","7","7","7","7","7","8","8"]},"expected":[[0,1],[1,11],[11,13]]}
+{"id":"batches.fullWidthSignedKeys","input":{"groupingKeys":["-9223372036854775808","-9223372036854775808","-1","0","9007199254740992","9007199254740993","9223372036854775807","9223372036854775807"]},"expected":[[0,2],[2,3],[3,4],[4,5],[5,6],[6,8]]}

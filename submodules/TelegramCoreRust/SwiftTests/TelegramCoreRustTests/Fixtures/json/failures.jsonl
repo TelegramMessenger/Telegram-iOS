@@ -1,0 +1,2 @@
+{"id":"json.string_serialization_rejects_non_finite_number","input":{"operation":"nonFiniteSerialization","negative":false},"expected":{"failure":"nonFiniteJSONNumber"}}
+{"id":"json.string_serialization_rejects_negative_infinity","input":{"operation":"nonFiniteSerialization","negative":true},"expected":{"failure":"nonFiniteJSONNumber"}}

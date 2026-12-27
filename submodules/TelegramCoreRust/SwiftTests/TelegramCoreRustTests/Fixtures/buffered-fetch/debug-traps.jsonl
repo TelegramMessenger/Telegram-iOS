@@ -1,0 +1,1 @@
+{"id":"buffered-fetch.debug.reset_ignored","input":{"events":[{"kind":"reset"},{"kind":"complete"}]},"expected":{"failure":"assertion","source":"TelegramEngine/Resources/TelegramEngineResources.swift","line":81}}

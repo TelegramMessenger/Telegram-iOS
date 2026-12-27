@@ -1,0 +1,62 @@
+# TelegramCoreRust
+
+This package contains tests only. The Swift implementation remains in the sibling TelegramCore package. Keep the same inputs and expected observations when a Rust implementation becomes available.
+
+## Run the Rust contracts
+
+From this directory, use a current Rust toolchain, Python 3.9 or newer and Xcode on macOS. The reference uses the sibling Swift sources at the recorded revision.
+
+```sh
+cargo test --locked
+cargo test --locked --release
+cargo test --locked --test messages
+TELEGRAM_CORE_CANDIDATE=/absolute/path/to/adapter cargo test --locked
+```
+
+The files in `tests/` group explicit inputs, calls and expected results by domain. `tests/common/mod.rs` selects either the pinned Swift probes or an executable implementing the protocol below. `tests/corpus.rs` also replays ordinary JSONL cases and adds the optimized fallbacks in release mode. Use the Python runner for isolated crashes, strict protocol checks and repeated execution. The Cargo target contains no replacement implementation. The Rust tests can run against a candidate without Xcode.
+
+See the [roadmap](Roadmap/README.md) for the source inventory, work assignments and acceptance criteria. A green replay covers only the selected operations. The linked suite measures how much of the complete Swift module those tests exercise.
+
+## Run the linked tests
+
+From the repository root, use the configured simulator build environment for TelegramCore. Select an existing booted simulator by its identifier.
+
+```sh
+bazel test --ios_multi_cpus=sim_arm64 \
+  --test_arg="--destination=platform=ios_simulator,id=$UDID" \
+  --test_env=REUSE_GLOBAL_SIMULATOR= \
+  //submodules/TelegramCoreRust:TelegramCoreRustTests
+```
+
+The SwiftPM target is also named TelegramCoreRustTests. It requires the same generated FlatSerialization, Lean bindings and local dependencies as TelegramCore. There is no library product yet. XCTest imports TelegramCore with testing enabled and exercises the real models, algorithms and Postbox codecs. Tests load the ordinary cases from bundled resources. A test that selects zero fixtures fails. Some fixtures require a scripted clock, network or database and are only exercised in the standalone runner.
+
+## Replay from this directory
+
+```sh
+python3 -B test_runner.py
+python3 -B run.py
+python3 -B run.py --release
+python3 -B run.py sequence batches currency reference
+python3 -B run.py --candidate /absolute/path/to/adapter
+```
+
+The native runner uses Xcode on macOS. It checks full-file SHA-256 digests in sources.json, extracts the exact one-based inclusive ranges in Replay/*/source.json and compiles them with test-only dependencies. Each adapter defines a single operation dispatcher. In-memory stores, synchronous signals, simplified identifiers, clocks, atomic containers and typed wire fields exercise local decisions. They cannot establish scheduler, persistence, binary transport or integration parity. The build and reports live in .build/replay. Atomic file tests require a writable filesystem that supports atomic replacement.
+
+Every suite runs in two fresh processes. The compiler profiles include adapter code. The reported line counts map back to the selected original lines only, with shared lines counted once. A filtered run replaces the reports for its mode. Always run all suites before recording totals. Keep these figures separate from linked-module coverage.
+
+## Candidate protocol
+
+The runner calls the candidate executable with one argument, the suite directory name. Read one JSON object per line on stdin. Write exactly one JSON value per line on stdout, in input order. Only input values go to the process. Keep diagnostics on stderr. Exit successfully at EOF. Choose the debug or release candidate binary when invoking the runner. The release flag adds the release-only inputs.
+
+SwiftTests/TelegramCoreRustTests/Fixtures holds the shared contract. Each record has a stable id, input and expected value. The suite and operation determine the schema. Preserve decimal strings for wide integers and bit patterns, array order, duplicates, missing keys, null, booleans and numeric types. Object key order is immaterial. A missing or extra response, duplicate key, differing value, timeout or nonzero exit fails the suite.
+
+- cases.jsonl contains ordinary behavior.
+- release.jsonl contains fallbacks after debug-only assertions. Never send them through the debug reference.
+- debug-traps.jsonl covers Swift assertions and preconditions in a separate child per case. The reference must terminate at the specified source line. A candidate reports the fixture failure object instead of terminating.
+- failures.jsonl contains isolated exceptional cases. On the reference Mac, non-finite JSON values raise an Objective-C exception. The runner checks both the process signal and the exception reason. Return the explicit failure object from a candidate process. A crash in the candidate is a failure.
+
+To extend coverage, identify a source decision and derive both sides of its boundary from the pinned reference. Add an independent expected observation, a case that would expose a plausible regression, and a linked XCTest where feasible. Inspect any discrepancy before updating fixtures. Never bless candidate output automatically.
+
+## Full-module accounting
+
+Use Bazel coverage with the same destination flags, the instrumentation filter `^//submodules/TelegramCore:` and the original targets TelegramCoreTests, TelegramCoreTestsLeanSyncCore, TelegramCoreTestsOneMachine and TelegramCoreTestsSwiftIndex plus TelegramCoreRustTests. Preserve the per-run LCOV files. Run `python3 -B coverage_report.py --output report.json first.lcov second.lcov` to union compatible profiles from the same source revision. Check omitted files and the [review list](BLOCKERS.md) before interpreting any percentage. Generated code, Lean proofs, variant-specific skips, unexecuted functions and decision outcomes need separate review.

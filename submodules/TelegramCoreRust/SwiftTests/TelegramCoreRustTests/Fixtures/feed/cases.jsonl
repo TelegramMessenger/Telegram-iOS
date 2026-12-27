@@ -1,0 +1,27 @@
+{"id":"feed.initial","input":{"op":"read","candidate":{"date":-2147483648,"peer":"1","id":1}},"expected":{"date":-2147483648,"peer":"1","id":1}}
+{"id":"feed.equal","input":{"op":"read","current":{"date":42,"peer":"9007199254740992","id":3},"candidate":{"date":42,"peer":"9007199254740992","id":3}},"expected":null}
+{"id":"feed.earlier","input":{"op":"read","current":{"date":42,"peer":"9007199254740992","id":3},"candidate":{"date":41,"peer":"9007199254740993","id":4}},"expected":null}
+{"id":"feed.later","input":{"op":"read","current":{"date":42,"peer":"9007199254740992","id":3},"candidate":{"date":43,"peer":"1","id":1}},"expected":{"date":43,"peer":"1","id":1}}
+{"id":"feed.max_date","input":{"op":"read","current":{"date":42,"peer":"9007199254740992","id":3},"candidate":{"date":2147483647,"peer":"1","id":1}},"expected":{"date":2147483647,"peer":"1","id":1}}
+{"id":"feed.lower_peer","input":{"op":"read","current":{"date":42,"peer":"9007199254740992","id":3},"candidate":{"date":42,"peer":"9007199254740991","id":4}},"expected":null}
+{"id":"feed.higher_peer","input":{"op":"read","current":{"date":42,"peer":"9007199254740992","id":3},"candidate":{"date":42,"peer":"9007199254740993","id":1}},"expected":{"date":42,"peer":"9007199254740993","id":1}}
+{"id":"feed.lower_id","input":{"op":"read","current":{"date":42,"peer":"9007199254740992","id":3},"candidate":{"date":42,"peer":"9007199254740992","id":2}},"expected":null}
+{"id":"feed.higher_id","input":{"op":"read","current":{"date":42,"peer":"9007199254740992","id":3},"candidate":{"date":42,"peer":"9007199254740992","id":2147483647}},"expected":{"date":42,"peer":"9007199254740992","id":2147483647}}
+{"id":"feed.revalidate_000","input":{"op":"revalidate","entries":false,"loading":false,"newer":false},"expected":"reloadInitial"}
+{"id":"feed.revalidate_001","input":{"op":"revalidate","entries":false,"loading":false,"newer":true},"expected":"reloadInitial"}
+{"id":"feed.revalidate_010","input":{"op":"revalidate","entries":false,"loading":true,"newer":false},"expected":"none"}
+{"id":"feed.revalidate_011","input":{"op":"revalidate","entries":false,"loading":true,"newer":true},"expected":"none"}
+{"id":"feed.revalidate_100","input":{"op":"revalidate","entries":true,"loading":false,"newer":false},"expected":"loadNewer"}
+{"id":"feed.revalidate_101","input":{"op":"revalidate","entries":true,"loading":false,"newer":true},"expected":"none"}
+{"id":"feed.revalidate_110","input":{"op":"revalidate","entries":true,"loading":true,"newer":false},"expected":"none"}
+{"id":"feed.revalidate_111","input":{"op":"revalidate","entries":true,"loading":true,"newer":true},"expected":"none"}
+{"id":"feed.source","input":{"op":"visit","peer":"301","album":[10,11,12],"rank":3,"recommendation":"9223372036854775807","readPeer":"301","readId":10},"expected":{"role":"opened","source":10,"rank":3,"recommendation":"9223372036854775807"}}
+{"id":"feed.album_tail","input":{"op":"visit","peer":"301","album":[10,11,12],"rank":3,"recommendation":"9223372036854775807","readPeer":"301","readId":12},"expected":{"role":"opened","source":10,"rank":3,"recommendation":"9223372036854775807"}}
+{"id":"feed.neighbour","input":{"op":"visit","peer":"301","album":[10,11,12],"rank":3,"recommendation":"9223372036854775807","readPeer":"301","readId":13},"expected":{"role":"neighbour","source":10,"rank":3,"recommendation":"9223372036854775807"}}
+{"id":"feed.other_channel","input":{"op":"visit","peer":"301","album":[10,11,12],"rank":3,"recommendation":"9223372036854775807","readPeer":"302","readId":10},"expected":null}
+{"id":"feed.missing_recommendation_id","input":{"op":"visit","peer":"301","album":[10,11,12],"rank":3,"recommendation":null,"readPeer":"301","readId":11},"expected":{"role":"opened","source":10,"rank":3,"recommendation":null}}
+{"id":"feed.background_immediate","input":{"op":"background","seconds":0},"expected":true}
+{"id":"feed.background_before","input":{"op":"background","seconds":299.999},"expected":true}
+{"id":"feed.background_exact","input":{"op":"background","seconds":300},"expected":true}
+{"id":"feed.background_after","input":{"op":"background","seconds":300.001},"expected":false}
+{"id":"feed.positionDescription","input":{"op":"describe","candidate":{"date":42,"peer":"9007199254740993","id":3}},"expected":"42:2:Id(rawValue: 9007199254740993):3"}

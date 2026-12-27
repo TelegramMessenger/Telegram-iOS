@@ -1,0 +1,15 @@
+{"id":"policy.main_min","input":{"policy":"mainApp","storedDate":-2147483648},"expected":{"requestDate":-2147483648,"replayPolicy":"verified","verifiesTransaction":true,"keepsStoredDate":false}}
+{"id":"policy.extension_min","input":{"policy":"notificationExtension","storedDate":-2147483648},"expected":{"requestDate":2147483647,"replayPolicy":"verifiedKeepingStoredDate","verifiesTransaction":true,"keepsStoredDate":true}}
+{"id":"policy.main_negative","input":{"policy":"mainApp","storedDate":-1},"expected":{"requestDate":-1,"replayPolicy":"verified","verifiesTransaction":true,"keepsStoredDate":false}}
+{"id":"policy.extension_negative","input":{"policy":"notificationExtension","storedDate":-1},"expected":{"requestDate":2147483647,"replayPolicy":"verifiedKeepingStoredDate","verifiesTransaction":true,"keepsStoredDate":true}}
+{"id":"policy.main_zero","input":{"policy":"mainApp","storedDate":0},"expected":{"requestDate":0,"replayPolicy":"verified","verifiesTransaction":true,"keepsStoredDate":false}}
+{"id":"policy.extension_zero","input":{"policy":"notificationExtension","storedDate":0},"expected":{"requestDate":2147483647,"replayPolicy":"verifiedKeepingStoredDate","verifiesTransaction":true,"keepsStoredDate":true}}
+{"id":"policy.main_positive","input":{"policy":"mainApp","storedDate":1},"expected":{"requestDate":1,"replayPolicy":"verified","verifiesTransaction":true,"keepsStoredDate":false}}
+{"id":"policy.extension_positive","input":{"policy":"notificationExtension","storedDate":1},"expected":{"requestDate":2147483647,"replayPolicy":"verifiedKeepingStoredDate","verifiesTransaction":true,"keepsStoredDate":true}}
+{"id":"policy.main_timestamp","input":{"policy":"mainApp","storedDate":1700000000},"expected":{"requestDate":1700000000,"replayPolicy":"verified","verifiesTransaction":true,"keepsStoredDate":false}}
+{"id":"policy.extension_timestamp","input":{"policy":"notificationExtension","storedDate":1700000000},"expected":{"requestDate":2147483647,"replayPolicy":"verifiedKeepingStoredDate","verifiesTransaction":true,"keepsStoredDate":true}}
+{"id":"policy.main_before_max","input":{"policy":"mainApp","storedDate":2147483646},"expected":{"requestDate":2147483646,"replayPolicy":"verified","verifiesTransaction":true,"keepsStoredDate":false}}
+{"id":"policy.extension_before_max","input":{"policy":"notificationExtension","storedDate":2147483646},"expected":{"requestDate":2147483647,"replayPolicy":"verifiedKeepingStoredDate","verifiesTransaction":true,"keepsStoredDate":true}}
+{"id":"policy.main_max","input":{"policy":"mainApp","storedDate":2147483647},"expected":{"requestDate":2147483647,"replayPolicy":"verified","verifiesTransaction":true,"keepsStoredDate":false}}
+{"id":"policy.extension_max","input":{"policy":"notificationExtension","storedDate":2147483647},"expected":{"requestDate":2147483647,"replayPolicy":"verifiedKeepingStoredDate","verifiesTransaction":true,"keepsStoredDate":true}}
+{"id":"policy.reset","input":{"policy":"unverifiedChannelReset"},"expected":{"replayPolicy":"unverifiedChannelReset","verifiesTransaction":false,"keepsStoredDate":false}}

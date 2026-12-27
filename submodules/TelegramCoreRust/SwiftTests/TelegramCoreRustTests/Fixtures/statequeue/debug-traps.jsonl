@@ -1,0 +1,8 @@
+{"id":"statequeue.debug.popBatch","input":{"steps":[["last","fetch",7,10],["popBatch",7]]},"expected":{"failure":"assertion","source":"State/Sync/StateOperationQueue.swift","line":297}}
+{"id":"statequeue.debug.popGap","input":{"steps":[["last","fetch",7,10],["popGap",7]]},"expected":{"failure":"assertion","source":"State/Sync/StateOperationQueue.swift","line":307}}
+{"id":"statequeue.debug.popProcess","input":{"steps":[["last","fetch",7,10],["popProcess",7]]},"expected":{"failure":"assertion","source":"State/Sync/StateOperationQueue.swift","line":316}}
+{"id":"statequeue.debug.popCustom","input":{"steps":[["last","fetch",7,10],["popCustom",7]]},"expected":{"failure":"assertion","source":"State/Sync/StateOperationQueue.swift","line":325}}
+{"id":"statequeue.debug.popEvents","input":{"steps":[["last","fetch",7,10],["popEvents",7]]},"expected":{"failure":"assertion","source":"State/Sync/StateOperationQueue.swift","line":334}}
+{"id":"statequeue.debug.popBarrier","input":{"steps":[["last","fetch",7,10],["popBarrier",7]]},"expected":{"failure":"assertion","source":"State/Sync/StateOperationQueue.swift","line":346}}
+{"id":"statequeue.debug.popReplay","input":{"steps":[["last","fetch",7,10],["popReplay",7]]},"expected":{"failure":"assertion","source":"State/Sync/StateOperationQueue.swift","line":355}}
+{"id":"statequeue.debug.barrierPosition","input":{"steps":[["last","barrier",1,[],[]],["last","gap"],["assertLast"]]},"expected":{"failure":"assertion","source":"State/Sync/StateOperationQueue.swift","line":223}}

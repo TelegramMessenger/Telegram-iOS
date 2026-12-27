@@ -1,0 +1,11 @@
+{"id":"replypeer.crossPeerNoTopics","input":{"destinationPeerId":"1","destinationIsForum":false,"destinationThreadId":null,"replyPeerId":"2","replyThreadId":null},"expected":true}
+{"id":"replypeer.crossPeerSameTopic","input":{"destinationPeerId":"9007199254740992","destinationIsForum":true,"destinationThreadId":"42","replyPeerId":"9007199254740993","replyThreadId":"42"},"expected":true}
+{"id":"replypeer.crossPeerMissingReplyTopic","input":{"destinationPeerId":"1","destinationIsForum":true,"destinationThreadId":"42","replyPeerId":"2","replyThreadId":null},"expected":true}
+{"id":"replypeer.sameForumSiblingTopics","input":{"destinationPeerId":"1","destinationIsForum":true,"destinationThreadId":"42","replyPeerId":"1","replyThreadId":"7"},"expected":true}
+{"id":"replypeer.sameForumSameTopic","input":{"destinationPeerId":"1","destinationIsForum":true,"destinationThreadId":"42","replyPeerId":"1","replyThreadId":"42"},"expected":false}
+{"id":"replypeer.sameForumGeneralTopic","input":{"destinationPeerId":"1","destinationIsForum":true,"destinationThreadId":"42","replyPeerId":"1","replyThreadId":"1"},"expected":true}
+{"id":"replypeer.sameForumAdjacentLargeTopics","input":{"destinationPeerId":"1","destinationIsForum":true,"destinationThreadId":"9223372036854775806","replyPeerId":"1","replyThreadId":"9223372036854775807"},"expected":true}
+{"id":"replypeer.sameForumMissingReplyTopic","input":{"destinationPeerId":"1","destinationIsForum":true,"destinationThreadId":"42","replyPeerId":"1","replyThreadId":null},"expected":false}
+{"id":"replypeer.sameForumMissingDestinationTopic","input":{"destinationPeerId":"1","destinationIsForum":true,"destinationThreadId":null,"replyPeerId":"1","replyThreadId":"42"},"expected":false}
+{"id":"replypeer.sameForumNoTopics","input":{"destinationPeerId":"1","destinationIsForum":true,"destinationThreadId":null,"replyPeerId":"1","replyThreadId":null},"expected":false}
+{"id":"replypeer.sameNonForumDifferentThreads","input":{"destinationPeerId":"1","destinationIsForum":false,"destinationThreadId":"42","replyPeerId":"1","replyThreadId":"1"},"expected":false}

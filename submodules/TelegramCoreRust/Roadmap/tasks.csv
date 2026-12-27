@@ -1,0 +1,1596 @@
+id,depends,model,deliverable,scope
+PIN,,gpt-6.3-astra medium,"Verify private checkout, source hashes, target and configuration manifest",-
+FORMAT,,gpt-6.3-astra medium,"Freeze case schema, comparison rules and negative controls",-
+BUILD,PIN,gpt-6.2-sol high,"Run four reference suites and publish discovery, skips and raw profiles",-
+REPLAY,PIN FORMAT,gpt-6.2-sol high,Implement deterministic reference adapter and offline Rust reader,-
+PILOT,BUILD REPLAY,gpt-6.3-astra medium,"Approve sequence, batching, storage and RPC pilot with planted mismatches",-
+M0001,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0001,M0001 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0001,T0001,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0002,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0002,M0002 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0002,T0002,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0003,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0003,M0003 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0003,T0003,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0004,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0004,M0004 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0004,T0004,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0005,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0005,M0005 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0005,T0005,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0006,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0006,M0006 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0006,T0006,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0007,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0007,M0007 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0007,T0007,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0008,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0008,M0008 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0008,T0008,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0009,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0009,M0009 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0009,T0009,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0010,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0010,M0010 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0010,T0010,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0011,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0011,M0011 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0011,T0011,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0012,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0012,M0012 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0012,T0012,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0013,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0013,M0013 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0013,T0013,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0014,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0014,M0014 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0014,T0014,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0015,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0015,M0015 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0015,T0015,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0016,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0016,M0016 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0016,T0016,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0017,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0017,M0017 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0017,T0017,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0018,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0018,M0018 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0018,T0018,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0019,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests
+T0019,M0019 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests
+V0019,T0019,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests
+M0020,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/SimBind
+T0020,M0020 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/SimBind
+V0020,T0020,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/SimBind
+M0021,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/SimBind
+T0021,M0021 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/SimBind
+V0021,T0021,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/SimBind
+M0022,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/SimBind
+T0022,M0022 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/SimBind
+V0022,T0022,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/SimBind
+M0023,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/SimBind
+T0023,M0023 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/SimBind
+V0023,T0023,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/SimBind
+M0024,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0024,M0024 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0024,T0024,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0025,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0025,M0025 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0025,T0025,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0026,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0026,M0026 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0026,T0026,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0027,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0027,M0027 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0027,T0027,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0028,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0028,M0028 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0028,T0028,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0029,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0029,M0029 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0029,T0029,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0030,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0030,M0030 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0030,T0030,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0031,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0031,M0031 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0031,T0031,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0032,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0032,M0032 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0032,T0032,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0033,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0033,M0033 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0033,T0033,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0034,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0034,M0034 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0034,T0034,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0035,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0035,M0035 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0035,T0035,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0036,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0036,M0036 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0036,T0036,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0037,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0037,M0037 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0037,T0037,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0038,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0038,M0038 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0038,T0038,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0039,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0039,M0039 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0039,T0039,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0040,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0040,M0040 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0040,T0040,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0041,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0041,M0041 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0041,T0041,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0042,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0042,M0042 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0042,T0042,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0043,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0043,M0043 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0043,T0043,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0044,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0044,M0044 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0044,T0044,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0045,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0045,M0045 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0045,T0045,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0046,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0046,M0046 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0046,T0046,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0047,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0047,M0047 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0047,T0047,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0048,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0048,M0048 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0048,T0048,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0049,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0049,M0049 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0049,T0049,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0050,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0050,M0050 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0050,T0050,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0051,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0051,M0051 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0051,T0051,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0052,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0052,M0052 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0052,T0052,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0053,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0053,M0053 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0053,T0053,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0054,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0054,M0054 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0054,T0054,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0055,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0055,M0055 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0055,T0055,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0056,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0056,M0056 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0056,T0056,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0057,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0057,M0057 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0057,T0057,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0058,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0058,M0058 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0058,T0058,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0059,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0059,M0059 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0059,T0059,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0060,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync
+T0060,M0060 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync
+V0060,T0060,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync
+M0061,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync/TruthServer
+T0061,M0061 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync/TruthServer
+V0061,T0061,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync/TruthServer
+M0062,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync/TruthServer
+T0062,M0062 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync/TruthServer
+V0062,T0062,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync/TruthServer
+M0063,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync/TruthServer
+T0063,M0063 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync/TruthServer
+V0063,T0063,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync/TruthServer
+M0064,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync/TruthServer
+T0064,M0064 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync/TruthServer
+V0064,T0064,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync/TruthServer
+M0065,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync/TruthServer
+T0065,M0065 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync/TruthServer
+V0065,T0065,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync/TruthServer
+M0066,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync/TruthServer
+T0066,M0066 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync/TruthServer
+V0066,T0066,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync/TruthServer
+M0067,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync/TruthServer
+T0067,M0067 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync/TruthServer
+V0067,T0067,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync/TruthServer
+M0068,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync/TruthServer
+T0068,M0068 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync/TruthServer
+V0068,T0068,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync/TruthServer
+M0069,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/StateSync/TruthServer
+T0069,M0069 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/StateSync/TruthServer
+V0069,T0069,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/StateSync/TruthServer
+M0070,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/SyncCore
+T0070,M0070 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/SyncCore
+V0070,T0070,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/SyncCore
+M0071,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/SyncCore
+T0071,M0071 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/SyncCore
+V0071,T0071,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/SyncCore
+M0072,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/SyncCore
+T0072,M0072 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/SyncCore
+V0072,T0072,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/SyncCore
+M0073,PIN,gpt-6.2-sol high,Map baseline obligations and existing evidence,Tests/SyncCore
+T0073,M0073 PILOT,gpt-6.2-sol high,Implement baseline acceptance packet,Tests/SyncCore
+V0073,T0073,gpt-6.3-astra medium,Independently challenge baseline packet and verify evidence,Tests/SyncCore
+M0074,PIN,gpt-6.2-sol high,Map build obligations and existing evidence,.
+T0074,M0074 PILOT,gpt-6.2-sol high,Implement build acceptance packet,.
+V0074,T0074,gpt-6.3-astra medium,Independently challenge build packet and verify evidence,.
+M0075,PIN,gpt-6.2-sol high,Map build obligations and existing evidence,Sources/Network
+T0075,M0075 PILOT,gpt-6.2-sol high,Implement build acceptance packet,Sources/Network
+V0075,T0075,gpt-6.3-astra medium,Independently challenge build packet and verify evidence,Sources/Network
+M0076,PIN,gpt-6.2-sol high,Map build obligations and existing evidence,Sources/State
+T0076,M0076 PILOT,gpt-6.2-sol high,Implement build acceptance packet,Sources/State
+V0076,T0076,gpt-6.3-astra medium,Independently challenge build packet and verify evidence,Sources/State
+M0077,PIN,gpt-6.2-sol high,Map build obligations and existing evidence,Sources/TelegramEngine/Messages
+T0077,M0077 PILOT,gpt-6.2-sol high,Implement build acceptance packet,Sources/TelegramEngine/Messages
+V0077,T0077,gpt-6.3-astra medium,Independently challenge build packet and verify evidence,Sources/TelegramEngine/Messages
+M0078,PIN,gpt-6.2-sol high,Map codec obligations and existing evidence,FlatBuffers
+T0078,M0078 PILOT,gpt-6.2-sol high,Implement codec acceptance packet,FlatBuffers
+V0078,T0078,gpt-6.3-astra medium,Independently challenge codec packet and verify evidence,FlatBuffers
+M0079,PIN,gpt-6.2-sol high,Map codec obligations and existing evidence,FlatBuffers/Sources
+T0079,M0079 PILOT,gpt-6.2-sol high,Implement codec acceptance packet,FlatBuffers/Sources
+V0079,T0079,gpt-6.3-astra medium,Independently challenge codec packet and verify evidence,FlatBuffers/Sources
+M0080,PIN,gpt-6.2-sol high,Map codec obligations and existing evidence,FlatBuffers/Sources
+T0080,M0080 PILOT,gpt-6.2-sol high,Implement codec acceptance packet,FlatBuffers/Sources
+V0080,T0080,gpt-6.3-astra medium,Independently challenge codec packet and verify evidence,FlatBuffers/Sources
+M0081,PIN,gpt-6.2-sol high,Map codec obligations and existing evidence,FlatBuffers/Sources
+T0081,M0081 PILOT,gpt-6.2-sol high,Implement codec acceptance packet,FlatBuffers/Sources
+V0081,T0081,gpt-6.3-astra medium,Independently challenge codec packet and verify evidence,FlatBuffers/Sources
+M0082,PIN,gpt-6.2-sol high,Map codec obligations and existing evidence,FlatBuffers/Sources
+T0082,M0082 PILOT,gpt-6.2-sol high,Implement codec acceptance packet,FlatBuffers/Sources
+V0082,T0082,gpt-6.3-astra medium,Independently challenge codec packet and verify evidence,FlatBuffers/Sources
+M0083,PIN,gpt-6.2-sol high,Map codec obligations and existing evidence,FlatBuffers/Tests/FlatBuffersTests
+T0083,M0083 PILOT,gpt-6.2-sol high,Implement codec acceptance packet,FlatBuffers/Tests/FlatBuffersTests
+V0083,T0083,gpt-6.3-astra medium,Independently challenge codec packet and verify evidence,FlatBuffers/Tests/FlatBuffersTests
+M0084,PIN,gpt-6.2-sol high,Map codec obligations and existing evidence,FlatSerialization
+T0084,M0084 PILOT,gpt-6.2-sol high,Implement codec acceptance packet,FlatSerialization
+V0084,T0084,gpt-6.3-astra medium,Independently challenge codec packet and verify evidence,FlatSerialization
+M0085,PIN,gpt-6.2-sol high,Map codec obligations and existing evidence,FlatSerialization/Models
+T0085,M0085 PILOT,gpt-6.2-sol high,Implement codec acceptance packet,FlatSerialization/Models
+V0085,T0085,gpt-6.3-astra medium,Independently challenge codec packet and verify evidence,FlatSerialization/Models
+M0086,PIN,gpt-6.2-sol high,Map codec obligations and existing evidence,FlatSerialization/Models
+T0086,M0086 PILOT,gpt-6.2-sol high,Implement codec acceptance packet,FlatSerialization/Models
+V0086,T0086,gpt-6.3-astra medium,Independently challenge codec packet and verify evidence,FlatSerialization/Models
+M0087,PIN,gpt-6.2-sol high,Map codec obligations and existing evidence,FlatSerialization/Models
+T0087,M0087 PILOT,gpt-6.2-sol high,Implement codec acceptance packet,FlatSerialization/Models
+V0087,T0087,gpt-6.3-astra medium,Independently challenge codec packet and verify evidence,FlatSerialization/Models
+M0088,PIN,gpt-6.2-sol high,Map codec obligations and existing evidence,FlatSerialization/Models
+T0088,M0088 PILOT,gpt-6.2-sol high,Implement codec acceptance packet,FlatSerialization/Models
+V0088,T0088,gpt-6.3-astra medium,Independently challenge codec packet and verify evidence,FlatSerialization/Models
+M0089,PIN,gpt-6.2-sol high,Map codec obligations and existing evidence,FlatSerialization/Models
+T0089,M0089 PILOT,gpt-6.2-sol high,Implement codec acceptance packet,FlatSerialization/Models
+V0089,T0089,gpt-6.3-astra medium,Independently challenge codec packet and verify evidence,FlatSerialization/Models
+M0090,PIN,gpt-6.2-sol high,Map codec obligations and existing evidence,FlatSerialization/Models
+T0090,M0090 PILOT,gpt-6.2-sol high,Implement codec acceptance packet,FlatSerialization/Models
+V0090,T0090,gpt-6.3-astra medium,Independently challenge codec packet and verify evidence,FlatSerialization/Models
+M0091,PIN,gpt-6.2-sol high,Map codec obligations and existing evidence,FlatSerialization/macOS
+T0091,M0091 PILOT,gpt-6.2-sol high,Implement codec acceptance packet,FlatSerialization/macOS
+V0091,T0091,gpt-6.3-astra medium,Independently challenge codec packet and verify evidence,FlatSerialization/macOS
+M0092,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources
+T0092,M0092 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources
+V0092,T0092,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources
+M0093,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources
+T0093,M0093 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources
+V0093,T0093,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources
+M0094,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources
+T0094,M0094 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources
+V0094,T0094,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources
+M0095,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources
+T0095,M0095 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources
+V0095,T0095,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources
+M0096,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Account
+T0096,M0096 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Account
+V0096,T0096,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Account
+M0097,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Account
+T0097,M0097 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Account
+V0097,T0097,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Account
+M0098,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Account
+T0098,M0098 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Account
+V0098,T0098,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Account
+M0099,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Account
+T0099,M0099 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Account
+V0099,T0099,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Account
+M0100,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/AccountManager
+T0100,M0100 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/AccountManager
+V0100,T0100,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/AccountManager
+M0101,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/AccountManager
+T0101,M0101 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/AccountManager
+V0101,T0101,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/AccountManager
+M0102,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/AccountManager
+T0102,M0102 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/AccountManager
+V0102,T0102,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/AccountManager
+M0103,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/AccountManager
+T0103,M0103 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/AccountManager
+V0103,T0103,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/AccountManager
+M0104,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/ApiUtils
+T0104,M0104 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/ApiUtils
+V0104,T0104,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/ApiUtils
+M0105,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/ApiUtils
+T0105,M0105 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/ApiUtils
+V0105,T0105,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/ApiUtils
+M0106,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/ApiUtils
+T0106,M0106 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/ApiUtils
+V0106,T0106,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/ApiUtils
+M0107,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/ApiUtils
+T0107,M0107 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/ApiUtils
+V0107,T0107,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/ApiUtils
+M0108,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/ApiUtils
+T0108,M0108 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/ApiUtils
+V0108,T0108,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/ApiUtils
+M0109,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/ApiUtils
+T0109,M0109 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/ApiUtils
+V0109,T0109,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/ApiUtils
+M0110,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/ApiUtils
+T0110,M0110 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/ApiUtils
+V0110,T0110,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/ApiUtils
+M0111,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/ApiUtils
+T0111,M0111 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/ApiUtils
+V0111,T0111,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/ApiUtils
+M0112,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/ApiUtils
+T0112,M0112 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/ApiUtils
+V0112,T0112,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/ApiUtils
+M0113,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/ChatInputContent
+T0113,M0113 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/ChatInputContent
+V0113,T0113,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/ChatInputContent
+M0114,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/ChatInputContent
+T0114,M0114 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/ChatInputContent
+V0114,T0114,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/ChatInputContent
+M0115,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/ChatInputContent
+T0115,M0115 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/ChatInputContent
+V0115,T0115,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/ChatInputContent
+M0116,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/MacOS
+T0116,M0116 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/MacOS
+V0116,T0116,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/MacOS
+M0117,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Network
+T0117,M0117 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Network
+V0117,T0117,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Network
+M0118,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Network
+T0118,M0118 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Network
+V0118,T0118,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Network
+M0119,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Network
+T0119,M0119 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Network
+V0119,T0119,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Network
+M0120,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Network
+T0120,M0120 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Network
+V0120,T0120,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Network
+M0121,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Network
+T0121,M0121 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Network
+V0121,T0121,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Network
+M0122,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Network
+T0122,M0122 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Network
+V0122,T0122,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Network
+M0123,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Network
+T0123,M0123 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Network
+V0123,T0123,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Network
+M0124,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Network
+T0124,M0124 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Network
+V0124,T0124,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Network
+M0125,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Network
+T0125,M0125 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Network
+V0125,T0125,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Network
+M0126,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Network
+T0126,M0126 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Network
+V0126,T0126,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Network
+M0127,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Network
+T0127,M0127 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Network
+V0127,T0127,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Network
+M0128,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Network
+T0128,M0128 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Network
+V0128,T0128,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Network
+M0129,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Network
+T0129,M0129 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Network
+V0129,T0129,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Network
+M0130,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Network
+T0130,M0130 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Network
+V0130,T0130,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Network
+M0131,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/PendingMessages
+T0131,M0131 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/PendingMessages
+V0131,T0131,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/PendingMessages
+M0132,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/PendingMessages
+T0132,M0132 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/PendingMessages
+V0132,T0132,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/PendingMessages
+M0133,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/PendingMessages
+T0133,M0133 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/PendingMessages
+V0133,T0133,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/PendingMessages
+M0134,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/PendingMessages
+T0134,M0134 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/PendingMessages
+V0134,T0134,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/PendingMessages
+M0135,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/PendingMessages
+T0135,M0135 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/PendingMessages
+V0135,T0135,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/PendingMessages
+M0136,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/PendingMessages
+T0136,M0136 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/PendingMessages
+V0136,T0136,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/PendingMessages
+M0137,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/PendingMessages
+T0137,M0137 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/PendingMessages
+V0137,T0137,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/PendingMessages
+M0138,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SecretChats
+T0138,M0138 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SecretChats
+V0138,T0138,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SecretChats
+M0139,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SecretChats
+T0139,M0139 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SecretChats
+V0139,T0139,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SecretChats
+M0140,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Settings
+T0140,M0140 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Settings
+V0140,T0140,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Settings
+M0141,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Settings
+T0141,M0141 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Settings
+V0141,T0141,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Settings
+M0142,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Settings
+T0142,M0142 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Settings
+V0142,T0142,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Settings
+M0143,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0143,M0143 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0143,T0143,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0144,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0144,M0144 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0144,T0144,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0145,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0145,M0145 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0145,T0145,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0146,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0146,M0146 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0146,T0146,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0147,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0147,M0147 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0147,T0147,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0148,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0148,M0148 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0148,T0148,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0149,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0149,M0149 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0149,T0149,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0150,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0150,M0150 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0150,T0150,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0151,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0151,M0151 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0151,T0151,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0152,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0152,M0152 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0152,T0152,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0153,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0153,M0153 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0153,T0153,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0154,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0154,M0154 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0154,T0154,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0155,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0155,M0155 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0155,T0155,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0156,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0156,M0156 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0156,T0156,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0157,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0157,M0157 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0157,T0157,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0158,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0158,M0158 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0158,T0158,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0159,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0159,M0159 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0159,T0159,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0160,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0160,M0160 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0160,T0160,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0161,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0161,M0161 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0161,T0161,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0162,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0162,M0162 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0162,T0162,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0163,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0163,M0163 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0163,T0163,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0164,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0164,M0164 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0164,T0164,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0165,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0165,M0165 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0165,T0165,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0166,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0166,M0166 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0166,T0166,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0167,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0167,M0167 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0167,T0167,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0168,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0168,M0168 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0168,T0168,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0169,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0169,M0169 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0169,T0169,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0170,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0170,M0170 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0170,T0170,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0171,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0171,M0171 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0171,T0171,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0172,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0172,M0172 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0172,T0172,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0173,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0173,M0173 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0173,T0173,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0174,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0174,M0174 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0174,T0174,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0175,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0175,M0175 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0175,T0175,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0176,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0176,M0176 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0176,T0176,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0177,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0177,M0177 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0177,T0177,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0178,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0178,M0178 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0178,T0178,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0179,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0179,M0179 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0179,T0179,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0180,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0180,M0180 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0180,T0180,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0181,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0181,M0181 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0181,T0181,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0182,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0182,M0182 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0182,T0182,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0183,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0183,M0183 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0183,T0183,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0184,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0184,M0184 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0184,T0184,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0185,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State
+T0185,M0185 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State
+V0185,T0185,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State
+M0186,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Core
+T0186,M0186 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Core
+V0186,T0186,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Core
+M0187,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Core
+T0187,M0187 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Core
+V0187,T0187,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Core
+M0188,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Core
+T0188,M0188 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Core
+V0188,T0188,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Core
+M0189,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Core
+T0189,M0189 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Core
+V0189,T0189,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Core
+M0190,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Core
+T0190,M0190 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Core
+V0190,T0190,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Core
+M0191,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Core
+T0191,M0191 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Core
+V0191,T0191,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Core
+M0192,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Core
+T0192,M0192 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Core
+V0192,T0192,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Core
+M0193,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Core
+T0193,M0193 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Core
+V0193,T0193,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Core
+M0194,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Sync
+T0194,M0194 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Sync
+V0194,T0194,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Sync
+M0195,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Sync
+T0195,M0195 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Sync
+V0195,T0195,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Sync
+M0196,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Sync
+T0196,M0196 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Sync
+V0196,T0196,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Sync
+M0197,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Sync
+T0197,M0197 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Sync
+V0197,T0197,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Sync
+M0198,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Sync
+T0198,M0198 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Sync
+V0198,T0198,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Sync
+M0199,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Sync
+T0199,M0199 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Sync
+V0199,T0199,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Sync
+M0200,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Sync
+T0200,M0200 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Sync
+V0200,T0200,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Sync
+M0201,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Sync
+T0201,M0201 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Sync
+V0201,T0201,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Sync
+M0202,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Sync
+T0202,M0202 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Sync
+V0202,T0202,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Sync
+M0203,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/State/Sync
+T0203,M0203 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/State/Sync
+V0203,T0203,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/State/Sync
+M0204,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Statistics
+T0204,M0204 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Statistics
+V0204,T0204,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Statistics
+M0205,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Statistics
+T0205,M0205 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Statistics
+V0205,T0205,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Statistics
+M0206,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Statistics
+T0206,M0206 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Statistics
+V0206,T0206,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Statistics
+M0207,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Statistics
+T0207,M0207 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Statistics
+V0207,T0207,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Statistics
+M0208,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0208,M0208 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0208,T0208,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0209,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0209,M0209 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0209,T0209,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0210,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0210,M0210 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0210,T0210,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0211,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0211,M0211 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0211,T0211,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0212,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0212,M0212 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0212,T0212,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0213,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0213,M0213 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0213,T0213,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0214,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0214,M0214 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0214,T0214,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0215,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0215,M0215 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0215,T0215,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0216,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0216,M0216 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0216,T0216,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0217,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0217,M0217 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0217,T0217,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0218,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0218,M0218 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0218,T0218,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0219,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0219,M0219 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0219,T0219,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0220,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0220,M0220 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0220,T0220,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0221,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0221,M0221 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0221,T0221,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0222,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0222,M0222 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0222,T0222,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0223,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0223,M0223 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0223,T0223,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0224,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0224,M0224 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0224,T0224,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0225,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0225,M0225 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0225,T0225,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0226,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0226,M0226 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0226,T0226,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0227,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0227,M0227 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0227,T0227,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0228,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0228,M0228 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0228,T0228,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0229,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0229,M0229 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0229,T0229,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0230,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0230,M0230 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0230,T0230,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0231,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0231,M0231 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0231,T0231,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0232,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0232,M0232 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0232,T0232,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0233,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0233,M0233 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0233,T0233,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0234,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0234,M0234 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0234,T0234,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0235,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0235,M0235 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0235,T0235,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0236,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0236,M0236 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0236,T0236,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0237,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0237,M0237 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0237,T0237,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0238,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0238,M0238 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0238,T0238,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0239,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0239,M0239 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0239,T0239,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0240,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0240,M0240 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0240,T0240,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0241,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0241,M0241 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0241,T0241,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0242,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0242,M0242 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0242,T0242,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0243,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0243,M0243 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0243,T0243,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0244,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0244,M0244 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0244,T0244,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0245,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0245,M0245 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0245,T0245,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0246,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0246,M0246 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0246,T0246,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0247,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0247,M0247 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0247,T0247,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0248,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0248,M0248 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0248,T0248,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0249,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0249,M0249 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0249,T0249,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0250,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0250,M0250 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0250,T0250,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0251,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/SyncCore
+T0251,M0251 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/SyncCore
+V0251,T0251,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/SyncCore
+M0252,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine
+T0252,M0252 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine
+V0252,T0252,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine
+M0253,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/AccountData
+T0253,M0253 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/AccountData
+V0253,T0253,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/AccountData
+M0254,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Agent
+T0254,M0254 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Agent
+V0254,T0254,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Agent
+M0255,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Auth
+T0255,M0255 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Auth
+V0255,T0255,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Auth
+M0256,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Calls
+T0256,M0256 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Calls
+V0256,T0256,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Calls
+M0257,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Calls
+T0257,M0257 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Calls
+V0257,T0257,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Calls
+M0258,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Contacts
+T0258,M0258 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Contacts
+V0258,T0258,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Contacts
+M0259,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Contacts
+T0259,M0259 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Contacts
+V0259,T0259,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Contacts
+M0260,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Data
+T0260,M0260 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Data
+V0260,T0260,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Data
+M0261,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Data
+T0261,M0261 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Data
+V0261,T0261,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Data
+M0262,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Data
+T0262,M0262 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Data
+V0262,T0262,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Data
+M0263,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Data
+T0263,M0263 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Data
+V0263,T0263,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Data
+M0264,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Feed
+T0264,M0264 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Feed
+V0264,T0264,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Feed
+M0265,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Feed
+T0265,M0265 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Feed
+V0265,T0265,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Feed
+M0266,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Feed
+T0266,M0266 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Feed
+V0266,T0266,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Feed
+M0267,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Feed
+T0267,M0267 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Feed
+V0267,T0267,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Feed
+M0268,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/HistoryImport
+T0268,M0268 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/HistoryImport
+V0268,T0268,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/HistoryImport
+M0269,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/ItemCache
+T0269,M0269 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/ItemCache
+V0269,T0269,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/ItemCache
+M0270,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/ItemCollections
+T0270,M0270 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/ItemCollections
+V0270,T0270,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/ItemCollections
+M0271,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Localization
+T0271,M0271 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Localization
+V0271,T0271,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Localization
+M0272,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Localization
+T0272,M0272 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Localization
+V0272,T0272,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Localization
+M0273,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0273,M0273 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0273,T0273,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0274,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0274,M0274 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0274,T0274,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0275,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0275,M0275 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0275,T0275,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0276,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0276,M0276 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0276,T0276,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0277,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0277,M0277 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0277,T0277,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0278,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0278,M0278 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0278,T0278,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0279,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0279,M0279 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0279,T0279,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0280,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0280,M0280 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0280,T0280,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0281,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0281,M0281 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0281,T0281,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0282,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0282,M0282 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0282,T0282,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0283,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0283,M0283 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0283,T0283,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0284,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0284,M0284 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0284,T0284,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0285,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0285,M0285 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0285,T0285,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0286,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0286,M0286 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0286,T0286,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0287,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0287,M0287 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0287,T0287,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0288,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0288,M0288 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0288,T0288,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0289,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0289,M0289 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0289,T0289,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0290,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0290,M0290 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0290,T0290,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0291,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0291,M0291 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0291,T0291,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0292,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0292,M0292 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0292,T0292,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0293,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0293,M0293 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0293,T0293,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0294,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0294,M0294 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0294,T0294,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0295,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0295,M0295 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0295,T0295,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0296,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0296,M0296 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0296,T0296,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0297,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0297,M0297 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0297,T0297,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0298,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0298,M0298 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0298,T0298,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0299,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0299,M0299 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0299,T0299,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0300,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Messages
+T0300,M0300 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Messages
+V0300,T0300,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Messages
+M0301,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Notices
+T0301,M0301 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Notices
+V0301,T0301,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Notices
+M0302,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/OrderedLists
+T0302,M0302 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/OrderedLists
+V0302,T0302,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/OrderedLists
+M0303,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Payments
+T0303,M0303 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Payments
+V0303,T0303,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Payments
+M0304,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Payments
+T0304,M0304 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Payments
+V0304,T0304,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Payments
+M0305,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Payments
+T0305,M0305 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Payments
+V0305,T0305,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Payments
+M0306,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Payments
+T0306,M0306 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Payments
+V0306,T0306,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Payments
+M0307,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Payments
+T0307,M0307 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Payments
+V0307,T0307,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Payments
+M0308,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Payments
+T0308,M0308 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Payments
+V0308,T0308,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Payments
+M0309,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Payments
+T0309,M0309 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Payments
+V0309,T0309,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Payments
+M0310,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0310,M0310 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0310,T0310,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0311,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0311,M0311 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0311,T0311,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0312,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0312,M0312 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0312,T0312,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0313,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0313,M0313 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0313,T0313,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0314,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0314,M0314 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0314,T0314,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0315,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0315,M0315 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0315,T0315,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0316,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0316,M0316 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0316,T0316,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0317,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0317,M0317 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0317,T0317,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0318,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0318,M0318 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0318,T0318,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0319,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0319,M0319 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0319,T0319,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0320,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0320,M0320 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0320,T0320,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0321,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0321,M0321 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0321,T0321,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0322,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0322,M0322 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0322,T0322,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0323,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0323,M0323 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0323,T0323,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0324,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0324,M0324 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0324,T0324,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0325,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0325,M0325 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0325,T0325,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0326,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0326,M0326 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0326,T0326,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0327,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0327,M0327 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0327,T0327,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0328,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0328,M0328 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0328,T0328,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0329,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Peers
+T0329,M0329 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Peers
+V0329,T0329,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Peers
+M0330,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Preferences
+T0330,M0330 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Preferences
+V0330,T0330,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Preferences
+M0331,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Privacy
+T0331,M0331 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Privacy
+V0331,T0331,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Privacy
+M0332,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Privacy
+T0332,M0332 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Privacy
+V0332,T0332,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Privacy
+M0333,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Resolve
+T0333,M0333 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Resolve
+V0333,T0333,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Resolve
+M0334,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Resources
+T0334,M0334 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Resources
+V0334,T0334,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Resources
+M0335,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Resources
+T0335,M0335 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Resources
+V0335,T0335,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Resources
+M0336,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/SecureId
+T0336,M0336 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/SecureId
+V0336,T0336,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/SecureId
+M0337,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/SecureId
+T0337,M0337 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/SecureId
+V0337,T0337,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/SecureId
+M0338,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/SecureId
+T0338,M0338 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/SecureId
+V0338,T0338,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/SecureId
+M0339,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/SecureId
+T0339,M0339 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/SecureId
+V0339,T0339,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/SecureId
+M0340,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/SecureId
+T0340,M0340 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/SecureId
+V0340,T0340,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/SecureId
+M0341,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Stickers
+T0341,M0341 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Stickers
+V0341,T0341,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Stickers
+M0342,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Stickers
+T0342,M0342 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Stickers
+V0342,T0342,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Stickers
+M0343,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Stickers
+T0343,M0343 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Stickers
+V0343,T0343,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Stickers
+M0344,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Stickers
+T0344,M0344 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Stickers
+V0344,T0344,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Stickers
+M0345,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Themes
+T0345,M0345 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Themes
+V0345,T0345,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Themes
+M0346,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Utils
+T0346,M0346 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Utils
+V0346,T0346,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Utils
+M0347,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Wallet
+T0347,M0347 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Wallet
+V0347,T0347,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Wallet
+M0348,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Wallet
+T0348,M0348 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Wallet
+V0348,T0348,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Wallet
+M0349,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Wallet
+T0349,M0349 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Wallet
+V0349,T0349,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Wallet
+M0350,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/TelegramEngine/Wallet
+T0350,M0350 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/TelegramEngine/Wallet
+V0350,T0350,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/TelegramEngine/Wallet
+M0351,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Utils
+T0351,M0351 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Utils
+V0351,T0351,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Utils
+M0352,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Utils
+T0352,M0352 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Utils
+V0352,T0352,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Utils
+M0353,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Utils
+T0353,M0353 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Utils
+V0353,T0353,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Utils
+M0354,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Utils
+T0354,M0354 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Utils
+V0354,T0354,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Utils
+M0355,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Utils
+T0355,M0355 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Utils
+V0355,T0355,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Utils
+M0356,PIN,gpt-6.2-sol high,Map contract obligations and existing evidence,Sources/Utils
+T0356,M0356 PILOT,gpt-6.2-sol high,Implement contract acceptance packet,Sources/Utils
+V0356,T0356,gpt-6.3-astra medium,Independently challenge contract packet and verify evidence,Sources/Utils
+M0357,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore
+T0357,M0357 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore
+V0357,T0357,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore
+M0358,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore
+T0358,M0358 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore
+V0358,T0358,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore
+M0359,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Bindings
+T0359,M0359 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Bindings
+V0359,T0359,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Bindings
+M0360,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Bindings/tests
+T0360,M0360 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Bindings/tests
+V0360,T0360,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Bindings/tests
+M0361,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Budget
+T0361,M0361 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Budget
+V0361,T0361,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Budget
+M0362,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Host
+T0362,M0362 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Host
+V0362,T0362,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Host
+M0363,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Host/tests
+T0363,M0363 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Host/tests
+V0363,T0363,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Host/tests
+M0364,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Model
+T0364,M0364 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Model
+V0364,T0364,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Model
+M0365,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Model
+T0365,M0365 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Model
+V0365,T0365,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Model
+M0366,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Model
+T0366,M0366 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Model
+V0366,T0366,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Model
+M0367,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Model
+T0367,M0367 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Model
+V0367,T0367,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Model
+M0368,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Model
+T0368,M0368 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Model
+V0368,T0368,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Model
+M0369,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Model
+T0369,M0369 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Model
+V0369,T0369,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Model
+M0370,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Model
+T0370,M0370 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Model
+V0370,T0370,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Model
+M0371,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Model
+T0371,M0371 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Model
+V0371,T0371,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Model
+M0372,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Model
+T0372,M0372 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Model
+V0372,T0372,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Model
+M0373,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Model
+T0373,M0373 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Model
+V0373,T0373,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Model
+M0374,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Model
+T0374,M0374 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Model
+V0374,T0374,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Model
+M0375,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Model
+T0375,M0375 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Model
+V0375,T0375,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Model
+M0376,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Model/Tests
+T0376,M0376 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Model/Tests
+V0376,T0376,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Model/Tests
+M0377,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Model/Tests
+T0377,M0377 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Model/Tests
+V0377,T0377,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Model/Tests
+M0378,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Model/Tests
+T0378,M0378 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Model/Tests
+V0378,T0378,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Model/Tests
+M0379,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Model/Tests
+T0379,M0379 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Model/Tests
+V0379,T0379,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Model/Tests
+M0380,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Model/Tests
+T0380,M0380 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Model/Tests
+V0380,T0380,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Model/Tests
+M0381,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs
+T0381,M0381 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs
+V0381,T0381,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs
+M0382,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Account
+T0382,M0382 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Account
+V0382,T0382,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Account
+M0383,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Account
+T0383,M0383 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Account
+V0383,T0383,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Account
+M0384,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Account
+T0384,M0384 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Account
+V0384,T0384,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Account
+M0385,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Channels
+T0385,M0385 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Channels
+V0385,T0385,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Channels
+M0386,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Channels
+T0386,M0386 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Channels
+V0386,T0386,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Channels
+M0387,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Channels
+T0387,M0387 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Channels
+V0387,T0387,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Channels
+M0388,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/ChatList
+T0388,M0388 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/ChatList
+V0388,T0388,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/ChatList
+M0389,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/ChatList
+T0389,M0389 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/ChatList
+V0389,T0389,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/ChatList
+M0390,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/ChatList
+T0390,M0390 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/ChatList
+V0390,T0390,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/ChatList
+M0391,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Counters
+T0391,M0391 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Counters
+V0391,T0391,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Counters
+M0392,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Counters
+T0392,M0392 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Counters
+V0392,T0392,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Counters
+M0393,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Counters
+T0393,M0393 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Counters
+V0393,T0393,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Counters
+M0394,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Counters
+T0394,M0394 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Counters
+V0394,T0394,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Counters
+M0395,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Counters
+T0395,M0395 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Counters
+V0395,T0395,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Counters
+M0396,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Counters
+T0396,M0396 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Counters
+V0396,T0396,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Counters
+M0397,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Counters
+T0397,M0397 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Counters
+V0397,T0397,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Counters
+M0398,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Counters
+T0398,M0398 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Counters
+V0398,T0398,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Counters
+M0399,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Counters
+T0399,M0399 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Counters
+V0399,T0399,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Counters
+M0400,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Counters
+T0400,M0400 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Counters
+V0400,T0400,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Counters
+M0401,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Counters
+T0401,M0401 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Counters
+V0401,T0401,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Counters
+M0402,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/History
+T0402,M0402 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/History
+V0402,T0402,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/History
+M0403,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/History
+T0403,M0403 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/History
+V0403,T0403,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/History
+M0404,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/History
+T0404,M0404 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/History
+V0404,T0404,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/History
+M0405,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/History
+T0405,M0405 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/History
+V0405,T0405,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/History
+M0406,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/History
+T0406,M0406 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/History
+V0406,T0406,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/History
+M0407,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/History
+T0407,M0407 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/History
+V0407,T0407,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/History
+M0408,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/History
+T0408,M0408 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/History
+V0408,T0408,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/History
+M0409,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/History
+T0409,M0409 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/History
+V0409,T0409,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/History
+M0410,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/History
+T0410,M0410 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/History
+V0410,T0410,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/History
+M0411,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Index
+T0411,M0411 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Index
+V0411,T0411,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Index
+M0412,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Index
+T0412,M0412 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Index
+V0412,T0412,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Index
+M0413,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Index
+T0413,M0413 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Index
+V0413,T0413,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Index
+M0414,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/LaunchGate
+T0414,M0414 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/LaunchGate
+V0414,T0414,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/LaunchGate
+M0415,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0415,M0415 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0415,T0415,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0416,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0416,M0416 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0416,T0416,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0417,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0417,M0417 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0417,T0417,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0418,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0418,M0418 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0418,T0418,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0419,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0419,M0419 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0419,T0419,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0420,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0420,M0420 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0420,T0420,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0421,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0421,M0421 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0421,T0421,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0422,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0422,M0422 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0422,T0422,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0423,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0423,M0423 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0423,T0423,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0424,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0424,M0424 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0424,T0424,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0425,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0425,M0425 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0425,T0425,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0426,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0426,M0426 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0426,T0426,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0427,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0427,M0427 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0427,T0427,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0428,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0428,M0428 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0428,T0428,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0429,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0429,M0429 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0429,T0429,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0430,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0430,M0430 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0430,T0430,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0431,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0431,M0431 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0431,T0431,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0432,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0432,M0432 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0432,T0432,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0433,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0433,M0433 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0433,T0433,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0434,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0434,M0434 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0434,T0434,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0435,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0435,M0435 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0435,T0435,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0436,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0436,M0436 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0436,T0436,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0437,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0437,M0437 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0437,T0437,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0438,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0438,M0438 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0438,T0438,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0439,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0439,M0439 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0439,T0439,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0440,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0440,M0440 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0440,T0440,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0441,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0441,M0441 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0441,T0441,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0442,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0442,M0442 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0442,T0442,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0443,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0443,M0443 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0443,T0443,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0444,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0444,M0444 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0444,T0444,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0445,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/One
+T0445,M0445 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/One
+V0445,T0445,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/One
+M0446,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Outbox
+T0446,M0446 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Outbox
+V0446,T0446,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Outbox
+M0447,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Outbox
+T0447,M0447 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Outbox
+V0447,T0447,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Outbox
+M0448,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Outbox
+T0448,M0448 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Outbox
+V0448,T0448,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Outbox
+M0449,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Priority
+T0449,M0449 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Priority
+V0449,T0449,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Priority
+M0450,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/ReadState
+T0450,M0450 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/ReadState
+V0450,T0450,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/ReadState
+M0451,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/ReadState
+T0451,M0451 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/ReadState
+V0451,T0451,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/ReadState
+M0452,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/ReadState
+T0452,M0452 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/ReadState
+V0452,T0452,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/ReadState
+M0453,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Refresh
+T0453,M0453 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Refresh
+V0453,T0453,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Refresh
+M0454,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Refresh
+T0454,M0454 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Refresh
+V0454,T0454,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Refresh
+M0455,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Refresh
+T0455,M0455 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Refresh
+V0455,T0455,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Refresh
+M0456,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Refresh
+T0456,M0456 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Refresh
+V0456,T0456,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Refresh
+M0457,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Refs
+T0457,M0457 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Refs
+V0457,T0457,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Refs
+M0458,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Refs
+T0458,M0458 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Refs
+V0458,T0458,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Refs
+M0459,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Refs
+T0459,M0459 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Refs
+V0459,T0459,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Refs
+M0460,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Sched
+T0460,M0460 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Sched
+V0460,T0460,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Sched
+M0461,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Sched
+T0461,M0461 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Sched
+V0461,T0461,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Sched
+M0462,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Sched
+T0462,M0462 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Sched
+V0462,T0462,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Sched
+M0463,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/TopicList
+T0463,M0463 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/TopicList
+V0463,T0463,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/TopicList
+M0464,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/TopicList
+T0464,M0464 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/TopicList
+V0464,T0464,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/TopicList
+M0465,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/TopicList
+T0465,M0465 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/TopicList
+V0465,T0465,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/TopicList
+M0466,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/TopicList
+T0466,M0466 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/TopicList
+V0466,T0466,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/TopicList
+M0467,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/TopicList
+T0467,M0467 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/TopicList
+V0467,T0467,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/TopicList
+M0468,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0468,M0468 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0468,T0468,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0469,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0469,M0469 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0469,T0469,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0470,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0470,M0470 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0470,T0470,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0471,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0471,M0471 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0471,T0471,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0472,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0472,M0472 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0472,T0472,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0473,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0473,M0473 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0473,T0473,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0474,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0474,M0474 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0474,T0474,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0475,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0475,M0475 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0475,T0475,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0476,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0476,M0476 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0476,T0476,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0477,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0477,M0477 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0477,T0477,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0478,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0478,M0478 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0478,T0478,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0479,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0479,M0479 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0479,T0479,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0480,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0480,M0480 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0480,T0480,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0481,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0481,M0481 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0481,T0481,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0482,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0482,M0482 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0482,T0482,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0483,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0483,M0483 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0483,T0483,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0484,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0484,M0484 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0484,T0484,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0485,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0485,M0485 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0485,T0485,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0486,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0486,M0486 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0486,T0486,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0487,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0487,M0487 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0487,T0487,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0488,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0488,M0488 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0488,T0488,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0489,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0489,M0489 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0489,T0489,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0490,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/World
+T0490,M0490 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/World
+V0490,T0490,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/World
+M0491,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Writes
+T0491,M0491 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Writes
+V0491,T0491,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Writes
+M0492,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Writes
+T0492,M0492 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Writes
+V0492,T0492,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Writes
+M0493,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Writes
+T0493,M0493 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Writes
+V0493,T0493,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Writes
+M0494,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Writes
+T0494,M0494 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Writes
+V0494,T0494,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Writes
+M0495,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Proofs/Writes
+T0495,M0495 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Proofs/Writes
+V0495,T0495,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Proofs/Writes
+M0496,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore
+T0496,M0496 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore
+V0496,T0496,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore
+M0497,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/Account
+T0497,M0497 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/Account
+V0497,T0497,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/Account
+M0498,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/Channels
+T0498,M0498 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/Channels
+V0498,T0498,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/Channels
+M0499,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/ChatList
+T0499,M0499 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/ChatList
+V0499,T0499,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/ChatList
+M0500,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/Counters
+T0500,M0500 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/Counters
+V0500,T0500,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/Counters
+M0501,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/History
+T0501,M0501 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/History
+V0501,T0501,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/History
+M0502,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/Index
+T0502,M0502 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/Index
+V0502,T0502,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/Index
+M0503,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/One
+T0503,M0503 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/One
+V0503,T0503,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/One
+M0504,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/One
+T0504,M0504 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/One
+V0504,T0504,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/One
+M0505,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/Outbox
+T0505,M0505 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/Outbox
+V0505,T0505,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/Outbox
+M0506,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/Priority
+T0506,M0506 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/Priority
+V0506,T0506,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/Priority
+M0507,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/ReadState
+T0507,M0507 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/ReadState
+V0507,T0507,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/ReadState
+M0508,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/Refresh
+T0508,M0508 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/Refresh
+V0508,T0508,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/Refresh
+M0509,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/Refs
+T0509,M0509 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/Refs
+V0509,T0509,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/Refs
+M0510,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/Sched
+T0510,M0510 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/Sched
+V0510,T0510,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/Sched
+M0511,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/Tests
+T0511,M0511 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/Tests
+V0511,T0511,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/Tests
+M0512,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/Tests
+T0512,M0512 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/Tests
+V0512,T0512,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/Tests
+M0513,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/Tests
+T0513,M0513 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/Tests
+V0513,T0513,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/Tests
+M0514,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/Tests/SchedEquiv
+T0514,M0514 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/Tests/SchedEquiv
+V0514,T0514,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/Tests/SchedEquiv
+M0515,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/Tests/SchedEquiv
+T0515,M0515 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/Tests/SchedEquiv
+V0515,T0515,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/Tests/SchedEquiv
+M0516,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/TopicList
+T0516,M0516 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/TopicList
+V0516,T0516,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/TopicList
+M0517,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/SyncCore/Writes
+T0517,M0517 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/SyncCore/Writes
+V0517,T0517,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/SyncCore/Writes
+M0518,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Tools
+T0518,M0518 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Tools
+V0518,T0518,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Tools
+M0519,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Tools
+T0519,M0519 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Tools
+V0519,T0519,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Tools
+M0520,PIN,gpt-6.2-sol high,Map model obligations and existing evidence,SyncCore/Tools/tests
+T0520,M0520 PILOT,gpt-6.2-sol high,Implement model acceptance packet,SyncCore/Tools/tests
+V0520,T0520,gpt-6.3-astra medium,Independently challenge model packet and verify evidence,SyncCore/Tools/tests
+G00,V0001 V0002 V0003 V0004 V0005 V0006 V0007 V0008 V0009 V0010 V0011 V0012 V0013 V0014 V0015 V0016 V0017 V0018 V0019 V0020,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G01,V0021 V0022 V0023 V0024 V0025 V0026 V0027 V0028 V0029 V0030 V0031 V0032 V0033 V0034 V0035 V0036 V0037 V0038 V0039 V0040,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G02,V0041 V0042 V0043 V0044 V0045 V0046 V0047 V0048 V0049 V0050 V0051 V0052 V0053 V0054 V0055 V0056 V0057 V0058 V0059 V0060,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G03,V0061 V0062 V0063 V0064 V0065 V0066 V0067 V0068 V0069 V0070 V0071 V0072 V0073 V0074 V0075 V0076 V0077 V0078 V0079 V0080,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G04,V0081 V0082 V0083 V0084 V0085 V0086 V0087 V0088 V0089 V0090 V0091 V0092 V0093 V0094 V0095 V0096 V0097 V0098 V0099 V0100,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G05,V0101 V0102 V0103 V0104 V0105 V0106 V0107 V0108 V0109 V0110 V0111 V0112 V0113 V0114 V0115 V0116 V0117 V0118 V0119 V0120,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G06,V0121 V0122 V0123 V0124 V0125 V0126 V0127 V0128 V0129 V0130 V0131 V0132 V0133 V0134 V0135 V0136 V0137 V0138 V0139 V0140,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G07,V0141 V0142 V0143 V0144 V0145 V0146 V0147 V0148 V0149 V0150 V0151 V0152 V0153 V0154 V0155 V0156 V0157 V0158 V0159 V0160,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G08,V0161 V0162 V0163 V0164 V0165 V0166 V0167 V0168 V0169 V0170 V0171 V0172 V0173 V0174 V0175 V0176 V0177 V0178 V0179 V0180,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G09,V0181 V0182 V0183 V0184 V0185 V0186 V0187 V0188 V0189 V0190 V0191 V0192 V0193 V0194 V0195 V0196 V0197 V0198 V0199 V0200,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G10,V0201 V0202 V0203 V0204 V0205 V0206 V0207 V0208 V0209 V0210 V0211 V0212 V0213 V0214 V0215 V0216 V0217 V0218 V0219 V0220,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G11,V0221 V0222 V0223 V0224 V0225 V0226 V0227 V0228 V0229 V0230 V0231 V0232 V0233 V0234 V0235 V0236 V0237 V0238 V0239 V0240,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G12,V0241 V0242 V0243 V0244 V0245 V0246 V0247 V0248 V0249 V0250 V0251 V0252 V0253 V0254 V0255 V0256 V0257 V0258 V0259 V0260,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G13,V0261 V0262 V0263 V0264 V0265 V0266 V0267 V0268 V0269 V0270 V0271 V0272 V0273 V0274 V0275 V0276 V0277 V0278 V0279 V0280,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G14,V0281 V0282 V0283 V0284 V0285 V0286 V0287 V0288 V0289 V0290 V0291 V0292 V0293 V0294 V0295 V0296 V0297 V0298 V0299 V0300,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G15,V0301 V0302 V0303 V0304 V0305 V0306 V0307 V0308 V0309 V0310 V0311 V0312 V0313 V0314 V0315 V0316 V0317 V0318 V0319 V0320,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G16,V0321 V0322 V0323 V0324 V0325 V0326 V0327 V0328 V0329 V0330 V0331 V0332 V0333 V0334 V0335 V0336 V0337 V0338 V0339 V0340,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G17,V0341 V0342 V0343 V0344 V0345 V0346 V0347 V0348 V0349 V0350 V0351 V0352 V0353 V0354 V0355 V0356 V0357 V0358 V0359 V0360,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G18,V0361 V0362 V0363 V0364 V0365 V0366 V0367 V0368 V0369 V0370 V0371 V0372 V0373 V0374 V0375 V0376 V0377 V0378 V0379 V0380,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G19,V0381 V0382 V0383 V0384 V0385 V0386 V0387 V0388 V0389 V0390 V0391 V0392 V0393 V0394 V0395 V0396 V0397 V0398 V0399 V0400,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G20,V0401 V0402 V0403 V0404 V0405 V0406 V0407 V0408 V0409 V0410 V0411 V0412 V0413 V0414 V0415 V0416 V0417 V0418 V0419 V0420,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G21,V0421 V0422 V0423 V0424 V0425 V0426 V0427 V0428 V0429 V0430 V0431 V0432 V0433 V0434 V0435 V0436 V0437 V0438 V0439 V0440,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G22,V0441 V0442 V0443 V0444 V0445 V0446 V0447 V0448 V0449 V0450 V0451 V0452 V0453 V0454 V0455 V0456 V0457 V0458 V0459 V0460,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G23,V0461 V0462 V0463 V0464 V0465 V0466 V0467 V0468 V0469 V0470 V0471 V0472 V0473 V0474 V0475 V0476 V0477 V0478 V0479 V0480,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G24,V0481 V0482 V0483 V0484 V0485 V0486 V0487 V0488 V0489 V0490 V0491 V0492 V0493 V0494 V0495 V0496 V0497 V0498 V0499 V0500,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+G25,V0501 V0502 V0503 V0504 V0505 V0506 V0507 V0508 V0509 V0510 V0511 V0512 V0513 V0514 V0515 V0516 V0517 V0518 V0519 V0520,gpt-6.3-astra medium,"Reconcile ownership, missing branches and duplicate cases",-
+JOIN,G00 G01 G02 G03 G04 G05 G06 G07 G08 G09 G10 G11 G12 G13 G14 G15 G16 G17 G18 G19 G20 G21 G22 G23 G24 G25,gpt-6.2-sol high,Run cross-domain scenarios and rebuild coverage matrix,-
+FREEZE,JOIN,gpt-6.3-astra medium,Audit gaps and sign immutable reference corpus,-
+SWAP,FREEZE,gpt-6.2-sol high,"Run candidate replay, dual reads, switch and rollback drill",-
+EXIT,SWAP,gpt-6.3-astra medium,Verify parity and migration criteria,-

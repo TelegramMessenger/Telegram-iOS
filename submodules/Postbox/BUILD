@@ -53,6 +53,7 @@ package_group(
     name = "test_clients",
     packages = [
         "//Tests/ComposerHarness",
+        "//submodules/TelegramCoreRust",
         "//submodules/TelegramStringFormatting",
         "//submodules/TelegramUI/Components/Chat/ChatMessageItemCommon",
         "//submodules/TelegramUI/Components/Chat/ChatRichTextEditorComposer",

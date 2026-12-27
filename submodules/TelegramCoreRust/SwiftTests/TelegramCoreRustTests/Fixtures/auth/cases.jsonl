@@ -1,0 +1,21 @@
+{"id":"auth.code_phone_preserves_leading_zero","input":{"operation":"code","fields":{"t":0,"c":"001234"}},"expected":{"kind":"phoneCode","value":"001234","encoded":{"t":0,"c":"001234"}}}
+{"id":"auth.code_email_preserves_whitespace","input":{"operation":"code","fields":{"t":1,"c":" 0042 "}},"expected":{"kind":"emailCode","value":" 0042 ","encoded":{"t":1,"c":" 0042 "}}}
+{"id":"auth.code_apple_preserves_token","input":{"operation":"code","fields":{"t":2,"c":"apple.synthetic.signature"}},"expected":{"kind":"appleToken","value":"apple.synthetic.signature","encoded":{"t":2,"c":"apple.synthetic.signature"}}}
+{"id":"auth.code_google_preserves_token","input":{"operation":"code","fields":{"t":3,"c":"google.synthetic.signature"}},"expected":{"kind":"googleToken","value":"google.synthetic.signature","encoded":{"t":3,"c":"google.synthetic.signature"}}}
+{"id":"auth.code_missing_type_defaults_to_phone","input":{"operation":"code","fields":{"c":"123"}},"expected":{"kind":"phoneCode","value":"123","encoded":{"t":0,"c":"123"}}}
+{"id":"auth.code_missing_both_fields","input":{"operation":"code","fields":{}},"expected":{"kind":"phoneCode","value":"","encoded":{"t":0,"c":""}}}
+{"id":"auth.code_email_missing_value","input":{"operation":"code","fields":{"t":1}},"expected":{"kind":"emailCode","value":"","encoded":{"t":1,"c":""}}}
+{"id":"auth.code_apple_missing_value","input":{"operation":"code","fields":{"t":2}},"expected":{"kind":"appleToken","value":"","encoded":{"t":2,"c":""}}}
+{"id":"auth.code_google_missing_value","input":{"operation":"code","fields":{"t":3}},"expected":{"kind":"googleToken","value":"","encoded":{"t":3,"c":""}}}
+{"id":"auth.code_ignores_extra_fields","input":{"operation":"code","fields":{"t":0,"c":"١٢٣","extra":"unused"}},"expected":{"kind":"phoneCode","value":"١٢٣","encoded":{"t":0,"c":"١٢٣"}}}
+{"id":"auth.sim_zero_flags","input":{"operation":"simCheckRequired","flags":0},"expected":{"required":false}}
+{"id":"auth.sim_bit_zero_only","input":{"operation":"simCheckRequired","flags":1},"expected":{"required":false}}
+{"id":"auth.sim_bit_one_only","input":{"operation":"simCheckRequired","flags":2},"expected":{"required":true}}
+{"id":"auth.sim_bits_zero_and_one","input":{"operation":"simCheckRequired","flags":3},"expected":{"required":true}}
+{"id":"auth.sim_bit_two_only","input":{"operation":"simCheckRequired","flags":4},"expected":{"required":false}}
+{"id":"auth.sim_signed_minimum","input":{"operation":"simCheckRequired","flags":-2147483648},"expected":{"required":false}}
+{"id":"auth.sim_signed_minimum_with_bit_one","input":{"operation":"simCheckRequired","flags":-2147483646},"expected":{"required":true}}
+{"id":"auth.sim_signed_maximum","input":{"operation":"simCheckRequired","flags":2147483647},"expected":{"required":true}}
+{"id":"auth.notice_optional_skips_callback","input":{"operation":"simCheckNotice","required":false,"notice":{"key":"sim","value":"pending"}},"expected":{"calls":0,"entries":[]}}
+{"id":"auth.notice_required_callback_has_no_entry","input":{"operation":"simCheckNotice","required":true,"notice":null},"expected":{"calls":1,"entries":[]}}
+{"id":"auth.notice_required_stores_entry","input":{"operation":"simCheckNotice","required":true,"notice":{"key":"sim","value":"pending"}},"expected":{"calls":1,"entries":[{"key":"sim","value":"pending"}]}}
