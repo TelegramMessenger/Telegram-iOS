@@ -2,6 +2,8 @@
 mod accounts;
 #[path = "linked/admin_logs.rs"]
 mod admin_logs;
+#[path = "linked/attach_bots.rs"]
+mod attach_bots;
 #[path = "linked/authorization.rs"]
 mod authorization;
 #[path = "linked/boosts.rs"]
@@ -25,6 +27,8 @@ mod contact_requests;
 mod enqueue;
 #[path = "linked/entities.rs"]
 mod entities;
+#[path = "linked/ephemeral.rs"]
+mod ephemeral;
 #[path = "linked/files.rs"]
 mod files;
 #[path = "linked/folders.rs"]
@@ -37,6 +41,8 @@ mod gifts;
 mod group_calls;
 #[path = "linked/groups.rs"]
 mod groups;
+#[path = "linked/history_import.rs"]
+mod history_import;
 #[path = "linked/input_pages.rs"]
 mod input_pages;
 #[path = "linked/invitations.rs"]
@@ -63,12 +69,18 @@ mod quick_replies;
 mod reactions_rpc;
 #[path = "linked/reply_threads.rs"]
 mod reply_threads;
+#[path = "linked/sparse_lists.rs"]
+mod sparse_lists;
+#[path = "linked/standalone.rs"]
+mod standalone;
 #[path = "linked/stars.rs"]
 mod stars;
 #[path = "linked/statistics_requests.rs"]
 mod statistics_requests;
 #[path = "linked/sticker_requests.rs"]
 mod sticker_requests;
+#[path = "linked/store_payments.rs"]
+mod store_payments;
 #[path = "linked/stories.rs"]
 mod stories;
 #[path = "linked/story_lists.rs"]
@@ -81,6 +93,8 @@ mod translations;
 mod uploads;
 #[path = "linked/users.rs"]
 mod users;
+#[path = "linked/view_tracker.rs"]
+mod view_tracker;
 #[path = "linked/web_previews.rs"]
 mod web_previews;
 #[path = "linked/web_views.rs"]

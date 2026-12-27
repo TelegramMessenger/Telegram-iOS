@@ -460,3 +460,62 @@ fn auto_translation_uses_the_channel_hash_and_ignores_unsupported_peers() {
         ]}),
     )]);
 }
+
+#[test]
+fn bot_username_checks_omit_peer_ids_and_classify_all_server_outcomes() {
+    let method = "bots.checkUsername";
+    let names = ["FirstBot", "SecondBot", "ThirdBot", "FourthBot", "FifthBot"];
+    let requests = names.map(|name| wire([words(&[0xe3ac4c61, 0]), text(name)]));
+    let actions = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| json!({"op":"availability","domain":"bot","peer":900+i,"name":name}))
+        .collect();
+    check([contract(
+        setup(&[], vec![]),
+        json!({(method):[words(&[TRUE]),words(&[FALSE]),"USERNAME_OCCUPIED","USERNAME_PURCHASE_AVAILABLE","USERNAME_INVALID"]}),
+        actions,
+        vec![
+            json!("available"),
+            json!("taken"),
+            json!("taken"),
+            json!("purchaseAvailable"),
+            json!("invalid"),
+        ],
+        json!({(method):requests}),
+    )]);
+}
+
+#[test]
+fn missing_groups_use_empty_channel_and_share_channel_error_mapping() {
+    let mut actions = Vec::new();
+    let mut requests = Vec::new();
+    let mut replies = Vec::new();
+    let mut trace = Vec::new();
+    for (peer, input) in [
+        (GROUP + 84, words(&[0xee8c1e86])),
+        (CHANNEL + 85, input_channel(85, 2385)),
+    ] {
+        for (name, error, result) in [
+            ("TakenName", "USERNAME_OCCUPIED", "taken"),
+            (
+                "BuyName",
+                "USERNAME_PURCHASE_AVAILABLE",
+                "purchaseAvailable",
+            ),
+            ("OtherName", "CHANNEL_PRIVATE", "invalid"),
+        ] {
+            actions.push(json!({"op":"availability","domain":"peer","peer":peer,"name":name}));
+            requests.push(wire([words(&[0x10e6bd2c]), input.clone(), text(name)]));
+            replies.push(error);
+            trace.push(json!(result));
+        }
+    }
+    check([contract(
+        setup(&[], vec![channel(85, 2385, "Channel 85")]),
+        json!({(VALIDATE_CHANNEL):replies}),
+        actions,
+        trace,
+        json!({(VALIDATE_CHANNEL):requests}),
+    )]);
+}
