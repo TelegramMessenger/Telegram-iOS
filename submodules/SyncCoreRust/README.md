@@ -39,13 +39,13 @@ Lean can specialize generic definitions inside a probe. Code emitted into the pr
 
 ## Reference measurement
 
-At TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`, 264 Rust tests passed in debug, release and compiled coverage mode using 28 probes. All 62 production modules had hits. The [per-module report](coverage.csv) uses the original module names to identify the corresponding generated C files.
+At TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`, 324 Rust tests passed in debug, release and compiled coverage mode using 37 probes. All 62 production modules had hits. The [per-module report](coverage.csv) uses the original module names to identify the corresponding generated C files.
 
 | Generated C | Hit | Total | Coverage |
 |---|---:|---:|---:|
-| Lines | 66,796 | 227,927 | 29.31% |
-| Functions | 1,352 | 8,561 | 15.79% |
-| Branches | 6,007 | 15,814 | 37.99% |
-| Regions | 13,177 | 40,442 | 32.58% |
+| Lines | 79,497 | 227,927 | 34.88% |
+| Functions | 1,517 | 8,561 | 17.72% |
+| Branches | 7,438 | 15,814 | 47.03% |
+| Regions | 15,348 | 40,442 | 37.95% |
 
 Coverage runs use the original 4.36.0 compiler and unoptimized generated code. Review generated helpers separately before attributing a gap to a source decision. Keep the full raw denominator. The ordinary interpreter runs and compiled runs share the same assertions. Each probe projects selected fields, so a pass does not guarantee unobserved side effects or every possible event order.
