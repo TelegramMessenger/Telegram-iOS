@@ -4,6 +4,8 @@ mod accounts;
 mod admin_logs;
 #[path = "linked/attach_bots.rs"]
 mod attach_bots;
+#[path = "linked/auctions.rs"]
+mod auctions;
 #[path = "linked/authorization.rs"]
 mod authorization;
 #[path = "linked/boosts.rs"]
@@ -55,6 +57,8 @@ mod groups;
 mod history_import;
 #[path = "linked/input_pages.rs"]
 mod input_pages;
+#[path = "linked/interactive_reads.rs"]
+mod interactive_reads;
 #[path = "linked/invitations.rs"]
 mod invitations;
 #[path = "linked/message_actions.rs"]
@@ -71,8 +75,12 @@ mod peer_facade;
 mod peer_membership;
 #[path = "linked/peer_photos.rs"]
 mod peer_photos;
+#[path = "linked/peer_reports.rs"]
+mod peer_reports;
 #[path = "linked/pending_content.rs"]
 mod pending_content;
+#[path = "linked/pending_manager.rs"]
+mod pending_manager;
 #[path = "linked/pins.rs"]
 mod pins;
 #[path = "linked/poll_requests.rs"]
@@ -93,6 +101,8 @@ mod standalone;
 mod stars;
 #[path = "linked/statistics_requests.rs"]
 mod statistics_requests;
+#[path = "linked/sticker_installs.rs"]
+mod sticker_installs;
 #[path = "linked/sticker_requests.rs"]
 mod sticker_requests;
 #[path = "linked/store_payments.rs"]
@@ -101,6 +111,10 @@ mod store_payments;
 mod stories;
 #[path = "linked/story_lists.rs"]
 mod story_lists;
+#[path = "linked/story_viewers.rs"]
+mod story_viewers;
+#[path = "linked/sync_hosts.rs"]
+mod sync_hosts;
 #[path = "linked/themes.rs"]
 mod themes;
 #[path = "linked/translations.rs"]
