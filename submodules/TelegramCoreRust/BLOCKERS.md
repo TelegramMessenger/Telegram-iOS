@@ -95,3 +95,12 @@ The Rust tests under `tests/linked/secret_in_*.rs` pin the current behavior.
 - SecretChats/SecretChatLayerNegotiation.swift, secretChatCommonSupportedLayer returns layer 144 for every layer it does not list, including lower ones such as 66.
 - State/ProcessSecretChatIncomingDecryptedOperations.swift, a resend request that covers a missing outgoing entry skips all incoming processing for that pass.
 - In the same file, the parsers for layers 73, 101 and 144 read the preview of an external document and then create the file without previews.
+
+## Calls
+
+The Rust tests under `tests/linked/calls_*.rs` pin the current behavior.
+
+- State/CallSessionManager.swift, a conference invitation that becomes stopped is removed without calling ringingStatesUpdated. Subscribers keep showing the call.
+- State/ConferenceCallE2EContext.swift, the requests that remove participants map success to true and pollBlocksAndRetry to false, and the result is read as shouldRetry. Successful removals are sent again and failed ones are forgotten.
+- TelegramEngine/Calls/GroupCalls.swift, sending without a random ID generates one ID for the local message and another for the request, so the local message never receives the server ID.
+- In the same file, the message limits from `stars_groupcall_message_limits` store a pin period of 0 for every nonzero value. The tests also show that the whole list is ignored for JSON numbers.

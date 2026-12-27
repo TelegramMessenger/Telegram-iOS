@@ -42,6 +42,11 @@ private def table {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys :
     if @decide _ (same x y) then some (toString index) else none))
 
 @[noinline, nospecialize]
+private def tableAgain {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys : List α) : String :=
+  String.intercalate "/" (xs.map fun x => String.intercalate "," (ys.zipIdx.filterMap fun (y, index) =>
+    if @decide _ (same x y) then some (toString index) else none))
+
+@[noinline, nospecialize]
 private def shows {α : Type} (print : α → Nat → Std.Format) (xs : List α) : String :=
   String.intercalate " | " (xs.map fun x => clean (print x 0))
 
@@ -67,6 +72,11 @@ private def dispatch {α : Type} {Args : Nat → Type} {tag : α → Nat}
 private def tableP {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
     (xs ys : List (F Nat)) : String :=
   table (@same Nat _) xs ys
+
+@[noinline, nospecialize]
+private def tablePAgain {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
+    (xs ys : List (F Nat)) : String :=
+  tableAgain (@same Nat _) xs ys
 
 @[noinline, nospecialize]
 private def showsP {F : Type → Type} (print : {H : Type} → [Repr H] → F H → Nat → Std.Format)
@@ -406,15 +416,15 @@ private def observeCase (arg : String) : Option String := do
 
 private def observeTypes (kind name : String) (n m : Nat) : Option String :=
   match [kind, name] with
-  | ["eq", "Account.Request"] => return agree (table @SyncCore.Account.instDecidableEqRequest (allAccountRequest n) (allAccountRequest m)) [table @SyncCore.Account.instDecidableEqRequest.decEq (allAccountRequest n) (allAccountRequest m)]
-  | ["repr", "Account.Request"] => return agree (shows @SyncCore.Account.instReprRequest.repr (printedAccountRequest n)) [shows (@SyncCore.Account.instReprRequest).reprPrec (printedAccountRequest n)]
+  | ["eq", "Account.Request"] => return agree (table @SyncCore.Account.instDecidableEqRequest (allAccountRequest n) (allAccountRequest m)) [tableAgain @SyncCore.Account.instDecidableEqRequest.decEq (allAccountRequest n) (allAccountRequest m)]
+  | ["repr", "Account.Request"] => let xs := printedAccountRequest n; return agree (shows @SyncCore.Account.instReprRequest.repr xs) [showsAt (@SyncCore.Account.instReprRequest).reprPrec 0 xs]
   | ["argument", "Account.Request"] => return showsAt @SyncCore.Account.instReprRequest.repr 1024 (printedAccountRequest n)
   | ["match", "Account.Request"] => return String.intercalate "," [dispatch (Args := SyncCore.Account.Request.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Account.Request.ctorIdx)
         (@SyncCore.Account.Request.ctorElim (motive := fun _ => String)) 0 (SyncCore.Account.Request.firstPage n (n+1)) rfl (PULift.up fun _ _ => "firstPage"),
       dispatch (Args := SyncCore.Account.Request.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Account.Request.ctorIdx)
         (@SyncCore.Account.Request.ctorElim (motive := fun _ => String)) 1 (SyncCore.Account.Request.getDifference (SyncCore.AccountState.mk n (n+1) (n+2) (n+3)) (some (n+1))) rfl (PULift.up fun _ _ => "getDifference")]
   | ["default", "Account.Request"] => return shows (@SyncCore.Account.instReprRequest).reprPrec [(@SyncCore.Account.instInhabitedRequest).default, @SyncCore.Account.instInhabitedRequest.default]
-  | ["eq", "Account.Answer"] => return agree (tableP (F := SyncCore.Account.Answer) @SyncCore.Account.instDecidableEqAnswer (allAccountAnswer n) (allAccountAnswer m)) [tableP (F := SyncCore.Account.Answer) @SyncCore.Account.instDecidableEqAnswer.decEq (allAccountAnswer n) (allAccountAnswer m)]
+  | ["eq", "Account.Answer"] => return agree (tableP (F := SyncCore.Account.Answer) @SyncCore.Account.instDecidableEqAnswer (allAccountAnswer n) (allAccountAnswer m)) [tablePAgain (F := SyncCore.Account.Answer) @SyncCore.Account.instDecidableEqAnswer.decEq (allAccountAnswer n) (allAccountAnswer m)]
   | ["repr", "Account.Answer"] => return agree (showsP (F := SyncCore.Account.Answer) @SyncCore.Account.instReprAnswer.repr (printedAccountAnswer n)) [showsQ (F := SyncCore.Account.Answer) @SyncCore.Account.instReprAnswer (printedAccountAnswer n)]
   | ["argument", "Account.Answer"] => return showsAtP (F := SyncCore.Account.Answer) @SyncCore.Account.instReprAnswer.repr 1024 (printedAccountAnswer n)
   | ["match", "Account.Answer"] => return String.intercalate "," [dispatch (Args := SyncCore.Account.Answer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Account.Answer.ctorIdx)
@@ -431,18 +441,18 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
         (@SyncCore.Account.Answer.ctorElim (H := Nat) (motive := fun _ => String)) 5 (@SyncCore.Account.Answer.failed Nat (SyncCore.RequestError.floodWait n)) rfl (PULift.up fun _ => "failed")]
   | ["default", "Account.Answer"] => return showsQ (F := SyncCore.Account.Answer) @SyncCore.Account.instReprAnswer [inhabitedP (F := SyncCore.Account.Answer) @SyncCore.Account.instInhabitedAnswer, defaultP (F := SyncCore.Account.Answer) @SyncCore.Account.instInhabitedAnswer.default]
   | ["eq", "Account.PlanOrigin"] => return agree (table @SyncCore.Account.instDecidableEqPlanOrigin (allAccountPlanOrigin n) (allAccountPlanOrigin m)) []
-  | ["repr", "Account.PlanOrigin"] => return agree (shows @SyncCore.Account.instReprPlanOrigin.repr (printedAccountPlanOrigin n)) [shows (@SyncCore.Account.instReprPlanOrigin).reprPrec (printedAccountPlanOrigin n)]
+  | ["repr", "Account.PlanOrigin"] => let xs := printedAccountPlanOrigin n; return agree (shows @SyncCore.Account.instReprPlanOrigin.repr xs) [showsAt (@SyncCore.Account.instReprPlanOrigin).reprPrec 0 xs]
   | ["argument", "Account.PlanOrigin"] => return showsAt @SyncCore.Account.instReprPlanOrigin.repr 1024 (printedAccountPlanOrigin n)
   | ["match", "Account.PlanOrigin"] => return String.intercalate "," [dispatch (Args := SyncCore.Account.PlanOrigin.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Account.PlanOrigin.ctorIdx)
         (@SyncCore.Account.PlanOrigin.ctorElim (motive := fun _ => String)) 0 (SyncCore.Account.PlanOrigin.batch : SyncCore.Account.PlanOrigin) rfl (PULift.up "batch"),
       dispatch (Args := SyncCore.Account.PlanOrigin.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Account.PlanOrigin.ctorIdx)
         (@SyncCore.Account.PlanOrigin.ctorElim (motive := fun _ => String)) 1 (SyncCore.Account.PlanOrigin.difference : SyncCore.Account.PlanOrigin) rfl (PULift.up "difference")]
   | ["default", "Account.PlanOrigin"] => return shows (@SyncCore.Account.instReprPlanOrigin).reprPrec [(@SyncCore.Account.instInhabitedPlanOrigin).default, @SyncCore.Account.instInhabitedPlanOrigin.default]
-  | ["eq", "Account.WritePlan"] => return agree (tableP (F := SyncCore.Account.WritePlan) @SyncCore.Account.instDecidableEqWritePlan (allAccountWritePlan n) (allAccountWritePlan m)) [tableP (F := SyncCore.Account.WritePlan) @SyncCore.Account.instDecidableEqWritePlan.decEq (allAccountWritePlan n) (allAccountWritePlan m)]
+  | ["eq", "Account.WritePlan"] => return agree (tableP (F := SyncCore.Account.WritePlan) @SyncCore.Account.instDecidableEqWritePlan (allAccountWritePlan n) (allAccountWritePlan m)) [tablePAgain (F := SyncCore.Account.WritePlan) @SyncCore.Account.instDecidableEqWritePlan.decEq (allAccountWritePlan n) (allAccountWritePlan m)]
   | ["repr", "Account.WritePlan"] => return agree (showsP (F := SyncCore.Account.WritePlan) @SyncCore.Account.instReprWritePlan.repr (printedAccountWritePlan n)) [showsQ (F := SyncCore.Account.WritePlan) @SyncCore.Account.instReprWritePlan (printedAccountWritePlan n)]
   | ["argument", "Account.WritePlan"] => return showsAtP (F := SyncCore.Account.WritePlan) @SyncCore.Account.instReprWritePlan.repr 1024 (printedAccountWritePlan n)
   | ["default", "Account.WritePlan"] => return showsQ (F := SyncCore.Account.WritePlan) @SyncCore.Account.instReprWritePlan [inhabitedP (F := SyncCore.Account.WritePlan) @SyncCore.Account.instInhabitedWritePlan, defaultP (F := SyncCore.Account.WritePlan) @SyncCore.Account.instInhabitedWritePlan.default]
-  | ["eq", "Account.CommitResult"] => return agree (tableP (F := SyncCore.Account.CommitResult) @SyncCore.Account.instDecidableEqCommitResult (allAccountCommitResult n) (allAccountCommitResult m)) [tableP (F := SyncCore.Account.CommitResult) @SyncCore.Account.instDecidableEqCommitResult.decEq (allAccountCommitResult n) (allAccountCommitResult m)]
+  | ["eq", "Account.CommitResult"] => return agree (tableP (F := SyncCore.Account.CommitResult) @SyncCore.Account.instDecidableEqCommitResult (allAccountCommitResult n) (allAccountCommitResult m)) [tablePAgain (F := SyncCore.Account.CommitResult) @SyncCore.Account.instDecidableEqCommitResult.decEq (allAccountCommitResult n) (allAccountCommitResult m)]
   | ["repr", "Account.CommitResult"] => return agree (showsP (F := SyncCore.Account.CommitResult) @SyncCore.Account.instReprCommitResult.repr (printedAccountCommitResult n)) [showsQ (F := SyncCore.Account.CommitResult) @SyncCore.Account.instReprCommitResult (printedAccountCommitResult n)]
   | ["argument", "Account.CommitResult"] => return showsAtP (F := SyncCore.Account.CommitResult) @SyncCore.Account.instReprCommitResult.repr 1024 (printedAccountCommitResult n)
   | ["match", "Account.CommitResult"] => return String.intercalate "," [dispatch (Args := SyncCore.Account.CommitResult.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Account.CommitResult.ctorIdx)
@@ -452,11 +462,11 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Account.CommitResult.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Account.CommitResult.ctorIdx)
         (@SyncCore.Account.CommitResult.ctorElim (H := Nat) (motive := fun _ => String)) 2 (@SyncCore.Account.CommitResult.discarded Nat : SyncCore.Account.CommitResult Nat) rfl (PULift.up "discarded")]
   | ["default", "Account.CommitResult"] => return showsQ (F := SyncCore.Account.CommitResult) @SyncCore.Account.instReprCommitResult [inhabitedP (F := SyncCore.Account.CommitResult) @SyncCore.Account.instInhabitedCommitResult, defaultP (F := SyncCore.Account.CommitResult) @SyncCore.Account.instInhabitedCommitResult.default]
-  | ["eq", "Account.PollInputs"] => return agree (table @SyncCore.Account.instDecidableEqPollInputs (allAccountPollInputs n) (allAccountPollInputs m)) [table @SyncCore.Account.instDecidableEqPollInputs.decEq (allAccountPollInputs n) (allAccountPollInputs m)]
-  | ["repr", "Account.PollInputs"] => return agree (shows @SyncCore.Account.instReprPollInputs.repr (printedAccountPollInputs n)) [shows (@SyncCore.Account.instReprPollInputs).reprPrec (printedAccountPollInputs n)]
+  | ["eq", "Account.PollInputs"] => return agree (table @SyncCore.Account.instDecidableEqPollInputs (allAccountPollInputs n) (allAccountPollInputs m)) [tableAgain @SyncCore.Account.instDecidableEqPollInputs.decEq (allAccountPollInputs n) (allAccountPollInputs m)]
+  | ["repr", "Account.PollInputs"] => let xs := printedAccountPollInputs n; return agree (shows @SyncCore.Account.instReprPollInputs.repr xs) [showsAt (@SyncCore.Account.instReprPollInputs).reprPrec 0 xs]
   | ["argument", "Account.PollInputs"] => return showsAt @SyncCore.Account.instReprPollInputs.repr 1024 (printedAccountPollInputs n)
   | ["default", "Account.PollInputs"] => return shows (@SyncCore.Account.instReprPollInputs).reprPrec [(@SyncCore.Account.instInhabitedPollInputs).default, @SyncCore.Account.instInhabitedPollInputs.default]
-  | ["eq", "Account.Input"] => return agree (tableP (F := SyncCore.Account.Input) @SyncCore.Account.instDecidableEqInput (allAccountInput n) (allAccountInput m)) [tableP (F := SyncCore.Account.Input) @SyncCore.Account.instDecidableEqInput.decEq (allAccountInput n) (allAccountInput m)]
+  | ["eq", "Account.Input"] => return agree (tableP (F := SyncCore.Account.Input) @SyncCore.Account.instDecidableEqInput (allAccountInput n) (allAccountInput m)) [tablePAgain (F := SyncCore.Account.Input) @SyncCore.Account.instDecidableEqInput.decEq (allAccountInput n) (allAccountInput m)]
   | ["repr", "Account.Input"] => return agree (showsP (F := SyncCore.Account.Input) @SyncCore.Account.instReprInput.repr (printedAccountInput n)) [showsQ (F := SyncCore.Account.Input) @SyncCore.Account.instReprInput (printedAccountInput n)]
   | ["argument", "Account.Input"] => return showsAtP (F := SyncCore.Account.Input) @SyncCore.Account.instReprInput.repr 1024 (printedAccountInput n)
   | ["match", "Account.Input"] => return String.intercalate "," [dispatch (Args := SyncCore.Account.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Account.Input.ctorIdx)
@@ -494,7 +504,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Account.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Account.Input.ctorIdx)
         (@SyncCore.Account.Input.ctorElim (H := Nat) (motive := fun _ => String)) 16 (@SyncCore.Account.Input.prebuiltAdded Nat (n+7)) rfl (PULift.up fun _ => "prebuiltAdded")]
   | ["default", "Account.Input"] => return showsQ (F := SyncCore.Account.Input) @SyncCore.Account.instReprInput [inhabitedP (F := SyncCore.Account.Input) @SyncCore.Account.instInhabitedInput, defaultP (F := SyncCore.Account.Input) @SyncCore.Account.instInhabitedInput.default]
-  | ["eq", "Account.Effect"] => return agree (tableP (F := SyncCore.Account.Effect) @SyncCore.Account.instDecidableEqEffect (allAccountEffect n) (allAccountEffect m)) [tableP (F := SyncCore.Account.Effect) @SyncCore.Account.instDecidableEqEffect.decEq (allAccountEffect n) (allAccountEffect m)]
+  | ["eq", "Account.Effect"] => return agree (tableP (F := SyncCore.Account.Effect) @SyncCore.Account.instDecidableEqEffect (allAccountEffect n) (allAccountEffect m)) [tablePAgain (F := SyncCore.Account.Effect) @SyncCore.Account.instDecidableEqEffect.decEq (allAccountEffect n) (allAccountEffect m)]
   | ["repr", "Account.Effect"] => return agree (showsP (F := SyncCore.Account.Effect) @SyncCore.Account.instReprEffect.repr (printedAccountEffect n)) [showsQ (F := SyncCore.Account.Effect) @SyncCore.Account.instReprEffect (printedAccountEffect n)]
   | ["argument", "Account.Effect"] => return showsAtP (F := SyncCore.Account.Effect) @SyncCore.Account.instReprEffect.repr 1024 (printedAccountEffect n)
   | ["match", "Account.Effect"] => return String.intercalate "," [dispatch (Args := SyncCore.Account.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Account.Effect.ctorIdx)
@@ -527,15 +537,15 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
         (@SyncCore.Account.Effect.ctorElim (H := Nat) (motive := fun _ => String)) 13 (@SyncCore.Account.Effect.status Nat (SyncCore.SyncStatus.catchingUp : SyncCore.SyncStatus)) rfl (PULift.up fun _ => "status")]
   | ["default", "Account.Effect"] => return showsQ (F := SyncCore.Account.Effect) @SyncCore.Account.instReprEffect [inhabitedP (F := SyncCore.Account.Effect) @SyncCore.Account.instInhabitedEffect, defaultP (F := SyncCore.Account.Effect) @SyncCore.Account.instInhabitedEffect.default]
   | ["eq", "Account.PolicyKind"] => return agree (table @SyncCore.Account.instDecidableEqPolicyKind (allAccountPolicyKind n) (allAccountPolicyKind m)) []
-  | ["repr", "Account.PolicyKind"] => return agree (shows @SyncCore.Account.instReprPolicyKind.repr (printedAccountPolicyKind n)) [shows (@SyncCore.Account.instReprPolicyKind).reprPrec (printedAccountPolicyKind n)]
+  | ["repr", "Account.PolicyKind"] => let xs := printedAccountPolicyKind n; return agree (shows @SyncCore.Account.instReprPolicyKind.repr xs) [showsAt (@SyncCore.Account.instReprPolicyKind).reprPrec 0 xs]
   | ["argument", "Account.PolicyKind"] => return showsAt @SyncCore.Account.instReprPolicyKind.repr 1024 (printedAccountPolicyKind n)
   | ["match", "Account.PolicyKind"] => return String.intercalate "," [dispatch (Args := SyncCore.Account.PolicyKind.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Account.PolicyKind.ctorIdx)
         (@SyncCore.Account.PolicyKind.ctorElim (motive := fun _ => String)) 0 (SyncCore.Account.PolicyKind.mainApp : SyncCore.Account.PolicyKind) rfl (PULift.up "mainApp"),
       dispatch (Args := SyncCore.Account.PolicyKind.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Account.PolicyKind.ctorIdx)
         (@SyncCore.Account.PolicyKind.ctorElim (motive := fun _ => String)) 1 (SyncCore.Account.PolicyKind.notificationExtension : SyncCore.Account.PolicyKind) rfl (PULift.up "notificationExtension")]
   | ["default", "Account.PolicyKind"] => return shows (@SyncCore.Account.instReprPolicyKind).reprPrec [(@SyncCore.Account.instInhabitedPolicyKind).default, @SyncCore.Account.instInhabitedPolicyKind.default]
-  | ["eq", "Account.Policy"] => return agree (table @SyncCore.Account.instDecidableEqPolicy (allAccountPolicy n) (allAccountPolicy m)) [table @SyncCore.Account.instDecidableEqPolicy.decEq (allAccountPolicy n) (allAccountPolicy m)]
-  | ["repr", "Account.Policy"] => return agree (shows @SyncCore.Account.instReprPolicy.repr (printedAccountPolicy n)) [shows (@SyncCore.Account.instReprPolicy).reprPrec (printedAccountPolicy n)]
+  | ["eq", "Account.Policy"] => return agree (table @SyncCore.Account.instDecidableEqPolicy (allAccountPolicy n) (allAccountPolicy m)) [tableAgain @SyncCore.Account.instDecidableEqPolicy.decEq (allAccountPolicy n) (allAccountPolicy m)]
+  | ["repr", "Account.Policy"] => let xs := printedAccountPolicy n; return agree (shows @SyncCore.Account.instReprPolicy.repr xs) [showsAt (@SyncCore.Account.instReprPolicy).reprPrec 0 xs]
   | ["argument", "Account.Policy"] => return showsAt @SyncCore.Account.instReprPolicy.repr 1024 (printedAccountPolicy n)
   | ["default", "Account.Policy"] => return shows (@SyncCore.Account.instReprPolicy).reprPrec [(@SyncCore.Account.instInhabitedPolicy).default, @SyncCore.Account.instInhabitedPolicy.default]
   | _ => none

@@ -46,6 +46,11 @@ private def table {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys :
     if @decide _ (same x y) then some (toString index) else none))
 
 @[noinline, nospecialize]
+private def tableAgain {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys : List α) : String :=
+  String.intercalate "/" (xs.map fun x => String.intercalate "," (ys.zipIdx.filterMap fun (y, index) =>
+    if @decide _ (same x y) then some (toString index) else none))
+
+@[noinline, nospecialize]
 private def shows {α : Type} (print : α → Nat → Std.Format) (xs : List α) : String :=
   String.intercalate " | " (xs.map fun x => clean (print x 0))
 
@@ -71,6 +76,11 @@ private def dispatch {α : Type} {Args : Nat → Type} {tag : α → Nat}
 private def tableP {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
     (xs ys : List (F Nat)) : String :=
   table (@same Nat _) xs ys
+
+@[noinline, nospecialize]
+private def tablePAgain {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
+    (xs ys : List (F Nat)) : String :=
+  tableAgain (@same Nat _) xs ys
 
 @[noinline, nospecialize]
 private def showsP {F : Type → Type} (print : {H : Type} → [Repr H] → F H → Nat → Std.Format)
@@ -362,15 +372,15 @@ private def observeCase (arg : String) : Option String := do
 
 private def observeTypes (kind name : String) (n m : Nat) : Option String :=
   match [kind, name] with
-  | ["eq", "ChatList.HoleIndex"] => return agree (table @SyncCore.ChatList.instDecidableEqHoleIndex (allChatListHoleIndex n) (allChatListHoleIndex m)) [table @SyncCore.ChatList.instDecidableEqHoleIndex.decEq (allChatListHoleIndex n) (allChatListHoleIndex m)]
-  | ["repr", "ChatList.HoleIndex"] => return agree (shows @SyncCore.ChatList.instReprHoleIndex.repr (printedChatListHoleIndex n)) [shows (@SyncCore.ChatList.instReprHoleIndex).reprPrec (printedChatListHoleIndex n)]
+  | ["eq", "ChatList.HoleIndex"] => return agree (table @SyncCore.ChatList.instDecidableEqHoleIndex (allChatListHoleIndex n) (allChatListHoleIndex m)) [tableAgain @SyncCore.ChatList.instDecidableEqHoleIndex.decEq (allChatListHoleIndex n) (allChatListHoleIndex m)]
+  | ["repr", "ChatList.HoleIndex"] => let xs := printedChatListHoleIndex n; return agree (shows @SyncCore.ChatList.instReprHoleIndex.repr xs) [showsAt (@SyncCore.ChatList.instReprHoleIndex).reprPrec 0 xs]
   | ["argument", "ChatList.HoleIndex"] => return showsAt @SyncCore.ChatList.instReprHoleIndex.repr 1024 (printedChatListHoleIndex n)
   | ["default", "ChatList.HoleIndex"] => return shows (@SyncCore.ChatList.instReprHoleIndex).reprPrec [(@SyncCore.ChatList.instInhabitedHoleIndex).default, @SyncCore.ChatList.instInhabitedHoleIndex.default]
-  | ["eq", "ChatList.Hole"] => return agree (table @SyncCore.ChatList.instDecidableEqHole (allChatListHole n) (allChatListHole m)) [table @SyncCore.ChatList.instDecidableEqHole.decEq (allChatListHole n) (allChatListHole m)]
-  | ["repr", "ChatList.Hole"] => return agree (shows @SyncCore.ChatList.instReprHole.repr (printedChatListHole n)) [shows (@SyncCore.ChatList.instReprHole).reprPrec (printedChatListHole n)]
+  | ["eq", "ChatList.Hole"] => return agree (table @SyncCore.ChatList.instDecidableEqHole (allChatListHole n) (allChatListHole m)) [tableAgain @SyncCore.ChatList.instDecidableEqHole.decEq (allChatListHole n) (allChatListHole m)]
+  | ["repr", "ChatList.Hole"] => let xs := printedChatListHole n; return agree (shows @SyncCore.ChatList.instReprHole.repr xs) [showsAt (@SyncCore.ChatList.instReprHole).reprPrec 0 xs]
   | ["argument", "ChatList.Hole"] => return showsAt @SyncCore.ChatList.instReprHole.repr 1024 (printedChatListHole n)
   | ["default", "ChatList.Hole"] => return shows (@SyncCore.ChatList.instReprHole).reprPrec [(@SyncCore.ChatList.instInhabitedHole).default, @SyncCore.ChatList.instInhabitedHole.default]
-  | ["eq", "ChatList.Answer"] => return agree (tableP (F := SyncCore.ChatList.Answer) @SyncCore.ChatList.instDecidableEqAnswer (allChatListAnswer n) (allChatListAnswer m)) [tableP (F := SyncCore.ChatList.Answer) @SyncCore.ChatList.instDecidableEqAnswer.decEq (allChatListAnswer n) (allChatListAnswer m)]
+  | ["eq", "ChatList.Answer"] => return agree (tableP (F := SyncCore.ChatList.Answer) @SyncCore.ChatList.instDecidableEqAnswer (allChatListAnswer n) (allChatListAnswer m)) [tablePAgain (F := SyncCore.ChatList.Answer) @SyncCore.ChatList.instDecidableEqAnswer.decEq (allChatListAnswer n) (allChatListAnswer m)]
   | ["repr", "ChatList.Answer"] => return agree (showsP (F := SyncCore.ChatList.Answer) @SyncCore.ChatList.instReprAnswer.repr (printedChatListAnswer n)) [showsQ (F := SyncCore.ChatList.Answer) @SyncCore.ChatList.instReprAnswer (printedChatListAnswer n)]
   | ["argument", "ChatList.Answer"] => return showsAtP (F := SyncCore.ChatList.Answer) @SyncCore.ChatList.instReprAnswer.repr 1024 (printedChatListAnswer n)
   | ["match", "ChatList.Answer"] => return String.intercalate "," [dispatch (Args := SyncCore.ChatList.Answer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.ChatList.Answer.ctorIdx)
@@ -382,19 +392,19 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.ChatList.Answer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.ChatList.Answer.ctorIdx)
         (@SyncCore.ChatList.Answer.ctorElim (H := Nat) (motive := fun _ => String)) 3 (@SyncCore.ChatList.Answer.failed Nat (SyncCore.RequestError.floodWait n)) rfl (PULift.up fun _ => "failed")]
   | ["default", "ChatList.Answer"] => return showsQ (F := SyncCore.ChatList.Answer) @SyncCore.ChatList.instReprAnswer [inhabitedP (F := SyncCore.ChatList.Answer) @SyncCore.ChatList.instInhabitedAnswer, defaultP (F := SyncCore.ChatList.Answer) @SyncCore.ChatList.instInhabitedAnswer.default]
-  | ["eq", "ChatList.Plan"] => return agree (tableP (F := SyncCore.ChatList.Plan) @SyncCore.ChatList.instDecidableEqPlan (allChatListPlan n) (allChatListPlan m)) [tableP (F := SyncCore.ChatList.Plan) @SyncCore.ChatList.instDecidableEqPlan.decEq (allChatListPlan n) (allChatListPlan m)]
+  | ["eq", "ChatList.Plan"] => return agree (tableP (F := SyncCore.ChatList.Plan) @SyncCore.ChatList.instDecidableEqPlan (allChatListPlan n) (allChatListPlan m)) [tablePAgain (F := SyncCore.ChatList.Plan) @SyncCore.ChatList.instDecidableEqPlan.decEq (allChatListPlan n) (allChatListPlan m)]
   | ["repr", "ChatList.Plan"] => return agree (showsP (F := SyncCore.ChatList.Plan) @SyncCore.ChatList.instReprPlan.repr (printedChatListPlan n)) [showsQ (F := SyncCore.ChatList.Plan) @SyncCore.ChatList.instReprPlan (printedChatListPlan n)]
   | ["argument", "ChatList.Plan"] => return showsAtP (F := SyncCore.ChatList.Plan) @SyncCore.ChatList.instReprPlan.repr 1024 (printedChatListPlan n)
   | ["default", "ChatList.Plan"] => return showsQ (F := SyncCore.ChatList.Plan) @SyncCore.ChatList.instReprPlan [inhabitedP (F := SyncCore.ChatList.Plan) @SyncCore.ChatList.instInhabitedPlan, defaultP (F := SyncCore.ChatList.Plan) @SyncCore.ChatList.instInhabitedPlan.default]
   | ["eq", "ChatList.CommitResult"] => return agree (table @SyncCore.ChatList.instDecidableEqCommitResult (allChatListCommitResult n) (allChatListCommitResult m)) []
-  | ["repr", "ChatList.CommitResult"] => return agree (shows @SyncCore.ChatList.instReprCommitResult.repr (printedChatListCommitResult n)) [shows (@SyncCore.ChatList.instReprCommitResult).reprPrec (printedChatListCommitResult n)]
+  | ["repr", "ChatList.CommitResult"] => let xs := printedChatListCommitResult n; return agree (shows @SyncCore.ChatList.instReprCommitResult.repr xs) [showsAt (@SyncCore.ChatList.instReprCommitResult).reprPrec 0 xs]
   | ["argument", "ChatList.CommitResult"] => return showsAt @SyncCore.ChatList.instReprCommitResult.repr 1024 (printedChatListCommitResult n)
   | ["match", "ChatList.CommitResult"] => return String.intercalate "," [dispatch (Args := SyncCore.ChatList.CommitResult.ctorElimType (motive := fun _ => String)) (tag := SyncCore.ChatList.CommitResult.ctorIdx)
         (@SyncCore.ChatList.CommitResult.ctorElim (motive := fun _ => String)) 0 (SyncCore.ChatList.CommitResult.applied : SyncCore.ChatList.CommitResult) rfl (PULift.up "applied"),
       dispatch (Args := SyncCore.ChatList.CommitResult.ctorElimType (motive := fun _ => String)) (tag := SyncCore.ChatList.CommitResult.ctorIdx)
         (@SyncCore.ChatList.CommitResult.ctorElim (motive := fun _ => String)) 1 (SyncCore.ChatList.CommitResult.holeGone : SyncCore.ChatList.CommitResult) rfl (PULift.up "holeGone")]
   | ["default", "ChatList.CommitResult"] => return shows (@SyncCore.ChatList.instReprCommitResult).reprPrec [(@SyncCore.ChatList.instInhabitedCommitResult).default, @SyncCore.ChatList.instInhabitedCommitResult.default]
-  | ["eq", "ChatList.Input"] => return agree (tableP (F := SyncCore.ChatList.Input) @SyncCore.ChatList.instDecidableEqInput (allChatListInput n) (allChatListInput m)) [tableP (F := SyncCore.ChatList.Input) @SyncCore.ChatList.instDecidableEqInput.decEq (allChatListInput n) (allChatListInput m)]
+  | ["eq", "ChatList.Input"] => return agree (tableP (F := SyncCore.ChatList.Input) @SyncCore.ChatList.instDecidableEqInput (allChatListInput n) (allChatListInput m)) [tablePAgain (F := SyncCore.ChatList.Input) @SyncCore.ChatList.instDecidableEqInput.decEq (allChatListInput n) (allChatListInput m)]
   | ["repr", "ChatList.Input"] => return agree (showsP (F := SyncCore.ChatList.Input) @SyncCore.ChatList.instReprInput.repr (printedChatListInput n)) [showsQ (F := SyncCore.ChatList.Input) @SyncCore.ChatList.instReprInput (printedChatListInput n)]
   | ["argument", "ChatList.Input"] => return showsAtP (F := SyncCore.ChatList.Input) @SyncCore.ChatList.instReprInput.repr 1024 (printedChatListInput n)
   | ["match", "ChatList.Input"] => return String.intercalate "," [dispatch (Args := SyncCore.ChatList.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.ChatList.Input.ctorIdx)
@@ -408,7 +418,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.ChatList.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.ChatList.Input.ctorIdx)
         (@SyncCore.ChatList.Input.ctorElim (H := Nat) (motive := fun _ => String)) 4 (@SyncCore.ChatList.Input.timerFired Nat (SyncCore.Token.mk n)) rfl (PULift.up fun _ => "timerFired")]
   | ["default", "ChatList.Input"] => return showsQ (F := SyncCore.ChatList.Input) @SyncCore.ChatList.instReprInput [inhabitedP (F := SyncCore.ChatList.Input) @SyncCore.ChatList.instInhabitedInput, defaultP (F := SyncCore.ChatList.Input) @SyncCore.ChatList.instInhabitedInput.default]
-  | ["eq", "ChatList.Effect"] => return agree (tableP (F := SyncCore.ChatList.Effect) @SyncCore.ChatList.instDecidableEqEffect (allChatListEffect n) (allChatListEffect m)) [tableP (F := SyncCore.ChatList.Effect) @SyncCore.ChatList.instDecidableEqEffect.decEq (allChatListEffect n) (allChatListEffect m)]
+  | ["eq", "ChatList.Effect"] => return agree (tableP (F := SyncCore.ChatList.Effect) @SyncCore.ChatList.instDecidableEqEffect (allChatListEffect n) (allChatListEffect m)) [tablePAgain (F := SyncCore.ChatList.Effect) @SyncCore.ChatList.instDecidableEqEffect.decEq (allChatListEffect n) (allChatListEffect m)]
   | ["repr", "ChatList.Effect"] => return agree (showsP (F := SyncCore.ChatList.Effect) @SyncCore.ChatList.instReprEffect.repr (printedChatListEffect n)) [showsQ (F := SyncCore.ChatList.Effect) @SyncCore.ChatList.instReprEffect (printedChatListEffect n)]
   | ["argument", "ChatList.Effect"] => return showsAtP (F := SyncCore.ChatList.Effect) @SyncCore.ChatList.instReprEffect.repr 1024 (printedChatListEffect n)
   | ["match", "ChatList.Effect"] => return String.intercalate "," [dispatch (Args := SyncCore.ChatList.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.ChatList.Effect.ctorIdx)
@@ -420,23 +430,23 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.ChatList.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.ChatList.Effect.ctorIdx)
         (@SyncCore.ChatList.Effect.ctorElim (H := Nat) (motive := fun _ => String)) 3 (@SyncCore.ChatList.Effect.cancel Nat (SyncCore.Token.mk n)) rfl (PULift.up fun _ => "cancel")]
   | ["default", "ChatList.Effect"] => return showsQ (F := SyncCore.ChatList.Effect) @SyncCore.ChatList.instReprEffect [inhabitedP (F := SyncCore.ChatList.Effect) @SyncCore.ChatList.instInhabitedEffect, defaultP (F := SyncCore.ChatList.Effect) @SyncCore.ChatList.instInhabitedEffect.default]
-  | ["eq", "ChatList.Running"] => return agree (table @SyncCore.ChatList.instDecidableEqRunning (allChatListRunning n) (allChatListRunning m)) [table @SyncCore.ChatList.instDecidableEqRunning.decEq (allChatListRunning n) (allChatListRunning m)]
-  | ["repr", "ChatList.Running"] => return agree (shows @SyncCore.ChatList.instReprRunning.repr (printedChatListRunning n)) [shows (@SyncCore.ChatList.instReprRunning).reprPrec (printedChatListRunning n)]
+  | ["eq", "ChatList.Running"] => return agree (table @SyncCore.ChatList.instDecidableEqRunning (allChatListRunning n) (allChatListRunning m)) [tableAgain @SyncCore.ChatList.instDecidableEqRunning.decEq (allChatListRunning n) (allChatListRunning m)]
+  | ["repr", "ChatList.Running"] => let xs := printedChatListRunning n; return agree (shows @SyncCore.ChatList.instReprRunning.repr xs) [showsAt (@SyncCore.ChatList.instReprRunning).reprPrec 0 xs]
   | ["argument", "ChatList.Running"] => return showsAt @SyncCore.ChatList.instReprRunning.repr 1024 (printedChatListRunning n)
   | ["match", "ChatList.Running"] => return String.intercalate "," [dispatch (Args := SyncCore.ChatList.Running.ctorElimType (motive := fun _ => String)) (tag := SyncCore.ChatList.Running.ctorIdx)
         (@SyncCore.ChatList.Running.ctorElim (motive := fun _ => String)) 0 (SyncCore.ChatList.Running.request (SyncCore.Token.mk n) (SyncCore.ChatList.Hole.mk (n+1) (SyncCore.ChatList.HoleIndex.mk (n+2) (n+3) (n+4))) (n+2)) rfl (PULift.up fun _ _ _ => "request"),
       dispatch (Args := SyncCore.ChatList.Running.ctorElimType (motive := fun _ => String)) (tag := SyncCore.ChatList.Running.ctorIdx)
         (@SyncCore.ChatList.Running.ctorElim (motive := fun _ => String)) 1 (SyncCore.ChatList.Running.commit (SyncCore.Token.mk n) (SyncCore.ChatList.Hole.mk (n+1) (SyncCore.ChatList.HoleIndex.mk (n+2) (n+3) (n+4)))) rfl (PULift.up fun _ _ => "commit")]
   | ["default", "ChatList.Running"] => return shows (@SyncCore.ChatList.instReprRunning).reprPrec [(@SyncCore.ChatList.instInhabitedRunning).default, @SyncCore.ChatList.instInhabitedRunning.default]
-  | ["eq", "ChatList.Waiting"] => return agree (table @SyncCore.ChatList.instDecidableEqWaiting (allChatListWaiting n) (allChatListWaiting m)) [table @SyncCore.ChatList.instDecidableEqWaiting.decEq (allChatListWaiting n) (allChatListWaiting m)]
-  | ["repr", "ChatList.Waiting"] => return agree (shows @SyncCore.ChatList.instReprWaiting.repr (printedChatListWaiting n)) [shows (@SyncCore.ChatList.instReprWaiting).reprPrec (printedChatListWaiting n)]
+  | ["eq", "ChatList.Waiting"] => return agree (table @SyncCore.ChatList.instDecidableEqWaiting (allChatListWaiting n) (allChatListWaiting m)) [tableAgain @SyncCore.ChatList.instDecidableEqWaiting.decEq (allChatListWaiting n) (allChatListWaiting m)]
+  | ["repr", "ChatList.Waiting"] => let xs := printedChatListWaiting n; return agree (shows @SyncCore.ChatList.instReprWaiting.repr xs) [showsAt (@SyncCore.ChatList.instReprWaiting).reprPrec 0 xs]
   | ["argument", "ChatList.Waiting"] => return showsAt @SyncCore.ChatList.instReprWaiting.repr 1024 (printedChatListWaiting n)
   | ["default", "ChatList.Waiting"] => return shows (@SyncCore.ChatList.instReprWaiting).reprPrec [(@SyncCore.ChatList.instInhabitedWaiting).default, @SyncCore.ChatList.instInhabitedWaiting.default]
-  | ["eq", "ChatList.State"] => return agree (table @SyncCore.ChatList.instDecidableEqState (allChatListState n) (allChatListState m)) [table @SyncCore.ChatList.instDecidableEqState.decEq (allChatListState n) (allChatListState m)]
-  | ["repr", "ChatList.State"] => return agree (shows @SyncCore.ChatList.instReprState.repr (printedChatListState n)) [shows (@SyncCore.ChatList.instReprState).reprPrec (printedChatListState n)]
+  | ["eq", "ChatList.State"] => return agree (table @SyncCore.ChatList.instDecidableEqState (allChatListState n) (allChatListState m)) [tableAgain @SyncCore.ChatList.instDecidableEqState.decEq (allChatListState n) (allChatListState m)]
+  | ["repr", "ChatList.State"] => let xs := printedChatListState n; return agree (shows @SyncCore.ChatList.instReprState.repr xs) [showsAt (@SyncCore.ChatList.instReprState).reprPrec 0 xs]
   | ["argument", "ChatList.State"] => return showsAt @SyncCore.ChatList.instReprState.repr 1024 (printedChatListState n)
   | ["default", "ChatList.State"] => return shows (@SyncCore.ChatList.instReprState).reprPrec [(@SyncCore.ChatList.instInhabitedState).default, @SyncCore.ChatList.instInhabitedState.default]
-  | ["eq", "ChatList.Stepped"] => return agree (tableP (F := SyncCore.ChatList.Stepped) @SyncCore.ChatList.instDecidableEqStepped (allChatListStepped n) (allChatListStepped m)) [tableP (F := SyncCore.ChatList.Stepped) @SyncCore.ChatList.instDecidableEqStepped.decEq (allChatListStepped n) (allChatListStepped m)]
+  | ["eq", "ChatList.Stepped"] => return agree (tableP (F := SyncCore.ChatList.Stepped) @SyncCore.ChatList.instDecidableEqStepped (allChatListStepped n) (allChatListStepped m)) [tablePAgain (F := SyncCore.ChatList.Stepped) @SyncCore.ChatList.instDecidableEqStepped.decEq (allChatListStepped n) (allChatListStepped m)]
   | ["repr", "ChatList.Stepped"] => return agree (showsP (F := SyncCore.ChatList.Stepped) @SyncCore.ChatList.instReprStepped.repr (printedChatListStepped n)) [showsQ (F := SyncCore.ChatList.Stepped) @SyncCore.ChatList.instReprStepped (printedChatListStepped n)]
   | ["argument", "ChatList.Stepped"] => return showsAtP (F := SyncCore.ChatList.Stepped) @SyncCore.ChatList.instReprStepped.repr 1024 (printedChatListStepped n)
   | ["default", "ChatList.Stepped"] => return showsQ (F := SyncCore.ChatList.Stepped) @SyncCore.ChatList.instReprStepped [inhabitedP (F := SyncCore.ChatList.Stepped) @SyncCore.ChatList.instInhabitedStepped, defaultP (F := SyncCore.ChatList.Stepped) @SyncCore.ChatList.instInhabitedStepped.default]

@@ -29,6 +29,11 @@ private def table {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys :
     if @decide _ (same x y) then some (toString index) else none))
 
 @[noinline, nospecialize]
+private def tableAgain {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys : List α) : String :=
+  String.intercalate "/" (xs.map fun x => String.intercalate "," (ys.zipIdx.filterMap fun (y, index) =>
+    if @decide _ (same x y) then some (toString index) else none))
+
+@[noinline, nospecialize]
 private def shows {α : Type} (print : α → Nat → Std.Format) (xs : List α) : String :=
   String.intercalate " | " (xs.map fun x => clean (print x 0))
 
@@ -168,7 +173,7 @@ private def observeCase (arg : String) : Option String := do
 private def observeTypes (kind name : String) (n m : Nat) : Option String :=
   match [kind, name] with
   | ["eq", "Priority.Class"] => return agree (table @SyncCore.Priority.instDecidableEqClass (allPriorityClass n) (allPriorityClass m)) []
-  | ["repr", "Priority.Class"] => return agree (shows @SyncCore.Priority.instReprClass.repr (printedPriorityClass n)) [shows (@SyncCore.Priority.instReprClass).reprPrec (printedPriorityClass n)]
+  | ["repr", "Priority.Class"] => let xs := printedPriorityClass n; return agree (shows @SyncCore.Priority.instReprClass.repr xs) [showsAt (@SyncCore.Priority.instReprClass).reprPrec 0 xs]
   | ["argument", "Priority.Class"] => return showsAt @SyncCore.Priority.instReprClass.repr 1024 (printedPriorityClass n)
   | ["match", "Priority.Class"] => return String.intercalate "," [dispatch (Args := SyncCore.Priority.Class.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Priority.Class.ctorIdx)
         (@SyncCore.Priority.Class.ctorElim (motive := fun _ => String)) 0 (SyncCore.Priority.Class.catchUp : SyncCore.Priority.Class) rfl (PULift.up "catchUp"),
@@ -182,7 +187,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
         (@SyncCore.Priority.Class.ctorElim (motive := fun _ => String)) 4 (SyncCore.Priority.Class.background : SyncCore.Priority.Class) rfl (PULift.up "background")]
   | ["default", "Priority.Class"] => return shows (@SyncCore.Priority.instReprClass).reprPrec [(@SyncCore.Priority.instInhabitedClass).default, @SyncCore.Priority.instInhabitedClass.default]
   | ["eq", "Priority.Status"] => return agree (table @SyncCore.Priority.instDecidableEqStatus (allPriorityStatus n) (allPriorityStatus m)) []
-  | ["repr", "Priority.Status"] => return agree (shows @SyncCore.Priority.instReprStatus.repr (printedPriorityStatus n)) [shows (@SyncCore.Priority.instReprStatus).reprPrec (printedPriorityStatus n)]
+  | ["repr", "Priority.Status"] => let xs := printedPriorityStatus n; return agree (shows @SyncCore.Priority.instReprStatus.repr xs) [showsAt (@SyncCore.Priority.instReprStatus).reprPrec 0 xs]
   | ["argument", "Priority.Status"] => return showsAt @SyncCore.Priority.instReprStatus.repr 1024 (printedPriorityStatus n)
   | ["match", "Priority.Status"] => return String.intercalate "," [dispatch (Args := SyncCore.Priority.Status.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Priority.Status.ctorIdx)
         (@SyncCore.Priority.Status.ctorElim (motive := fun _ => String)) 0 (SyncCore.Priority.Status.catchingUp : SyncCore.Priority.Status) rfl (PULift.up "catchingUp"),
@@ -192,19 +197,19 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
         (@SyncCore.Priority.Status.ctorElim (motive := fun _ => String)) 2 (SyncCore.Priority.Status.idle : SyncCore.Priority.Status) rfl (PULift.up "idle")]
   | ["default", "Priority.Status"] => return shows (@SyncCore.Priority.instReprStatus).reprPrec [(@SyncCore.Priority.instInhabitedStatus).default, @SyncCore.Priority.instInhabitedStatus.default]
   | ["eq", "Priority.PolicyKind"] => return agree (table @SyncCore.Priority.instDecidableEqPolicyKind (allPriorityPolicyKind n) (allPriorityPolicyKind m)) []
-  | ["repr", "Priority.PolicyKind"] => return agree (shows @SyncCore.Priority.instReprPolicyKind.repr (printedPriorityPolicyKind n)) [shows (@SyncCore.Priority.instReprPolicyKind).reprPrec (printedPriorityPolicyKind n)]
+  | ["repr", "Priority.PolicyKind"] => let xs := printedPriorityPolicyKind n; return agree (shows @SyncCore.Priority.instReprPolicyKind.repr xs) [showsAt (@SyncCore.Priority.instReprPolicyKind).reprPrec 0 xs]
   | ["argument", "Priority.PolicyKind"] => return showsAt @SyncCore.Priority.instReprPolicyKind.repr 1024 (printedPriorityPolicyKind n)
   | ["match", "Priority.PolicyKind"] => return String.intercalate "," [dispatch (Args := SyncCore.Priority.PolicyKind.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Priority.PolicyKind.ctorIdx)
         (@SyncCore.Priority.PolicyKind.ctorElim (motive := fun _ => String)) 0 (SyncCore.Priority.PolicyKind.mainApp : SyncCore.Priority.PolicyKind) rfl (PULift.up "mainApp"),
       dispatch (Args := SyncCore.Priority.PolicyKind.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Priority.PolicyKind.ctorIdx)
         (@SyncCore.Priority.PolicyKind.ctorElim (motive := fun _ => String)) 1 (SyncCore.Priority.PolicyKind.notificationExtension : SyncCore.Priority.PolicyKind) rfl (PULift.up "notificationExtension")]
   | ["default", "Priority.PolicyKind"] => return shows (@SyncCore.Priority.instReprPolicyKind).reprPrec [(@SyncCore.Priority.instInhabitedPolicyKind).default, @SyncCore.Priority.instInhabitedPolicyKind.default]
-  | ["eq", "Priority.Policy"] => return agree (table @SyncCore.Priority.instDecidableEqPolicy (allPriorityPolicy n) (allPriorityPolicy m)) [table @SyncCore.Priority.instDecidableEqPolicy.decEq (allPriorityPolicy n) (allPriorityPolicy m)]
-  | ["repr", "Priority.Policy"] => return agree (shows @SyncCore.Priority.instReprPolicy.repr (printedPriorityPolicy n)) [shows (@SyncCore.Priority.instReprPolicy).reprPrec (printedPriorityPolicy n)]
+  | ["eq", "Priority.Policy"] => return agree (table @SyncCore.Priority.instDecidableEqPolicy (allPriorityPolicy n) (allPriorityPolicy m)) [tableAgain @SyncCore.Priority.instDecidableEqPolicy.decEq (allPriorityPolicy n) (allPriorityPolicy m)]
+  | ["repr", "Priority.Policy"] => let xs := printedPriorityPolicy n; return agree (shows @SyncCore.Priority.instReprPolicy.repr xs) [showsAt (@SyncCore.Priority.instReprPolicy).reprPrec 0 xs]
   | ["argument", "Priority.Policy"] => return showsAt @SyncCore.Priority.instReprPolicy.repr 1024 (printedPriorityPolicy n)
   | ["default", "Priority.Policy"] => return shows (@SyncCore.Priority.instReprPolicy).reprPrec [(@SyncCore.Priority.instInhabitedPolicy).default, @SyncCore.Priority.instInhabitedPolicy.default]
-  | ["eq", "Priority.Input"] => return agree (table @SyncCore.Priority.instDecidableEqInput (allPriorityInput n) (allPriorityInput m)) [table @SyncCore.Priority.instDecidableEqInput.decEq (allPriorityInput n) (allPriorityInput m)]
-  | ["repr", "Priority.Input"] => return agree (shows @SyncCore.Priority.instReprInput.repr (printedPriorityInput n)) [shows (@SyncCore.Priority.instReprInput).reprPrec (printedPriorityInput n)]
+  | ["eq", "Priority.Input"] => return agree (table @SyncCore.Priority.instDecidableEqInput (allPriorityInput n) (allPriorityInput m)) [tableAgain @SyncCore.Priority.instDecidableEqInput.decEq (allPriorityInput n) (allPriorityInput m)]
+  | ["repr", "Priority.Input"] => let xs := printedPriorityInput n; return agree (shows @SyncCore.Priority.instReprInput.repr xs) [showsAt (@SyncCore.Priority.instReprInput).reprPrec 0 xs]
   | ["argument", "Priority.Input"] => return showsAt @SyncCore.Priority.instReprInput.repr 1024 (printedPriorityInput n)
   | ["match", "Priority.Input"] => return String.intercalate "," [dispatch (Args := SyncCore.Priority.Input.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Priority.Input.ctorIdx)
         (@SyncCore.Priority.Input.ctorElim (motive := fun _ => String)) 0 (SyncCore.Priority.Input.chainStarted : SyncCore.Priority.Input) rfl (PULift.up "chainStarted"),
@@ -219,8 +224,8 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Priority.Input.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Priority.Input.ctorIdx)
         (@SyncCore.Priority.Input.ctorElim (motive := fun _ => String)) 5 (SyncCore.Priority.Input.timerFired (SyncCore.Token.mk n)) rfl (PULift.up fun _ => "timerFired")]
   | ["default", "Priority.Input"] => return shows (@SyncCore.Priority.instReprInput).reprPrec [(@SyncCore.Priority.instInhabitedInput).default, @SyncCore.Priority.instInhabitedInput.default]
-  | ["eq", "Priority.Effect"] => return agree (table @SyncCore.Priority.instDecidableEqEffect (allPriorityEffect n) (allPriorityEffect m)) [table @SyncCore.Priority.instDecidableEqEffect.decEq (allPriorityEffect n) (allPriorityEffect m)]
-  | ["repr", "Priority.Effect"] => return agree (shows @SyncCore.Priority.instReprEffect.repr (printedPriorityEffect n)) [shows (@SyncCore.Priority.instReprEffect).reprPrec (printedPriorityEffect n)]
+  | ["eq", "Priority.Effect"] => return agree (table @SyncCore.Priority.instDecidableEqEffect (allPriorityEffect n) (allPriorityEffect m)) [tableAgain @SyncCore.Priority.instDecidableEqEffect.decEq (allPriorityEffect n) (allPriorityEffect m)]
+  | ["repr", "Priority.Effect"] => let xs := printedPriorityEffect n; return agree (shows @SyncCore.Priority.instReprEffect.repr xs) [showsAt (@SyncCore.Priority.instReprEffect).reprPrec 0 xs]
   | ["argument", "Priority.Effect"] => return showsAt @SyncCore.Priority.instReprEffect.repr 1024 (printedPriorityEffect n)
   | ["match", "Priority.Effect"] => return String.intercalate "," [dispatch (Args := SyncCore.Priority.Effect.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Priority.Effect.ctorIdx)
         (@SyncCore.Priority.Effect.ctorElim (motive := fun _ => String)) 0 (SyncCore.Priority.Effect.hold (SyncCore.Priority.Class.catchUp : SyncCore.Priority.Class)) rfl (PULift.up fun _ => "hold"),

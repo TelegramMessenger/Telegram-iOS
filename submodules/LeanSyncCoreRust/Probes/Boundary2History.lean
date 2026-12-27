@@ -45,6 +45,11 @@ private def table {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys :
     if @decide _ (same x y) then some (toString index) else none))
 
 @[noinline, nospecialize]
+private def tableAgain {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys : List α) : String :=
+  String.intercalate "/" (xs.map fun x => String.intercalate "," (ys.zipIdx.filterMap fun (y, index) =>
+    if @decide _ (same x y) then some (toString index) else none))
+
+@[noinline, nospecialize]
 private def shows {α : Type} (print : α → Nat → Std.Format) (xs : List α) : String :=
   String.intercalate " | " (xs.map fun x => clean (print x 0))
 
@@ -70,6 +75,11 @@ private def dispatch {α : Type} {Args : Nat → Type} {tag : α → Nat}
 private def tableP {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
     (xs ys : List (F Nat)) : String :=
   table (@same Nat _) xs ys
+
+@[noinline, nospecialize]
+private def tablePAgain {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
+    (xs ys : List (F Nat)) : String :=
+  tableAgain (@same Nat _) xs ys
 
 @[noinline, nospecialize]
 private def showsP {F : Type → Type} (print : {H : Type} → [Repr H] → F H → Nat → Std.Format)
@@ -390,28 +400,28 @@ private def observeCase (arg : String) : Option String := do
 
 private def observeTypes (kind name : String) (n m : Nat) : Option String :=
   match [kind, name] with
-  | ["eq", "History.Key"] => return agree (table @SyncCore.History.instDecidableEqKey (allHistoryKey n) (allHistoryKey m)) [table @SyncCore.History.instDecidableEqKey.decEq (allHistoryKey n) (allHistoryKey m)]
-  | ["repr", "History.Key"] => return agree (shows @SyncCore.History.instReprKey.repr (printedHistoryKey n)) [shows (@SyncCore.History.instReprKey).reprPrec (printedHistoryKey n)]
+  | ["eq", "History.Key"] => return agree (table @SyncCore.History.instDecidableEqKey (allHistoryKey n) (allHistoryKey m)) [tableAgain @SyncCore.History.instDecidableEqKey.decEq (allHistoryKey n) (allHistoryKey m)]
+  | ["repr", "History.Key"] => let xs := printedHistoryKey n; return agree (shows @SyncCore.History.instReprKey.repr xs) [showsAt (@SyncCore.History.instReprKey).reprPrec 0 xs]
   | ["argument", "History.Key"] => return showsAt @SyncCore.History.instReprKey.repr 1024 (printedHistoryKey n)
   | ["default", "History.Key"] => return shows (@SyncCore.History.instReprKey).reprPrec [(@SyncCore.History.instInhabitedKey).default, @SyncCore.History.instInhabitedKey.default]
-  | ["eq", "History.Direction"] => return agree (table @SyncCore.History.instDecidableEqDirection (allHistoryDirection n) (allHistoryDirection m)) [table @SyncCore.History.instDecidableEqDirection.decEq (allHistoryDirection n) (allHistoryDirection m)]
-  | ["repr", "History.Direction"] => return agree (shows @SyncCore.History.instReprDirection.repr (printedHistoryDirection n)) [shows (@SyncCore.History.instReprDirection).reprPrec (printedHistoryDirection n)]
+  | ["eq", "History.Direction"] => return agree (table @SyncCore.History.instDecidableEqDirection (allHistoryDirection n) (allHistoryDirection m)) [tableAgain @SyncCore.History.instDecidableEqDirection.decEq (allHistoryDirection n) (allHistoryDirection m)]
+  | ["repr", "History.Direction"] => let xs := printedHistoryDirection n; return agree (shows @SyncCore.History.instReprDirection.repr xs) [showsAt (@SyncCore.History.instReprDirection).reprPrec 0 xs]
   | ["argument", "History.Direction"] => return showsAt @SyncCore.History.instReprDirection.repr 1024 (printedHistoryDirection n)
   | ["match", "History.Direction"] => return String.intercalate "," [dispatch (Args := SyncCore.History.Direction.ctorElimType (motive := fun _ => String)) (tag := SyncCore.History.Direction.ctorIdx)
         (@SyncCore.History.Direction.ctorElim (motive := fun _ => String)) 0 (SyncCore.History.Direction.range n (n+1)) rfl (PULift.up fun _ _ => "range"),
       dispatch (Args := SyncCore.History.Direction.ctorElimType (motive := fun _ => String)) (tag := SyncCore.History.Direction.ctorIdx)
         (@SyncCore.History.Direction.ctorElim (motive := fun _ => String)) 1 (SyncCore.History.Direction.around n) rfl (PULift.up fun _ => "around")]
   | ["default", "History.Direction"] => return shows (@SyncCore.History.instReprDirection).reprPrec [(@SyncCore.History.instInhabitedDirection).default, @SyncCore.History.instInhabitedDirection.default]
-  | ["eq", "History.Shape"] => return agree (table @SyncCore.History.instDecidableEqShape (allHistoryShape n) (allHistoryShape m)) [table @SyncCore.History.instDecidableEqShape.decEq (allHistoryShape n) (allHistoryShape m)]
-  | ["repr", "History.Shape"] => return agree (shows @SyncCore.History.instReprShape.repr (printedHistoryShape n)) [shows (@SyncCore.History.instReprShape).reprPrec (printedHistoryShape n)]
+  | ["eq", "History.Shape"] => return agree (table @SyncCore.History.instDecidableEqShape (allHistoryShape n) (allHistoryShape m)) [tableAgain @SyncCore.History.instDecidableEqShape.decEq (allHistoryShape n) (allHistoryShape m)]
+  | ["repr", "History.Shape"] => let xs := printedHistoryShape n; return agree (shows @SyncCore.History.instReprShape.repr xs) [showsAt (@SyncCore.History.instReprShape).reprPrec 0 xs]
   | ["argument", "History.Shape"] => return showsAt @SyncCore.History.instReprShape.repr 1024 (printedHistoryShape n)
   | ["default", "History.Shape"] => return shows (@SyncCore.History.instReprShape).reprPrec [(@SyncCore.History.instInhabitedShape).default, @SyncCore.History.instInhabitedShape.default]
-  | ["eq", "History.Entry"] => return agree (table @SyncCore.History.instDecidableEqEntry (allHistoryEntry n) (allHistoryEntry m)) [table @SyncCore.History.instDecidableEqEntry.decEq (allHistoryEntry n) (allHistoryEntry m)]
-  | ["repr", "History.Entry"] => return agree (shows @SyncCore.History.instReprEntry.repr (printedHistoryEntry n)) [shows (@SyncCore.History.instReprEntry).reprPrec (printedHistoryEntry n)]
+  | ["eq", "History.Entry"] => return agree (table @SyncCore.History.instDecidableEqEntry (allHistoryEntry n) (allHistoryEntry m)) [tableAgain @SyncCore.History.instDecidableEqEntry.decEq (allHistoryEntry n) (allHistoryEntry m)]
+  | ["repr", "History.Entry"] => let xs := printedHistoryEntry n; return agree (shows @SyncCore.History.instReprEntry.repr xs) [showsAt (@SyncCore.History.instReprEntry).reprPrec 0 xs]
   | ["argument", "History.Entry"] => return showsAt @SyncCore.History.instReprEntry.repr 1024 (printedHistoryEntry n)
   | ["default", "History.Entry"] => return shows (@SyncCore.History.instReprEntry).reprPrec [(@SyncCore.History.instInhabitedEntry).default, @SyncCore.History.instInhabitedEntry.default]
   | ["eq", "History.Source"] => return agree (table @SyncCore.History.instDecidableEqSource (allHistorySource n) (allHistorySource m)) []
-  | ["repr", "History.Source"] => return agree (shows @SyncCore.History.instReprSource.repr (printedHistorySource n)) [shows (@SyncCore.History.instReprSource).reprPrec (printedHistorySource n)]
+  | ["repr", "History.Source"] => let xs := printedHistorySource n; return agree (shows @SyncCore.History.instReprSource.repr xs) [showsAt (@SyncCore.History.instReprSource).reprPrec 0 xs]
   | ["argument", "History.Source"] => return showsAt @SyncCore.History.instReprSource.repr 1024 (printedHistorySource n)
   | ["match", "History.Source"] => return String.intercalate "," [dispatch (Args := SyncCore.History.Source.ctorElimType (motive := fun _ => String)) (tag := SyncCore.History.Source.ctorIdx)
         (@SyncCore.History.Source.ctorElim (motive := fun _ => String)) 0 (SyncCore.History.Source.opener : SyncCore.History.Source) rfl (PULift.up "opener"),
@@ -426,11 +436,11 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.History.Source.ctorElimType (motive := fun _ => String)) (tag := SyncCore.History.Source.ctorIdx)
         (@SyncCore.History.Source.ctorElim (motive := fun _ => String)) 5 (SyncCore.History.Source.validation : SyncCore.History.Source) rfl (PULift.up "validation")]
   | ["default", "History.Source"] => return shows (@SyncCore.History.instReprSource).reprPrec [(@SyncCore.History.instInhabitedSource).default, @SyncCore.History.instInhabitedSource.default]
-  | ["eq", "History.Bounds"] => return agree (table @SyncCore.History.instDecidableEqBounds (allHistoryBounds n) (allHistoryBounds m)) [table @SyncCore.History.instDecidableEqBounds.decEq (allHistoryBounds n) (allHistoryBounds m)]
-  | ["repr", "History.Bounds"] => return agree (shows @SyncCore.History.instReprBounds.repr (printedHistoryBounds n)) [shows (@SyncCore.History.instReprBounds).reprPrec (printedHistoryBounds n)]
+  | ["eq", "History.Bounds"] => return agree (table @SyncCore.History.instDecidableEqBounds (allHistoryBounds n) (allHistoryBounds m)) [tableAgain @SyncCore.History.instDecidableEqBounds.decEq (allHistoryBounds n) (allHistoryBounds m)]
+  | ["repr", "History.Bounds"] => let xs := printedHistoryBounds n; return agree (shows @SyncCore.History.instReprBounds.repr xs) [showsAt (@SyncCore.History.instReprBounds).reprPrec 0 xs]
   | ["argument", "History.Bounds"] => return showsAt @SyncCore.History.instReprBounds.repr 1024 (printedHistoryBounds n)
   | ["default", "History.Bounds"] => return shows (@SyncCore.History.instReprBounds).reprPrec [(@SyncCore.History.instInhabitedBounds).default, @SyncCore.History.instInhabitedBounds.default]
-  | ["eq", "History.Answer"] => return agree (tableP (F := SyncCore.History.Answer) @SyncCore.History.instDecidableEqAnswer (allHistoryAnswer n) (allHistoryAnswer m)) [tableP (F := SyncCore.History.Answer) @SyncCore.History.instDecidableEqAnswer.decEq (allHistoryAnswer n) (allHistoryAnswer m)]
+  | ["eq", "History.Answer"] => return agree (tableP (F := SyncCore.History.Answer) @SyncCore.History.instDecidableEqAnswer (allHistoryAnswer n) (allHistoryAnswer m)) [tablePAgain (F := SyncCore.History.Answer) @SyncCore.History.instDecidableEqAnswer.decEq (allHistoryAnswer n) (allHistoryAnswer m)]
   | ["repr", "History.Answer"] => return agree (showsP (F := SyncCore.History.Answer) @SyncCore.History.instReprAnswer.repr (printedHistoryAnswer n)) [showsQ (F := SyncCore.History.Answer) @SyncCore.History.instReprAnswer (printedHistoryAnswer n)]
   | ["argument", "History.Answer"] => return showsAtP (F := SyncCore.History.Answer) @SyncCore.History.instReprAnswer.repr 1024 (printedHistoryAnswer n)
   | ["match", "History.Answer"] => return String.intercalate "," [dispatch (Args := SyncCore.History.Answer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.History.Answer.ctorIdx)
@@ -442,12 +452,12 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.History.Answer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.History.Answer.ctorIdx)
         (@SyncCore.History.Answer.ctorElim (H := Nat) (motive := fun _ => String)) 3 (@SyncCore.History.Answer.unavailable Nat : SyncCore.History.Answer Nat) rfl (PULift.up "unavailable")]
   | ["default", "History.Answer"] => return showsQ (F := SyncCore.History.Answer) @SyncCore.History.instReprAnswer [inhabitedP (F := SyncCore.History.Answer) @SyncCore.History.instInhabitedAnswer, defaultP (F := SyncCore.History.Answer) @SyncCore.History.instInhabitedAnswer.default]
-  | ["eq", "History.Plan"] => return agree (tableP (F := SyncCore.History.Plan) @SyncCore.History.instDecidableEqPlan (allHistoryPlan n) (allHistoryPlan m)) [tableP (F := SyncCore.History.Plan) @SyncCore.History.instDecidableEqPlan.decEq (allHistoryPlan n) (allHistoryPlan m)]
+  | ["eq", "History.Plan"] => return agree (tableP (F := SyncCore.History.Plan) @SyncCore.History.instDecidableEqPlan (allHistoryPlan n) (allHistoryPlan m)) [tablePAgain (F := SyncCore.History.Plan) @SyncCore.History.instDecidableEqPlan.decEq (allHistoryPlan n) (allHistoryPlan m)]
   | ["repr", "History.Plan"] => return agree (showsP (F := SyncCore.History.Plan) @SyncCore.History.instReprPlan.repr (printedHistoryPlan n)) [showsQ (F := SyncCore.History.Plan) @SyncCore.History.instReprPlan (printedHistoryPlan n)]
   | ["argument", "History.Plan"] => return showsAtP (F := SyncCore.History.Plan) @SyncCore.History.instReprPlan.repr 1024 (printedHistoryPlan n)
   | ["default", "History.Plan"] => return showsQ (F := SyncCore.History.Plan) @SyncCore.History.instReprPlan [inhabitedP (F := SyncCore.History.Plan) @SyncCore.History.instInhabitedPlan, defaultP (F := SyncCore.History.Plan) @SyncCore.History.instInhabitedPlan.default]
   | ["eq", "History.CommitResult"] => return agree (table @SyncCore.History.instDecidableEqCommitResult (allHistoryCommitResult n) (allHistoryCommitResult m)) []
-  | ["repr", "History.CommitResult"] => return agree (shows @SyncCore.History.instReprCommitResult.repr (printedHistoryCommitResult n)) [shows (@SyncCore.History.instReprCommitResult).reprPrec (printedHistoryCommitResult n)]
+  | ["repr", "History.CommitResult"] => let xs := printedHistoryCommitResult n; return agree (shows @SyncCore.History.instReprCommitResult.repr xs) [showsAt (@SyncCore.History.instReprCommitResult).reprPrec 0 xs]
   | ["argument", "History.CommitResult"] => return showsAt @SyncCore.History.instReprCommitResult.repr 1024 (printedHistoryCommitResult n)
   | ["match", "History.CommitResult"] => return String.intercalate "," [dispatch (Args := SyncCore.History.CommitResult.ctorElimType (motive := fun _ => String)) (tag := SyncCore.History.CommitResult.ctorIdx)
         (@SyncCore.History.CommitResult.ctorElim (motive := fun _ => String)) 0 (SyncCore.History.CommitResult.applied : SyncCore.History.CommitResult) rfl (PULift.up "applied"),
@@ -458,7 +468,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.History.CommitResult.ctorElimType (motive := fun _ => String)) (tag := SyncCore.History.CommitResult.ctorIdx)
         (@SyncCore.History.CommitResult.ctorElim (motive := fun _ => String)) 3 (SyncCore.History.CommitResult.raced : SyncCore.History.CommitResult) rfl (PULift.up "raced")]
   | ["default", "History.CommitResult"] => return shows (@SyncCore.History.instReprCommitResult).reprPrec [(@SyncCore.History.instInhabitedCommitResult).default, @SyncCore.History.instInhabitedCommitResult.default]
-  | ["eq", "History.Input"] => return agree (tableP (F := SyncCore.History.Input) @SyncCore.History.instDecidableEqInput (allHistoryInput n) (allHistoryInput m)) [tableP (F := SyncCore.History.Input) @SyncCore.History.instDecidableEqInput.decEq (allHistoryInput n) (allHistoryInput m)]
+  | ["eq", "History.Input"] => return agree (tableP (F := SyncCore.History.Input) @SyncCore.History.instDecidableEqInput (allHistoryInput n) (allHistoryInput m)) [tablePAgain (F := SyncCore.History.Input) @SyncCore.History.instDecidableEqInput.decEq (allHistoryInput n) (allHistoryInput m)]
   | ["repr", "History.Input"] => return agree (showsP (F := SyncCore.History.Input) @SyncCore.History.instReprInput.repr (printedHistoryInput n)) [showsQ (F := SyncCore.History.Input) @SyncCore.History.instReprInput (printedHistoryInput n)]
   | ["argument", "History.Input"] => return showsAtP (F := SyncCore.History.Input) @SyncCore.History.instReprInput.repr 1024 (printedHistoryInput n)
   | ["match", "History.Input"] => return String.intercalate "," [dispatch (Args := SyncCore.History.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.History.Input.ctorIdx)
@@ -480,7 +490,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.History.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.History.Input.ctorIdx)
         (@SyncCore.History.Input.ctorElim (H := Nat) (motive := fun _ => String)) 8 (@SyncCore.History.Input.resetPeer Nat n) rfl (PULift.up fun _ => "resetPeer")]
   | ["default", "History.Input"] => return showsQ (F := SyncCore.History.Input) @SyncCore.History.instReprInput [inhabitedP (F := SyncCore.History.Input) @SyncCore.History.instInhabitedInput, defaultP (F := SyncCore.History.Input) @SyncCore.History.instInhabitedInput.default]
-  | ["eq", "History.Effect"] => return agree (tableP (F := SyncCore.History.Effect) @SyncCore.History.instDecidableEqEffect (allHistoryEffect n) (allHistoryEffect m)) [tableP (F := SyncCore.History.Effect) @SyncCore.History.instDecidableEqEffect.decEq (allHistoryEffect n) (allHistoryEffect m)]
+  | ["eq", "History.Effect"] => return agree (tableP (F := SyncCore.History.Effect) @SyncCore.History.instDecidableEqEffect (allHistoryEffect n) (allHistoryEffect m)) [tablePAgain (F := SyncCore.History.Effect) @SyncCore.History.instDecidableEqEffect.decEq (allHistoryEffect n) (allHistoryEffect m)]
   | ["repr", "History.Effect"] => return agree (showsP (F := SyncCore.History.Effect) @SyncCore.History.instReprEffect.repr (printedHistoryEffect n)) [showsQ (F := SyncCore.History.Effect) @SyncCore.History.instReprEffect (printedHistoryEffect n)]
   | ["argument", "History.Effect"] => return showsAtP (F := SyncCore.History.Effect) @SyncCore.History.instReprEffect.repr 1024 (printedHistoryEffect n)
   | ["match", "History.Effect"] => return String.intercalate "," [dispatch (Args := SyncCore.History.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.History.Effect.ctorIdx)

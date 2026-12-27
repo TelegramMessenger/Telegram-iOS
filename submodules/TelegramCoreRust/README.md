@@ -2,7 +2,7 @@
 
 This package contains tests only. The Swift implementation remains in the sibling TelegramCore package. Keep the same inputs and expected observations when a Rust implementation becomes available.
 
-See [SyncCoreRust](../SyncCoreRust/README.md) for the Lean decision core and [measured results](Roadmap/RESULTS.md) for both packages.
+See [LeanSyncCoreRust](../LeanSyncCoreRust/README.md) for the Lean decision core and [measured results](Roadmap/RESULTS.md) for both packages.
 
 ## Run Rust tests against the compiled module
 

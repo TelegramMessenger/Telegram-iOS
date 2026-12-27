@@ -34,6 +34,11 @@ private def table {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys :
     if @decide _ (same x y) then some (toString index) else none))
 
 @[noinline, nospecialize]
+private def tableAgain {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys : List α) : String :=
+  String.intercalate "/" (xs.map fun x => String.intercalate "," (ys.zipIdx.filterMap fun (y, index) =>
+    if @decide _ (same x y) then some (toString index) else none))
+
+@[noinline, nospecialize]
 private def shows {α : Type} (print : α → Nat → Std.Format) (xs : List α) : String :=
   String.intercalate " | " (xs.map fun x => clean (print x 0))
 
@@ -329,7 +334,7 @@ private def observeCase (arg : String) : Option String := do
 private def observeTypes (kind name : String) (n m : Nat) : Option String :=
   match [kind, name] with
   | ["eq", "Refresh.Entry"] => return agree (table @SyncCore.Refresh.instDecidableEqEntry (allRefreshEntry n) (allRefreshEntry m)) []
-  | ["repr", "Refresh.Entry"] => return agree (shows @SyncCore.Refresh.instReprEntry.repr (printedRefreshEntry n)) [shows (@SyncCore.Refresh.instReprEntry).reprPrec (printedRefreshEntry n)]
+  | ["repr", "Refresh.Entry"] => let xs := printedRefreshEntry n; return agree (shows @SyncCore.Refresh.instReprEntry.repr xs) [showsAt (@SyncCore.Refresh.instReprEntry).reprPrec 0 xs]
   | ["argument", "Refresh.Entry"] => return showsAt @SyncCore.Refresh.instReprEntry.repr 1024 (printedRefreshEntry n)
   | ["match", "Refresh.Entry"] => return String.intercalate "," [dispatch (Args := SyncCore.Refresh.Entry.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Refresh.Entry.ctorIdx)
         (@SyncCore.Refresh.Entry.ctorElim (motive := fun _ => String)) 0 (SyncCore.Refresh.Entry.appConfiguration : SyncCore.Refresh.Entry) rfl (PULift.up "appConfiguration"),
@@ -432,12 +437,12 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Refresh.Entry.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Refresh.Entry.ctorIdx)
         (@SyncCore.Refresh.Entry.ctorElim (motive := fun _ => String)) 49 (SyncCore.Refresh.Entry.recentInlineBots : SyncCore.Refresh.Entry) rfl (PULift.up "recentInlineBots")]
   | ["default", "Refresh.Entry"] => return shows (@SyncCore.Refresh.instReprEntry).reprPrec [(@SyncCore.Refresh.instInhabitedEntry).default, @SyncCore.Refresh.instInhabitedEntry.default]
-  | ["eq", "Refresh.Rule"] => return agree (table @SyncCore.Refresh.instDecidableEqRule (allRefreshRule n) (allRefreshRule m)) [table @SyncCore.Refresh.instDecidableEqRule.decEq (allRefreshRule n) (allRefreshRule m)]
-  | ["repr", "Refresh.Rule"] => return agree (shows @SyncCore.Refresh.instReprRule.repr (printedRefreshRule n)) [shows (@SyncCore.Refresh.instReprRule).reprPrec (printedRefreshRule n)]
+  | ["eq", "Refresh.Rule"] => return agree (table @SyncCore.Refresh.instDecidableEqRule (allRefreshRule n) (allRefreshRule m)) [tableAgain @SyncCore.Refresh.instDecidableEqRule.decEq (allRefreshRule n) (allRefreshRule m)]
+  | ["repr", "Refresh.Rule"] => let xs := printedRefreshRule n; return agree (shows @SyncCore.Refresh.instReprRule.repr xs) [showsAt (@SyncCore.Refresh.instReprRule).reprPrec 0 xs]
   | ["argument", "Refresh.Rule"] => return showsAt @SyncCore.Refresh.instReprRule.repr 1024 (printedRefreshRule n)
   | ["default", "Refresh.Rule"] => return shows (@SyncCore.Refresh.instReprRule).reprPrec [(@SyncCore.Refresh.instInhabitedRule).default, @SyncCore.Refresh.instInhabitedRule.default]
-  | ["eq", "Refresh.Input"] => return agree (table @SyncCore.Refresh.instDecidableEqInput (allRefreshInput n) (allRefreshInput m)) [table @SyncCore.Refresh.instDecidableEqInput.decEq (allRefreshInput n) (allRefreshInput m)]
-  | ["repr", "Refresh.Input"] => return agree (shows @SyncCore.Refresh.instReprInput.repr (printedRefreshInput n)) [shows (@SyncCore.Refresh.instReprInput).reprPrec (printedRefreshInput n)]
+  | ["eq", "Refresh.Input"] => return agree (table @SyncCore.Refresh.instDecidableEqInput (allRefreshInput n) (allRefreshInput m)) [tableAgain @SyncCore.Refresh.instDecidableEqInput.decEq (allRefreshInput n) (allRefreshInput m)]
+  | ["repr", "Refresh.Input"] => let xs := printedRefreshInput n; return agree (shows @SyncCore.Refresh.instReprInput.repr xs) [showsAt (@SyncCore.Refresh.instReprInput).reprPrec 0 xs]
   | ["argument", "Refresh.Input"] => return showsAt @SyncCore.Refresh.instReprInput.repr 1024 (printedRefreshInput n)
   | ["match", "Refresh.Input"] => return String.intercalate "," [dispatch (Args := SyncCore.Refresh.Input.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Refresh.Input.ctorIdx)
         (@SyncCore.Refresh.Input.ctorElim (motive := fun _ => String)) 0 (SyncCore.Refresh.Input.launched true) rfl (PULift.up fun _ => "launched"),
@@ -454,24 +459,24 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Refresh.Input.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Refresh.Input.ctorIdx)
         (@SyncCore.Refresh.Input.ctorElim (motive := fun _ => String)) 6 (SyncCore.Refresh.Input.timerFired (SyncCore.Token.mk n)) rfl (PULift.up fun _ => "timerFired")]
   | ["default", "Refresh.Input"] => return shows (@SyncCore.Refresh.instReprInput).reprPrec [(@SyncCore.Refresh.instInhabitedInput).default, @SyncCore.Refresh.instInhabitedInput.default]
-  | ["eq", "Refresh.Effect"] => return agree (table @SyncCore.Refresh.instDecidableEqEffect (allRefreshEffect n) (allRefreshEffect m)) [table @SyncCore.Refresh.instDecidableEqEffect.decEq (allRefreshEffect n) (allRefreshEffect m)]
-  | ["repr", "Refresh.Effect"] => return agree (shows @SyncCore.Refresh.instReprEffect.repr (printedRefreshEffect n)) [shows (@SyncCore.Refresh.instReprEffect).reprPrec (printedRefreshEffect n)]
+  | ["eq", "Refresh.Effect"] => return agree (table @SyncCore.Refresh.instDecidableEqEffect (allRefreshEffect n) (allRefreshEffect m)) [tableAgain @SyncCore.Refresh.instDecidableEqEffect.decEq (allRefreshEffect n) (allRefreshEffect m)]
+  | ["repr", "Refresh.Effect"] => let xs := printedRefreshEffect n; return agree (shows @SyncCore.Refresh.instReprEffect.repr xs) [showsAt (@SyncCore.Refresh.instReprEffect).reprPrec 0 xs]
   | ["argument", "Refresh.Effect"] => return showsAt @SyncCore.Refresh.instReprEffect.repr 1024 (printedRefreshEffect n)
   | ["match", "Refresh.Effect"] => return String.intercalate "," [dispatch (Args := SyncCore.Refresh.Effect.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Refresh.Effect.ctorIdx)
         (@SyncCore.Refresh.Effect.ctorElim (motive := fun _ => String)) 0 (SyncCore.Refresh.Effect.send (SyncCore.Token.mk n) (SyncCore.Refresh.Entry.appConfiguration : SyncCore.Refresh.Entry) true) rfl (PULift.up fun _ _ _ => "send"),
       dispatch (Args := SyncCore.Refresh.Effect.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Refresh.Effect.ctorIdx)
         (@SyncCore.Refresh.Effect.ctorElim (motive := fun _ => String)) 1 (SyncCore.Refresh.Effect.startTimer (SyncCore.Token.mk n) (n+1)) rfl (PULift.up fun _ _ => "startTimer")]
   | ["default", "Refresh.Effect"] => return shows (@SyncCore.Refresh.instReprEffect).reprPrec [(@SyncCore.Refresh.instInhabitedEffect).default, @SyncCore.Refresh.instInhabitedEffect.default]
-  | ["eq", "Refresh.EntryState"] => return agree (table @SyncCore.Refresh.instDecidableEqEntryState (allRefreshEntryState n) (allRefreshEntryState m)) [table @SyncCore.Refresh.instDecidableEqEntryState.decEq (allRefreshEntryState n) (allRefreshEntryState m)]
-  | ["repr", "Refresh.EntryState"] => return agree (shows @SyncCore.Refresh.instReprEntryState.repr (printedRefreshEntryState n)) [shows (@SyncCore.Refresh.instReprEntryState).reprPrec (printedRefreshEntryState n)]
+  | ["eq", "Refresh.EntryState"] => return agree (table @SyncCore.Refresh.instDecidableEqEntryState (allRefreshEntryState n) (allRefreshEntryState m)) [tableAgain @SyncCore.Refresh.instDecidableEqEntryState.decEq (allRefreshEntryState n) (allRefreshEntryState m)]
+  | ["repr", "Refresh.EntryState"] => let xs := printedRefreshEntryState n; return agree (shows @SyncCore.Refresh.instReprEntryState.repr xs) [showsAt (@SyncCore.Refresh.instReprEntryState).reprPrec 0 xs]
   | ["argument", "Refresh.EntryState"] => return showsAt @SyncCore.Refresh.instReprEntryState.repr 1024 (printedRefreshEntryState n)
   | ["default", "Refresh.EntryState"] => return shows (@SyncCore.Refresh.instReprEntryState).reprPrec [(@SyncCore.Refresh.instInhabitedEntryState).default, @SyncCore.Refresh.instInhabitedEntryState.default]
-  | ["eq", "Refresh.State"] => return agree (table @SyncCore.Refresh.instDecidableEqState (allRefreshState n) (allRefreshState m)) [table @SyncCore.Refresh.instDecidableEqState.decEq (allRefreshState n) (allRefreshState m)]
-  | ["repr", "Refresh.State"] => return agree (shows @SyncCore.Refresh.instReprState.repr (printedRefreshState n)) [shows (@SyncCore.Refresh.instReprState).reprPrec (printedRefreshState n)]
+  | ["eq", "Refresh.State"] => return agree (table @SyncCore.Refresh.instDecidableEqState (allRefreshState n) (allRefreshState m)) [tableAgain @SyncCore.Refresh.instDecidableEqState.decEq (allRefreshState n) (allRefreshState m)]
+  | ["repr", "Refresh.State"] => let xs := printedRefreshState n; return agree (shows @SyncCore.Refresh.instReprState.repr xs) [showsAt (@SyncCore.Refresh.instReprState).reprPrec 0 xs]
   | ["argument", "Refresh.State"] => return showsAt @SyncCore.Refresh.instReprState.repr 1024 (printedRefreshState n)
   | ["default", "Refresh.State"] => return shows (@SyncCore.Refresh.instReprState).reprPrec [(@SyncCore.Refresh.instInhabitedState).default, @SyncCore.Refresh.instInhabitedState.default]
-  | ["eq", "Refresh.Stepped"] => return agree (table @SyncCore.Refresh.instDecidableEqStepped (allRefreshStepped n) (allRefreshStepped m)) [table @SyncCore.Refresh.instDecidableEqStepped.decEq (allRefreshStepped n) (allRefreshStepped m)]
-  | ["repr", "Refresh.Stepped"] => return agree (shows @SyncCore.Refresh.instReprStepped.repr (printedRefreshStepped n)) [shows (@SyncCore.Refresh.instReprStepped).reprPrec (printedRefreshStepped n)]
+  | ["eq", "Refresh.Stepped"] => return agree (table @SyncCore.Refresh.instDecidableEqStepped (allRefreshStepped n) (allRefreshStepped m)) [tableAgain @SyncCore.Refresh.instDecidableEqStepped.decEq (allRefreshStepped n) (allRefreshStepped m)]
+  | ["repr", "Refresh.Stepped"] => let xs := printedRefreshStepped n; return agree (shows @SyncCore.Refresh.instReprStepped.repr xs) [showsAt (@SyncCore.Refresh.instReprStepped).reprPrec 0 xs]
   | ["argument", "Refresh.Stepped"] => return showsAt @SyncCore.Refresh.instReprStepped.repr 1024 (printedRefreshStepped n)
   | ["default", "Refresh.Stepped"] => return shows (@SyncCore.Refresh.instReprStepped).reprPrec [(@SyncCore.Refresh.instInhabitedStepped).default, @SyncCore.Refresh.instInhabitedStepped.default]
   | _ => none

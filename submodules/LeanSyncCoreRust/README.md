@@ -1,4 +1,4 @@
-# SyncCoreRust
+# LeanSyncCoreRust
 
 This Cargo package tests the Lean decision core linked into TelegramCore. Production stays in `../TelegramCore/SyncCore`. Each domain in `tests/` supplies explicit inputs, runs a probe, and compares literal observations. The Lean adapters under `Probes/` call the original functions. There is no replacement library yet.
 
@@ -49,13 +49,13 @@ A separate control reran the 545 Rust tests from `e7d3bd21` with typed generic h
 
 ## Reference measurement
 
-At TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`, 1,217 Rust tests passed in compiled coverage mode using 124 probes. The first 759 also passed in debug and release. The authors ran the 458 later tests against the Lean interpreter. All 62 production modules had hits. The [per-module report](coverage.csv) uses the original module names to identify the corresponding generated C files.
+At TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`, 1,251 Rust tests passed in compiled coverage mode using 132 probes. The first 759 also passed in debug and release. The authors ran the 492 later tests against the Lean interpreter. All 62 production modules had hits. The [per-module report](coverage.csv) uses the original module names to identify the corresponding generated C files.
 
 | Generated C | Hit | Total | Coverage |
 |---|---:|---:|---:|
-| Lines | 191,465 | 227,927 | 84.00% |
-| Functions | 5,168 | 8,561 | 60.37% |
-| Branches | 14,648 | 15,814 | 92.63% |
-| Regions | 32,461 | 40,442 | 80.27% |
+| Lines | 192,488 | 227,927 | 84.45% |
+| Functions | 5,201 | 8,561 | 60.75% |
+| Branches | 14,724 | 15,814 | 93.11% |
+| Regions | 32,615 | 40,442 | 80.65% |
 
 Coverage runs use the original 4.36.0 compiler and unoptimized generated code. Review generated helpers separately before attributing a gap to a source decision. Keep the full raw denominator. The ordinary interpreter runs and compiled runs share the same assertions. Each probe projects selected fields, so a pass does not guarantee unobserved side effects or every possible event order.

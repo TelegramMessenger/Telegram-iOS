@@ -86,7 +86,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sync-core-rust"
+name = "lean-sync-core-rust"
 version = "0.1.0"
 dependencies = [
  "serde_json",

@@ -51,6 +51,11 @@ private def table {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys :
     if @decide _ (same x y) then some (toString index) else none))
 
 @[noinline, nospecialize]
+private def tableAgain {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys : List α) : String :=
+  String.intercalate "/" (xs.map fun x => String.intercalate "," (ys.zipIdx.filterMap fun (y, index) =>
+    if @decide _ (same x y) then some (toString index) else none))
+
+@[noinline, nospecialize]
 private def shows {α : Type} (print : α → Nat → Std.Format) (xs : List α) : String :=
   String.intercalate " | " (xs.map fun x => clean (print x 0))
 
@@ -76,6 +81,11 @@ private def dispatch {α : Type} {Args : Nat → Type} {tag : α → Nat}
 private def tableP {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
     (xs ys : List (F Nat)) : String :=
   table (@same Nat _) xs ys
+
+@[noinline, nospecialize]
+private def tablePAgain {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
+    (xs ys : List (F Nat)) : String :=
+  tableAgain (@same Nat _) xs ys
 
 @[noinline, nospecialize]
 private def showsP {F : Type → Type} (print : {H : Type} → [Repr H] → F H → Nat → Std.Format)
@@ -449,19 +459,19 @@ private def observeCase (arg : String) : Option String := do
 
 private def observeTypes (kind name : String) (n m : Nat) : Option String :=
   match [kind, name] with
-  | ["eq", "ReadState.Key"] => return agree (table @SyncCore.ReadState.instDecidableEqKey (allReadStateKey n) (allReadStateKey m)) [table @SyncCore.ReadState.instDecidableEqKey.decEq (allReadStateKey n) (allReadStateKey m)]
-  | ["repr", "ReadState.Key"] => return agree (shows @SyncCore.ReadState.instReprKey.repr (printedReadStateKey n)) [shows (@SyncCore.ReadState.instReprKey).reprPrec (printedReadStateKey n)]
+  | ["eq", "ReadState.Key"] => return agree (table @SyncCore.ReadState.instDecidableEqKey (allReadStateKey n) (allReadStateKey m)) [tableAgain @SyncCore.ReadState.instDecidableEqKey.decEq (allReadStateKey n) (allReadStateKey m)]
+  | ["repr", "ReadState.Key"] => let xs := printedReadStateKey n; return agree (shows @SyncCore.ReadState.instReprKey.repr xs) [showsAt (@SyncCore.ReadState.instReprKey).reprPrec 0 xs]
   | ["argument", "ReadState.Key"] => return showsAt @SyncCore.ReadState.instReprKey.repr 1024 (printedReadStateKey n)
   | ["default", "ReadState.Key"] => return shows (@SyncCore.ReadState.instReprKey).reprPrec [(@SyncCore.ReadState.instInhabitedKey).default, @SyncCore.ReadState.instInhabitedKey.default]
-  | ["eq", "ReadState.Request"] => return agree (table @SyncCore.ReadState.instDecidableEqRequest (allReadStateRequest n) (allReadStateRequest m)) [table @SyncCore.ReadState.instDecidableEqRequest.decEq (allReadStateRequest n) (allReadStateRequest m)]
-  | ["repr", "ReadState.Request"] => return agree (shows @SyncCore.ReadState.instReprRequest.repr (printedReadStateRequest n)) [shows (@SyncCore.ReadState.instReprRequest).reprPrec (printedReadStateRequest n)]
+  | ["eq", "ReadState.Request"] => return agree (table @SyncCore.ReadState.instDecidableEqRequest (allReadStateRequest n) (allReadStateRequest m)) [tableAgain @SyncCore.ReadState.instDecidableEqRequest.decEq (allReadStateRequest n) (allReadStateRequest m)]
+  | ["repr", "ReadState.Request"] => let xs := printedReadStateRequest n; return agree (shows @SyncCore.ReadState.instReprRequest.repr xs) [showsAt (@SyncCore.ReadState.instReprRequest).reprPrec 0 xs]
   | ["argument", "ReadState.Request"] => return showsAt @SyncCore.ReadState.instReprRequest.repr 1024 (printedReadStateRequest n)
   | ["match", "ReadState.Request"] => return String.intercalate "," [dispatch (Args := SyncCore.ReadState.Request.ctorElimType (motive := fun _ => String)) (tag := SyncCore.ReadState.Request.ctorIdx)
         (@SyncCore.ReadState.Request.ctorElim (motive := fun _ => String)) 0 (SyncCore.ReadState.Request.push n) rfl (PULift.up fun _ => "push"),
       dispatch (Args := SyncCore.ReadState.Request.ctorElimType (motive := fun _ => String)) (tag := SyncCore.ReadState.Request.ctorIdx)
         (@SyncCore.ReadState.Request.ctorElim (motive := fun _ => String)) 1 (SyncCore.ReadState.Request.validate : SyncCore.ReadState.Request) rfl (PULift.up "validate")]
   | ["default", "ReadState.Request"] => return shows (@SyncCore.ReadState.instReprRequest).reprPrec [(@SyncCore.ReadState.instInhabitedRequest).default, @SyncCore.ReadState.instInhabitedRequest.default]
-  | ["eq", "ReadState.Answer"] => return agree (tableP (F := SyncCore.ReadState.Answer) @SyncCore.ReadState.instDecidableEqAnswer (allReadStateAnswer n) (allReadStateAnswer m)) [tableP (F := SyncCore.ReadState.Answer) @SyncCore.ReadState.instDecidableEqAnswer.decEq (allReadStateAnswer n) (allReadStateAnswer m)]
+  | ["eq", "ReadState.Answer"] => return agree (tableP (F := SyncCore.ReadState.Answer) @SyncCore.ReadState.instDecidableEqAnswer (allReadStateAnswer n) (allReadStateAnswer m)) [tablePAgain (F := SyncCore.ReadState.Answer) @SyncCore.ReadState.instDecidableEqAnswer.decEq (allReadStateAnswer n) (allReadStateAnswer m)]
   | ["repr", "ReadState.Answer"] => return agree (showsP (F := SyncCore.ReadState.Answer) @SyncCore.ReadState.instReprAnswer.repr (printedReadStateAnswer n)) [showsQ (F := SyncCore.ReadState.Answer) @SyncCore.ReadState.instReprAnswer (printedReadStateAnswer n)]
   | ["argument", "ReadState.Answer"] => return showsAtP (F := SyncCore.ReadState.Answer) @SyncCore.ReadState.instReprAnswer.repr 1024 (printedReadStateAnswer n)
   | ["match", "ReadState.Answer"] => return String.intercalate "," [dispatch (Args := SyncCore.ReadState.Answer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.ReadState.Answer.ctorIdx)
@@ -471,7 +481,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.ReadState.Answer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.ReadState.Answer.ctorIdx)
         (@SyncCore.ReadState.Answer.ctorElim (H := Nat) (motive := fun _ => String)) 2 (@SyncCore.ReadState.Answer.failed Nat (SyncCore.RequestError.floodWait n)) rfl (PULift.up fun _ => "failed")]
   | ["default", "ReadState.Answer"] => return showsQ (F := SyncCore.ReadState.Answer) @SyncCore.ReadState.instReprAnswer [inhabitedP (F := SyncCore.ReadState.Answer) @SyncCore.ReadState.instInhabitedAnswer, defaultP (F := SyncCore.ReadState.Answer) @SyncCore.ReadState.instInhabitedAnswer.default]
-  | ["eq", "ReadState.Plan"] => return agree (tableP (F := SyncCore.ReadState.Plan) @SyncCore.ReadState.instDecidableEqPlan (allReadStatePlan n) (allReadStatePlan m)) [tableP (F := SyncCore.ReadState.Plan) @SyncCore.ReadState.instDecidableEqPlan.decEq (allReadStatePlan n) (allReadStatePlan m)]
+  | ["eq", "ReadState.Plan"] => return agree (tableP (F := SyncCore.ReadState.Plan) @SyncCore.ReadState.instDecidableEqPlan (allReadStatePlan n) (allReadStatePlan m)) [tablePAgain (F := SyncCore.ReadState.Plan) @SyncCore.ReadState.instDecidableEqPlan.decEq (allReadStatePlan n) (allReadStatePlan m)]
   | ["repr", "ReadState.Plan"] => return agree (showsP (F := SyncCore.ReadState.Plan) @SyncCore.ReadState.instReprPlan.repr (printedReadStatePlan n)) [showsQ (F := SyncCore.ReadState.Plan) @SyncCore.ReadState.instReprPlan (printedReadStatePlan n)]
   | ["argument", "ReadState.Plan"] => return showsAtP (F := SyncCore.ReadState.Plan) @SyncCore.ReadState.instReprPlan.repr 1024 (printedReadStatePlan n)
   | ["match", "ReadState.Plan"] => return String.intercalate "," [dispatch (Args := SyncCore.ReadState.Plan.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.ReadState.Plan.ctorIdx)
@@ -482,14 +492,14 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
         (@SyncCore.ReadState.Plan.ctorElim (H := Nat) (motive := fun _ => String)) 2 (@SyncCore.ReadState.Plan.rejected Nat (SyncCore.ReadState.Key.mk n (some (n+1))) (n+1) (SyncCore.RequestError.floodWait (n+2))) rfl (PULift.up fun _ _ _ => "rejected")]
   | ["default", "ReadState.Plan"] => return showsQ (F := SyncCore.ReadState.Plan) @SyncCore.ReadState.instReprPlan [inhabitedP (F := SyncCore.ReadState.Plan) @SyncCore.ReadState.instInhabitedPlan, defaultP (F := SyncCore.ReadState.Plan) @SyncCore.ReadState.instInhabitedPlan.default]
   | ["eq", "ReadState.CommitResult"] => return agree (table @SyncCore.ReadState.instDecidableEqCommitResult (allReadStateCommitResult n) (allReadStateCommitResult m)) []
-  | ["repr", "ReadState.CommitResult"] => return agree (shows @SyncCore.ReadState.instReprCommitResult.repr (printedReadStateCommitResult n)) [shows (@SyncCore.ReadState.instReprCommitResult).reprPrec (printedReadStateCommitResult n)]
+  | ["repr", "ReadState.CommitResult"] => let xs := printedReadStateCommitResult n; return agree (shows @SyncCore.ReadState.instReprCommitResult.repr xs) [showsAt (@SyncCore.ReadState.instReprCommitResult).reprPrec 0 xs]
   | ["argument", "ReadState.CommitResult"] => return showsAt @SyncCore.ReadState.instReprCommitResult.repr 1024 (printedReadStateCommitResult n)
   | ["match", "ReadState.CommitResult"] => return String.intercalate "," [dispatch (Args := SyncCore.ReadState.CommitResult.ctorElimType (motive := fun _ => String)) (tag := SyncCore.ReadState.CommitResult.ctorIdx)
         (@SyncCore.ReadState.CommitResult.ctorElim (motive := fun _ => String)) 0 (SyncCore.ReadState.CommitResult.applied : SyncCore.ReadState.CommitResult) rfl (PULift.up "applied"),
       dispatch (Args := SyncCore.ReadState.CommitResult.ctorElimType (motive := fun _ => String)) (tag := SyncCore.ReadState.CommitResult.ctorIdx)
         (@SyncCore.ReadState.CommitResult.ctorElim (motive := fun _ => String)) 1 (SyncCore.ReadState.CommitResult.superseded : SyncCore.ReadState.CommitResult) rfl (PULift.up "superseded")]
   | ["default", "ReadState.CommitResult"] => return shows (@SyncCore.ReadState.instReprCommitResult).reprPrec [(@SyncCore.ReadState.instInhabitedCommitResult).default, @SyncCore.ReadState.instInhabitedCommitResult.default]
-  | ["eq", "ReadState.Input"] => return agree (tableP (F := SyncCore.ReadState.Input) @SyncCore.ReadState.instDecidableEqInput (allReadStateInput n) (allReadStateInput m)) [tableP (F := SyncCore.ReadState.Input) @SyncCore.ReadState.instDecidableEqInput.decEq (allReadStateInput n) (allReadStateInput m)]
+  | ["eq", "ReadState.Input"] => return agree (tableP (F := SyncCore.ReadState.Input) @SyncCore.ReadState.instDecidableEqInput (allReadStateInput n) (allReadStateInput m)) [tablePAgain (F := SyncCore.ReadState.Input) @SyncCore.ReadState.instDecidableEqInput.decEq (allReadStateInput n) (allReadStateInput m)]
   | ["repr", "ReadState.Input"] => return agree (showsP (F := SyncCore.ReadState.Input) @SyncCore.ReadState.instReprInput.repr (printedReadStateInput n)) [showsQ (F := SyncCore.ReadState.Input) @SyncCore.ReadState.instReprInput (printedReadStateInput n)]
   | ["argument", "ReadState.Input"] => return showsAtP (F := SyncCore.ReadState.Input) @SyncCore.ReadState.instReprInput.repr 1024 (printedReadStateInput n)
   | ["match", "ReadState.Input"] => return String.intercalate "," [dispatch (Args := SyncCore.ReadState.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.ReadState.Input.ctorIdx)
@@ -505,7 +515,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.ReadState.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.ReadState.Input.ctorIdx)
         (@SyncCore.ReadState.Input.ctorElim (H := Nat) (motive := fun _ => String)) 5 (@SyncCore.ReadState.Input.timerFired Nat (SyncCore.Token.mk n)) rfl (PULift.up fun _ => "timerFired")]
   | ["default", "ReadState.Input"] => return showsQ (F := SyncCore.ReadState.Input) @SyncCore.ReadState.instReprInput [inhabitedP (F := SyncCore.ReadState.Input) @SyncCore.ReadState.instInhabitedInput, defaultP (F := SyncCore.ReadState.Input) @SyncCore.ReadState.instInhabitedInput.default]
-  | ["eq", "ReadState.Effect"] => return agree (tableP (F := SyncCore.ReadState.Effect) @SyncCore.ReadState.instDecidableEqEffect (allReadStateEffect n) (allReadStateEffect m)) [tableP (F := SyncCore.ReadState.Effect) @SyncCore.ReadState.instDecidableEqEffect.decEq (allReadStateEffect n) (allReadStateEffect m)]
+  | ["eq", "ReadState.Effect"] => return agree (tableP (F := SyncCore.ReadState.Effect) @SyncCore.ReadState.instDecidableEqEffect (allReadStateEffect n) (allReadStateEffect m)) [tablePAgain (F := SyncCore.ReadState.Effect) @SyncCore.ReadState.instDecidableEqEffect.decEq (allReadStateEffect n) (allReadStateEffect m)]
   | ["repr", "ReadState.Effect"] => return agree (showsP (F := SyncCore.ReadState.Effect) @SyncCore.ReadState.instReprEffect.repr (printedReadStateEffect n)) [showsQ (F := SyncCore.ReadState.Effect) @SyncCore.ReadState.instReprEffect (printedReadStateEffect n)]
   | ["argument", "ReadState.Effect"] => return showsAtP (F := SyncCore.ReadState.Effect) @SyncCore.ReadState.instReprEffect.repr 1024 (printedReadStateEffect n)
   | ["match", "ReadState.Effect"] => return String.intercalate "," [dispatch (Args := SyncCore.ReadState.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.ReadState.Effect.ctorIdx)
@@ -517,31 +527,31 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.ReadState.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.ReadState.Effect.ctorIdx)
         (@SyncCore.ReadState.Effect.ctorElim (H := Nat) (motive := fun _ => String)) 3 (@SyncCore.ReadState.Effect.cancel Nat (SyncCore.Token.mk n)) rfl (PULift.up fun _ => "cancel")]
   | ["default", "ReadState.Effect"] => return showsQ (F := SyncCore.ReadState.Effect) @SyncCore.ReadState.instReprEffect [inhabitedP (F := SyncCore.ReadState.Effect) @SyncCore.ReadState.instInhabitedEffect, defaultP (F := SyncCore.ReadState.Effect) @SyncCore.ReadState.instInhabitedEffect.default]
-  | ["eq", "ReadState.Want"] => return agree (table @SyncCore.ReadState.instDecidableEqWant (allReadStateWant n) (allReadStateWant m)) [table @SyncCore.ReadState.instDecidableEqWant.decEq (allReadStateWant n) (allReadStateWant m)]
-  | ["repr", "ReadState.Want"] => return agree (shows @SyncCore.ReadState.instReprWant.repr (printedReadStateWant n)) [shows (@SyncCore.ReadState.instReprWant).reprPrec (printedReadStateWant n)]
+  | ["eq", "ReadState.Want"] => return agree (table @SyncCore.ReadState.instDecidableEqWant (allReadStateWant n) (allReadStateWant m)) [tableAgain @SyncCore.ReadState.instDecidableEqWant.decEq (allReadStateWant n) (allReadStateWant m)]
+  | ["repr", "ReadState.Want"] => let xs := printedReadStateWant n; return agree (shows @SyncCore.ReadState.instReprWant.repr xs) [showsAt (@SyncCore.ReadState.instReprWant).reprPrec 0 xs]
   | ["argument", "ReadState.Want"] => return showsAt @SyncCore.ReadState.instReprWant.repr 1024 (printedReadStateWant n)
   | ["default", "ReadState.Want"] => return shows (@SyncCore.ReadState.instReprWant).reprPrec [(@SyncCore.ReadState.instInhabitedWant).default, @SyncCore.ReadState.instInhabitedWant.default]
   | ["eq", "ReadState.Stage"] => return agree (table @SyncCore.ReadState.instDecidableEqStage (allReadStateStage n) (allReadStateStage m)) []
-  | ["repr", "ReadState.Stage"] => return agree (shows @SyncCore.ReadState.instReprStage.repr (printedReadStateStage n)) [shows (@SyncCore.ReadState.instReprStage).reprPrec (printedReadStateStage n)]
+  | ["repr", "ReadState.Stage"] => let xs := printedReadStateStage n; return agree (shows @SyncCore.ReadState.instReprStage.repr xs) [showsAt (@SyncCore.ReadState.instReprStage).reprPrec 0 xs]
   | ["argument", "ReadState.Stage"] => return showsAt @SyncCore.ReadState.instReprStage.repr 1024 (printedReadStateStage n)
   | ["match", "ReadState.Stage"] => return String.intercalate "," [dispatch (Args := SyncCore.ReadState.Stage.ctorElimType (motive := fun _ => String)) (tag := SyncCore.ReadState.Stage.ctorIdx)
         (@SyncCore.ReadState.Stage.ctorElim (motive := fun _ => String)) 0 (SyncCore.ReadState.Stage.request : SyncCore.ReadState.Stage) rfl (PULift.up "request"),
       dispatch (Args := SyncCore.ReadState.Stage.ctorElimType (motive := fun _ => String)) (tag := SyncCore.ReadState.Stage.ctorIdx)
         (@SyncCore.ReadState.Stage.ctorElim (motive := fun _ => String)) 1 (SyncCore.ReadState.Stage.committing : SyncCore.ReadState.Stage) rfl (PULift.up "committing")]
   | ["default", "ReadState.Stage"] => return shows (@SyncCore.ReadState.instReprStage).reprPrec [(@SyncCore.ReadState.instInhabitedStage).default, @SyncCore.ReadState.instInhabitedStage.default]
-  | ["eq", "ReadState.Op"] => return agree (table @SyncCore.ReadState.instDecidableEqOp (allReadStateOp n) (allReadStateOp m)) [table @SyncCore.ReadState.instDecidableEqOp.decEq (allReadStateOp n) (allReadStateOp m)]
-  | ["repr", "ReadState.Op"] => return agree (shows @SyncCore.ReadState.instReprOp.repr (printedReadStateOp n)) [shows (@SyncCore.ReadState.instReprOp).reprPrec (printedReadStateOp n)]
+  | ["eq", "ReadState.Op"] => return agree (table @SyncCore.ReadState.instDecidableEqOp (allReadStateOp n) (allReadStateOp m)) [tableAgain @SyncCore.ReadState.instDecidableEqOp.decEq (allReadStateOp n) (allReadStateOp m)]
+  | ["repr", "ReadState.Op"] => let xs := printedReadStateOp n; return agree (shows @SyncCore.ReadState.instReprOp.repr xs) [showsAt (@SyncCore.ReadState.instReprOp).reprPrec 0 xs]
   | ["argument", "ReadState.Op"] => return showsAt @SyncCore.ReadState.instReprOp.repr 1024 (printedReadStateOp n)
   | ["default", "ReadState.Op"] => return shows (@SyncCore.ReadState.instReprOp).reprPrec [(@SyncCore.ReadState.instInhabitedOp).default, @SyncCore.ReadState.instInhabitedOp.default]
-  | ["eq", "ReadState.Waiting"] => return agree (table @SyncCore.ReadState.instDecidableEqWaiting (allReadStateWaiting n) (allReadStateWaiting m)) [table @SyncCore.ReadState.instDecidableEqWaiting.decEq (allReadStateWaiting n) (allReadStateWaiting m)]
-  | ["repr", "ReadState.Waiting"] => return agree (shows @SyncCore.ReadState.instReprWaiting.repr (printedReadStateWaiting n)) [shows (@SyncCore.ReadState.instReprWaiting).reprPrec (printedReadStateWaiting n)]
+  | ["eq", "ReadState.Waiting"] => return agree (table @SyncCore.ReadState.instDecidableEqWaiting (allReadStateWaiting n) (allReadStateWaiting m)) [tableAgain @SyncCore.ReadState.instDecidableEqWaiting.decEq (allReadStateWaiting n) (allReadStateWaiting m)]
+  | ["repr", "ReadState.Waiting"] => let xs := printedReadStateWaiting n; return agree (shows @SyncCore.ReadState.instReprWaiting.repr xs) [showsAt (@SyncCore.ReadState.instReprWaiting).reprPrec 0 xs]
   | ["argument", "ReadState.Waiting"] => return showsAt @SyncCore.ReadState.instReprWaiting.repr 1024 (printedReadStateWaiting n)
   | ["default", "ReadState.Waiting"] => return shows (@SyncCore.ReadState.instReprWaiting).reprPrec [(@SyncCore.ReadState.instInhabitedWaiting).default, @SyncCore.ReadState.instInhabitedWaiting.default]
-  | ["eq", "ReadState.State"] => return agree (table @SyncCore.ReadState.instDecidableEqState (allReadStateState n) (allReadStateState m)) [table @SyncCore.ReadState.instDecidableEqState.decEq (allReadStateState n) (allReadStateState m)]
-  | ["repr", "ReadState.State"] => return agree (shows @SyncCore.ReadState.instReprState.repr (printedReadStateState n)) [shows (@SyncCore.ReadState.instReprState).reprPrec (printedReadStateState n)]
+  | ["eq", "ReadState.State"] => return agree (table @SyncCore.ReadState.instDecidableEqState (allReadStateState n) (allReadStateState m)) [tableAgain @SyncCore.ReadState.instDecidableEqState.decEq (allReadStateState n) (allReadStateState m)]
+  | ["repr", "ReadState.State"] => let xs := printedReadStateState n; return agree (shows @SyncCore.ReadState.instReprState.repr xs) [showsAt (@SyncCore.ReadState.instReprState).reprPrec 0 xs]
   | ["argument", "ReadState.State"] => return showsAt @SyncCore.ReadState.instReprState.repr 1024 (printedReadStateState n)
   | ["default", "ReadState.State"] => return shows (@SyncCore.ReadState.instReprState).reprPrec [(@SyncCore.ReadState.instInhabitedState).default, @SyncCore.ReadState.instInhabitedState.default]
-  | ["eq", "ReadState.Stepped"] => return agree (tableP (F := SyncCore.ReadState.Stepped) @SyncCore.ReadState.instDecidableEqStepped (allReadStateStepped n) (allReadStateStepped m)) [tableP (F := SyncCore.ReadState.Stepped) @SyncCore.ReadState.instDecidableEqStepped.decEq (allReadStateStepped n) (allReadStateStepped m)]
+  | ["eq", "ReadState.Stepped"] => return agree (tableP (F := SyncCore.ReadState.Stepped) @SyncCore.ReadState.instDecidableEqStepped (allReadStateStepped n) (allReadStateStepped m)) [tablePAgain (F := SyncCore.ReadState.Stepped) @SyncCore.ReadState.instDecidableEqStepped.decEq (allReadStateStepped n) (allReadStateStepped m)]
   | ["repr", "ReadState.Stepped"] => return agree (showsP (F := SyncCore.ReadState.Stepped) @SyncCore.ReadState.instReprStepped.repr (printedReadStateStepped n)) [showsQ (F := SyncCore.ReadState.Stepped) @SyncCore.ReadState.instReprStepped (printedReadStateStepped n)]
   | ["argument", "ReadState.Stepped"] => return showsAtP (F := SyncCore.ReadState.Stepped) @SyncCore.ReadState.instReprStepped.repr 1024 (printedReadStateStepped n)
   | ["default", "ReadState.Stepped"] => return showsQ (F := SyncCore.ReadState.Stepped) @SyncCore.ReadState.instReprStepped [inhabitedP (F := SyncCore.ReadState.Stepped) @SyncCore.ReadState.instInhabitedStepped, defaultP (F := SyncCore.ReadState.Stepped) @SyncCore.ReadState.instInhabitedStepped.default]

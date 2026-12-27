@@ -37,6 +37,11 @@ private def table {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys :
     if @decide _ (same x y) then some (toString index) else none))
 
 @[noinline, nospecialize]
+private def tableAgain {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys : List α) : String :=
+  String.intercalate "/" (xs.map fun x => String.intercalate "," (ys.zipIdx.filterMap fun (y, index) =>
+    if @decide _ (same x y) then some (toString index) else none))
+
+@[noinline, nospecialize]
 private def shows {α : Type} (print : α → Nat → Std.Format) (xs : List α) : String :=
   String.intercalate " | " (xs.map fun x => clean (print x 0))
 
@@ -62,6 +67,11 @@ private def dispatch {α : Type} {Args : Nat → Type} {tag : α → Nat}
 private def tableP {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
     (xs ys : List (F Nat)) : String :=
   table (@same Nat _) xs ys
+
+@[noinline, nospecialize]
+private def tablePAgain {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
+    (xs ys : List (F Nat)) : String :=
+  tableAgain (@same Nat _) xs ys
 
 @[noinline, nospecialize]
 private def showsP {F : Type → Type} (print : {H : Type} → [Repr H] → F H → Nat → Std.Format)
@@ -256,7 +266,7 @@ private def printedCountersEffect (n : Nat) : List (SyncCore.Counters.Effect Nat
 private def observeTypes (kind name : String) (n m : Nat) : Option String :=
   match [kind, name] with
   | ["eq", "Counters.Kind"] => return agree (table @SyncCore.Counters.instDecidableEqKind (allCountersKind n) (allCountersKind m)) []
-  | ["repr", "Counters.Kind"] => return agree (shows @SyncCore.Counters.instReprKind.repr (printedCountersKind n)) [shows (@SyncCore.Counters.instReprKind).reprPrec (printedCountersKind n)]
+  | ["repr", "Counters.Kind"] => let xs := printedCountersKind n; return agree (shows @SyncCore.Counters.instReprKind.repr xs) [showsAt (@SyncCore.Counters.instReprKind).reprPrec 0 xs]
   | ["argument", "Counters.Kind"] => return showsAt @SyncCore.Counters.instReprKind.repr 1024 (printedCountersKind n)
   | ["match", "Counters.Kind"] => return String.intercalate "," [dispatch (Args := SyncCore.Counters.Kind.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Counters.Kind.ctorIdx)
         (@SyncCore.Counters.Kind.ctorElim (motive := fun _ => String)) 0 (SyncCore.Counters.Kind.mention : SyncCore.Counters.Kind) rfl (PULift.up "mention"),
@@ -265,12 +275,12 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Counters.Kind.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Counters.Kind.ctorIdx)
         (@SyncCore.Counters.Kind.ctorElim (motive := fun _ => String)) 2 (SyncCore.Counters.Kind.pollVote : SyncCore.Counters.Kind) rfl (PULift.up "pollVote")]
   | ["default", "Counters.Kind"] => return shows (@SyncCore.Counters.instReprKind).reprPrec [(@SyncCore.Counters.instInhabitedKind).default, @SyncCore.Counters.instInhabitedKind.default]
-  | ["eq", "Counters.Key"] => return agree (table @SyncCore.Counters.instDecidableEqKey (allCountersKey n) (allCountersKey m)) [table @SyncCore.Counters.instDecidableEqKey.decEq (allCountersKey n) (allCountersKey m)]
-  | ["repr", "Counters.Key"] => return agree (shows @SyncCore.Counters.instReprKey.repr (printedCountersKey n)) [shows (@SyncCore.Counters.instReprKey).reprPrec (printedCountersKey n)]
+  | ["eq", "Counters.Key"] => return agree (table @SyncCore.Counters.instDecidableEqKey (allCountersKey n) (allCountersKey m)) [tableAgain @SyncCore.Counters.instDecidableEqKey.decEq (allCountersKey n) (allCountersKey m)]
+  | ["repr", "Counters.Key"] => let xs := printedCountersKey n; return agree (shows @SyncCore.Counters.instReprKey.repr xs) [showsAt (@SyncCore.Counters.instReprKey).reprPrec 0 xs]
   | ["argument", "Counters.Key"] => return showsAt @SyncCore.Counters.instReprKey.repr 1024 (printedCountersKey n)
   | ["default", "Counters.Key"] => return shows (@SyncCore.Counters.instReprKey).reprPrec [(@SyncCore.Counters.instInhabitedKey).default, @SyncCore.Counters.instInhabitedKey.default]
-  | ["eq", "Counters.Request"] => return agree (table @SyncCore.Counters.instDecidableEqRequest (allCountersRequest n) (allCountersRequest m)) [table @SyncCore.Counters.instDecidableEqRequest.decEq (allCountersRequest n) (allCountersRequest m)]
-  | ["repr", "Counters.Request"] => return agree (shows @SyncCore.Counters.instReprRequest.repr (printedCountersRequest n)) [shows (@SyncCore.Counters.instReprRequest).reprPrec (printedCountersRequest n)]
+  | ["eq", "Counters.Request"] => return agree (table @SyncCore.Counters.instDecidableEqRequest (allCountersRequest n) (allCountersRequest m)) [tableAgain @SyncCore.Counters.instDecidableEqRequest.decEq (allCountersRequest n) (allCountersRequest m)]
+  | ["repr", "Counters.Request"] => let xs := printedCountersRequest n; return agree (shows @SyncCore.Counters.instReprRequest.repr xs) [showsAt (@SyncCore.Counters.instReprRequest).reprPrec 0 xs]
   | ["argument", "Counters.Request"] => return showsAt @SyncCore.Counters.instReprRequest.repr 1024 (printedCountersRequest n)
   | ["match", "Counters.Request"] => return String.intercalate "," [dispatch (Args := SyncCore.Counters.Request.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Counters.Request.ctorIdx)
         (@SyncCore.Counters.Request.ctorElim (motive := fun _ => String)) 0 (SyncCore.Counters.Request.confirm [(SyncCore.Counters.Key.mk n (some (n+1)) (SyncCore.Counters.Kind.mention : SyncCore.Counters.Kind))]) rfl (PULift.up fun _ => "confirm"),
@@ -279,7 +289,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Counters.Request.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Counters.Request.ctorIdx)
         (@SyncCore.Counters.Request.ctorElim (motive := fun _ => String)) 2 (SyncCore.Counters.Request.readAll (SyncCore.Counters.Key.mk n (some (n+1)) (SyncCore.Counters.Kind.mention : SyncCore.Counters.Kind)) (n+1)) rfl (PULift.up fun _ _ => "readAll")]
   | ["default", "Counters.Request"] => return shows (@SyncCore.Counters.instReprRequest).reprPrec [(@SyncCore.Counters.instInhabitedRequest).default, @SyncCore.Counters.instInhabitedRequest.default]
-  | ["eq", "Counters.Answer"] => return agree (tableP (F := SyncCore.Counters.Answer) @SyncCore.Counters.instDecidableEqAnswer (allCountersAnswer n) (allCountersAnswer m)) [tableP (F := SyncCore.Counters.Answer) @SyncCore.Counters.instDecidableEqAnswer.decEq (allCountersAnswer n) (allCountersAnswer m)]
+  | ["eq", "Counters.Answer"] => return agree (tableP (F := SyncCore.Counters.Answer) @SyncCore.Counters.instDecidableEqAnswer (allCountersAnswer n) (allCountersAnswer m)) [tablePAgain (F := SyncCore.Counters.Answer) @SyncCore.Counters.instDecidableEqAnswer.decEq (allCountersAnswer n) (allCountersAnswer m)]
   | ["repr", "Counters.Answer"] => return agree (showsP (F := SyncCore.Counters.Answer) @SyncCore.Counters.instReprAnswer.repr (printedCountersAnswer n)) [showsQ (F := SyncCore.Counters.Answer) @SyncCore.Counters.instReprAnswer (printedCountersAnswer n)]
   | ["argument", "Counters.Answer"] => return showsAtP (F := SyncCore.Counters.Answer) @SyncCore.Counters.instReprAnswer.repr 1024 (printedCountersAnswer n)
   | ["match", "Counters.Answer"] => return String.intercalate "," [dispatch (Args := SyncCore.Counters.Answer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Counters.Answer.ctorIdx)
@@ -287,7 +297,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Counters.Answer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Counters.Answer.ctorIdx)
         (@SyncCore.Counters.Answer.ctorElim (H := Nat) (motive := fun _ => String)) 1 (@SyncCore.Counters.Answer.failed Nat (SyncCore.RequestError.floodWait n)) rfl (PULift.up fun _ => "failed")]
   | ["default", "Counters.Answer"] => return showsQ (F := SyncCore.Counters.Answer) @SyncCore.Counters.instReprAnswer [inhabitedP (F := SyncCore.Counters.Answer) @SyncCore.Counters.instInhabitedAnswer, defaultP (F := SyncCore.Counters.Answer) @SyncCore.Counters.instInhabitedAnswer.default]
-  | ["eq", "Counters.Plan"] => return agree (tableP (F := SyncCore.Counters.Plan) @SyncCore.Counters.instDecidableEqPlan (allCountersPlan n) (allCountersPlan m)) [tableP (F := SyncCore.Counters.Plan) @SyncCore.Counters.instDecidableEqPlan.decEq (allCountersPlan n) (allCountersPlan m)]
+  | ["eq", "Counters.Plan"] => return agree (tableP (F := SyncCore.Counters.Plan) @SyncCore.Counters.instDecidableEqPlan (allCountersPlan n) (allCountersPlan m)) [tablePAgain (F := SyncCore.Counters.Plan) @SyncCore.Counters.instDecidableEqPlan.decEq (allCountersPlan n) (allCountersPlan m)]
   | ["repr", "Counters.Plan"] => return agree (showsP (F := SyncCore.Counters.Plan) @SyncCore.Counters.instReprPlan.repr (printedCountersPlan n)) [showsQ (F := SyncCore.Counters.Plan) @SyncCore.Counters.instReprPlan (printedCountersPlan n)]
   | ["argument", "Counters.Plan"] => return showsAtP (F := SyncCore.Counters.Plan) @SyncCore.Counters.instReprPlan.repr 1024 (printedCountersPlan n)
   | ["match", "Counters.Plan"] => return String.intercalate "," [dispatch (Args := SyncCore.Counters.Plan.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Counters.Plan.ctorIdx)
@@ -299,15 +309,15 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Counters.Plan.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Counters.Plan.ctorIdx)
         (@SyncCore.Counters.Plan.ctorElim (H := Nat) (motive := fun _ => String)) 3 (@SyncCore.Counters.Plan.rejected Nat (SyncCore.Counters.Request.confirm [(SyncCore.Counters.Key.mk n (some (n+1)) (SyncCore.Counters.Kind.mention : SyncCore.Counters.Kind))]) (SyncCore.RequestError.floodWait (n+1))) rfl (PULift.up fun _ _ => "rejected")]
   | ["default", "Counters.Plan"] => return showsQ (F := SyncCore.Counters.Plan) @SyncCore.Counters.instReprPlan [inhabitedP (F := SyncCore.Counters.Plan) @SyncCore.Counters.instInhabitedPlan, defaultP (F := SyncCore.Counters.Plan) @SyncCore.Counters.instInhabitedPlan.default]
-  | ["eq", "Counters.CommitResult"] => return agree (table @SyncCore.Counters.instDecidableEqCommitResult (allCountersCommitResult n) (allCountersCommitResult m)) [table @SyncCore.Counters.instDecidableEqCommitResult.decEq (allCountersCommitResult n) (allCountersCommitResult m)]
-  | ["repr", "Counters.CommitResult"] => return agree (shows @SyncCore.Counters.instReprCommitResult.repr (printedCountersCommitResult n)) [shows (@SyncCore.Counters.instReprCommitResult).reprPrec (printedCountersCommitResult n)]
+  | ["eq", "Counters.CommitResult"] => return agree (table @SyncCore.Counters.instDecidableEqCommitResult (allCountersCommitResult n) (allCountersCommitResult m)) [tableAgain @SyncCore.Counters.instDecidableEqCommitResult.decEq (allCountersCommitResult n) (allCountersCommitResult m)]
+  | ["repr", "Counters.CommitResult"] => let xs := printedCountersCommitResult n; return agree (shows @SyncCore.Counters.instReprCommitResult.repr xs) [showsAt (@SyncCore.Counters.instReprCommitResult).reprPrec 0 xs]
   | ["argument", "Counters.CommitResult"] => return showsAt @SyncCore.Counters.instReprCommitResult.repr 1024 (printedCountersCommitResult n)
   | ["match", "Counters.CommitResult"] => return String.intercalate "," [dispatch (Args := SyncCore.Counters.CommitResult.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Counters.CommitResult.ctorIdx)
         (@SyncCore.Counters.CommitResult.ctorElim (motive := fun _ => String)) 0 (SyncCore.Counters.CommitResult.done [(SyncCore.Counters.Key.mk n (some (n+1)) (SyncCore.Counters.Kind.mention : SyncCore.Counters.Kind))] [(SyncCore.Counters.Key.mk (n+1) (some (n+2)) (SyncCore.Counters.Kind.mention : SyncCore.Counters.Kind))]) rfl (PULift.up fun _ _ => "done"),
       dispatch (Args := SyncCore.Counters.CommitResult.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Counters.CommitResult.ctorIdx)
         (@SyncCore.Counters.CommitResult.ctorElim (motive := fun _ => String)) 1 (SyncCore.Counters.CommitResult.more : SyncCore.Counters.CommitResult) rfl (PULift.up "more")]
   | ["default", "Counters.CommitResult"] => return shows (@SyncCore.Counters.instReprCommitResult).reprPrec [(@SyncCore.Counters.instInhabitedCommitResult).default, @SyncCore.Counters.instInhabitedCommitResult.default]
-  | ["eq", "Counters.Input"] => return agree (tableP (F := SyncCore.Counters.Input) @SyncCore.Counters.instDecidableEqInput (allCountersInput n) (allCountersInput m)) [tableP (F := SyncCore.Counters.Input) @SyncCore.Counters.instDecidableEqInput.decEq (allCountersInput n) (allCountersInput m)]
+  | ["eq", "Counters.Input"] => return agree (tableP (F := SyncCore.Counters.Input) @SyncCore.Counters.instDecidableEqInput (allCountersInput n) (allCountersInput m)) [tablePAgain (F := SyncCore.Counters.Input) @SyncCore.Counters.instDecidableEqInput.decEq (allCountersInput n) (allCountersInput m)]
   | ["repr", "Counters.Input"] => return agree (showsP (F := SyncCore.Counters.Input) @SyncCore.Counters.instReprInput.repr (printedCountersInput n)) [showsQ (F := SyncCore.Counters.Input) @SyncCore.Counters.instReprInput (printedCountersInput n)]
   | ["argument", "Counters.Input"] => return showsAtP (F := SyncCore.Counters.Input) @SyncCore.Counters.instReprInput.repr 1024 (printedCountersInput n)
   | ["match", "Counters.Input"] => return String.intercalate "," [dispatch (Args := SyncCore.Counters.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Counters.Input.ctorIdx)
@@ -325,7 +335,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Counters.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Counters.Input.ctorIdx)
         (@SyncCore.Counters.Input.ctorElim (H := Nat) (motive := fun _ => String)) 6 (@SyncCore.Counters.Input.timerFired Nat (SyncCore.Token.mk n)) rfl (PULift.up fun _ => "timerFired")]
   | ["default", "Counters.Input"] => return showsQ (F := SyncCore.Counters.Input) @SyncCore.Counters.instReprInput [inhabitedP (F := SyncCore.Counters.Input) @SyncCore.Counters.instInhabitedInput, defaultP (F := SyncCore.Counters.Input) @SyncCore.Counters.instInhabitedInput.default]
-  | ["eq", "Counters.Effect"] => return agree (tableP (F := SyncCore.Counters.Effect) @SyncCore.Counters.instDecidableEqEffect (allCountersEffect n) (allCountersEffect m)) [tableP (F := SyncCore.Counters.Effect) @SyncCore.Counters.instDecidableEqEffect.decEq (allCountersEffect n) (allCountersEffect m)]
+  | ["eq", "Counters.Effect"] => return agree (tableP (F := SyncCore.Counters.Effect) @SyncCore.Counters.instDecidableEqEffect (allCountersEffect n) (allCountersEffect m)) [tablePAgain (F := SyncCore.Counters.Effect) @SyncCore.Counters.instDecidableEqEffect.decEq (allCountersEffect n) (allCountersEffect m)]
   | ["repr", "Counters.Effect"] => return agree (showsP (F := SyncCore.Counters.Effect) @SyncCore.Counters.instReprEffect.repr (printedCountersEffect n)) [showsQ (F := SyncCore.Counters.Effect) @SyncCore.Counters.instReprEffect (printedCountersEffect n)]
   | ["argument", "Counters.Effect"] => return showsAtP (F := SyncCore.Counters.Effect) @SyncCore.Counters.instReprEffect.repr 1024 (printedCountersEffect n)
   | ["match", "Counters.Effect"] => return String.intercalate "," [dispatch (Args := SyncCore.Counters.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Counters.Effect.ctorIdx)

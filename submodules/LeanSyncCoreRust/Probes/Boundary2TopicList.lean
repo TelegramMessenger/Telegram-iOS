@@ -49,6 +49,11 @@ private def table {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys :
     if @decide _ (same x y) then some (toString index) else none))
 
 @[noinline, nospecialize]
+private def tableAgain {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys : List α) : String :=
+  String.intercalate "/" (xs.map fun x => String.intercalate "," (ys.zipIdx.filterMap fun (y, index) =>
+    if @decide _ (same x y) then some (toString index) else none))
+
+@[noinline, nospecialize]
 private def shows {α : Type} (print : α → Nat → Std.Format) (xs : List α) : String :=
   String.intercalate " | " (xs.map fun x => clean (print x 0))
 
@@ -74,6 +79,11 @@ private def dispatch {α : Type} {Args : Nat → Type} {tag : α → Nat}
 private def tableP {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
     (xs ys : List (F Nat)) : String :=
   table (@same Nat _) xs ys
+
+@[noinline, nospecialize]
+private def tablePAgain {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
+    (xs ys : List (F Nat)) : String :=
+  tableAgain (@same Nat _) xs ys
 
 @[noinline, nospecialize]
 private def showsP {F : Type → Type} (print : {H : Type} → [Repr H] → F H → Nat → Std.Format)
@@ -442,15 +452,15 @@ private def observeCase (arg : String) : Option String := do
 
 private def observeTypes (kind name : String) (n m : Nat) : Option String :=
   match [kind, name] with
-  | ["eq", "TopicList.TopicIndex"] => return agree (table @SyncCore.TopicList.instDecidableEqTopicIndex (allTopicListTopicIndex n) (allTopicListTopicIndex m)) [table @SyncCore.TopicList.instDecidableEqTopicIndex.decEq (allTopicListTopicIndex n) (allTopicListTopicIndex m)]
-  | ["repr", "TopicList.TopicIndex"] => return agree (shows @SyncCore.TopicList.instReprTopicIndex.repr (printedTopicListTopicIndex n)) [shows (@SyncCore.TopicList.instReprTopicIndex).reprPrec (printedTopicListTopicIndex n)]
+  | ["eq", "TopicList.TopicIndex"] => return agree (table @SyncCore.TopicList.instDecidableEqTopicIndex (allTopicListTopicIndex n) (allTopicListTopicIndex m)) [tableAgain @SyncCore.TopicList.instDecidableEqTopicIndex.decEq (allTopicListTopicIndex n) (allTopicListTopicIndex m)]
+  | ["repr", "TopicList.TopicIndex"] => let xs := printedTopicListTopicIndex n; return agree (shows @SyncCore.TopicList.instReprTopicIndex.repr xs) [showsAt (@SyncCore.TopicList.instReprTopicIndex).reprPrec 0 xs]
   | ["argument", "TopicList.TopicIndex"] => return showsAt @SyncCore.TopicList.instReprTopicIndex.repr 1024 (printedTopicListTopicIndex n)
   | ["default", "TopicList.TopicIndex"] => return shows (@SyncCore.TopicList.instReprTopicIndex).reprPrec [(@SyncCore.TopicList.instInhabitedTopicIndex).default, @SyncCore.TopicList.instInhabitedTopicIndex.default]
-  | ["eq", "TopicList.Hole"] => return agree (table @SyncCore.TopicList.instDecidableEqHole (allTopicListHole n) (allTopicListHole m)) [table @SyncCore.TopicList.instDecidableEqHole.decEq (allTopicListHole n) (allTopicListHole m)]
-  | ["repr", "TopicList.Hole"] => return agree (shows @SyncCore.TopicList.instReprHole.repr (printedTopicListHole n)) [shows (@SyncCore.TopicList.instReprHole).reprPrec (printedTopicListHole n)]
+  | ["eq", "TopicList.Hole"] => return agree (table @SyncCore.TopicList.instDecidableEqHole (allTopicListHole n) (allTopicListHole m)) [tableAgain @SyncCore.TopicList.instDecidableEqHole.decEq (allTopicListHole n) (allTopicListHole m)]
+  | ["repr", "TopicList.Hole"] => let xs := printedTopicListHole n; return agree (shows @SyncCore.TopicList.instReprHole.repr xs) [showsAt (@SyncCore.TopicList.instReprHole).reprPrec 0 xs]
   | ["argument", "TopicList.Hole"] => return showsAt @SyncCore.TopicList.instReprHole.repr 1024 (printedTopicListHole n)
   | ["default", "TopicList.Hole"] => return shows (@SyncCore.TopicList.instReprHole).reprPrec [(@SyncCore.TopicList.instInhabitedHole).default, @SyncCore.TopicList.instInhabitedHole.default]
-  | ["eq", "TopicList.Answer"] => return agree (tableP (F := SyncCore.TopicList.Answer) @SyncCore.TopicList.instDecidableEqAnswer (allTopicListAnswer n) (allTopicListAnswer m)) [tableP (F := SyncCore.TopicList.Answer) @SyncCore.TopicList.instDecidableEqAnswer.decEq (allTopicListAnswer n) (allTopicListAnswer m)]
+  | ["eq", "TopicList.Answer"] => return agree (tableP (F := SyncCore.TopicList.Answer) @SyncCore.TopicList.instDecidableEqAnswer (allTopicListAnswer n) (allTopicListAnswer m)) [tablePAgain (F := SyncCore.TopicList.Answer) @SyncCore.TopicList.instDecidableEqAnswer.decEq (allTopicListAnswer n) (allTopicListAnswer m)]
   | ["repr", "TopicList.Answer"] => return agree (showsP (F := SyncCore.TopicList.Answer) @SyncCore.TopicList.instReprAnswer.repr (printedTopicListAnswer n)) [showsQ (F := SyncCore.TopicList.Answer) @SyncCore.TopicList.instReprAnswer (printedTopicListAnswer n)]
   | ["argument", "TopicList.Answer"] => return showsAtP (F := SyncCore.TopicList.Answer) @SyncCore.TopicList.instReprAnswer.repr 1024 (printedTopicListAnswer n)
   | ["match", "TopicList.Answer"] => return String.intercalate "," [dispatch (Args := SyncCore.TopicList.Answer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.TopicList.Answer.ctorIdx)
@@ -460,19 +470,19 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.TopicList.Answer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.TopicList.Answer.ctorIdx)
         (@SyncCore.TopicList.Answer.ctorElim (H := Nat) (motive := fun _ => String)) 2 (@SyncCore.TopicList.Answer.failed Nat (SyncCore.RequestError.floodWait n)) rfl (PULift.up fun _ => "failed")]
   | ["default", "TopicList.Answer"] => return showsQ (F := SyncCore.TopicList.Answer) @SyncCore.TopicList.instReprAnswer [inhabitedP (F := SyncCore.TopicList.Answer) @SyncCore.TopicList.instInhabitedAnswer, defaultP (F := SyncCore.TopicList.Answer) @SyncCore.TopicList.instInhabitedAnswer.default]
-  | ["eq", "TopicList.Plan"] => return agree (tableP (F := SyncCore.TopicList.Plan) @SyncCore.TopicList.instDecidableEqPlan (allTopicListPlan n) (allTopicListPlan m)) [tableP (F := SyncCore.TopicList.Plan) @SyncCore.TopicList.instDecidableEqPlan.decEq (allTopicListPlan n) (allTopicListPlan m)]
+  | ["eq", "TopicList.Plan"] => return agree (tableP (F := SyncCore.TopicList.Plan) @SyncCore.TopicList.instDecidableEqPlan (allTopicListPlan n) (allTopicListPlan m)) [tablePAgain (F := SyncCore.TopicList.Plan) @SyncCore.TopicList.instDecidableEqPlan.decEq (allTopicListPlan n) (allTopicListPlan m)]
   | ["repr", "TopicList.Plan"] => return agree (showsP (F := SyncCore.TopicList.Plan) @SyncCore.TopicList.instReprPlan.repr (printedTopicListPlan n)) [showsQ (F := SyncCore.TopicList.Plan) @SyncCore.TopicList.instReprPlan (printedTopicListPlan n)]
   | ["argument", "TopicList.Plan"] => return showsAtP (F := SyncCore.TopicList.Plan) @SyncCore.TopicList.instReprPlan.repr 1024 (printedTopicListPlan n)
   | ["default", "TopicList.Plan"] => return showsQ (F := SyncCore.TopicList.Plan) @SyncCore.TopicList.instReprPlan [inhabitedH (F := SyncCore.TopicList.Plan) @SyncCore.TopicList.instInhabitedPlan, defaultH (F := SyncCore.TopicList.Plan) @SyncCore.TopicList.instInhabitedPlan.default]
   | ["eq", "TopicList.CommitResult"] => return agree (table @SyncCore.TopicList.instDecidableEqCommitResult (allTopicListCommitResult n) (allTopicListCommitResult m)) []
-  | ["repr", "TopicList.CommitResult"] => return agree (shows @SyncCore.TopicList.instReprCommitResult.repr (printedTopicListCommitResult n)) [shows (@SyncCore.TopicList.instReprCommitResult).reprPrec (printedTopicListCommitResult n)]
+  | ["repr", "TopicList.CommitResult"] => let xs := printedTopicListCommitResult n; return agree (shows @SyncCore.TopicList.instReprCommitResult.repr xs) [showsAt (@SyncCore.TopicList.instReprCommitResult).reprPrec 0 xs]
   | ["argument", "TopicList.CommitResult"] => return showsAt @SyncCore.TopicList.instReprCommitResult.repr 1024 (printedTopicListCommitResult n)
   | ["match", "TopicList.CommitResult"] => return String.intercalate "," [dispatch (Args := SyncCore.TopicList.CommitResult.ctorElimType (motive := fun _ => String)) (tag := SyncCore.TopicList.CommitResult.ctorIdx)
         (@SyncCore.TopicList.CommitResult.ctorElim (motive := fun _ => String)) 0 (SyncCore.TopicList.CommitResult.applied : SyncCore.TopicList.CommitResult) rfl (PULift.up "applied"),
       dispatch (Args := SyncCore.TopicList.CommitResult.ctorElimType (motive := fun _ => String)) (tag := SyncCore.TopicList.CommitResult.ctorIdx)
         (@SyncCore.TopicList.CommitResult.ctorElim (motive := fun _ => String)) 1 (SyncCore.TopicList.CommitResult.boundaryMoved : SyncCore.TopicList.CommitResult) rfl (PULift.up "boundaryMoved")]
   | ["default", "TopicList.CommitResult"] => return shows (@SyncCore.TopicList.instReprCommitResult).reprPrec [(@SyncCore.TopicList.instInhabitedCommitResult).default, @SyncCore.TopicList.instInhabitedCommitResult.default]
-  | ["eq", "TopicList.Input"] => return agree (tableP (F := SyncCore.TopicList.Input) @SyncCore.TopicList.instDecidableEqInput (allTopicListInput n) (allTopicListInput m)) [tableP (F := SyncCore.TopicList.Input) @SyncCore.TopicList.instDecidableEqInput.decEq (allTopicListInput n) (allTopicListInput m)]
+  | ["eq", "TopicList.Input"] => return agree (tableP (F := SyncCore.TopicList.Input) @SyncCore.TopicList.instDecidableEqInput (allTopicListInput n) (allTopicListInput m)) [tablePAgain (F := SyncCore.TopicList.Input) @SyncCore.TopicList.instDecidableEqInput.decEq (allTopicListInput n) (allTopicListInput m)]
   | ["repr", "TopicList.Input"] => return agree (showsP (F := SyncCore.TopicList.Input) @SyncCore.TopicList.instReprInput.repr (printedTopicListInput n)) [showsQ (F := SyncCore.TopicList.Input) @SyncCore.TopicList.instReprInput (printedTopicListInput n)]
   | ["argument", "TopicList.Input"] => return showsAtP (F := SyncCore.TopicList.Input) @SyncCore.TopicList.instReprInput.repr 1024 (printedTopicListInput n)
   | ["match", "TopicList.Input"] => return String.intercalate "," [dispatch (Args := SyncCore.TopicList.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.TopicList.Input.ctorIdx)
@@ -490,7 +500,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.TopicList.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.TopicList.Input.ctorIdx)
         (@SyncCore.TopicList.Input.ctorElim (H := Nat) (motive := fun _ => String)) 6 (@SyncCore.TopicList.Input.timerFired Nat (SyncCore.Token.mk n)) rfl (PULift.up fun _ => "timerFired")]
   | ["default", "TopicList.Input"] => return showsQ (F := SyncCore.TopicList.Input) @SyncCore.TopicList.instReprInput [inhabitedP (F := SyncCore.TopicList.Input) @SyncCore.TopicList.instInhabitedInput, defaultP (F := SyncCore.TopicList.Input) @SyncCore.TopicList.instInhabitedInput.default]
-  | ["eq", "TopicList.Effect"] => return agree (tableP (F := SyncCore.TopicList.Effect) @SyncCore.TopicList.instDecidableEqEffect (allTopicListEffect n) (allTopicListEffect m)) [tableP (F := SyncCore.TopicList.Effect) @SyncCore.TopicList.instDecidableEqEffect.decEq (allTopicListEffect n) (allTopicListEffect m)]
+  | ["eq", "TopicList.Effect"] => return agree (tableP (F := SyncCore.TopicList.Effect) @SyncCore.TopicList.instDecidableEqEffect (allTopicListEffect n) (allTopicListEffect m)) [tablePAgain (F := SyncCore.TopicList.Effect) @SyncCore.TopicList.instDecidableEqEffect.decEq (allTopicListEffect n) (allTopicListEffect m)]
   | ["repr", "TopicList.Effect"] => return agree (showsP (F := SyncCore.TopicList.Effect) @SyncCore.TopicList.instReprEffect.repr (printedTopicListEffect n)) [showsQ (F := SyncCore.TopicList.Effect) @SyncCore.TopicList.instReprEffect (printedTopicListEffect n)]
   | ["argument", "TopicList.Effect"] => return showsAtP (F := SyncCore.TopicList.Effect) @SyncCore.TopicList.instReprEffect.repr 1024 (printedTopicListEffect n)
   | ["match", "TopicList.Effect"] => return String.intercalate "," [dispatch (Args := SyncCore.TopicList.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.TopicList.Effect.ctorIdx)
@@ -504,7 +514,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.TopicList.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.TopicList.Effect.ctorIdx)
         (@SyncCore.TopicList.Effect.ctorElim (H := Nat) (motive := fun _ => String)) 4 (@SyncCore.TopicList.Effect.cancel Nat (SyncCore.Token.mk n)) rfl (PULift.up fun _ => "cancel")]
   | ["default", "TopicList.Effect"] => return showsQ (F := SyncCore.TopicList.Effect) @SyncCore.TopicList.instReprEffect [inhabitedP (F := SyncCore.TopicList.Effect) @SyncCore.TopicList.instInhabitedEffect, defaultP (F := SyncCore.TopicList.Effect) @SyncCore.TopicList.instInhabitedEffect.default]
-  | ["eq", "TopicList.Stage"] => return agree (tableP (F := SyncCore.TopicList.Stage) @SyncCore.TopicList.instDecidableEqStage (allTopicListStage n) (allTopicListStage m)) [tableP (F := SyncCore.TopicList.Stage) @SyncCore.TopicList.instDecidableEqStage.decEq (allTopicListStage n) (allTopicListStage m)]
+  | ["eq", "TopicList.Stage"] => return agree (tableP (F := SyncCore.TopicList.Stage) @SyncCore.TopicList.instDecidableEqStage (allTopicListStage n) (allTopicListStage m)) [tablePAgain (F := SyncCore.TopicList.Stage) @SyncCore.TopicList.instDecidableEqStage.decEq (allTopicListStage n) (allTopicListStage m)]
   | ["repr", "TopicList.Stage"] => return agree (showsP (F := SyncCore.TopicList.Stage) @SyncCore.TopicList.instReprStage.repr (printedTopicListStage n)) [showsQ (F := SyncCore.TopicList.Stage) @SyncCore.TopicList.instReprStage (printedTopicListStage n)]
   | ["argument", "TopicList.Stage"] => return showsAtP (F := SyncCore.TopicList.Stage) @SyncCore.TopicList.instReprStage.repr 1024 (printedTopicListStage n)
   | ["match", "TopicList.Stage"] => return String.intercalate "," [dispatch (Args := SyncCore.TopicList.Stage.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.TopicList.Stage.ctorIdx)
@@ -514,19 +524,19 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.TopicList.Stage.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.TopicList.Stage.ctorIdx)
         (@SyncCore.TopicList.Stage.ctorElim (H := Nat) (motive := fun _ => String)) 2 (@SyncCore.TopicList.Stage.committing Nat : SyncCore.TopicList.Stage Nat) rfl (PULift.up "committing")]
   | ["default", "TopicList.Stage"] => return showsQ (F := SyncCore.TopicList.Stage) @SyncCore.TopicList.instReprStage [inhabitedP (F := SyncCore.TopicList.Stage) @SyncCore.TopicList.instInhabitedStage, defaultP (F := SyncCore.TopicList.Stage) @SyncCore.TopicList.instInhabitedStage.default]
-  | ["eq", "TopicList.Fill"] => return agree (tableP (F := SyncCore.TopicList.Fill) @SyncCore.TopicList.instDecidableEqFill (allTopicListFill n) (allTopicListFill m)) [tableP (F := SyncCore.TopicList.Fill) @SyncCore.TopicList.instDecidableEqFill.decEq (allTopicListFill n) (allTopicListFill m)]
+  | ["eq", "TopicList.Fill"] => return agree (tableP (F := SyncCore.TopicList.Fill) @SyncCore.TopicList.instDecidableEqFill (allTopicListFill n) (allTopicListFill m)) [tablePAgain (F := SyncCore.TopicList.Fill) @SyncCore.TopicList.instDecidableEqFill.decEq (allTopicListFill n) (allTopicListFill m)]
   | ["repr", "TopicList.Fill"] => return agree (showsP (F := SyncCore.TopicList.Fill) @SyncCore.TopicList.instReprFill.repr (printedTopicListFill n)) [showsQ (F := SyncCore.TopicList.Fill) @SyncCore.TopicList.instReprFill (printedTopicListFill n)]
   | ["argument", "TopicList.Fill"] => return showsAtP (F := SyncCore.TopicList.Fill) @SyncCore.TopicList.instReprFill.repr 1024 (printedTopicListFill n)
   | ["default", "TopicList.Fill"] => return showsQ (F := SyncCore.TopicList.Fill) @SyncCore.TopicList.instReprFill [inhabitedP (F := SyncCore.TopicList.Fill) @SyncCore.TopicList.instInhabitedFill, defaultP (F := SyncCore.TopicList.Fill) @SyncCore.TopicList.instInhabitedFill.default]
-  | ["eq", "TopicList.Waiting"] => return agree (table @SyncCore.TopicList.instDecidableEqWaiting (allTopicListWaiting n) (allTopicListWaiting m)) [table @SyncCore.TopicList.instDecidableEqWaiting.decEq (allTopicListWaiting n) (allTopicListWaiting m)]
-  | ["repr", "TopicList.Waiting"] => return agree (shows @SyncCore.TopicList.instReprWaiting.repr (printedTopicListWaiting n)) [shows (@SyncCore.TopicList.instReprWaiting).reprPrec (printedTopicListWaiting n)]
+  | ["eq", "TopicList.Waiting"] => return agree (table @SyncCore.TopicList.instDecidableEqWaiting (allTopicListWaiting n) (allTopicListWaiting m)) [tableAgain @SyncCore.TopicList.instDecidableEqWaiting.decEq (allTopicListWaiting n) (allTopicListWaiting m)]
+  | ["repr", "TopicList.Waiting"] => let xs := printedTopicListWaiting n; return agree (shows @SyncCore.TopicList.instReprWaiting.repr xs) [showsAt (@SyncCore.TopicList.instReprWaiting).reprPrec 0 xs]
   | ["argument", "TopicList.Waiting"] => return showsAt @SyncCore.TopicList.instReprWaiting.repr 1024 (printedTopicListWaiting n)
   | ["default", "TopicList.Waiting"] => return shows (@SyncCore.TopicList.instReprWaiting).reprPrec [(@SyncCore.TopicList.instInhabitedWaiting).default, @SyncCore.TopicList.instInhabitedWaiting.default]
-  | ["eq", "TopicList.State"] => return agree (tableP (F := SyncCore.TopicList.State) @SyncCore.TopicList.instDecidableEqState (allTopicListState n) (allTopicListState m)) [tableP (F := SyncCore.TopicList.State) @SyncCore.TopicList.instDecidableEqState.decEq (allTopicListState n) (allTopicListState m)]
+  | ["eq", "TopicList.State"] => return agree (tableP (F := SyncCore.TopicList.State) @SyncCore.TopicList.instDecidableEqState (allTopicListState n) (allTopicListState m)) [tablePAgain (F := SyncCore.TopicList.State) @SyncCore.TopicList.instDecidableEqState.decEq (allTopicListState n) (allTopicListState m)]
   | ["repr", "TopicList.State"] => return agree (showsP (F := SyncCore.TopicList.State) @SyncCore.TopicList.instReprState.repr (printedTopicListState n)) [showsQ (F := SyncCore.TopicList.State) @SyncCore.TopicList.instReprState (printedTopicListState n)]
   | ["argument", "TopicList.State"] => return showsAtP (F := SyncCore.TopicList.State) @SyncCore.TopicList.instReprState.repr 1024 (printedTopicListState n)
   | ["default", "TopicList.State"] => return showsQ (F := SyncCore.TopicList.State) @SyncCore.TopicList.instReprState [inhabitedP (F := SyncCore.TopicList.State) @SyncCore.TopicList.instInhabitedState, defaultP (F := SyncCore.TopicList.State) @SyncCore.TopicList.instInhabitedState.default]
-  | ["eq", "TopicList.Stepped"] => return agree (tableP (F := SyncCore.TopicList.Stepped) @SyncCore.TopicList.instDecidableEqStepped (allTopicListStepped n) (allTopicListStepped m)) [tableP (F := SyncCore.TopicList.Stepped) @SyncCore.TopicList.instDecidableEqStepped.decEq (allTopicListStepped n) (allTopicListStepped m)]
+  | ["eq", "TopicList.Stepped"] => return agree (tableP (F := SyncCore.TopicList.Stepped) @SyncCore.TopicList.instDecidableEqStepped (allTopicListStepped n) (allTopicListStepped m)) [tablePAgain (F := SyncCore.TopicList.Stepped) @SyncCore.TopicList.instDecidableEqStepped.decEq (allTopicListStepped n) (allTopicListStepped m)]
   | ["repr", "TopicList.Stepped"] => return agree (showsP (F := SyncCore.TopicList.Stepped) @SyncCore.TopicList.instReprStepped.repr (printedTopicListStepped n)) [showsQ (F := SyncCore.TopicList.Stepped) @SyncCore.TopicList.instReprStepped (printedTopicListStepped n)]
   | ["argument", "TopicList.Stepped"] => return showsAtP (F := SyncCore.TopicList.Stepped) @SyncCore.TopicList.instReprStepped.repr 1024 (printedTopicListStepped n)
   | ["default", "TopicList.Stepped"] => return showsQ (F := SyncCore.TopicList.Stepped) @SyncCore.TopicList.instReprStepped [inhabitedP (F := SyncCore.TopicList.Stepped) @SyncCore.TopicList.instInhabitedStepped, defaultP (F := SyncCore.TopicList.Stepped) @SyncCore.TopicList.instInhabitedStepped.default]

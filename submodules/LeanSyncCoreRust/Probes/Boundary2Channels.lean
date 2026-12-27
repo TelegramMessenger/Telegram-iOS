@@ -45,6 +45,11 @@ private def table {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys :
     if @decide _ (same x y) then some (toString index) else none))
 
 @[noinline, nospecialize]
+private def tableAgain {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys : List α) : String :=
+  String.intercalate "/" (xs.map fun x => String.intercalate "," (ys.zipIdx.filterMap fun (y, index) =>
+    if @decide _ (same x y) then some (toString index) else none))
+
+@[noinline, nospecialize]
 private def shows {α : Type} (print : α → Nat → Std.Format) (xs : List α) : String :=
   String.intercalate " | " (xs.map fun x => clean (print x 0))
 
@@ -70,6 +75,11 @@ private def dispatch {α : Type} {Args : Nat → Type} {tag : α → Nat}
 private def tableP {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
     (xs ys : List (F Nat)) : String :=
   table (@same Nat _) xs ys
+
+@[noinline, nospecialize]
+private def tablePAgain {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
+    (xs ys : List (F Nat)) : String :=
+  tableAgain (@same Nat _) xs ys
 
 @[noinline, nospecialize]
 private def showsP {F : Type → Type} (print : {H : Type} → [Repr H] → F H → Nat → Std.Format)
@@ -364,19 +374,19 @@ private def observeCase (arg : String) : Option String := do
 
 private def observeTypes (kind name : String) (n m : Nat) : Option String :=
   match [kind, name] with
-  | ["eq", "Channels.ChannelState"] => return agree (table @SyncCore.Channels.instDecidableEqChannelState (allChannelsChannelState n) (allChannelsChannelState m)) [table @SyncCore.Channels.instDecidableEqChannelState.decEq (allChannelsChannelState n) (allChannelsChannelState m)]
-  | ["repr", "Channels.ChannelState"] => return agree (shows @SyncCore.Channels.instReprChannelState.repr (printedChannelsChannelState n)) [shows (@SyncCore.Channels.instReprChannelState).reprPrec (printedChannelsChannelState n)]
+  | ["eq", "Channels.ChannelState"] => return agree (table @SyncCore.Channels.instDecidableEqChannelState (allChannelsChannelState n) (allChannelsChannelState m)) [tableAgain @SyncCore.Channels.instDecidableEqChannelState.decEq (allChannelsChannelState n) (allChannelsChannelState m)]
+  | ["repr", "Channels.ChannelState"] => let xs := printedChannelsChannelState n; return agree (shows @SyncCore.Channels.instReprChannelState.repr xs) [showsAt (@SyncCore.Channels.instReprChannelState).reprPrec 0 xs]
   | ["argument", "Channels.ChannelState"] => return showsAt @SyncCore.Channels.instReprChannelState.repr 1024 (printedChannelsChannelState n)
   | ["default", "Channels.ChannelState"] => return shows (@SyncCore.Channels.instReprChannelState).reprPrec [(@SyncCore.Channels.instInhabitedChannelState).default, @SyncCore.Channels.instInhabitedChannelState.default]
-  | ["eq", "Channels.Request"] => return agree (table @SyncCore.Channels.instDecidableEqRequest (allChannelsRequest n) (allChannelsRequest m)) [table @SyncCore.Channels.instDecidableEqRequest.decEq (allChannelsRequest n) (allChannelsRequest m)]
-  | ["repr", "Channels.Request"] => return agree (shows @SyncCore.Channels.instReprRequest.repr (printedChannelsRequest n)) [shows (@SyncCore.Channels.instReprRequest).reprPrec (printedChannelsRequest n)]
+  | ["eq", "Channels.Request"] => return agree (table @SyncCore.Channels.instDecidableEqRequest (allChannelsRequest n) (allChannelsRequest m)) [tableAgain @SyncCore.Channels.instDecidableEqRequest.decEq (allChannelsRequest n) (allChannelsRequest m)]
+  | ["repr", "Channels.Request"] => let xs := printedChannelsRequest n; return agree (shows @SyncCore.Channels.instReprRequest.repr xs) [showsAt (@SyncCore.Channels.instReprRequest).reprPrec 0 xs]
   | ["argument", "Channels.Request"] => return showsAt @SyncCore.Channels.instReprRequest.repr 1024 (printedChannelsRequest n)
   | ["match", "Channels.Request"] => return String.intercalate "," [dispatch (Args := SyncCore.Channels.Request.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Channels.Request.ctorIdx)
         (@SyncCore.Channels.Request.ctorElim (motive := fun _ => String)) 0 (SyncCore.Channels.Request.difference (SyncCore.ChannelId.mk n) (n+1) (n+2)) rfl (PULift.up fun _ _ _ => "difference"),
       dispatch (Args := SyncCore.Channels.Request.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Channels.Request.ctorIdx)
         (@SyncCore.Channels.Request.ctorElim (motive := fun _ => String)) 1 (SyncCore.Channels.Request.dialog (SyncCore.ChannelId.mk n)) rfl (PULift.up fun _ => "dialog")]
   | ["default", "Channels.Request"] => return shows (@SyncCore.Channels.instReprRequest).reprPrec [(@SyncCore.Channels.instInhabitedRequest).default, @SyncCore.Channels.instInhabitedRequest.default]
-  | ["eq", "Channels.Answer"] => return agree (tableP (F := SyncCore.Channels.Answer) @SyncCore.Channels.instDecidableEqAnswer (allChannelsAnswer n) (allChannelsAnswer m)) [tableP (F := SyncCore.Channels.Answer) @SyncCore.Channels.instDecidableEqAnswer.decEq (allChannelsAnswer n) (allChannelsAnswer m)]
+  | ["eq", "Channels.Answer"] => return agree (tableP (F := SyncCore.Channels.Answer) @SyncCore.Channels.instDecidableEqAnswer (allChannelsAnswer n) (allChannelsAnswer m)) [tablePAgain (F := SyncCore.Channels.Answer) @SyncCore.Channels.instDecidableEqAnswer.decEq (allChannelsAnswer n) (allChannelsAnswer m)]
   | ["repr", "Channels.Answer"] => return agree (showsP (F := SyncCore.Channels.Answer) @SyncCore.Channels.instReprAnswer.repr (printedChannelsAnswer n)) [showsQ (F := SyncCore.Channels.Answer) @SyncCore.Channels.instReprAnswer (printedChannelsAnswer n)]
   | ["argument", "Channels.Answer"] => return showsAtP (F := SyncCore.Channels.Answer) @SyncCore.Channels.instReprAnswer.repr 1024 (printedChannelsAnswer n)
   | ["match", "Channels.Answer"] => return String.intercalate "," [dispatch (Args := SyncCore.Channels.Answer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Channels.Answer.ctorIdx)
@@ -391,7 +401,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
         (@SyncCore.Channels.Answer.ctorElim (H := Nat) (motive := fun _ => String)) 4 (@SyncCore.Channels.Answer.failed Nat (SyncCore.RequestError.floodWait n)) rfl (PULift.up fun _ => "failed")]
   | ["default", "Channels.Answer"] => return showsQ (F := SyncCore.Channels.Answer) @SyncCore.Channels.instReprAnswer [inhabitedP (F := SyncCore.Channels.Answer) @SyncCore.Channels.instInhabitedAnswer, defaultP (F := SyncCore.Channels.Answer) @SyncCore.Channels.instInhabitedAnswer.default]
   | ["eq", "Channels.PlanOrigin"] => return agree (table @SyncCore.Channels.instDecidableEqPlanOrigin (allChannelsPlanOrigin n) (allChannelsPlanOrigin m)) []
-  | ["repr", "Channels.PlanOrigin"] => return agree (shows @SyncCore.Channels.instReprPlanOrigin.repr (printedChannelsPlanOrigin n)) [shows (@SyncCore.Channels.instReprPlanOrigin).reprPrec (printedChannelsPlanOrigin n)]
+  | ["repr", "Channels.PlanOrigin"] => let xs := printedChannelsPlanOrigin n; return agree (shows @SyncCore.Channels.instReprPlanOrigin.repr xs) [showsAt (@SyncCore.Channels.instReprPlanOrigin).reprPrec 0 xs]
   | ["argument", "Channels.PlanOrigin"] => return showsAt @SyncCore.Channels.instReprPlanOrigin.repr 1024 (printedChannelsPlanOrigin n)
   | ["match", "Channels.PlanOrigin"] => return String.intercalate "," [dispatch (Args := SyncCore.Channels.PlanOrigin.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Channels.PlanOrigin.ctorIdx)
         (@SyncCore.Channels.PlanOrigin.ctorElim (motive := fun _ => String)) 0 (SyncCore.Channels.PlanOrigin.push : SyncCore.Channels.PlanOrigin) rfl (PULift.up "push"),
@@ -402,19 +412,19 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Channels.PlanOrigin.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Channels.PlanOrigin.ctorIdx)
         (@SyncCore.Channels.PlanOrigin.ctorElim (motive := fun _ => String)) 3 (SyncCore.Channels.PlanOrigin.reset : SyncCore.Channels.PlanOrigin) rfl (PULift.up "reset")]
   | ["default", "Channels.PlanOrigin"] => return shows (@SyncCore.Channels.instReprPlanOrigin).reprPrec [(@SyncCore.Channels.instInhabitedPlanOrigin).default, @SyncCore.Channels.instInhabitedPlanOrigin.default]
-  | ["eq", "Channels.WritePlan"] => return agree (tableP (F := SyncCore.Channels.WritePlan) @SyncCore.Channels.instDecidableEqWritePlan (allChannelsWritePlan n) (allChannelsWritePlan m)) [tableP (F := SyncCore.Channels.WritePlan) @SyncCore.Channels.instDecidableEqWritePlan.decEq (allChannelsWritePlan n) (allChannelsWritePlan m)]
+  | ["eq", "Channels.WritePlan"] => return agree (tableP (F := SyncCore.Channels.WritePlan) @SyncCore.Channels.instDecidableEqWritePlan (allChannelsWritePlan n) (allChannelsWritePlan m)) [tablePAgain (F := SyncCore.Channels.WritePlan) @SyncCore.Channels.instDecidableEqWritePlan.decEq (allChannelsWritePlan n) (allChannelsWritePlan m)]
   | ["repr", "Channels.WritePlan"] => return agree (showsP (F := SyncCore.Channels.WritePlan) @SyncCore.Channels.instReprWritePlan.repr (printedChannelsWritePlan n)) [showsQ (F := SyncCore.Channels.WritePlan) @SyncCore.Channels.instReprWritePlan (printedChannelsWritePlan n)]
   | ["argument", "Channels.WritePlan"] => return showsAtP (F := SyncCore.Channels.WritePlan) @SyncCore.Channels.instReprWritePlan.repr 1024 (printedChannelsWritePlan n)
   | ["default", "Channels.WritePlan"] => return showsQ (F := SyncCore.Channels.WritePlan) @SyncCore.Channels.instReprWritePlan [inhabitedP (F := SyncCore.Channels.WritePlan) @SyncCore.Channels.instInhabitedWritePlan, defaultP (F := SyncCore.Channels.WritePlan) @SyncCore.Channels.instInhabitedWritePlan.default]
-  | ["eq", "Channels.CommitResult"] => return agree (table @SyncCore.Channels.instDecidableEqCommitResult (allChannelsCommitResult n) (allChannelsCommitResult m)) [table @SyncCore.Channels.instDecidableEqCommitResult.decEq (allChannelsCommitResult n) (allChannelsCommitResult m)]
-  | ["repr", "Channels.CommitResult"] => return agree (shows @SyncCore.Channels.instReprCommitResult.repr (printedChannelsCommitResult n)) [shows (@SyncCore.Channels.instReprCommitResult).reprPrec (printedChannelsCommitResult n)]
+  | ["eq", "Channels.CommitResult"] => return agree (table @SyncCore.Channels.instDecidableEqCommitResult (allChannelsCommitResult n) (allChannelsCommitResult m)) [tableAgain @SyncCore.Channels.instDecidableEqCommitResult.decEq (allChannelsCommitResult n) (allChannelsCommitResult m)]
+  | ["repr", "Channels.CommitResult"] => let xs := printedChannelsCommitResult n; return agree (shows @SyncCore.Channels.instReprCommitResult.repr xs) [showsAt (@SyncCore.Channels.instReprCommitResult).reprPrec 0 xs]
   | ["argument", "Channels.CommitResult"] => return showsAt @SyncCore.Channels.instReprCommitResult.repr 1024 (printedChannelsCommitResult n)
   | ["match", "Channels.CommitResult"] => return String.intercalate "," [dispatch (Args := SyncCore.Channels.CommitResult.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Channels.CommitResult.ctorIdx)
         (@SyncCore.Channels.CommitResult.ctorElim (motive := fun _ => String)) 0 (SyncCore.Channels.CommitResult.applied : SyncCore.Channels.CommitResult) rfl (PULift.up "applied"),
       dispatch (Args := SyncCore.Channels.CommitResult.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Channels.CommitResult.ctorIdx)
         (@SyncCore.Channels.CommitResult.ctorElim (motive := fun _ => String)) 1 (SyncCore.Channels.CommitResult.rejected (some (SyncCore.Channels.ChannelState.mk n (some (n+1))))) rfl (PULift.up fun _ => "rejected")]
   | ["default", "Channels.CommitResult"] => return shows (@SyncCore.Channels.instReprCommitResult).reprPrec [(@SyncCore.Channels.instInhabitedCommitResult).default, @SyncCore.Channels.instInhabitedCommitResult.default]
-  | ["eq", "Channels.ChannelGroup"] => return agree (tableP (F := SyncCore.Channels.ChannelGroup) @SyncCore.Channels.instDecidableEqChannelGroup (allChannelsChannelGroup n) (allChannelsChannelGroup m)) [tableP (F := SyncCore.Channels.ChannelGroup) @SyncCore.Channels.instDecidableEqChannelGroup.decEq (allChannelsChannelGroup n) (allChannelsChannelGroup m)]
+  | ["eq", "Channels.ChannelGroup"] => return agree (tableP (F := SyncCore.Channels.ChannelGroup) @SyncCore.Channels.instDecidableEqChannelGroup (allChannelsChannelGroup n) (allChannelsChannelGroup m)) [tablePAgain (F := SyncCore.Channels.ChannelGroup) @SyncCore.Channels.instDecidableEqChannelGroup.decEq (allChannelsChannelGroup n) (allChannelsChannelGroup m)]
   | ["repr", "Channels.ChannelGroup"] => return agree (showsP (F := SyncCore.Channels.ChannelGroup) @SyncCore.Channels.instReprChannelGroup.repr (printedChannelsChannelGroup n)) [showsQ (F := SyncCore.Channels.ChannelGroup) @SyncCore.Channels.instReprChannelGroup (printedChannelsChannelGroup n)]
   | ["argument", "Channels.ChannelGroup"] => return showsAtP (F := SyncCore.Channels.ChannelGroup) @SyncCore.Channels.instReprChannelGroup.repr 1024 (printedChannelsChannelGroup n)
   | ["match", "Channels.ChannelGroup"] => return String.intercalate "," [dispatch (Args := SyncCore.Channels.ChannelGroup.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Channels.ChannelGroup.ctorIdx)
@@ -422,7 +432,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Channels.ChannelGroup.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Channels.ChannelGroup.ctorIdx)
         (@SyncCore.Channels.ChannelGroup.ctorElim (H := Nat) (motive := fun _ => String)) 1 (@SyncCore.Channels.ChannelGroup.tooLong Nat (SyncCore.ChannelId.mk n) (some (SyncCore.Channels.ChannelState.mk (n+1) (some (n+2)))) true (some (n+3))) rfl (PULift.up fun _ _ _ _ => "tooLong")]
   | ["default", "Channels.ChannelGroup"] => return showsQ (F := SyncCore.Channels.ChannelGroup) @SyncCore.Channels.instReprChannelGroup [inhabitedP (F := SyncCore.Channels.ChannelGroup) @SyncCore.Channels.instInhabitedChannelGroup, defaultP (F := SyncCore.Channels.ChannelGroup) @SyncCore.Channels.instInhabitedChannelGroup.default]
-  | ["eq", "Channels.Input"] => return agree (tableP (F := SyncCore.Channels.Input) @SyncCore.Channels.instDecidableEqInput (allChannelsInput n) (allChannelsInput m)) [tableP (F := SyncCore.Channels.Input) @SyncCore.Channels.instDecidableEqInput.decEq (allChannelsInput n) (allChannelsInput m)]
+  | ["eq", "Channels.Input"] => return agree (tableP (F := SyncCore.Channels.Input) @SyncCore.Channels.instDecidableEqInput (allChannelsInput n) (allChannelsInput m)) [tablePAgain (F := SyncCore.Channels.Input) @SyncCore.Channels.instDecidableEqInput.decEq (allChannelsInput n) (allChannelsInput m)]
   | ["repr", "Channels.Input"] => return agree (showsP (F := SyncCore.Channels.Input) @SyncCore.Channels.instReprInput.repr (printedChannelsInput n)) [showsQ (F := SyncCore.Channels.Input) @SyncCore.Channels.instReprInput (printedChannelsInput n)]
   | ["argument", "Channels.Input"] => return showsAtP (F := SyncCore.Channels.Input) @SyncCore.Channels.instReprInput.repr 1024 (printedChannelsInput n)
   | ["match", "Channels.Input"] => return String.intercalate "," [dispatch (Args := SyncCore.Channels.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Channels.Input.ctorIdx)
@@ -448,7 +458,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Channels.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Channels.Input.ctorIdx)
         (@SyncCore.Channels.Input.ctorElim (H := Nat) (motive := fun _ => String)) 10 (@SyncCore.Channels.Input.timerFired Nat (SyncCore.Token.mk n)) rfl (PULift.up fun _ => "timerFired")]
   | ["default", "Channels.Input"] => return showsQ (F := SyncCore.Channels.Input) @SyncCore.Channels.instReprInput [inhabitedP (F := SyncCore.Channels.Input) @SyncCore.Channels.instInhabitedInput, defaultP (F := SyncCore.Channels.Input) @SyncCore.Channels.instInhabitedInput.default]
-  | ["eq", "Channels.Effect"] => return agree (tableP (F := SyncCore.Channels.Effect) @SyncCore.Channels.instDecidableEqEffect (allChannelsEffect n) (allChannelsEffect m)) [tableP (F := SyncCore.Channels.Effect) @SyncCore.Channels.instDecidableEqEffect.decEq (allChannelsEffect n) (allChannelsEffect m)]
+  | ["eq", "Channels.Effect"] => return agree (tableP (F := SyncCore.Channels.Effect) @SyncCore.Channels.instDecidableEqEffect (allChannelsEffect n) (allChannelsEffect m)) [tablePAgain (F := SyncCore.Channels.Effect) @SyncCore.Channels.instDecidableEqEffect.decEq (allChannelsEffect n) (allChannelsEffect m)]
   | ["repr", "Channels.Effect"] => return agree (showsP (F := SyncCore.Channels.Effect) @SyncCore.Channels.instReprEffect.repr (printedChannelsEffect n)) [showsQ (F := SyncCore.Channels.Effect) @SyncCore.Channels.instReprEffect (printedChannelsEffect n)]
   | ["argument", "Channels.Effect"] => return showsAtP (F := SyncCore.Channels.Effect) @SyncCore.Channels.instReprEffect.repr 1024 (printedChannelsEffect n)
   | ["match", "Channels.Effect"] => return String.intercalate "," [dispatch (Args := SyncCore.Channels.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Channels.Effect.ctorIdx)
@@ -463,15 +473,15 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
         (@SyncCore.Channels.Effect.ctorElim (H := Nat) (motive := fun _ => String)) 4 (@SyncCore.Channels.Effect.resetsSettled Nat : SyncCore.Channels.Effect Nat) rfl (PULift.up "resetsSettled")]
   | ["default", "Channels.Effect"] => return showsQ (F := SyncCore.Channels.Effect) @SyncCore.Channels.instReprEffect [inhabitedP (F := SyncCore.Channels.Effect) @SyncCore.Channels.instInhabitedEffect, defaultP (F := SyncCore.Channels.Effect) @SyncCore.Channels.instInhabitedEffect.default]
   | ["eq", "Channels.PolicyKind"] => return agree (table @SyncCore.Channels.instDecidableEqPolicyKind (allChannelsPolicyKind n) (allChannelsPolicyKind m)) []
-  | ["repr", "Channels.PolicyKind"] => return agree (shows @SyncCore.Channels.instReprPolicyKind.repr (printedChannelsPolicyKind n)) [shows (@SyncCore.Channels.instReprPolicyKind).reprPrec (printedChannelsPolicyKind n)]
+  | ["repr", "Channels.PolicyKind"] => let xs := printedChannelsPolicyKind n; return agree (shows @SyncCore.Channels.instReprPolicyKind.repr xs) [showsAt (@SyncCore.Channels.instReprPolicyKind).reprPrec 0 xs]
   | ["argument", "Channels.PolicyKind"] => return showsAt @SyncCore.Channels.instReprPolicyKind.repr 1024 (printedChannelsPolicyKind n)
   | ["match", "Channels.PolicyKind"] => return String.intercalate "," [dispatch (Args := SyncCore.Channels.PolicyKind.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Channels.PolicyKind.ctorIdx)
         (@SyncCore.Channels.PolicyKind.ctorElim (motive := fun _ => String)) 0 (SyncCore.Channels.PolicyKind.mainApp : SyncCore.Channels.PolicyKind) rfl (PULift.up "mainApp"),
       dispatch (Args := SyncCore.Channels.PolicyKind.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Channels.PolicyKind.ctorIdx)
         (@SyncCore.Channels.PolicyKind.ctorElim (motive := fun _ => String)) 1 (SyncCore.Channels.PolicyKind.notificationExtension : SyncCore.Channels.PolicyKind) rfl (PULift.up "notificationExtension")]
   | ["default", "Channels.PolicyKind"] => return shows (@SyncCore.Channels.instReprPolicyKind).reprPrec [(@SyncCore.Channels.instInhabitedPolicyKind).default, @SyncCore.Channels.instInhabitedPolicyKind.default]
-  | ["eq", "Channels.Policy"] => return agree (table @SyncCore.Channels.instDecidableEqPolicy (allChannelsPolicy n) (allChannelsPolicy m)) [table @SyncCore.Channels.instDecidableEqPolicy.decEq (allChannelsPolicy n) (allChannelsPolicy m)]
-  | ["repr", "Channels.Policy"] => return agree (shows @SyncCore.Channels.instReprPolicy.repr (printedChannelsPolicy n)) [shows (@SyncCore.Channels.instReprPolicy).reprPrec (printedChannelsPolicy n)]
+  | ["eq", "Channels.Policy"] => return agree (table @SyncCore.Channels.instDecidableEqPolicy (allChannelsPolicy n) (allChannelsPolicy m)) [tableAgain @SyncCore.Channels.instDecidableEqPolicy.decEq (allChannelsPolicy n) (allChannelsPolicy m)]
+  | ["repr", "Channels.Policy"] => let xs := printedChannelsPolicy n; return agree (shows @SyncCore.Channels.instReprPolicy.repr xs) [showsAt (@SyncCore.Channels.instReprPolicy).reprPrec 0 xs]
   | ["argument", "Channels.Policy"] => return showsAt @SyncCore.Channels.instReprPolicy.repr 1024 (printedChannelsPolicy n)
   | ["default", "Channels.Policy"] => return shows (@SyncCore.Channels.instReprPolicy).reprPrec [(@SyncCore.Channels.instInhabitedPolicy).default, @SyncCore.Channels.instInhabitedPolicy.default]
   | _ => none

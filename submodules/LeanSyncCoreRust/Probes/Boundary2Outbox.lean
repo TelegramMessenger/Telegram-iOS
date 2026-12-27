@@ -46,6 +46,11 @@ private def table {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys :
     if @decide _ (same x y) then some (toString index) else none))
 
 @[noinline, nospecialize]
+private def tableAgain {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys : List α) : String :=
+  String.intercalate "/" (xs.map fun x => String.intercalate "," (ys.zipIdx.filterMap fun (y, index) =>
+    if @decide _ (same x y) then some (toString index) else none))
+
+@[noinline, nospecialize]
 private def shows {α : Type} (print : α → Nat → Std.Format) (xs : List α) : String :=
   String.intercalate " | " (xs.map fun x => clean (print x 0))
 
@@ -71,6 +76,11 @@ private def dispatch {α : Type} {Args : Nat → Type} {tag : α → Nat}
 private def tableP {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
     (xs ys : List (F Nat)) : String :=
   table (@same Nat _) xs ys
+
+@[noinline, nospecialize]
+private def tablePAgain {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
+    (xs ys : List (F Nat)) : String :=
+  tableAgain (@same Nat _) xs ys
 
 @[noinline, nospecialize]
 private def showsP {F : Type → Type} (print : {H : Type} → [Repr H] → F H → Nat → Std.Format)
@@ -332,7 +342,7 @@ private def observeCase (arg : String) : Option String := do
 private def observeTypes (kind name : String) (n m : Nat) : Option String :=
   match [kind, name] with
   | ["eq", "Outbox.Tag"] => return agree (table @SyncCore.Outbox.instDecidableEqTag (allOutboxTag n) (allOutboxTag m)) []
-  | ["repr", "Outbox.Tag"] => return agree (shows @SyncCore.Outbox.instReprTag.repr (printedOutboxTag n)) [shows (@SyncCore.Outbox.instReprTag).reprPrec (printedOutboxTag n)]
+  | ["repr", "Outbox.Tag"] => let xs := printedOutboxTag n; return agree (shows @SyncCore.Outbox.instReprTag.repr xs) [showsAt (@SyncCore.Outbox.instReprTag).reprPrec 0 xs]
   | ["argument", "Outbox.Tag"] => return showsAt @SyncCore.Outbox.instReprTag.repr 1024 (printedOutboxTag n)
   | ["match", "Outbox.Tag"] => return String.intercalate "," [dispatch (Args := SyncCore.Outbox.Tag.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Outbox.Tag.ctorIdx)
         (@SyncCore.Outbox.Tag.ctorElim (motive := fun _ => String)) 0 (SyncCore.Outbox.Tag.pinnedChats : SyncCore.Outbox.Tag) rfl (PULift.up "pinnedChats"),
@@ -374,7 +384,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
         (@SyncCore.Outbox.Tag.ctorElim (motive := fun _ => String)) 18 (SyncCore.Outbox.Tag.emojiKeywords : SyncCore.Outbox.Tag) rfl (PULift.up "emojiKeywords")]
   | ["default", "Outbox.Tag"] => return shows (@SyncCore.Outbox.instReprTag).reprPrec [(@SyncCore.Outbox.instInhabitedTag).default, @SyncCore.Outbox.instInhabitedTag.default]
   | ["eq", "Outbox.KeyKind"] => return agree (table @SyncCore.Outbox.instDecidableEqKeyKind (allOutboxKeyKind n) (allOutboxKeyKind m)) []
-  | ["repr", "Outbox.KeyKind"] => return agree (shows @SyncCore.Outbox.instReprKeyKind.repr (printedOutboxKeyKind n)) [shows (@SyncCore.Outbox.instReprKeyKind).reprPrec (printedOutboxKeyKind n)]
+  | ["repr", "Outbox.KeyKind"] => let xs := printedOutboxKeyKind n; return agree (shows @SyncCore.Outbox.instReprKeyKind.repr xs) [showsAt (@SyncCore.Outbox.instReprKeyKind).reprPrec 0 xs]
   | ["argument", "Outbox.KeyKind"] => return showsAt @SyncCore.Outbox.instReprKeyKind.repr 1024 (printedOutboxKeyKind n)
   | ["match", "Outbox.KeyKind"] => return String.intercalate "," [dispatch (Args := SyncCore.Outbox.KeyKind.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Outbox.KeyKind.ctorIdx)
         (@SyncCore.Outbox.KeyKind.ctorElim (motive := fun _ => String)) 0 (SyncCore.Outbox.KeyKind.global : SyncCore.Outbox.KeyKind) rfl (PULift.up "global"),
@@ -388,7 +398,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
         (@SyncCore.Outbox.KeyKind.ctorElim (motive := fun _ => String)) 4 (SyncCore.Outbox.KeyKind.language : SyncCore.Outbox.KeyKind) rfl (PULift.up "language")]
   | ["default", "Outbox.KeyKind"] => return shows (@SyncCore.Outbox.instReprKeyKind).reprPrec [(@SyncCore.Outbox.instInhabitedKeyKind).default, @SyncCore.Outbox.instInhabitedKeyKind.default]
   | ["eq", "Outbox.Coalescing"] => return agree (table @SyncCore.Outbox.instDecidableEqCoalescing (allOutboxCoalescing n) (allOutboxCoalescing m)) []
-  | ["repr", "Outbox.Coalescing"] => return agree (shows @SyncCore.Outbox.instReprCoalescing.repr (printedOutboxCoalescing n)) [shows (@SyncCore.Outbox.instReprCoalescing).reprPrec (printedOutboxCoalescing n)]
+  | ["repr", "Outbox.Coalescing"] => let xs := printedOutboxCoalescing n; return agree (shows @SyncCore.Outbox.instReprCoalescing.repr xs) [showsAt (@SyncCore.Outbox.instReprCoalescing).reprPrec 0 xs]
   | ["argument", "Outbox.Coalescing"] => return showsAt @SyncCore.Outbox.instReprCoalescing.repr 1024 (printedOutboxCoalescing n)
   | ["match", "Outbox.Coalescing"] => return String.intercalate "," [dispatch (Args := SyncCore.Outbox.Coalescing.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Outbox.Coalescing.ctorIdx)
         (@SyncCore.Outbox.Coalescing.ctorElim (motive := fun _ => String)) 0 (SyncCore.Outbox.Coalescing.replace : SyncCore.Outbox.Coalescing) rfl (PULift.up "replace"),
@@ -406,7 +416,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
         (@SyncCore.Outbox.Coalescing.ctorElim (motive := fun _ => String)) 6 (SyncCore.Outbox.Coalescing.onePendingSync : SyncCore.Outbox.Coalescing) rfl (PULift.up "onePendingSync")]
   | ["default", "Outbox.Coalescing"] => return shows (@SyncCore.Outbox.instReprCoalescing).reprPrec [(@SyncCore.Outbox.instInhabitedCoalescing).default, @SyncCore.Outbox.instInhabitedCoalescing.default]
   | ["eq", "Outbox.Merge"] => return agree (table @SyncCore.Outbox.instDecidableEqMerge (allOutboxMerge n) (allOutboxMerge m)) []
-  | ["repr", "Outbox.Merge"] => return agree (shows @SyncCore.Outbox.instReprMerge.repr (printedOutboxMerge n)) [shows (@SyncCore.Outbox.instReprMerge).reprPrec (printedOutboxMerge n)]
+  | ["repr", "Outbox.Merge"] => let xs := printedOutboxMerge n; return agree (shows @SyncCore.Outbox.instReprMerge.repr xs) [showsAt (@SyncCore.Outbox.instReprMerge).reprPrec 0 xs]
   | ["argument", "Outbox.Merge"] => return showsAt @SyncCore.Outbox.instReprMerge.repr 1024 (printedOutboxMerge n)
   | ["match", "Outbox.Merge"] => return String.intercalate "," [dispatch (Args := SyncCore.Outbox.Merge.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Outbox.Merge.ctorIdx)
         (@SyncCore.Outbox.Merge.ctorElim (motive := fun _ => String)) 0 (SyncCore.Outbox.Merge.threeWay : SyncCore.Outbox.Merge) rfl (PULift.up "threeWay"),
@@ -419,12 +429,12 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Outbox.Merge.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Outbox.Merge.ctorIdx)
         (@SyncCore.Outbox.Merge.ctorElim (motive := fun _ => String)) 4 (SyncCore.Outbox.Merge.apply : SyncCore.Outbox.Merge) rfl (PULift.up "apply")]
   | ["default", "Outbox.Merge"] => return shows (@SyncCore.Outbox.instReprMerge).reprPrec [(@SyncCore.Outbox.instInhabitedMerge).default, @SyncCore.Outbox.instInhabitedMerge.default]
-  | ["eq", "Outbox.TagRule"] => return agree (table @SyncCore.Outbox.instDecidableEqTagRule (allOutboxTagRule n) (allOutboxTagRule m)) [table @SyncCore.Outbox.instDecidableEqTagRule.decEq (allOutboxTagRule n) (allOutboxTagRule m)]
-  | ["repr", "Outbox.TagRule"] => return agree (shows @SyncCore.Outbox.instReprTagRule.repr (printedOutboxTagRule n)) [shows (@SyncCore.Outbox.instReprTagRule).reprPrec (printedOutboxTagRule n)]
+  | ["eq", "Outbox.TagRule"] => return agree (table @SyncCore.Outbox.instDecidableEqTagRule (allOutboxTagRule n) (allOutboxTagRule m)) [tableAgain @SyncCore.Outbox.instDecidableEqTagRule.decEq (allOutboxTagRule n) (allOutboxTagRule m)]
+  | ["repr", "Outbox.TagRule"] => let xs := printedOutboxTagRule n; return agree (shows @SyncCore.Outbox.instReprTagRule.repr xs) [showsAt (@SyncCore.Outbox.instReprTagRule).reprPrec 0 xs]
   | ["argument", "Outbox.TagRule"] => return showsAt @SyncCore.Outbox.instReprTagRule.repr 1024 (printedOutboxTagRule n)
   | ["default", "Outbox.TagRule"] => return shows (@SyncCore.Outbox.instReprTagRule).reprPrec [(@SyncCore.Outbox.instInhabitedTagRule).default, @SyncCore.Outbox.instInhabitedTagRule.default]
-  | ["eq", "Outbox.EntryKey"] => return agree (table @SyncCore.Outbox.instDecidableEqEntryKey (allOutboxEntryKey n) (allOutboxEntryKey m)) [table @SyncCore.Outbox.instDecidableEqEntryKey.decEq (allOutboxEntryKey n) (allOutboxEntryKey m)]
-  | ["repr", "Outbox.EntryKey"] => return agree (shows @SyncCore.Outbox.instReprEntryKey.repr (printedOutboxEntryKey n)) [shows (@SyncCore.Outbox.instReprEntryKey).reprPrec (printedOutboxEntryKey n)]
+  | ["eq", "Outbox.EntryKey"] => return agree (table @SyncCore.Outbox.instDecidableEqEntryKey (allOutboxEntryKey n) (allOutboxEntryKey m)) [tableAgain @SyncCore.Outbox.instDecidableEqEntryKey.decEq (allOutboxEntryKey n) (allOutboxEntryKey m)]
+  | ["repr", "Outbox.EntryKey"] => let xs := printedOutboxEntryKey n; return agree (shows @SyncCore.Outbox.instReprEntryKey.repr xs) [showsAt (@SyncCore.Outbox.instReprEntryKey).reprPrec 0 xs]
   | ["argument", "Outbox.EntryKey"] => return showsAt @SyncCore.Outbox.instReprEntryKey.repr 1024 (printedOutboxEntryKey n)
   | ["match", "Outbox.EntryKey"] => return String.intercalate "," [dispatch (Args := SyncCore.Outbox.EntryKey.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Outbox.EntryKey.ctorIdx)
         (@SyncCore.Outbox.EntryKey.ctorElim (motive := fun _ => String)) 0 (SyncCore.Outbox.EntryKey.global : SyncCore.Outbox.EntryKey) rfl (PULift.up "global"),
@@ -437,15 +447,15 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Outbox.EntryKey.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Outbox.EntryKey.ctorIdx)
         (@SyncCore.Outbox.EntryKey.ctorElim (motive := fun _ => String)) 4 (SyncCore.Outbox.EntryKey.language n) rfl (PULift.up fun _ => "language")]
   | ["default", "Outbox.EntryKey"] => return shows (@SyncCore.Outbox.instReprEntryKey).reprPrec [(@SyncCore.Outbox.instInhabitedEntryKey).default, @SyncCore.Outbox.instInhabitedEntryKey.default]
-  | ["eq", "Outbox.Slot"] => return agree (table @SyncCore.Outbox.instDecidableEqSlot (allOutboxSlot n) (allOutboxSlot m)) [table @SyncCore.Outbox.instDecidableEqSlot.decEq (allOutboxSlot n) (allOutboxSlot m)]
-  | ["repr", "Outbox.Slot"] => return agree (shows @SyncCore.Outbox.instReprSlot.repr (printedOutboxSlot n)) [shows (@SyncCore.Outbox.instReprSlot).reprPrec (printedOutboxSlot n)]
+  | ["eq", "Outbox.Slot"] => return agree (table @SyncCore.Outbox.instDecidableEqSlot (allOutboxSlot n) (allOutboxSlot m)) [tableAgain @SyncCore.Outbox.instDecidableEqSlot.decEq (allOutboxSlot n) (allOutboxSlot m)]
+  | ["repr", "Outbox.Slot"] => let xs := printedOutboxSlot n; return agree (shows @SyncCore.Outbox.instReprSlot.repr xs) [showsAt (@SyncCore.Outbox.instReprSlot).reprPrec 0 xs]
   | ["argument", "Outbox.Slot"] => return showsAt @SyncCore.Outbox.instReprSlot.repr 1024 (printedOutboxSlot n)
   | ["default", "Outbox.Slot"] => return shows (@SyncCore.Outbox.instReprSlot).reprPrec [(@SyncCore.Outbox.instInhabitedSlot).default, @SyncCore.Outbox.instInhabitedSlot.default]
-  | ["eq", "Outbox.Entry"] => return agree (table @SyncCore.Outbox.instDecidableEqEntry (allOutboxEntry n) (allOutboxEntry m)) [table @SyncCore.Outbox.instDecidableEqEntry.decEq (allOutboxEntry n) (allOutboxEntry m)]
-  | ["repr", "Outbox.Entry"] => return agree (shows @SyncCore.Outbox.instReprEntry.repr (printedOutboxEntry n)) [shows (@SyncCore.Outbox.instReprEntry).reprPrec (printedOutboxEntry n)]
+  | ["eq", "Outbox.Entry"] => return agree (table @SyncCore.Outbox.instDecidableEqEntry (allOutboxEntry n) (allOutboxEntry m)) [tableAgain @SyncCore.Outbox.instDecidableEqEntry.decEq (allOutboxEntry n) (allOutboxEntry m)]
+  | ["repr", "Outbox.Entry"] => let xs := printedOutboxEntry n; return agree (shows @SyncCore.Outbox.instReprEntry.repr xs) [showsAt (@SyncCore.Outbox.instReprEntry).reprPrec 0 xs]
   | ["argument", "Outbox.Entry"] => return showsAt @SyncCore.Outbox.instReprEntry.repr 1024 (printedOutboxEntry n)
   | ["default", "Outbox.Entry"] => return shows (@SyncCore.Outbox.instReprEntry).reprPrec [(@SyncCore.Outbox.instInhabitedEntry).default, @SyncCore.Outbox.instInhabitedEntry.default]
-  | ["eq", "Outbox.Answer"] => return agree (tableP (F := SyncCore.Outbox.Answer) @SyncCore.Outbox.instDecidableEqAnswer (allOutboxAnswer n) (allOutboxAnswer m)) [tableP (F := SyncCore.Outbox.Answer) @SyncCore.Outbox.instDecidableEqAnswer.decEq (allOutboxAnswer n) (allOutboxAnswer m)]
+  | ["eq", "Outbox.Answer"] => return agree (tableP (F := SyncCore.Outbox.Answer) @SyncCore.Outbox.instDecidableEqAnswer (allOutboxAnswer n) (allOutboxAnswer m)) [tablePAgain (F := SyncCore.Outbox.Answer) @SyncCore.Outbox.instDecidableEqAnswer.decEq (allOutboxAnswer n) (allOutboxAnswer m)]
   | ["repr", "Outbox.Answer"] => return agree (showsP (F := SyncCore.Outbox.Answer) @SyncCore.Outbox.instReprAnswer.repr (printedOutboxAnswer n)) [showsQ (F := SyncCore.Outbox.Answer) @SyncCore.Outbox.instReprAnswer (printedOutboxAnswer n)]
   | ["argument", "Outbox.Answer"] => return showsAtP (F := SyncCore.Outbox.Answer) @SyncCore.Outbox.instReprAnswer.repr 1024 (printedOutboxAnswer n)
   | ["match", "Outbox.Answer"] => return String.intercalate "," [dispatch (Args := SyncCore.Outbox.Answer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Outbox.Answer.ctorIdx)
@@ -453,7 +463,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Outbox.Answer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Outbox.Answer.ctorIdx)
         (@SyncCore.Outbox.Answer.ctorElim (H := Nat) (motive := fun _ => String)) 1 (@SyncCore.Outbox.Answer.failed Nat (SyncCore.RequestError.floodWait n)) rfl (PULift.up fun _ => "failed")]
   | ["default", "Outbox.Answer"] => return showsQ (F := SyncCore.Outbox.Answer) @SyncCore.Outbox.instReprAnswer [inhabitedP (F := SyncCore.Outbox.Answer) @SyncCore.Outbox.instInhabitedAnswer, defaultP (F := SyncCore.Outbox.Answer) @SyncCore.Outbox.instInhabitedAnswer.default]
-  | ["eq", "Outbox.Plan"] => return agree (tableP (F := SyncCore.Outbox.Plan) @SyncCore.Outbox.instDecidableEqPlan (allOutboxPlan n) (allOutboxPlan m)) [tableP (F := SyncCore.Outbox.Plan) @SyncCore.Outbox.instDecidableEqPlan.decEq (allOutboxPlan n) (allOutboxPlan m)]
+  | ["eq", "Outbox.Plan"] => return agree (tableP (F := SyncCore.Outbox.Plan) @SyncCore.Outbox.instDecidableEqPlan (allOutboxPlan n) (allOutboxPlan m)) [tablePAgain (F := SyncCore.Outbox.Plan) @SyncCore.Outbox.instDecidableEqPlan.decEq (allOutboxPlan n) (allOutboxPlan m)]
   | ["repr", "Outbox.Plan"] => return agree (showsP (F := SyncCore.Outbox.Plan) @SyncCore.Outbox.instReprPlan.repr (printedOutboxPlan n)) [showsQ (F := SyncCore.Outbox.Plan) @SyncCore.Outbox.instReprPlan (printedOutboxPlan n)]
   | ["argument", "Outbox.Plan"] => return showsAtP (F := SyncCore.Outbox.Plan) @SyncCore.Outbox.instReprPlan.repr 1024 (printedOutboxPlan n)
   | ["match", "Outbox.Plan"] => return String.intercalate "," [dispatch (Args := SyncCore.Outbox.Plan.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Outbox.Plan.ctorIdx)
@@ -461,7 +471,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Outbox.Plan.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Outbox.Plan.ctorIdx)
         (@SyncCore.Outbox.Plan.ctorElim (H := Nat) (motive := fun _ => String)) 1 (@SyncCore.Outbox.Plan.rejected Nat (SyncCore.Outbox.Entry.mk (SyncCore.Outbox.Slot.mk (SyncCore.Outbox.Tag.pinnedChats : SyncCore.Outbox.Tag) (SyncCore.Outbox.EntryKey.global : SyncCore.Outbox.EntryKey)) (n+1) (n+2)) (SyncCore.RequestError.floodWait (n+1))) rfl (PULift.up fun _ _ => "rejected")]
   | ["default", "Outbox.Plan"] => return showsQ (F := SyncCore.Outbox.Plan) @SyncCore.Outbox.instReprPlan [inhabitedP (F := SyncCore.Outbox.Plan) @SyncCore.Outbox.instInhabitedPlan, defaultP (F := SyncCore.Outbox.Plan) @SyncCore.Outbox.instInhabitedPlan.default]
-  | ["eq", "Outbox.Input"] => return agree (tableP (F := SyncCore.Outbox.Input) @SyncCore.Outbox.instDecidableEqInput (allOutboxInput n) (allOutboxInput m)) [tableP (F := SyncCore.Outbox.Input) @SyncCore.Outbox.instDecidableEqInput.decEq (allOutboxInput n) (allOutboxInput m)]
+  | ["eq", "Outbox.Input"] => return agree (tableP (F := SyncCore.Outbox.Input) @SyncCore.Outbox.instDecidableEqInput (allOutboxInput n) (allOutboxInput m)) [tablePAgain (F := SyncCore.Outbox.Input) @SyncCore.Outbox.instDecidableEqInput.decEq (allOutboxInput n) (allOutboxInput m)]
   | ["repr", "Outbox.Input"] => return agree (showsP (F := SyncCore.Outbox.Input) @SyncCore.Outbox.instReprInput.repr (printedOutboxInput n)) [showsQ (F := SyncCore.Outbox.Input) @SyncCore.Outbox.instReprInput (printedOutboxInput n)]
   | ["argument", "Outbox.Input"] => return showsAtP (F := SyncCore.Outbox.Input) @SyncCore.Outbox.instReprInput.repr 1024 (printedOutboxInput n)
   | ["match", "Outbox.Input"] => return String.intercalate "," [dispatch (Args := SyncCore.Outbox.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Outbox.Input.ctorIdx)
@@ -475,7 +485,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Outbox.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Outbox.Input.ctorIdx)
         (@SyncCore.Outbox.Input.ctorElim (H := Nat) (motive := fun _ => String)) 4 (@SyncCore.Outbox.Input.timerFired Nat (SyncCore.Token.mk n)) rfl (PULift.up fun _ => "timerFired")]
   | ["default", "Outbox.Input"] => return showsQ (F := SyncCore.Outbox.Input) @SyncCore.Outbox.instReprInput [inhabitedP (F := SyncCore.Outbox.Input) @SyncCore.Outbox.instInhabitedInput, defaultP (F := SyncCore.Outbox.Input) @SyncCore.Outbox.instInhabitedInput.default]
-  | ["eq", "Outbox.Effect"] => return agree (tableP (F := SyncCore.Outbox.Effect) @SyncCore.Outbox.instDecidableEqEffect (allOutboxEffect n) (allOutboxEffect m)) [tableP (F := SyncCore.Outbox.Effect) @SyncCore.Outbox.instDecidableEqEffect.decEq (allOutboxEffect n) (allOutboxEffect m)]
+  | ["eq", "Outbox.Effect"] => return agree (tableP (F := SyncCore.Outbox.Effect) @SyncCore.Outbox.instDecidableEqEffect (allOutboxEffect n) (allOutboxEffect m)) [tablePAgain (F := SyncCore.Outbox.Effect) @SyncCore.Outbox.instDecidableEqEffect.decEq (allOutboxEffect n) (allOutboxEffect m)]
   | ["repr", "Outbox.Effect"] => return agree (showsP (F := SyncCore.Outbox.Effect) @SyncCore.Outbox.instReprEffect.repr (printedOutboxEffect n)) [showsQ (F := SyncCore.Outbox.Effect) @SyncCore.Outbox.instReprEffect (printedOutboxEffect n)]
   | ["argument", "Outbox.Effect"] => return showsAtP (F := SyncCore.Outbox.Effect) @SyncCore.Outbox.instReprEffect.repr 1024 (printedOutboxEffect n)
   | ["match", "Outbox.Effect"] => return String.intercalate "," [dispatch (Args := SyncCore.Outbox.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Outbox.Effect.ctorIdx)

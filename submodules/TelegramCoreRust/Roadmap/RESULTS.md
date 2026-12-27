@@ -82,8 +82,8 @@ We count unique file and line pairs in LLVM DA records. Compiler function summar
 
 ## Lean SyncCore
 
-The [SyncCoreRust package](../../SyncCoreRust/README.md) measured 191,465 of 227,927 generated C lines (84.00%) across 62 of 62 production modules and 14,648 of 15,814 branches (92.63%). All 759 Rust tests passed in each of three configurations. These include real Lean model worlds and state-machine decisions, separate from simulator host integration. Keep this denominator separate from Swift. No candidate implementation has been evaluated.
+The [LeanSyncCoreRust package](../../LeanSyncCoreRust/README.md) measured 192,488 of 227,927 generated C lines (84.45%) across 62 of 62 production modules and 14,724 of 15,814 branches (93.11%). All 759 Rust tests passed in each of three configurations. These include real Lean model worlds and state-machine decisions, separate from simulator host integration. Keep this denominator separate from Swift. No candidate implementation has been evaluated.
 
-The 1,217 tests include exact diagnostic representations and ordinal mappings for generated Lean constructors. These are separate from network encodings. The [coverage notes](../../SyncCoreRust/README.md) explain how compiler specialization affects the results and how to generate the inventory of uncalled functions.
+The 1,251 tests include exact diagnostic representations and ordinal mappings for generated Lean constructors. These are separate from network encodings. The [coverage notes](../../LeanSyncCoreRust/README.md) explain how compiler specialization affects the results and how to generate the inventory of uncalled functions.
 
 The full Lake run completed all 667 build jobs for SyncCore, SyncCoreTests, ModelTests, SchedEquiv, Proofs and BindingsFixture. This includes the long HistoryWorldTests run and 195 proof modules. Existing lint warnings were present. The optimized Bazel build also passed the proof axiom check. These results do not add hits to the generated C profile.

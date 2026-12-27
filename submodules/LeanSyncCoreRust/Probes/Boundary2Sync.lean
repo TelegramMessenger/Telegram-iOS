@@ -26,6 +26,11 @@ private def table {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys :
     if @decide _ (same x y) then some (toString index) else none))
 
 @[noinline, nospecialize]
+private def tableAgain {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys : List α) : String :=
+  String.intercalate "/" (xs.map fun x => String.intercalate "," (ys.zipIdx.filterMap fun (y, index) =>
+    if @decide _ (same x y) then some (toString index) else none))
+
+@[noinline, nospecialize]
 private def shows {α : Type} (print : α → Nat → Std.Format) (xs : List α) : String :=
   String.intercalate " | " (xs.map fun x => clean (print x 0))
 
@@ -51,6 +56,11 @@ private def dispatch {α : Type} {Args : Nat → Type} {tag : α → Nat}
 private def tableP {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
     (xs ys : List (F Nat)) : String :=
   table (@same Nat _) xs ys
+
+@[noinline, nospecialize]
+private def tablePAgain {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
+    (xs ys : List (F Nat)) : String :=
+  tableAgain (@same Nat _) xs ys
 
 @[noinline, nospecialize]
 private def showsP {F : Type → Type} (print : {H : Type} → [Repr H] → F H → Nat → Std.Format)
@@ -259,11 +269,11 @@ private def observeCase (arg : String) : Option String := do
 
 private def observeTypes (kind name : String) (n m : Nat) : Option String :=
   match [kind, name] with
-  | ["eq", "Sync.State"] => return agree (tableP (F := SyncCore.Sync.State) @SyncCore.Sync.instDecidableEqState (allSyncState n) (allSyncState m)) [tableP (F := SyncCore.Sync.State) @SyncCore.Sync.instDecidableEqState.decEq (allSyncState n) (allSyncState m)]
+  | ["eq", "Sync.State"] => return agree (tableP (F := SyncCore.Sync.State) @SyncCore.Sync.instDecidableEqState (allSyncState n) (allSyncState m)) [tablePAgain (F := SyncCore.Sync.State) @SyncCore.Sync.instDecidableEqState.decEq (allSyncState n) (allSyncState m)]
   | ["repr", "Sync.State"] => return agree (showsP (F := SyncCore.Sync.State) @SyncCore.Sync.instReprState.repr (printedSyncState n)) [showsQ (F := SyncCore.Sync.State) @SyncCore.Sync.instReprState (printedSyncState n)]
   | ["argument", "Sync.State"] => return showsAtP (F := SyncCore.Sync.State) @SyncCore.Sync.instReprState.repr 1024 (printedSyncState n)
   | ["default", "Sync.State"] => return showsQ (F := SyncCore.Sync.State) @SyncCore.Sync.instReprState [inhabitedP (F := SyncCore.Sync.State) @SyncCore.Sync.instInhabitedState, defaultP (F := SyncCore.Sync.State) @SyncCore.Sync.instInhabitedState.default]
-  | ["eq", "Sync.Input"] => return agree (tableP (F := SyncCore.Sync.Input) @SyncCore.Sync.instDecidableEqInput (allSyncInput n) (allSyncInput m)) [tableP (F := SyncCore.Sync.Input) @SyncCore.Sync.instDecidableEqInput.decEq (allSyncInput n) (allSyncInput m)]
+  | ["eq", "Sync.Input"] => return agree (tableP (F := SyncCore.Sync.Input) @SyncCore.Sync.instDecidableEqInput (allSyncInput n) (allSyncInput m)) [tablePAgain (F := SyncCore.Sync.Input) @SyncCore.Sync.instDecidableEqInput.decEq (allSyncInput n) (allSyncInput m)]
   | ["repr", "Sync.Input"] => return agree (showsP (F := SyncCore.Sync.Input) @SyncCore.Sync.instReprInput.repr (printedSyncInput n)) [showsQ (F := SyncCore.Sync.Input) @SyncCore.Sync.instReprInput (printedSyncInput n)]
   | ["argument", "Sync.Input"] => return showsAtP (F := SyncCore.Sync.Input) @SyncCore.Sync.instReprInput.repr 1024 (printedSyncInput n)
   | ["match", "Sync.Input"] => return String.intercalate "," [dispatch (Args := SyncCore.Sync.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Sync.Input.ctorIdx)
@@ -289,7 +299,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Sync.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Sync.Input.ctorIdx)
         (@SyncCore.Sync.Input.ctorElim (H := Nat) (motive := fun _ => String)) 10 (@SyncCore.Sync.Input.refresh Nat (SyncCore.Refresh.Input.launched true)) rfl (PULift.up fun _ => "refresh")]
   | ["default", "Sync.Input"] => return showsQ (F := SyncCore.Sync.Input) @SyncCore.Sync.instReprInput [inhabitedP (F := SyncCore.Sync.Input) @SyncCore.Sync.instInhabitedInput, defaultP (F := SyncCore.Sync.Input) @SyncCore.Sync.instInhabitedInput.default]
-  | ["eq", "Sync.Effect"] => return agree (tableP (F := SyncCore.Sync.Effect) @SyncCore.Sync.instDecidableEqEffect (allSyncEffect n) (allSyncEffect m)) [tableP (F := SyncCore.Sync.Effect) @SyncCore.Sync.instDecidableEqEffect.decEq (allSyncEffect n) (allSyncEffect m)]
+  | ["eq", "Sync.Effect"] => return agree (tableP (F := SyncCore.Sync.Effect) @SyncCore.Sync.instDecidableEqEffect (allSyncEffect n) (allSyncEffect m)) [tablePAgain (F := SyncCore.Sync.Effect) @SyncCore.Sync.instDecidableEqEffect.decEq (allSyncEffect n) (allSyncEffect m)]
   | ["repr", "Sync.Effect"] => return agree (showsP (F := SyncCore.Sync.Effect) @SyncCore.Sync.instReprEffect.repr (printedSyncEffect n)) [showsQ (F := SyncCore.Sync.Effect) @SyncCore.Sync.instReprEffect (printedSyncEffect n)]
   | ["argument", "Sync.Effect"] => return showsAtP (F := SyncCore.Sync.Effect) @SyncCore.Sync.instReprEffect.repr 1024 (printedSyncEffect n)
   | ["match", "Sync.Effect"] => return String.intercalate "," [dispatch (Args := SyncCore.Sync.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Sync.Effect.ctorIdx)
@@ -315,7 +325,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Sync.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Sync.Effect.ctorIdx)
         (@SyncCore.Sync.Effect.ctorElim (H := Nat) (motive := fun _ => String)) 10 (@SyncCore.Sync.Effect.refresh Nat (SyncCore.Refresh.Effect.send (SyncCore.Token.mk n) (SyncCore.Refresh.Entry.appConfiguration : SyncCore.Refresh.Entry) true)) rfl (PULift.up fun _ => "refresh")]
   | ["default", "Sync.Effect"] => return showsQ (F := SyncCore.Sync.Effect) @SyncCore.Sync.instReprEffect [inhabitedP (F := SyncCore.Sync.Effect) @SyncCore.Sync.instInhabitedEffect, defaultP (F := SyncCore.Sync.Effect) @SyncCore.Sync.instInhabitedEffect.default]
-  | ["eq", "Sync.Stepped"] => return agree (tableP (F := SyncCore.Sync.Stepped) @SyncCore.Sync.instDecidableEqStepped (allSyncStepped n) (allSyncStepped m)) [tableP (F := SyncCore.Sync.Stepped) @SyncCore.Sync.instDecidableEqStepped.decEq (allSyncStepped n) (allSyncStepped m)]
+  | ["eq", "Sync.Stepped"] => return agree (tableP (F := SyncCore.Sync.Stepped) @SyncCore.Sync.instDecidableEqStepped (allSyncStepped n) (allSyncStepped m)) [tablePAgain (F := SyncCore.Sync.Stepped) @SyncCore.Sync.instDecidableEqStepped.decEq (allSyncStepped n) (allSyncStepped m)]
   | ["repr", "Sync.Stepped"] => return agree (showsP (F := SyncCore.Sync.Stepped) @SyncCore.Sync.instReprStepped.repr (printedSyncStepped n)) [showsQ (F := SyncCore.Sync.Stepped) @SyncCore.Sync.instReprStepped (printedSyncStepped n)]
   | ["argument", "Sync.Stepped"] => return showsAtP (F := SyncCore.Sync.Stepped) @SyncCore.Sync.instReprStepped.repr 1024 (printedSyncStepped n)
   | ["default", "Sync.Stepped"] => return showsQ (F := SyncCore.Sync.Stepped) @SyncCore.Sync.instReprStepped [inhabitedP (F := SyncCore.Sync.Stepped) @SyncCore.Sync.instInhabitedStepped, defaultP (F := SyncCore.Sync.Stepped) @SyncCore.Sync.instInhabitedStepped.default]

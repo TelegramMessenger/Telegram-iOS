@@ -76,6 +76,11 @@ private def table {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys :
     if @decide _ (same x y) then some (toString index) else none))
 
 @[noinline, nospecialize]
+private def tableAgain {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys : List α) : String :=
+  String.intercalate "/" (xs.map fun x => String.intercalate "," (ys.zipIdx.filterMap fun (y, index) =>
+    if @decide _ (same x y) then some (toString index) else none))
+
+@[noinline, nospecialize]
 private def shows {α : Type} (print : α → Nat → Std.Format) (xs : List α) : String :=
   String.intercalate " | " (xs.map fun x => clean (print x 0))
 
@@ -101,6 +106,11 @@ private def dispatch {α : Type} {Args : Nat → Type} {tag : α → Nat}
 private def tableP {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
     (xs ys : List (F Nat)) : String :=
   table (@same Nat _) xs ys
+
+@[noinline, nospecialize]
+private def tablePAgain {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
+    (xs ys : List (F Nat)) : String :=
+  tableAgain (@same Nat _) xs ys
 
 @[noinline, nospecialize]
 private def showsP {F : Type → Type} (print : {H : Type} → [Repr H] → F H → Nat → Std.Format)
@@ -702,12 +712,12 @@ private def observeCase (arg : String) : Option String := do
 
 private def observeTypes (kind name : String) (n m : Nat) : Option String :=
   match [kind, name] with
-  | ["eq", "History.IdRange"] => return agree (table @SyncCore.History.instDecidableEqIdRange (allHistoryIdRange n) (allHistoryIdRange m)) [table @SyncCore.History.instDecidableEqIdRange.decEq (allHistoryIdRange n) (allHistoryIdRange m)]
-  | ["repr", "History.IdRange"] => return agree (shows @SyncCore.History.instReprIdRange.repr (printedHistoryIdRange n)) [shows (@SyncCore.History.instReprIdRange).reprPrec (printedHistoryIdRange n)]
+  | ["eq", "History.IdRange"] => return agree (table @SyncCore.History.instDecidableEqIdRange (allHistoryIdRange n) (allHistoryIdRange m)) [tableAgain @SyncCore.History.instDecidableEqIdRange.decEq (allHistoryIdRange n) (allHistoryIdRange m)]
+  | ["repr", "History.IdRange"] => let xs := printedHistoryIdRange n; return agree (shows @SyncCore.History.instReprIdRange.repr xs) [showsAt (@SyncCore.History.instReprIdRange).reprPrec 0 xs]
   | ["argument", "History.IdRange"] => return showsAt @SyncCore.History.instReprIdRange.repr 1024 (printedHistoryIdRange n)
   | ["default", "History.IdRange"] => return shows (@SyncCore.History.instReprIdRange).reprPrec [(@SyncCore.History.instInhabitedIdRange).default, @SyncCore.History.instInhabitedIdRange.default]
-  | ["eq", "History.HostPlan"] => return agree (tableP (F := SyncCore.History.HostPlan) @instDecidableEqHostPlan (allHistoryHostPlan n) (allHistoryHostPlan m)) [tableP (F := SyncCore.History.HostPlan) @instDecidableEqHostPlan.decEq (allHistoryHostPlan n) (allHistoryHostPlan m)]
-  | ["eq", "History.HostEffect"] => return agree (tableP (F := SyncCore.History.HostEffect) @instDecidableEqHostEffect (allHistoryHostEffect n) (allHistoryHostEffect m)) [tableP (F := SyncCore.History.HostEffect) @instDecidableEqHostEffect.decEq (allHistoryHostEffect n) (allHistoryHostEffect m)]
+  | ["eq", "History.HostPlan"] => return agree (tableP (F := SyncCore.History.HostPlan) @instDecidableEqHostPlan (allHistoryHostPlan n) (allHistoryHostPlan m)) [tablePAgain (F := SyncCore.History.HostPlan) @instDecidableEqHostPlan.decEq (allHistoryHostPlan n) (allHistoryHostPlan m)]
+  | ["eq", "History.HostEffect"] => return agree (tableP (F := SyncCore.History.HostEffect) @instDecidableEqHostEffect (allHistoryHostEffect n) (allHistoryHostEffect m)) [tablePAgain (F := SyncCore.History.HostEffect) @instDecidableEqHostEffect.decEq (allHistoryHostEffect n) (allHistoryHostEffect m)]
   | ["match", "History.HostEffect"] => return String.intercalate "," [dispatch (Args := SyncCore.History.HostEffect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.History.HostEffect.ctorIdx)
         (@SyncCore.History.HostEffect.ctorElim (H := Nat) (motive := fun _ => String)) 0 (@SyncCore.History.HostEffect.send Nat (SyncCore.Token.mk n) (SyncCore.History.Entry.mk (SyncCore.History.Key.mk (n+1) (some (n+2)) (n+3)) (SyncCore.History.Direction.range (n+2) (n+3)) (n+3) (SyncCore.History.Shape.mk true true true true true true)) (SyncCore.History.Bounds.mk (n+2) (Int.ofNat (n+3)) (n+4) (n+5) (n+6) (n+7) (n+8))) rfl (PULift.up fun _ _ _ => "send"),
       dispatch (Args := SyncCore.History.HostEffect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.History.HostEffect.ctorIdx)
@@ -720,16 +730,16 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
         (@SyncCore.History.HostEffect.ctorElim (H := Nat) (motive := fun _ => String)) 4 (@SyncCore.History.HostEffect.startTimer Nat (SyncCore.Token.mk n) (n+1)) rfl (PULift.up fun _ _ => "startTimer"),
       dispatch (Args := SyncCore.History.HostEffect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.History.HostEffect.ctorIdx)
         (@SyncCore.History.HostEffect.ctorElim (H := Nat) (motive := fun _ => String)) 5 (@SyncCore.History.HostEffect.cancel Nat (SyncCore.Token.mk n)) rfl (PULift.up fun _ => "cancel")]
-  | ["eq", "One.Clock"] => return agree (table @SyncCore.One.instDecidableEqClock (allOneClock n) (allOneClock m)) [table @SyncCore.One.instDecidableEqClock.decEq (allOneClock n) (allOneClock m)]
-  | ["repr", "One.Clock"] => return agree (shows @SyncCore.One.instReprClock.repr (printedOneClock n)) [shows (@SyncCore.One.instReprClock).reprPrec (printedOneClock n)]
+  | ["eq", "One.Clock"] => return agree (table @SyncCore.One.instDecidableEqClock (allOneClock n) (allOneClock m)) [tableAgain @SyncCore.One.instDecidableEqClock.decEq (allOneClock n) (allOneClock m)]
+  | ["repr", "One.Clock"] => let xs := printedOneClock n; return agree (shows @SyncCore.One.instReprClock.repr xs) [showsAt (@SyncCore.One.instReprClock).reprPrec 0 xs]
   | ["argument", "One.Clock"] => return showsAt @SyncCore.One.instReprClock.repr 1024 (printedOneClock n)
   | ["default", "One.Clock"] => return shows (@SyncCore.One.instReprClock).reprPrec [(@SyncCore.One.instInhabitedClock).default, @SyncCore.One.instInhabitedClock.default]
-  | ["eq", "One.Config"] => return agree (table @SyncCore.One.instDecidableEqConfig (allOneConfig n) (allOneConfig m)) [table @SyncCore.One.instDecidableEqConfig.decEq (allOneConfig n) (allOneConfig m)]
-  | ["repr", "One.Config"] => return agree (shows @SyncCore.One.instReprConfig.repr (printedOneConfig n)) [shows (@SyncCore.One.instReprConfig).reprPrec (printedOneConfig n)]
+  | ["eq", "One.Config"] => return agree (table @SyncCore.One.instDecidableEqConfig (allOneConfig n) (allOneConfig m)) [tableAgain @SyncCore.One.instDecidableEqConfig.decEq (allOneConfig n) (allOneConfig m)]
+  | ["repr", "One.Config"] => let xs := printedOneConfig n; return agree (shows @SyncCore.One.instReprConfig.repr xs) [showsAt (@SyncCore.One.instReprConfig).reprPrec 0 xs]
   | ["argument", "One.Config"] => return showsAt @SyncCore.One.instReprConfig.repr 1024 (printedOneConfig n)
   | ["default", "One.Config"] => return shows (@SyncCore.One.instReprConfig).reprPrec [(@SyncCore.One.instInhabitedConfig).default, @SyncCore.One.instInhabitedConfig.default]
   | ["eq", "One.Domain"] => return agree (table @SyncCore.One.instDecidableEqDomain (allOneDomain n) (allOneDomain m)) []
-  | ["repr", "One.Domain"] => return agree (shows @SyncCore.One.instReprDomain.repr (printedOneDomain n)) [shows (@SyncCore.One.instReprDomain).reprPrec (printedOneDomain n)]
+  | ["repr", "One.Domain"] => let xs := printedOneDomain n; return agree (shows @SyncCore.One.instReprDomain.repr xs) [showsAt (@SyncCore.One.instReprDomain).reprPrec 0 xs]
   | ["argument", "One.Domain"] => return showsAt @SyncCore.One.instReprDomain.repr 1024 (printedOneDomain n)
   | ["match", "One.Domain"] => return String.intercalate "," [dispatch (Args := SyncCore.One.Domain.ctorElimType (motive := fun _ => String)) (tag := SyncCore.One.Domain.ctorIdx)
         (@SyncCore.One.Domain.ctorElim (motive := fun _ => String)) 0 (SyncCore.One.Domain.account : SyncCore.One.Domain) rfl (PULift.up "account"),
@@ -755,34 +765,34 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
         (@SyncCore.One.Domain.ctorElim (motive := fun _ => String)) 10 (SyncCore.One.Domain.refresh : SyncCore.One.Domain) rfl (PULift.up "refresh")]
   | ["default", "One.Domain"] => return shows (@SyncCore.One.instReprDomain).reprPrec [(@SyncCore.One.instInhabitedDomain).default, @SyncCore.One.instInhabitedDomain.default]
   | ["eq", "One.ClockKind"] => return agree (table @SyncCore.One.instDecidableEqClockKind (allOneClockKind n) (allOneClockKind m)) []
-  | ["repr", "One.ClockKind"] => return agree (shows @SyncCore.One.instReprClockKind.repr (printedOneClockKind n)) [shows (@SyncCore.One.instReprClockKind).reprPrec (printedOneClockKind n)]
+  | ["repr", "One.ClockKind"] => let xs := printedOneClockKind n; return agree (shows @SyncCore.One.instReprClockKind.repr xs) [showsAt (@SyncCore.One.instReprClockKind).reprPrec 0 xs]
   | ["argument", "One.ClockKind"] => return showsAt @SyncCore.One.instReprClockKind.repr 1024 (printedOneClockKind n)
   | ["match", "One.ClockKind"] => return String.intercalate "," [dispatch (Args := SyncCore.One.ClockKind.ctorElimType (motive := fun _ => String)) (tag := SyncCore.One.ClockKind.ctorIdx)
         (@SyncCore.One.ClockKind.ctorElim (motive := fun _ => String)) 0 (SyncCore.One.ClockKind.up : SyncCore.One.ClockKind) rfl (PULift.up "up"),
       dispatch (Args := SyncCore.One.ClockKind.ctorElimType (motive := fun _ => String)) (tag := SyncCore.One.ClockKind.ctorIdx)
         (@SyncCore.One.ClockKind.ctorElim (motive := fun _ => String)) 1 (SyncCore.One.ClockKind.connected : SyncCore.One.ClockKind) rfl (PULift.up "connected")]
   | ["default", "One.ClockKind"] => return shows (@SyncCore.One.instReprClockKind).reprPrec [(@SyncCore.One.instInhabitedClockKind).default, @SyncCore.One.instInhabitedClockKind.default]
-  | ["eq", "One.Timer"] => return agree (table @SyncCore.One.instDecidableEqTimer (allOneTimer n) (allOneTimer m)) [table @SyncCore.One.instDecidableEqTimer.decEq (allOneTimer n) (allOneTimer m)]
-  | ["repr", "One.Timer"] => return agree (shows @SyncCore.One.instReprTimer.repr (printedOneTimer n)) [shows (@SyncCore.One.instReprTimer).reprPrec (printedOneTimer n)]
+  | ["eq", "One.Timer"] => return agree (table @SyncCore.One.instDecidableEqTimer (allOneTimer n) (allOneTimer m)) [tableAgain @SyncCore.One.instDecidableEqTimer.decEq (allOneTimer n) (allOneTimer m)]
+  | ["repr", "One.Timer"] => let xs := printedOneTimer n; return agree (shows @SyncCore.One.instReprTimer.repr xs) [showsAt (@SyncCore.One.instReprTimer).reprPrec 0 xs]
   | ["argument", "One.Timer"] => return showsAt @SyncCore.One.instReprTimer.repr 1024 (printedOneTimer n)
   | ["default", "One.Timer"] => return shows (@SyncCore.One.instReprTimer).reprPrec [(@SyncCore.One.instInhabitedTimer).default, @SyncCore.One.instInhabitedTimer.default]
-  | ["eq", "One.PageEntry"] => return agree (table @SyncCore.One.instDecidableEqPageEntry (allOnePageEntry n) (allOnePageEntry m)) [table @SyncCore.One.instDecidableEqPageEntry.decEq (allOnePageEntry n) (allOnePageEntry m)]
-  | ["repr", "One.PageEntry"] => return agree (shows @SyncCore.One.instReprPageEntry.repr (printedOnePageEntry n)) [shows (@SyncCore.One.instReprPageEntry).reprPrec (printedOnePageEntry n)]
+  | ["eq", "One.PageEntry"] => return agree (table @SyncCore.One.instDecidableEqPageEntry (allOnePageEntry n) (allOnePageEntry m)) [tableAgain @SyncCore.One.instDecidableEqPageEntry.decEq (allOnePageEntry n) (allOnePageEntry m)]
+  | ["repr", "One.PageEntry"] => let xs := printedOnePageEntry n; return agree (shows @SyncCore.One.instReprPageEntry.repr xs) [showsAt (@SyncCore.One.instReprPageEntry).reprPrec 0 xs]
   | ["argument", "One.PageEntry"] => return showsAt @SyncCore.One.instReprPageEntry.repr 1024 (printedOnePageEntry n)
   | ["default", "One.PageEntry"] => return shows (@SyncCore.One.instReprPageEntry).reprPrec [(@SyncCore.One.instInhabitedPageEntry).default, @SyncCore.One.instInhabitedPageEntry.default]
-  | ["eq", "One.ChannelTop"] => return agree (table @SyncCore.One.instDecidableEqChannelTop (allOneChannelTop n) (allOneChannelTop m)) [table @SyncCore.One.instDecidableEqChannelTop.decEq (allOneChannelTop n) (allOneChannelTop m)]
-  | ["repr", "One.ChannelTop"] => return agree (shows @SyncCore.One.instReprChannelTop.repr (printedOneChannelTop n)) [shows (@SyncCore.One.instReprChannelTop).reprPrec (printedOneChannelTop n)]
+  | ["eq", "One.ChannelTop"] => return agree (table @SyncCore.One.instDecidableEqChannelTop (allOneChannelTop n) (allOneChannelTop m)) [tableAgain @SyncCore.One.instDecidableEqChannelTop.decEq (allOneChannelTop n) (allOneChannelTop m)]
+  | ["repr", "One.ChannelTop"] => let xs := printedOneChannelTop n; return agree (shows @SyncCore.One.instReprChannelTop.repr xs) [showsAt (@SyncCore.One.instReprChannelTop).reprPrec 0 xs]
   | ["argument", "One.ChannelTop"] => return showsAt @SyncCore.One.instReprChannelTop.repr 1024 (printedOneChannelTop n)
   | ["default", "One.ChannelTop"] => return shows (@SyncCore.One.instReprChannelTop).reprPrec [(@SyncCore.One.instInhabitedChannelTop).default, @SyncCore.One.instInhabitedChannelTop.default]
-  | ["eq", "One.Page"] => return agree (table @SyncCore.One.instDecidableEqPage (allOnePage n) (allOnePage m)) [table @SyncCore.One.instDecidableEqPage.decEq (allOnePage n) (allOnePage m)]
-  | ["repr", "One.Page"] => return agree (shows @SyncCore.One.instReprPage.repr (printedOnePage n)) [shows (@SyncCore.One.instReprPage).reprPrec (printedOnePage n)]
+  | ["eq", "One.Page"] => return agree (table @SyncCore.One.instDecidableEqPage (allOnePage n) (allOnePage m)) [tableAgain @SyncCore.One.instDecidableEqPage.decEq (allOnePage n) (allOnePage m)]
+  | ["repr", "One.Page"] => let xs := printedOnePage n; return agree (shows @SyncCore.One.instReprPage.repr xs) [showsAt (@SyncCore.One.instReprPage).reprPrec 0 xs]
   | ["argument", "One.Page"] => return showsAt @SyncCore.One.instReprPage.repr 1024 (printedOnePage n)
   | ["default", "One.Page"] => return shows (@SyncCore.One.instReprPage).reprPrec [(@SyncCore.One.instInhabitedPage).default, @SyncCore.One.instInhabitedPage.default]
-  | ["eq", "One.Position"] => return agree (tableP (F := SyncCore.One.Position) @SyncCore.One.instDecidableEqPosition (allOnePosition n) (allOnePosition m)) [tableP (F := SyncCore.One.Position) @SyncCore.One.instDecidableEqPosition.decEq (allOnePosition n) (allOnePosition m)]
+  | ["eq", "One.Position"] => return agree (tableP (F := SyncCore.One.Position) @SyncCore.One.instDecidableEqPosition (allOnePosition n) (allOnePosition m)) [tablePAgain (F := SyncCore.One.Position) @SyncCore.One.instDecidableEqPosition.decEq (allOnePosition n) (allOnePosition m)]
   | ["repr", "One.Position"] => return agree (showsP (F := SyncCore.One.Position) @SyncCore.One.instReprPosition.repr (printedOnePosition n)) [showsQ (F := SyncCore.One.Position) @SyncCore.One.instReprPosition (printedOnePosition n)]
   | ["argument", "One.Position"] => return showsAtP (F := SyncCore.One.Position) @SyncCore.One.instReprPosition.repr 1024 (printedOnePosition n)
   | ["default", "One.Position"] => return showsQ (F := SyncCore.One.Position) @SyncCore.One.instReprPosition [inhabitedH (F := SyncCore.One.Position) @SyncCore.One.instInhabitedPosition, defaultH (F := SyncCore.One.Position) @SyncCore.One.instInhabitedPosition.default]
-  | ["eq", "One.HostInput"] => return agree (tableP (F := SyncCore.One.HostInput) @SyncCore.One.instDecidableEqHostInput (allOneHostInput n) (allOneHostInput m)) [tableP (F := SyncCore.One.HostInput) @SyncCore.One.instDecidableEqHostInput.decEq (allOneHostInput n) (allOneHostInput m)]
+  | ["eq", "One.HostInput"] => return agree (tableP (F := SyncCore.One.HostInput) @SyncCore.One.instDecidableEqHostInput (allOneHostInput n) (allOneHostInput m)) [tablePAgain (F := SyncCore.One.HostInput) @SyncCore.One.instDecidableEqHostInput.decEq (allOneHostInput n) (allOneHostInput m)]
   | ["repr", "One.HostInput"] => return agree (showsP (F := SyncCore.One.HostInput) @SyncCore.One.instReprHostInput.repr (printedOneHostInput n)) [showsQ (F := SyncCore.One.HostInput) @SyncCore.One.instReprHostInput (printedOneHostInput n)]
   | ["argument", "One.HostInput"] => return showsAtP (F := SyncCore.One.HostInput) @SyncCore.One.instReprHostInput.repr 1024 (printedOneHostInput n)
   | ["match", "One.HostInput"] => return String.intercalate "," [dispatch (Args := SyncCore.One.HostInput.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.One.HostInput.ctorIdx)
@@ -810,7 +820,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.One.HostInput.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.One.HostInput.ctorIdx)
         (@SyncCore.One.HostInput.ctorElim (H := Nat) (motive := fun _ => String)) 11 (@SyncCore.One.HostInput.outboxFlush Nat [(SyncCore.Outbox.Slot.mk (SyncCore.Outbox.Tag.pinnedChats : SyncCore.Outbox.Tag) (SyncCore.Outbox.EntryKey.global : SyncCore.Outbox.EntryKey))]) rfl (PULift.up fun _ => "outboxFlush")]
   | ["default", "One.HostInput"] => return showsQ (F := SyncCore.One.HostInput) @SyncCore.One.instReprHostInput [inhabitedP (F := SyncCore.One.HostInput) @SyncCore.One.instInhabitedHostInput, defaultP (F := SyncCore.One.HostInput) @SyncCore.One.instInhabitedHostInput.default]
-  | ["eq", "One.Input"] => return agree (tableP (F := SyncCore.One.Input) @SyncCore.One.instDecidableEqInput (allOneInput n) (allOneInput m)) [tableP (F := SyncCore.One.Input) @SyncCore.One.instDecidableEqInput.decEq (allOneInput n) (allOneInput m)]
+  | ["eq", "One.Input"] => return agree (tableP (F := SyncCore.One.Input) @SyncCore.One.instDecidableEqInput (allOneInput n) (allOneInput m)) [tablePAgain (F := SyncCore.One.Input) @SyncCore.One.instDecidableEqInput.decEq (allOneInput n) (allOneInput m)]
   | ["repr", "One.Input"] => return agree (showsP (F := SyncCore.One.Input) @SyncCore.One.instReprInput.repr (printedOneInput n)) [showsQ (F := SyncCore.One.Input) @SyncCore.One.instReprInput (printedOneInput n)]
   | ["argument", "One.Input"] => return showsAtP (F := SyncCore.One.Input) @SyncCore.One.instReprInput.repr 1024 (printedOneInput n)
   | ["match", "One.Input"] => return String.intercalate "," [dispatch (Args := SyncCore.One.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.One.Input.ctorIdx)
@@ -820,7 +830,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.One.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.One.Input.ctorIdx)
         (@SyncCore.One.Input.ctorElim (H := Nat) (motive := fun _ => String)) 2 (@SyncCore.One.Input.run Nat : SyncCore.One.Input Nat) rfl (PULift.up "run")]
   | ["default", "One.Input"] => return showsQ (F := SyncCore.One.Input) @SyncCore.One.instReprInput [inhabitedP (F := SyncCore.One.Input) @SyncCore.One.instInhabitedInput, defaultP (F := SyncCore.One.Input) @SyncCore.One.instInhabitedInput.default]
-  | ["eq", "One.MachineEffect"] => return agree (tableP (F := SyncCore.One.MachineEffect) @SyncCore.One.instDecidableEqMachineEffect (allOneMachineEffect n) (allOneMachineEffect m)) [tableP (F := SyncCore.One.MachineEffect) @SyncCore.One.instDecidableEqMachineEffect.decEq (allOneMachineEffect n) (allOneMachineEffect m)]
+  | ["eq", "One.MachineEffect"] => return agree (tableP (F := SyncCore.One.MachineEffect) @SyncCore.One.instDecidableEqMachineEffect (allOneMachineEffect n) (allOneMachineEffect m)) [tablePAgain (F := SyncCore.One.MachineEffect) @SyncCore.One.instDecidableEqMachineEffect.decEq (allOneMachineEffect n) (allOneMachineEffect m)]
   | ["match", "One.MachineEffect"] => return String.intercalate "," [dispatch (Args := SyncCore.One.MachineEffect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.One.MachineEffect.ctorIdx)
         (@SyncCore.One.MachineEffect.ctorElim (H := Nat) (motive := fun _ => String)) 0 (@SyncCore.One.MachineEffect.account Nat (@SyncCore.Account.Effect.readPollInputs Nat (SyncCore.Token.mk n))) rfl (PULift.up fun _ => "account"),
       dispatch (Args := SyncCore.One.MachineEffect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.One.MachineEffect.ctorIdx)
@@ -844,7 +854,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.One.MachineEffect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.One.MachineEffect.ctorIdx)
         (@SyncCore.One.MachineEffect.ctorElim (H := Nat) (motive := fun _ => String)) 10 (@SyncCore.One.MachineEffect.refresh Nat (SyncCore.Refresh.Effect.send (SyncCore.Token.mk n) (SyncCore.Refresh.Entry.appConfiguration : SyncCore.Refresh.Entry) true)) rfl (PULift.up fun _ => "refresh")]
   | ["default", "One.MachineEffect"] => return tableP (F := SyncCore.One.MachineEffect) @SyncCore.One.instDecidableEqMachineEffect [inhabitedP (F := SyncCore.One.MachineEffect) @SyncCore.One.instInhabitedMachineEffect, defaultP (F := SyncCore.One.MachineEffect) @SyncCore.One.instInhabitedMachineEffect.default] [(@SyncCore.One.MachineEffect.account Nat (@SyncCore.Account.Effect.readPollInputs Nat (SyncCore.Token.mk 0)))]
-  | ["eq", "One.Reoffer"] => return agree (tableP (F := SyncCore.One.Reoffer) @SyncCore.One.instDecidableEqReoffer (allOneReoffer n) (allOneReoffer m)) [tableP (F := SyncCore.One.Reoffer) @SyncCore.One.instDecidableEqReoffer.decEq (allOneReoffer n) (allOneReoffer m)]
+  | ["eq", "One.Reoffer"] => return agree (tableP (F := SyncCore.One.Reoffer) @SyncCore.One.instDecidableEqReoffer (allOneReoffer n) (allOneReoffer m)) [tablePAgain (F := SyncCore.One.Reoffer) @SyncCore.One.instDecidableEqReoffer.decEq (allOneReoffer n) (allOneReoffer m)]
   | ["repr", "One.Reoffer"] => return agree (showsP (F := SyncCore.One.Reoffer) @SyncCore.One.instReprReoffer.repr (printedOneReoffer n)) [showsQ (F := SyncCore.One.Reoffer) @SyncCore.One.instReprReoffer (printedOneReoffer n)]
   | ["argument", "One.Reoffer"] => return showsAtP (F := SyncCore.One.Reoffer) @SyncCore.One.instReprReoffer.repr 1024 (printedOneReoffer n)
   | ["match", "One.Reoffer"] => return String.intercalate "," [dispatch (Args := SyncCore.One.Reoffer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.One.Reoffer.ctorIdx)
@@ -856,7 +866,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.One.Reoffer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.One.Reoffer.ctorIdx)
         (@SyncCore.One.Reoffer.ctorElim (H := Nat) (motive := fun _ => String)) 3 (@SyncCore.One.Reoffer.outbox Nat (SyncCore.Outbox.Entry.mk (SyncCore.Outbox.Slot.mk (SyncCore.Outbox.Tag.pinnedChats : SyncCore.Outbox.Tag) (SyncCore.Outbox.EntryKey.global : SyncCore.Outbox.EntryKey)) (n+1) (n+2)) true) rfl (PULift.up fun _ _ => "outbox")]
   | ["default", "One.Reoffer"] => return showsQ (F := SyncCore.One.Reoffer) @SyncCore.One.instReprReoffer [inhabitedP (F := SyncCore.One.Reoffer) @SyncCore.One.instInhabitedReoffer, defaultP (F := SyncCore.One.Reoffer) @SyncCore.One.instInhabitedReoffer.default]
-  | ["eq", "One.Effect"] => return agree (tableP (F := SyncCore.One.Effect) @SyncCore.One.instDecidableEqEffect (allOneEffect n) (allOneEffect m)) [tableP (F := SyncCore.One.Effect) @SyncCore.One.instDecidableEqEffect.decEq (allOneEffect n) (allOneEffect m)]
+  | ["eq", "One.Effect"] => return agree (tableP (F := SyncCore.One.Effect) @SyncCore.One.instDecidableEqEffect (allOneEffect n) (allOneEffect m)) [tablePAgain (F := SyncCore.One.Effect) @SyncCore.One.instDecidableEqEffect.decEq (allOneEffect n) (allOneEffect m)]
   | ["match", "One.Effect"] => return String.intercalate "," [dispatch (Args := SyncCore.One.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.One.Effect.ctorIdx)
         (@SyncCore.One.Effect.ctorElim (H := Nat) (motive := fun _ => String)) 0 (@SyncCore.One.Effect.machine Nat (@SyncCore.One.MachineEffect.account Nat (@SyncCore.Account.Effect.readPollInputs Nat (SyncCore.Token.mk n)))) rfl (PULift.up fun _ => "machine"),
       dispatch (Args := SyncCore.One.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.One.Effect.ctorIdx)
@@ -882,11 +892,11 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.One.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.One.Effect.ctorIdx)
         (@SyncCore.One.Effect.ctorElim (H := Nat) (motive := fun _ => String)) 11 (@SyncCore.One.Effect.wake Nat (some n) (some (n+1))) rfl (PULift.up fun _ _ => "wake")]
   | ["default", "One.Effect"] => return tableP (F := SyncCore.One.Effect) @SyncCore.One.instDecidableEqEffect [inhabitedP (F := SyncCore.One.Effect) @SyncCore.One.instInhabitedEffect, defaultP (F := SyncCore.One.Effect) @SyncCore.One.instInhabitedEffect.default] [(@SyncCore.One.Effect.machine Nat (@SyncCore.One.MachineEffect.account Nat (@SyncCore.Account.Effect.readPollInputs Nat (SyncCore.Token.mk 0))))]
-  | ["eq", "One.Posted"] => return agree (tableP (F := SyncCore.One.Posted) @SyncCore.One.instDecidableEqPosted (allOnePosted n) (allOnePosted m)) [tableP (F := SyncCore.One.Posted) @SyncCore.One.instDecidableEqPosted.decEq (allOnePosted n) (allOnePosted m)]
+  | ["eq", "One.Posted"] => return agree (tableP (F := SyncCore.One.Posted) @SyncCore.One.instDecidableEqPosted (allOnePosted n) (allOnePosted m)) [tablePAgain (F := SyncCore.One.Posted) @SyncCore.One.instDecidableEqPosted.decEq (allOnePosted n) (allOnePosted m)]
   | ["repr", "One.Posted"] => return agree (showsP (F := SyncCore.One.Posted) @SyncCore.One.instReprPosted.repr (printedOnePosted n)) [showsQ (F := SyncCore.One.Posted) @SyncCore.One.instReprPosted (printedOnePosted n)]
   | ["argument", "One.Posted"] => return showsAtP (F := SyncCore.One.Posted) @SyncCore.One.instReprPosted.repr 1024 (printedOnePosted n)
   | ["default", "One.Posted"] => return showsQ (F := SyncCore.One.Posted) @SyncCore.One.instReprPosted [inhabitedP (F := SyncCore.One.Posted) @SyncCore.One.instInhabitedPosted, defaultP (F := SyncCore.One.Posted) @SyncCore.One.instInhabitedPosted.default]
-  | ["eq", "One.Head"] => return agree (tableP (F := SyncCore.One.Head) @SyncCore.One.instDecidableEqHead (allOneHead n) (allOneHead m)) [tableP (F := SyncCore.One.Head) @SyncCore.One.instDecidableEqHead.decEq (allOneHead n) (allOneHead m)]
+  | ["eq", "One.Head"] => return agree (tableP (F := SyncCore.One.Head) @SyncCore.One.instDecidableEqHead (allOneHead n) (allOneHead m)) [tablePAgain (F := SyncCore.One.Head) @SyncCore.One.instDecidableEqHead.decEq (allOneHead n) (allOneHead m)]
   | ["repr", "One.Head"] => return agree (showsP (F := SyncCore.One.Head) @SyncCore.One.instReprHead.repr (printedOneHead n)) [showsQ (F := SyncCore.One.Head) @SyncCore.One.instReprHead (printedOneHead n)]
   | ["argument", "One.Head"] => return showsAtP (F := SyncCore.One.Head) @SyncCore.One.instReprHead.repr 1024 (printedOneHead n)
   | ["match", "One.Head"] => return String.intercalate "," [dispatch (Args := SyncCore.One.Head.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.One.Head.ctorIdx)
@@ -898,20 +908,20 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.One.Head.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.One.Head.ctorIdx)
         (@SyncCore.One.Head.ctorElim (H := Nat) (motive := fun _ => String)) 3 (@SyncCore.One.Head.fired Nat (SyncCore.One.Domain.account : SyncCore.One.Domain) (SyncCore.Token.mk (n+1))) rfl (PULift.up fun _ _ => "fired")]
   | ["default", "One.Head"] => return showsQ (F := SyncCore.One.Head) @SyncCore.One.instReprHead [inhabitedP (F := SyncCore.One.Head) @SyncCore.One.instInhabitedHead, defaultP (F := SyncCore.One.Head) @SyncCore.One.instInhabitedHead.default]
-  | ["eq", "One.Kept"] => return agree (tableP (F := SyncCore.One.Kept) @SyncCore.One.instDecidableEqKept (allOneKept n) (allOneKept m)) [tableP (F := SyncCore.One.Kept) @SyncCore.One.instDecidableEqKept.decEq (allOneKept n) (allOneKept m)]
+  | ["eq", "One.Kept"] => return agree (tableP (F := SyncCore.One.Kept) @SyncCore.One.instDecidableEqKept (allOneKept n) (allOneKept m)) [tablePAgain (F := SyncCore.One.Kept) @SyncCore.One.instDecidableEqKept.decEq (allOneKept n) (allOneKept m)]
   | ["repr", "One.Kept"] => return agree (showsP (F := SyncCore.One.Kept) @SyncCore.One.instReprKept.repr (printedOneKept n)) [showsQ (F := SyncCore.One.Kept) @SyncCore.One.instReprKept (printedOneKept n)]
   | ["argument", "One.Kept"] => return showsAtP (F := SyncCore.One.Kept) @SyncCore.One.instReprKept.repr 1024 (printedOneKept n)
   | ["default", "One.Kept"] => return showsQ (F := SyncCore.One.Kept) @SyncCore.One.instReprKept [inhabitedP (F := SyncCore.One.Kept) @SyncCore.One.instInhabitedKept, defaultP (F := SyncCore.One.Kept) @SyncCore.One.instInhabitedKept.default]
-  | ["eq", "One.Glue"] => return agree (tableP (F := SyncCore.One.Glue) @SyncCore.One.instDecidableEqGlue (allOneGlue n) (allOneGlue m)) [tableP (F := SyncCore.One.Glue) @SyncCore.One.instDecidableEqGlue.decEq (allOneGlue n) (allOneGlue m)]
+  | ["eq", "One.Glue"] => return agree (tableP (F := SyncCore.One.Glue) @SyncCore.One.instDecidableEqGlue (allOneGlue n) (allOneGlue m)) [tablePAgain (F := SyncCore.One.Glue) @SyncCore.One.instDecidableEqGlue.decEq (allOneGlue n) (allOneGlue m)]
   | ["repr", "One.Glue"] => return agree (showsP (F := SyncCore.One.Glue) @SyncCore.One.instReprGlue.repr (printedOneGlue n)) [showsQ (F := SyncCore.One.Glue) @SyncCore.One.instReprGlue (printedOneGlue n)]
   | ["argument", "One.Glue"] => return showsAtP (F := SyncCore.One.Glue) @SyncCore.One.instReprGlue.repr 1024 (printedOneGlue n)
   | ["default", "One.Glue"] => return showsQ (F := SyncCore.One.Glue) @SyncCore.One.instReprGlue [inhabitedP (F := SyncCore.One.Glue) @SyncCore.One.instInhabitedGlue, defaultP (F := SyncCore.One.Glue) @SyncCore.One.instInhabitedGlue.default]
-  | ["eq", "One.State"] => return agree (tableP (F := SyncCore.One.State) @SyncCore.One.instDecidableEqState (allOneState n) (allOneState m)) [tableP (F := SyncCore.One.State) @SyncCore.One.instDecidableEqState.decEq (allOneState n) (allOneState m)]
+  | ["eq", "One.State"] => return agree (tableP (F := SyncCore.One.State) @SyncCore.One.instDecidableEqState (allOneState n) (allOneState m)) [tablePAgain (F := SyncCore.One.State) @SyncCore.One.instDecidableEqState.decEq (allOneState n) (allOneState m)]
   | ["repr", "One.State"] => return agree (showsP (F := SyncCore.One.State) @SyncCore.One.instReprState.repr (printedOneState n)) [showsQ (F := SyncCore.One.State) @SyncCore.One.instReprState (printedOneState n)]
   | ["argument", "One.State"] => return showsAtP (F := SyncCore.One.State) @SyncCore.One.instReprState.repr 1024 (printedOneState n)
   | ["default", "One.State"] => return showsQ (F := SyncCore.One.State) @SyncCore.One.instReprState [inhabitedP (F := SyncCore.One.State) @SyncCore.One.instInhabitedState, defaultP (F := SyncCore.One.State) @SyncCore.One.instInhabitedState.default]
-  | ["eq", "One.Probe"] => return agree (table @SyncCore.One.instDecidableEqProbe (allOneProbe n) (allOneProbe m)) [table @SyncCore.One.instDecidableEqProbe.decEq (allOneProbe n) (allOneProbe m)]
-  | ["repr", "One.Probe"] => return agree (shows @SyncCore.One.instReprProbe.repr (printedOneProbe n)) [shows (@SyncCore.One.instReprProbe).reprPrec (printedOneProbe n)]
+  | ["eq", "One.Probe"] => return agree (table @SyncCore.One.instDecidableEqProbe (allOneProbe n) (allOneProbe m)) [tableAgain @SyncCore.One.instDecidableEqProbe.decEq (allOneProbe n) (allOneProbe m)]
+  | ["repr", "One.Probe"] => let xs := printedOneProbe n; return agree (shows @SyncCore.One.instReprProbe.repr xs) [showsAt (@SyncCore.One.instReprProbe).reprPrec 0 xs]
   | ["argument", "One.Probe"] => return showsAt @SyncCore.One.instReprProbe.repr 1024 (printedOneProbe n)
   | ["default", "One.Probe"] => return shows (@SyncCore.One.instReprProbe).reprPrec [(@SyncCore.One.instInhabitedProbe).default, @SyncCore.One.instInhabitedProbe.default]
   | _ => none

@@ -54,6 +54,11 @@ private def table {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys :
     if @decide _ (same x y) then some (toString index) else none))
 
 @[noinline, nospecialize]
+private def tableAgain {α : Type} (same : (a b : α) → Decidable (a = b)) (xs ys : List α) : String :=
+  String.intercalate "/" (xs.map fun x => String.intercalate "," (ys.zipIdx.filterMap fun (y, index) =>
+    if @decide _ (same x y) then some (toString index) else none))
+
+@[noinline, nospecialize]
 private def shows {α : Type} (print : α → Nat → Std.Format) (xs : List α) : String :=
   String.intercalate " | " (xs.map fun x => clean (print x 0))
 
@@ -79,6 +84,11 @@ private def dispatch {α : Type} {Args : Nat → Type} {tag : α → Nat}
 private def tableP {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
     (xs ys : List (F Nat)) : String :=
   table (@same Nat _) xs ys
+
+@[noinline, nospecialize]
+private def tablePAgain {F : Type → Type} (same : {H : Type} → [DecidableEq H] → (a b : F H) → Decidable (a = b))
+    (xs ys : List (F Nat)) : String :=
+  tableAgain (@same Nat _) xs ys
 
 @[noinline, nospecialize]
 private def showsP {F : Type → Type} (print : {H : Type} → [Repr H] → F H → Nat → Std.Format)
@@ -461,7 +471,7 @@ private def observeCase (arg : String) : Option String := do
 private def observeTypes (kind name : String) (n m : Nat) : Option String :=
   match [kind, name] with
   | ["eq", "Refs.Kind"] => return agree (table @SyncCore.Refs.instDecidableEqKind (allRefsKind n) (allRefsKind m)) []
-  | ["repr", "Refs.Kind"] => return agree (shows @SyncCore.Refs.instReprKind.repr (printedRefsKind n)) [shows (@SyncCore.Refs.instReprKind).reprPrec (printedRefsKind n)]
+  | ["repr", "Refs.Kind"] => let xs := printedRefsKind n; return agree (shows @SyncCore.Refs.instReprKind.repr xs) [showsAt (@SyncCore.Refs.instReprKind).reprPrec 0 xs]
   | ["argument", "Refs.Kind"] => return showsAt @SyncCore.Refs.instReprKind.repr 1024 (printedRefsKind n)
   | ["match", "Refs.Kind"] => return String.intercalate "," [dispatch (Args := SyncCore.Refs.Kind.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Refs.Kind.ctorIdx)
         (@SyncCore.Refs.Kind.ctorElim (motive := fun _ => String)) 0 (SyncCore.Refs.Kind.reply : SyncCore.Refs.Kind) rfl (PULift.up "reply"),
@@ -474,15 +484,15 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Refs.Kind.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Refs.Kind.ctorIdx)
         (@SyncCore.Refs.Kind.ctorElim (motive := fun _ => String)) 4 (SyncCore.Refs.Kind.emoji : SyncCore.Refs.Kind) rfl (PULift.up "emoji")]
   | ["default", "Refs.Kind"] => return shows (@SyncCore.Refs.instReprKind).reprPrec [(@SyncCore.Refs.instInhabitedKind).default, @SyncCore.Refs.instInhabitedKind.default]
-  | ["eq", "Refs.Key"] => return agree (table @SyncCore.Refs.instDecidableEqKey (allRefsKey n) (allRefsKey m)) [table @SyncCore.Refs.instDecidableEqKey.decEq (allRefsKey n) (allRefsKey m)]
-  | ["repr", "Refs.Key"] => return agree (shows @SyncCore.Refs.instReprKey.repr (printedRefsKey n)) [shows (@SyncCore.Refs.instReprKey).reprPrec (printedRefsKey n)]
+  | ["eq", "Refs.Key"] => return agree (table @SyncCore.Refs.instDecidableEqKey (allRefsKey n) (allRefsKey m)) [tableAgain @SyncCore.Refs.instDecidableEqKey.decEq (allRefsKey n) (allRefsKey m)]
+  | ["repr", "Refs.Key"] => let xs := printedRefsKey n; return agree (shows @SyncCore.Refs.instReprKey.repr xs) [showsAt (@SyncCore.Refs.instReprKey).reprPrec 0 xs]
   | ["argument", "Refs.Key"] => return showsAt @SyncCore.Refs.instReprKey.repr 1024 (printedRefsKey n)
   | ["default", "Refs.Key"] => return shows (@SyncCore.Refs.instReprKey).reprPrec [(@SyncCore.Refs.instInhabitedKey).default, @SyncCore.Refs.instInhabitedKey.default]
-  | ["eq", "Refs.Request"] => return agree (table @SyncCore.Refs.instDecidableEqRequest (allRefsRequest n) (allRefsRequest m)) [table @SyncCore.Refs.instDecidableEqRequest.decEq (allRefsRequest n) (allRefsRequest m)]
-  | ["repr", "Refs.Request"] => return agree (shows @SyncCore.Refs.instReprRequest.repr (printedRefsRequest n)) [shows (@SyncCore.Refs.instReprRequest).reprPrec (printedRefsRequest n)]
+  | ["eq", "Refs.Request"] => return agree (table @SyncCore.Refs.instDecidableEqRequest (allRefsRequest n) (allRefsRequest m)) [tableAgain @SyncCore.Refs.instDecidableEqRequest.decEq (allRefsRequest n) (allRefsRequest m)]
+  | ["repr", "Refs.Request"] => let xs := printedRefsRequest n; return agree (shows @SyncCore.Refs.instReprRequest.repr xs) [showsAt (@SyncCore.Refs.instReprRequest).reprPrec 0 xs]
   | ["argument", "Refs.Request"] => return showsAt @SyncCore.Refs.instReprRequest.repr 1024 (printedRefsRequest n)
   | ["default", "Refs.Request"] => return shows (@SyncCore.Refs.instReprRequest).reprPrec [(@SyncCore.Refs.instInhabitedRequest).default, @SyncCore.Refs.instInhabitedRequest.default]
-  | ["eq", "Refs.Answer"] => return agree (tableP (F := SyncCore.Refs.Answer) @SyncCore.Refs.instDecidableEqAnswer (allRefsAnswer n) (allRefsAnswer m)) [tableP (F := SyncCore.Refs.Answer) @SyncCore.Refs.instDecidableEqAnswer.decEq (allRefsAnswer n) (allRefsAnswer m)]
+  | ["eq", "Refs.Answer"] => return agree (tableP (F := SyncCore.Refs.Answer) @SyncCore.Refs.instDecidableEqAnswer (allRefsAnswer n) (allRefsAnswer m)) [tablePAgain (F := SyncCore.Refs.Answer) @SyncCore.Refs.instDecidableEqAnswer.decEq (allRefsAnswer n) (allRefsAnswer m)]
   | ["repr", "Refs.Answer"] => return agree (showsP (F := SyncCore.Refs.Answer) @SyncCore.Refs.instReprAnswer.repr (printedRefsAnswer n)) [showsQ (F := SyncCore.Refs.Answer) @SyncCore.Refs.instReprAnswer (printedRefsAnswer n)]
   | ["argument", "Refs.Answer"] => return showsAtP (F := SyncCore.Refs.Answer) @SyncCore.Refs.instReprAnswer.repr 1024 (printedRefsAnswer n)
   | ["match", "Refs.Answer"] => return String.intercalate "," [dispatch (Args := SyncCore.Refs.Answer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Refs.Answer.ctorIdx)
@@ -490,7 +500,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Refs.Answer.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Refs.Answer.ctorIdx)
         (@SyncCore.Refs.Answer.ctorElim (H := Nat) (motive := fun _ => String)) 1 (@SyncCore.Refs.Answer.failed Nat (SyncCore.RequestError.floodWait n)) rfl (PULift.up fun _ => "failed")]
   | ["default", "Refs.Answer"] => return showsQ (F := SyncCore.Refs.Answer) @SyncCore.Refs.instReprAnswer [inhabitedP (F := SyncCore.Refs.Answer) @SyncCore.Refs.instInhabitedAnswer, defaultP (F := SyncCore.Refs.Answer) @SyncCore.Refs.instInhabitedAnswer.default]
-  | ["eq", "Refs.Plan"] => return agree (tableP (F := SyncCore.Refs.Plan) @SyncCore.Refs.instDecidableEqPlan (allRefsPlan n) (allRefsPlan m)) [tableP (F := SyncCore.Refs.Plan) @SyncCore.Refs.instDecidableEqPlan.decEq (allRefsPlan n) (allRefsPlan m)]
+  | ["eq", "Refs.Plan"] => return agree (tableP (F := SyncCore.Refs.Plan) @SyncCore.Refs.instDecidableEqPlan (allRefsPlan n) (allRefsPlan m)) [tablePAgain (F := SyncCore.Refs.Plan) @SyncCore.Refs.instDecidableEqPlan.decEq (allRefsPlan n) (allRefsPlan m)]
   | ["repr", "Refs.Plan"] => return agree (showsP (F := SyncCore.Refs.Plan) @SyncCore.Refs.instReprPlan.repr (printedRefsPlan n)) [showsQ (F := SyncCore.Refs.Plan) @SyncCore.Refs.instReprPlan (printedRefsPlan n)]
   | ["argument", "Refs.Plan"] => return showsAtP (F := SyncCore.Refs.Plan) @SyncCore.Refs.instReprPlan.repr 1024 (printedRefsPlan n)
   | ["match", "Refs.Plan"] => return String.intercalate "," [dispatch (Args := SyncCore.Refs.Plan.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Refs.Plan.ctorIdx)
@@ -499,14 +509,14 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
         (@SyncCore.Refs.Plan.ctorElim (H := Nat) (motive := fun _ => String)) 1 (@SyncCore.Refs.Plan.rejected Nat (SyncCore.Refs.Key.mk n (SyncCore.Refs.Kind.reply : SyncCore.Refs.Kind)) (n+1) (SyncCore.RequestError.floodWait (n+2))) rfl (PULift.up fun _ _ _ => "rejected")]
   | ["default", "Refs.Plan"] => return showsQ (F := SyncCore.Refs.Plan) @SyncCore.Refs.instReprPlan [inhabitedP (F := SyncCore.Refs.Plan) @SyncCore.Refs.instInhabitedPlan, defaultP (F := SyncCore.Refs.Plan) @SyncCore.Refs.instInhabitedPlan.default]
   | ["eq", "Refs.CommitResult"] => return agree (table @SyncCore.Refs.instDecidableEqCommitResult (allRefsCommitResult n) (allRefsCommitResult m)) []
-  | ["repr", "Refs.CommitResult"] => return agree (shows @SyncCore.Refs.instReprCommitResult.repr (printedRefsCommitResult n)) [shows (@SyncCore.Refs.instReprCommitResult).reprPrec (printedRefsCommitResult n)]
+  | ["repr", "Refs.CommitResult"] => let xs := printedRefsCommitResult n; return agree (shows @SyncCore.Refs.instReprCommitResult.repr xs) [showsAt (@SyncCore.Refs.instReprCommitResult).reprPrec 0 xs]
   | ["argument", "Refs.CommitResult"] => return showsAt @SyncCore.Refs.instReprCommitResult.repr 1024 (printedRefsCommitResult n)
   | ["match", "Refs.CommitResult"] => return String.intercalate "," [dispatch (Args := SyncCore.Refs.CommitResult.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Refs.CommitResult.ctorIdx)
         (@SyncCore.Refs.CommitResult.ctorElim (motive := fun _ => String)) 0 (SyncCore.Refs.CommitResult.applied : SyncCore.Refs.CommitResult) rfl (PULift.up "applied"),
       dispatch (Args := SyncCore.Refs.CommitResult.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Refs.CommitResult.ctorIdx)
         (@SyncCore.Refs.CommitResult.ctorElim (motive := fun _ => String)) 1 (SyncCore.Refs.CommitResult.tooOld : SyncCore.Refs.CommitResult) rfl (PULift.up "tooOld")]
   | ["default", "Refs.CommitResult"] => return shows (@SyncCore.Refs.instReprCommitResult).reprPrec [(@SyncCore.Refs.instInhabitedCommitResult).default, @SyncCore.Refs.instInhabitedCommitResult.default]
-  | ["eq", "Refs.Input"] => return agree (tableP (F := SyncCore.Refs.Input) @SyncCore.Refs.instDecidableEqInput (allRefsInput n) (allRefsInput m)) [tableP (F := SyncCore.Refs.Input) @SyncCore.Refs.instDecidableEqInput.decEq (allRefsInput n) (allRefsInput m)]
+  | ["eq", "Refs.Input"] => return agree (tableP (F := SyncCore.Refs.Input) @SyncCore.Refs.instDecidableEqInput (allRefsInput n) (allRefsInput m)) [tablePAgain (F := SyncCore.Refs.Input) @SyncCore.Refs.instDecidableEqInput.decEq (allRefsInput n) (allRefsInput m)]
   | ["repr", "Refs.Input"] => return agree (showsP (F := SyncCore.Refs.Input) @SyncCore.Refs.instReprInput.repr (printedRefsInput n)) [showsQ (F := SyncCore.Refs.Input) @SyncCore.Refs.instReprInput (printedRefsInput n)]
   | ["argument", "Refs.Input"] => return showsAtP (F := SyncCore.Refs.Input) @SyncCore.Refs.instReprInput.repr 1024 (printedRefsInput n)
   | ["match", "Refs.Input"] => return String.intercalate "," [dispatch (Args := SyncCore.Refs.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Refs.Input.ctorIdx)
@@ -520,7 +530,7 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Refs.Input.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Refs.Input.ctorIdx)
         (@SyncCore.Refs.Input.ctorElim (H := Nat) (motive := fun _ => String)) 4 (@SyncCore.Refs.Input.timerFired Nat (SyncCore.Token.mk n)) rfl (PULift.up fun _ => "timerFired")]
   | ["default", "Refs.Input"] => return showsQ (F := SyncCore.Refs.Input) @SyncCore.Refs.instReprInput [inhabitedP (F := SyncCore.Refs.Input) @SyncCore.Refs.instInhabitedInput, defaultP (F := SyncCore.Refs.Input) @SyncCore.Refs.instInhabitedInput.default]
-  | ["eq", "Refs.Effect"] => return agree (tableP (F := SyncCore.Refs.Effect) @SyncCore.Refs.instDecidableEqEffect (allRefsEffect n) (allRefsEffect m)) [tableP (F := SyncCore.Refs.Effect) @SyncCore.Refs.instDecidableEqEffect.decEq (allRefsEffect n) (allRefsEffect m)]
+  | ["eq", "Refs.Effect"] => return agree (tableP (F := SyncCore.Refs.Effect) @SyncCore.Refs.instDecidableEqEffect (allRefsEffect n) (allRefsEffect m)) [tablePAgain (F := SyncCore.Refs.Effect) @SyncCore.Refs.instDecidableEqEffect.decEq (allRefsEffect n) (allRefsEffect m)]
   | ["repr", "Refs.Effect"] => return agree (showsP (F := SyncCore.Refs.Effect) @SyncCore.Refs.instReprEffect.repr (printedRefsEffect n)) [showsQ (F := SyncCore.Refs.Effect) @SyncCore.Refs.instReprEffect (printedRefsEffect n)]
   | ["argument", "Refs.Effect"] => return showsAtP (F := SyncCore.Refs.Effect) @SyncCore.Refs.instReprEffect.repr 1024 (printedRefsEffect n)
   | ["match", "Refs.Effect"] => return String.intercalate "," [dispatch (Args := SyncCore.Refs.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Refs.Effect.ctorIdx)
@@ -532,31 +542,31 @@ private def observeTypes (kind name : String) (n m : Nat) : Option String :=
       dispatch (Args := SyncCore.Refs.Effect.ctorElimType (H := Nat) (motive := fun _ => String)) (tag := SyncCore.Refs.Effect.ctorIdx)
         (@SyncCore.Refs.Effect.ctorElim (H := Nat) (motive := fun _ => String)) 3 (@SyncCore.Refs.Effect.cancel Nat (SyncCore.Token.mk n)) rfl (PULift.up fun _ => "cancel")]
   | ["default", "Refs.Effect"] => return showsQ (F := SyncCore.Refs.Effect) @SyncCore.Refs.instReprEffect [inhabitedP (F := SyncCore.Refs.Effect) @SyncCore.Refs.instInhabitedEffect, defaultP (F := SyncCore.Refs.Effect) @SyncCore.Refs.instInhabitedEffect.default]
-  | ["eq", "Refs.Want"] => return agree (table @SyncCore.Refs.instDecidableEqWant (allRefsWant n) (allRefsWant m)) [table @SyncCore.Refs.instDecidableEqWant.decEq (allRefsWant n) (allRefsWant m)]
-  | ["repr", "Refs.Want"] => return agree (shows @SyncCore.Refs.instReprWant.repr (printedRefsWant n)) [shows (@SyncCore.Refs.instReprWant).reprPrec (printedRefsWant n)]
+  | ["eq", "Refs.Want"] => return agree (table @SyncCore.Refs.instDecidableEqWant (allRefsWant n) (allRefsWant m)) [tableAgain @SyncCore.Refs.instDecidableEqWant.decEq (allRefsWant n) (allRefsWant m)]
+  | ["repr", "Refs.Want"] => let xs := printedRefsWant n; return agree (shows @SyncCore.Refs.instReprWant.repr xs) [showsAt (@SyncCore.Refs.instReprWant).reprPrec 0 xs]
   | ["argument", "Refs.Want"] => return showsAt @SyncCore.Refs.instReprWant.repr 1024 (printedRefsWant n)
   | ["default", "Refs.Want"] => return shows (@SyncCore.Refs.instReprWant).reprPrec [(@SyncCore.Refs.instInhabitedWant).default, @SyncCore.Refs.instInhabitedWant.default]
   | ["eq", "Refs.Stage"] => return agree (table @SyncCore.Refs.instDecidableEqStage (allRefsStage n) (allRefsStage m)) []
-  | ["repr", "Refs.Stage"] => return agree (shows @SyncCore.Refs.instReprStage.repr (printedRefsStage n)) [shows (@SyncCore.Refs.instReprStage).reprPrec (printedRefsStage n)]
+  | ["repr", "Refs.Stage"] => let xs := printedRefsStage n; return agree (shows @SyncCore.Refs.instReprStage.repr xs) [showsAt (@SyncCore.Refs.instReprStage).reprPrec 0 xs]
   | ["argument", "Refs.Stage"] => return showsAt @SyncCore.Refs.instReprStage.repr 1024 (printedRefsStage n)
   | ["match", "Refs.Stage"] => return String.intercalate "," [dispatch (Args := SyncCore.Refs.Stage.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Refs.Stage.ctorIdx)
         (@SyncCore.Refs.Stage.ctorElim (motive := fun _ => String)) 0 (SyncCore.Refs.Stage.request : SyncCore.Refs.Stage) rfl (PULift.up "request"),
       dispatch (Args := SyncCore.Refs.Stage.ctorElimType (motive := fun _ => String)) (tag := SyncCore.Refs.Stage.ctorIdx)
         (@SyncCore.Refs.Stage.ctorElim (motive := fun _ => String)) 1 (SyncCore.Refs.Stage.committing : SyncCore.Refs.Stage) rfl (PULift.up "committing")]
   | ["default", "Refs.Stage"] => return shows (@SyncCore.Refs.instReprStage).reprPrec [(@SyncCore.Refs.instInhabitedStage).default, @SyncCore.Refs.instInhabitedStage.default]
-  | ["eq", "Refs.Op"] => return agree (table @SyncCore.Refs.instDecidableEqOp (allRefsOp n) (allRefsOp m)) [table @SyncCore.Refs.instDecidableEqOp.decEq (allRefsOp n) (allRefsOp m)]
-  | ["repr", "Refs.Op"] => return agree (shows @SyncCore.Refs.instReprOp.repr (printedRefsOp n)) [shows (@SyncCore.Refs.instReprOp).reprPrec (printedRefsOp n)]
+  | ["eq", "Refs.Op"] => return agree (table @SyncCore.Refs.instDecidableEqOp (allRefsOp n) (allRefsOp m)) [tableAgain @SyncCore.Refs.instDecidableEqOp.decEq (allRefsOp n) (allRefsOp m)]
+  | ["repr", "Refs.Op"] => let xs := printedRefsOp n; return agree (shows @SyncCore.Refs.instReprOp.repr xs) [showsAt (@SyncCore.Refs.instReprOp).reprPrec 0 xs]
   | ["argument", "Refs.Op"] => return showsAt @SyncCore.Refs.instReprOp.repr 1024 (printedRefsOp n)
   | ["default", "Refs.Op"] => return shows (@SyncCore.Refs.instReprOp).reprPrec [(@SyncCore.Refs.instInhabitedOp).default, @SyncCore.Refs.instInhabitedOp.default]
-  | ["eq", "Refs.Waiting"] => return agree (table @SyncCore.Refs.instDecidableEqWaiting (allRefsWaiting n) (allRefsWaiting m)) [table @SyncCore.Refs.instDecidableEqWaiting.decEq (allRefsWaiting n) (allRefsWaiting m)]
-  | ["repr", "Refs.Waiting"] => return agree (shows @SyncCore.Refs.instReprWaiting.repr (printedRefsWaiting n)) [shows (@SyncCore.Refs.instReprWaiting).reprPrec (printedRefsWaiting n)]
+  | ["eq", "Refs.Waiting"] => return agree (table @SyncCore.Refs.instDecidableEqWaiting (allRefsWaiting n) (allRefsWaiting m)) [tableAgain @SyncCore.Refs.instDecidableEqWaiting.decEq (allRefsWaiting n) (allRefsWaiting m)]
+  | ["repr", "Refs.Waiting"] => let xs := printedRefsWaiting n; return agree (shows @SyncCore.Refs.instReprWaiting.repr xs) [showsAt (@SyncCore.Refs.instReprWaiting).reprPrec 0 xs]
   | ["argument", "Refs.Waiting"] => return showsAt @SyncCore.Refs.instReprWaiting.repr 1024 (printedRefsWaiting n)
   | ["default", "Refs.Waiting"] => return shows (@SyncCore.Refs.instReprWaiting).reprPrec [(@SyncCore.Refs.instInhabitedWaiting).default, @SyncCore.Refs.instInhabitedWaiting.default]
-  | ["eq", "Refs.State"] => return agree (table @SyncCore.Refs.instDecidableEqState (allRefsState n) (allRefsState m)) [table @SyncCore.Refs.instDecidableEqState.decEq (allRefsState n) (allRefsState m)]
-  | ["repr", "Refs.State"] => return agree (shows @SyncCore.Refs.instReprState.repr (printedRefsState n)) [shows (@SyncCore.Refs.instReprState).reprPrec (printedRefsState n)]
+  | ["eq", "Refs.State"] => return agree (table @SyncCore.Refs.instDecidableEqState (allRefsState n) (allRefsState m)) [tableAgain @SyncCore.Refs.instDecidableEqState.decEq (allRefsState n) (allRefsState m)]
+  | ["repr", "Refs.State"] => let xs := printedRefsState n; return agree (shows @SyncCore.Refs.instReprState.repr xs) [showsAt (@SyncCore.Refs.instReprState).reprPrec 0 xs]
   | ["argument", "Refs.State"] => return showsAt @SyncCore.Refs.instReprState.repr 1024 (printedRefsState n)
   | ["default", "Refs.State"] => return shows (@SyncCore.Refs.instReprState).reprPrec [(@SyncCore.Refs.instInhabitedState).default, @SyncCore.Refs.instInhabitedState.default]
-  | ["eq", "Refs.Stepped"] => return agree (tableP (F := SyncCore.Refs.Stepped) @SyncCore.Refs.instDecidableEqStepped (allRefsStepped n) (allRefsStepped m)) [tableP (F := SyncCore.Refs.Stepped) @SyncCore.Refs.instDecidableEqStepped.decEq (allRefsStepped n) (allRefsStepped m)]
+  | ["eq", "Refs.Stepped"] => return agree (tableP (F := SyncCore.Refs.Stepped) @SyncCore.Refs.instDecidableEqStepped (allRefsStepped n) (allRefsStepped m)) [tablePAgain (F := SyncCore.Refs.Stepped) @SyncCore.Refs.instDecidableEqStepped.decEq (allRefsStepped n) (allRefsStepped m)]
   | ["repr", "Refs.Stepped"] => return agree (showsP (F := SyncCore.Refs.Stepped) @SyncCore.Refs.instReprStepped.repr (printedRefsStepped n)) [showsQ (F := SyncCore.Refs.Stepped) @SyncCore.Refs.instReprStepped (printedRefsStepped n)]
   | ["argument", "Refs.Stepped"] => return showsAtP (F := SyncCore.Refs.Stepped) @SyncCore.Refs.instReprStepped.repr 1024 (printedRefsStepped n)
   | ["default", "Refs.Stepped"] => return showsQ (F := SyncCore.Refs.Stepped) @SyncCore.Refs.instReprStepped [inhabitedP (F := SyncCore.Refs.Stepped) @SyncCore.Refs.instInhabitedStepped, defaultP (F := SyncCore.Refs.Stepped) @SyncCore.Refs.instInhabitedStepped.default]

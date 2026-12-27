@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 base = Path(__file__).resolve().parent
-lean = base.parents[1] / "SyncCoreRust"
+lean = base.parents[1] / "LeanSyncCoreRust"
 
 
 def rows(path):
