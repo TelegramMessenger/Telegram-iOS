@@ -13,7 +13,7 @@ cargo test --locked --test messages
 TELEGRAM_CORE_CANDIDATE=/absolute/path/to/adapter cargo test --locked
 ```
 
-The files in `tests/` group explicit inputs, calls and expected results by domain. `tests/common/mod.rs` selects either the pinned Swift probes or an executable implementing the protocol below. `tests/corpus.rs` also replays ordinary JSONL cases and adds the optimized fallbacks in release mode. Use the Python runner for isolated crashes, strict protocol checks and repeated execution. The Cargo target contains no replacement implementation. The Rust tests can run against a candidate without Xcode.
+The files in `tests/` group explicit inputs, calls and expected results by domain. `tests/common/mod.rs` selects either the pinned Swift probes or an executable implementing the protocol below. `tests/corpus.rs` also replays ordinary JSONL cases and adds the optimized fallbacks in release mode. Cargo also checks failure objects when a candidate is selected. Use the Python runner for isolated crashes, strict protocol checks and repeated execution. The Cargo target contains no replacement implementation. The Rust tests can run against a candidate without Xcode.
 
 See the [roadmap](Roadmap/README.md) for the source inventory, work assignments and acceptance criteria. A green replay covers only the selected operations. The linked suite measures how much of the complete Swift module those tests exercise.
 

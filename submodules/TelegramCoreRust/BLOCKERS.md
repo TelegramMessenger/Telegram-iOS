@@ -7,9 +7,19 @@ Reference commit `32c67f0439d687ab81fb288ec40ca7df5f9d5e8b`. Paths below are rel
 | TelegramEngine/Peers/TogglePeerChatPinned.swift 39–40 | Postbox/Sources/PinnedItemId.swift defines only the peer case. The fallback requires a different case. | Unreachable at this pin |
 | TelegramEngine/Peers/ChatListFiltering.swift 254–255 | addIncludePeer rejects membership in either list before calling addPeer. Its only two false returns check the same lists, with no intervening mutation. | Unreachable at this pin |
 | SyncCore/SyncCore_AccountBackupDataAttribute.swift 212 | After a sealing failure the code falls back to a fresh JSONEncoder for AccountBackupData. The fixed data, integer and collection fields have no known throwing input. | No reproducer at this pin. Review before any exclusion. |
+| TelegramEngine/Messages/SearchMessages.swift 108 | Foundation enumerates words with the substring included. The nil guard needs the callback to withhold that string. | No reproducer on the tested runtime |
 | Utils/JSON.swift 50 | The input is already a Swift String and UTF-8 represents every Unicode scalar. | No failing conversion found on this platform |
 | Utils/JSON.swift 193 | The bytes come directly from successful Foundation JSON serialization using UTF-8. | Requires invalid output from Foundation |
 | Utils/JSON.swift 190 | Swift error return from the serializer. Non-finite test values instead cause NSInvalidArgumentException on this runtime. | Open platform-specific gap. Do not count as proven unreachable |
 | Network/FetchV2.swift 43 | No supported aligned length satisfies the supplied range. This precondition terminates the process before a normal profile flush. | Reachable with invalid parameters. Checked by the isolated debug-traps fixture. The aborted process cannot flush its coverage.|
 
 Debug assertions in Authorization, PeerReference, StateOperationQueue, outgoing attributes, global privacy and buffered fetch remain visible in debug profiles. Optimized fixtures verify their fallback behavior separately. The standalone runner also checks each trap in a separate process against its pinned declaration line. Other gaps discovered by linked coverage remain open until independently classified.
+
+## Missing simulator instrumentation
+
+The simulator export contains 854 of 864 tracked Swift files. Keep all ten omissions visible when merging reports.
+
+- ApiUtils/EncryptedMediaResource.swift, SyncCore/SyncCore_TelegramMediaResource.swift and TelegramEngine/Peers/OpaqueChatState.swift declare protocols.
+- State/Sync/DifferenceOutcome.swift declares enum cases. TelegramEngine/Utils/TempBox.swift declares type aliases.
+- MacOS/GroupReturnAndLeft.swift, TelegramEngine/Messages/FeedHistory.swift, TelegramEngine/Stickers/InlineStickers.swift and Utils/StringFormat.swift have no executable declarations in this configuration.
+- TelegramEngine/Messages/AudioFileTranscription.swift is macOS-only. The linked macOS and replay suites check validation and server error mapping. Request, cancellation and update ordering remain separate obligations.

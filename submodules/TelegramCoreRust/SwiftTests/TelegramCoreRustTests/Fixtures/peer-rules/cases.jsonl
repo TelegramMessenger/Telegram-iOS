@@ -1,0 +1,26 @@
+{"id":"peer-rules.empty-default","input":{"name":""},"expected":"tooShort"}
+{"id":"peer-rules.empty-disallowed","input":{"name":"","canEmpty":false},"expected":"tooShort"}
+{"id":"peer-rules.empty-allowed","input":{"name":"","canEmpty":true},"expected":null}
+{"id":"peer-rules.nonempty-short-even-if-empty-allowed","input":{"name":"abc","canEmpty":true},"expected":"tooShort"}
+{"id":"peer-rules.one-letter","input":{"name":"x"},"expected":"tooShort"}
+{"id":"peer-rules.three-letters","input":{"name":"abc"},"expected":"tooShort"}
+{"id":"peer-rules.four-letters","input":{"name":"AbcD"},"expected":null}
+{"id":"peer-rules.letters-digits-and-inner-underscores","input":{"name":"A_29b"},"expected":null}
+{"id":"peer-rules.repeated-internal-underscores","input":{"name":"Z__0"},"expected":null}
+{"id":"peer-rules.trailing-digit","input":{"name":"abc9"},"expected":null}
+{"id":"peer-rules.long-ascii-name","input":{"name":"alphabetAlphabet_alphabetAlphabet9"},"expected":null}
+{"id":"peer-rules.leading-underscore","input":{"name":"_abc"},"expected":"startsWithUnderscore"}
+{"id":"peer-rules.single-underscore","input":{"name":"_","canEmpty":true},"expected":"startsWithUnderscore"}
+{"id":"peer-rules.leading-underscore-before-invalid-character","input":{"name":"_abc!"},"expected":"startsWithUnderscore"}
+{"id":"peer-rules.trailing-underscore-at-minimum-length","input":{"name":"abc_"},"expected":"endsWithUnderscore"}
+{"id":"peer-rules.trailing-underscore-below-minimum-length","input":{"name":"ab_"},"expected":"tooShort"}
+{"id":"peer-rules.digit-at-start","input":{"name":"0abc"},"expected":"startsWithDigit"}
+{"id":"peer-rules.leading-digit-precedes-other-errors","input":{"name":"9@_"},"expected":"startsWithDigit"}
+{"id":"peer-rules.internal-character-precedes-trailing-underscore","input":{"name":"a!c_"},"expected":"invalidCharacters"}
+{"id":"peer-rules.invalid-character-before-short-length","input":{"name":"a!","canEmpty":true},"expected":"invalidCharacters"}
+{"id":"peer-rules.at-prefix-not-stripped","input":{"name":"@Alice"},"expected":"invalidCharacters"}
+{"id":"peer-rules.space-not-trimmed","input":{"name":" Alice "},"expected":"invalidCharacters"}
+{"id":"peer-rules.hyphen-not-allowed","input":{"name":"Ali-ce"},"expected":"invalidCharacters"}
+{"id":"peer-rules.nul-not-allowed","input":{"name":"abcd\u0000ef"},"expected":"invalidCharacters"}
+{"id":"peer-rules.non-ascii-letter-not-allowed","input":{"name":"界abcd"},"expected":"invalidCharacters"}
+{"id":"peer-rules.emoji-grapheme-not-allowed","input":{"name":"AB👩‍🚀C"},"expected":"invalidCharacters"}

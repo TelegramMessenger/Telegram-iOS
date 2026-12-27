@@ -1,0 +1,14 @@
+{"id":"statistics.demand","input":{"type":0,"token":"zoom"},"expected":{"empty":false,"token":"zoom","encoded":{"type":3,"token":"zoom"},"preserved":false}}
+{"id":"statistics.failure","input":{"type":1,"error":"NO_DATA","token":"ignored"},"expected":{"empty":true,"token":null,"encoded":{"type":1,"error":"NO_DATA"},"preserved":true}}
+{"id":"statistics.loaded","input":{"type":2,"token":"next","data":"[4,8]"},"expected":{"empty":false,"token":"next","encoded":{"type":2,"token":"next","data":"[4,8]"},"preserved":true}}
+{"id":"statistics.loaded_null","input":{"type":2,"token":null,"data":"opaque"},"expected":{"empty":false,"token":null,"encoded":{"type":2,"data":"opaque"},"preserved":true}}
+{"id":"statistics.loaded_no_token","input":{"type":2,"data":""},"expected":{"empty":false,"token":null,"encoded":{"type":2,"data":""},"preserved":true}}
+{"id":"statistics.empty","input":{"type":3,"token":"ignored"},"expected":{"empty":true,"token":null,"encoded":{"type":3},"preserved":true}}
+{"id":"statistics.unknown","input":{"type":-2147483648,"error":"ignored"},"expected":{"empty":true,"token":null,"encoded":{"type":3},"preserved":true}}
+{"id":"statistics.missing_type","input":{},"expected":{"missing":"type"}}
+{"id":"statistics.missing_token","input":{"type":0},"expected":{"missing":"token"}}
+{"id":"statistics.missing_error","input":{"type":1},"expected":{"missing":"error"}}
+{"id":"statistics.missing_data","input":{"type":2,"token":"next"},"expected":{"missing":"data"}}
+{"id":"statistics.null_token","input":{"type":0,"token":null},"expected":{"null":"token"}}
+{"id":"statistics.numeric_token","input":{"type":2,"token":42,"data":"raw"},"expected":{"typeMismatch":"token"}}
+{"id":"statistics.structured_data","input":{"type":2,"data":[1,2]},"expected":{"typeMismatch":"data"}}

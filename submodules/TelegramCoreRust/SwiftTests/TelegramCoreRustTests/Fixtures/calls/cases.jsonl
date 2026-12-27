@@ -1,0 +1,8 @@
+{"id":"calls.encodeOrderedPeersWithDuplicates","input":{"operation":"encode","peerIds":["8589934599","9007199254740993","4294967303","8589934599"],"timestamp":2147483647},"expected":{"peerIds":["8589934599","9007199254740993","4294967303","8589934599"],"timestamp":2147483647}}
+{"id":"calls.encodeEmptyPeers","input":{"operation":"encode","peerIds":[],"timestamp":0},"expected":{"peerIds":[],"timestamp":0}}
+{"id":"calls.decodePackedPeerIds","input":{"operation":"decode","payload":{"peerIds":["4294967303","8589934599","17179869183","9007199254740992","9007199254740993"],"timestamp":-2147483648}},"expected":{"peerIds":["4294967303","8589934599","17179869183","9007199254740992","9007199254740993"],"timestamp":-2147483648}}
+{"id":"calls.decodeIgnoresUnknownField","input":{"operation":"decode","payload":{"peerIds":[],"timestamp":73,"schema":2}},"expected":{"peerIds":[],"timestamp":73}}
+{"id":"calls.decodeRequiresPeerIds","input":{"operation":"decode","payload":{"timestamp":71}},"expected":{"rejected":true}}
+{"id":"calls.decodeRequiresTimestamp","input":{"operation":"decode","payload":{"peerIds":["8589934599"]}},"expected":{"rejected":true}}
+{"id":"calls.decodeRejectsMalformedPeerId","input":{"operation":"decode","payload":{"peerIds":["8589934599","channel"],"timestamp":71}},"expected":{"rejected":true}}
+{"id":"calls.decodeRejectsNullTimestamp","input":{"operation":"decode","payload":{"peerIds":[],"timestamp":null}},"expected":{"rejected":true}}

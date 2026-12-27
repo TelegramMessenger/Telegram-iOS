@@ -24,3 +24,16 @@ Collect heartbeats at each milestone and every 15 minutes during active executio
 ## Refresh
 
 For the same pin run `python3 -B queue.py verify PATH` against a pristine export of the TelegramCore subtree. Extra generated files fail the comparison. For a new revision copy queue.py into a new private plan directory with a header-only events.csv and run `python3 -B queue.py generate PATH`. Compare by path and digest, since packet numbers may shift. Reopen affected consumers and rerun the pilot. Keep previous evidence immutable.
+
+## Refresh the line backlog
+
+Use only compatible profiles built from the same source snapshot. From the package directory, run the following with the five LCOV exports in a private results directory. Use the first four arguments for the existing reference tests. Add the new package last.
+
+```sh
+python3 -B Roadmap/queue.py verify ../TelegramCore
+python3 -B coverage_report.py --output "$results/baseline.json" "$results"/{default,LeanSyncCore,OneMachine,SwiftIndex}.lcov
+python3 -B coverage_report.py --output "$results/combined.json" "$results"/{default,LeanSyncCore,OneMachine,SwiftIndex,linked}.lcov
+python3 -B Roadmap/gaps.py "$results/baseline.json" "$results/combined.json" "$results/gaps.csv"
+```
+
+The CSV joins source hashes and packet owners to inclusive uncovered line ranges. The new_hits column measures lines added to the existing suite union. A file without line counters stays omitted. Check each omitted source manually. Before assigning the next worker, inspect zero-hit files and the largest remaining gaps, then check dependencies in the queue. Even a file with every line hit still needs separate branch and behavioral review.

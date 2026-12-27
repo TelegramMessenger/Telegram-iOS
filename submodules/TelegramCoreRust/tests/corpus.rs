@@ -25,6 +25,15 @@ fn replay_every_fixture_against_the_selected_core() {
             fixtures.push('\n');
             fixtures.push_str(&fs::read_to_string(extra).unwrap());
         }
+        if std::env::var_os("TELEGRAM_CORE_CANDIDATE").is_some() {
+            for name in ["failures.jsonl", "debug-traps.jsonl"] {
+                let path = directory.join(name);
+                if path.exists() && (name == "failures.jsonl" || cfg!(debug_assertions)) {
+                    fixtures.push('\n');
+                    fixtures.push_str(&fs::read_to_string(path).unwrap());
+                }
+            }
+        }
         let rows: Vec<Value> = fixtures
             .lines()
             .filter(|s| !s.is_empty())

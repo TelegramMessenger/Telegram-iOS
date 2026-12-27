@@ -1,0 +1,31 @@
+{"id":"message-rules.empty-text","input":{"text":"","query":"word"},"expected":false}
+{"id":"message-rules.empty-query","input":{"text":"a word","query":""},"expected":false}
+{"id":"message-rules.separators","input":{"text":"word","query":"   ,!? 😊 "},"expected":false}
+{"id":"message-rules.markers-only","input":{"text":"announcement","query":"# @"},"expected":false}
+{"id":"message-rules.single-letter","input":{"text":"a story","query":"a"},"expected":true}
+{"id":"message-rules.ordered","input":{"text":"river flows","query":"river flows"},"expected":true}
+{"id":"message-rules.reverse","input":{"text":"river flows","query":"flows river"},"expected":true}
+{"id":"message-rules.repeated","input":{"text":"river","query":"river river"},"expected":true}
+{"id":"message-rules.one-missing","input":{"text":"river flows","query":"river bridge"},"expected":false}
+{"id":"message-rules.tag-and-name","input":{"text":"Maya brought coffee","query":"#COFFEE @maya"},"expected":true}
+{"id":"message-rules.double-marker","input":{"text":"Maya","query":"@@maya"},"expected":false}
+{"id":"message-rules.mixed-separators","input":{"text":"red green blue","query":"red_green/blue"},"expected":true}
+{"id":"message-rules.digits","input":{"text":"gate 42","query":"42 gate"},"expected":true}
+{"id":"message-rules.apostrophe","input":{"text":"we're waiting","query":"we're"},"expected":true}
+{"id":"message-rules.apostrophe-tail","input":{"text":"we're waiting","query":"re"},"expected":true}
+{"id":"message-rules.substring","input":{"text":"station","query":"tation"},"expected":false}
+{"id":"message-rules.different-first","input":{"text":"station","query":"nation"},"expected":false}
+{"id":"message-rules.prefix-short","input":{"text":"station","query":"stat"},"expected":false}
+{"id":"message-rules.prefix-long","input":{"text":"station","query":"stati"},"expected":true}
+{"id":"message-rules.longer-query","input":{"text":"station","query":"stationary"},"expected":true}
+{"id":"message-rules.excessive-query","input":{"text":"station","query":"stationmaster"},"expected":false}
+{"id":"message-rules.divergent-tail","input":{"text":"abcdefghi","query":"abcdefXYZ"},"expected":true}
+{"id":"message-rules.early-divergence","input":{"text":"abcdefghi","query":"abcdeXghi"},"expected":false}
+{"id":"message-rules.cyrillic","input":{"text":"Кофе готов","query":"КОФ"},"expected":true}
+{"id":"message-rules.short-cyrillic","input":{"text":"Кофе готов","query":"ко"},"expected":false}
+{"id":"message-rules.mixed-script","input":{"text":"ééab","query":"éé"},"expected":false}
+{"id":"message-rules.canonical-accent","input":{"text":"café","query":"café"},"expected":true}
+{"id":"message-rules.strict-boundary","input":{"text":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"expected":false}
+{"id":"message-rules.inside-boundary","input":{"text":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"expected":true}
+{"id":"message-rules.reverse-boundary","input":{"text":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"expected":false}
+{"id":"message-rules.reverse-inside","input":{"text":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"expected":true}

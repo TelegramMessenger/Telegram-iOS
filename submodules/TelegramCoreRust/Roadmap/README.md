@@ -42,3 +42,5 @@ Keep the full denominator visible. Record unreachable or unsupported items with 
 **3. Expand and challenge.** Complete each packet under the guide. Review groups of up to 20. JOIN merges compatible profiles only, audits missing IDs and runs integrated scenarios. Include offline send → retry → duplicate acknowledgment → restart, account removal during download, two-account cache isolation, interrupted migration and rollback, and sync holes after offline deletion. Assert state after every step.
 
 **4. Freeze and switch.** FREEZE signs off the versioned manifest, fixture digests and replay command. SWAP requires a candidate behind the same adapter, read-only shadow comparisons on cloned stores, and old → new → old reopen tests. Never issue duplicate real side effects. Flip one selector in an isolated host, force restart mid-write, revert the selector and verify no lost IDs, duplicate sends or unreadable records. EXIT requires the independent audit above and an archived rollback transcript. Product rollout is a separate decision.
+
+See the [verified reference run](RESULTS.md) for measured counts and toolchain differences.

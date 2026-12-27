@@ -1,0 +1,15 @@
+{"id":"utils-text.empty","input":{"platform":"macos","rules":[]},"expected":{"matches":[],"sensitive":false}}
+{"id":"utils-text.exact","input":{"platform":"linux","rules":[["linux","sensitive"]]},"expected":{"matches":[true],"sensitive":true}}
+{"id":"utils-text.components","input":{"platform":"linux","rules":[["linux-win","policy"],["macos-linux-win","policy"],["win-linux","policy"],["linuxdesktop","sensitive"]]},"expected":{"matches":[true,true,true,false],"sensitive":false}}
+{"id":"utils-text.wildcard","input":{"platform":"win","rules":[["all","copyright"],["linux-all-macos","sensitive"],["allow","sensitive"]]},"expected":{"matches":[true,true,false],"sensitive":true}}
+{"id":"utils-text.noCrossRuleMatch","input":{"platform":"macos","rules":[["all","policy"],["android","sensitive"],["macos","Sensitive"]]},"expected":{"matches":[true,false,true],"sensitive":false}}
+{"id":"utils-text.emptyComponents","input":{"platform":"","rules":[["","sensitive"],["---","sensitive"],["-linux-","sensitive"]]},"expected":{"matches":[false,false,false],"sensitive":false}}
+{"id":"utils-text.repeatedDashes","input":{"platform":"win","rules":[["--macos---win-","sensitive"],["-win--","policy"]]},"expected":{"matches":[true,true],"sensitive":true}}
+{"id":"utils-text.literalCaseAndSpace","input":{"platform":"macos","rules":[["MACOS","sensitive"],[" macos","sensitive"],["macos ","sensitive"],["ALL","sensitive"]]},"expected":{"matches":[false,false,false,false],"sensitive":false}}
+{"id":"utils-text.otherSeparators","input":{"platform":"win","rules":[["linux,win","sensitive"],["linux–win","sensitive"],["linux win","sensitive"],["linux/win","sensitive"]]},"expected":{"matches":[false,false,false,false],"sensitive":false}}
+{"id":"utils-text.additionalPlatform","input":{"platform":"linux","additional":["web","web"],"rules":[["android-web","sensitive"],["webapp","sensitive"],["linux","copyright"]]},"expected":{"matches":[true,false,true],"sensitive":true}}
+{"id":"utils-text.additionalNotSplit","input":{"platform":"win","additional":["linux-macos","all"],"rules":[["linux-macos","sensitive"],["linux","sensitive"],["web","sensitive"]]},"expected":{"matches":[false,false,false],"sensitive":false}}
+{"id":"utils-text.ignoreIsSeparate","input":{"platform":"web","ignore":["sensitive","web"],"rules":[["web","sensitive"],["linux","sensitive"]]},"expected":{"matches":[true,false],"sensitive":true}}
+{"id":"utils-text.onlyRuleSplits","input":{"platform":"win-linux","rules":[["win-linux","sensitive"],["linux","policy"],["win","sensitive"]]},"expected":{"matches":[false,false,false],"sensitive":false}}
+{"id":"utils-text.literalReason","input":{"platform":"macos","rules":[["all","sensitive "],["all","SENSITIVE"],["all",""],["all","sensitive-content"]]},"expected":{"matches":[true,true,true,true],"sensitive":false}}
+{"id":"utils-text.canonicalUnicode","input":{"platform":"café","rules":[["android-cafe\u0301","sensitive"],["cafe","sensitive"]]},"expected":{"matches":[true,false],"sensitive":true}}
