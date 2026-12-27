@@ -307,10 +307,21 @@ func observeLinkedPeerMembership(_ input: [String: Any], host: OfflineAccountCas
                 return .value(Data(bytes))
             })
         }
+        let dispatched = ValuePromise<Bool>(false)
+        let awaited = input["awaitDispatch"] as? [String: String]
+        if let awaited {
+            let method: String = try linkedMembershipField(awaited["method"])
+            let error: String = try linkedMembershipField(awaited["error"])
+            engine.route(method) { _ in
+                dispatched.set(true)
+                return .error(error)
+            }
+        }
         let methods: [String] = try linkedMembershipField(input["methods"])
         let actions: [LinkedMembershipFields] = try linkedMembershipField(input["actions"])
         let peers = TelegramEngine(account: account).peers
         let trace = try actions.map { try linkedMembershipAction($0, account: account, peers: peers, host: host) }
+        if awaited != nil { _ = try host.first(dispatched.get() |> filter { $0 }) }
         result = ["trace": trace, "payloads": Dictionary(uniqueKeysWithValues: methods.map { method in
             (method, engine.payloads(method).map { Array($0) })
         })]

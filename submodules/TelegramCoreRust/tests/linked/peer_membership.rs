@@ -311,10 +311,11 @@ fn channel_reinvite_clears_the_ban_and_retains_rank_presence_and_subscription() 
 fn channel_invitation_maps_single_and_batch_failures_and_filters_non_users() {
     let peer = CHANNEL + 131;
     let group_peer = GROUP + 132;
-    let input = setup(
+    let mut input = setup(
         &[133, 134],
         vec![channel(131, Value::Null), group(132, Value::Null)],
     );
+    input["awaitDispatch"] = json!({"method":GET_PARTICIPANT,"error":"USER_NOT_PARTICIPANT"});
     let add = action("channelInvite", peer, json!({"member":133}));
     let add_batch = |peer, members: &[u64]| action("batchInvite", peer, json!({"members":members}));
     let single_failures = [
@@ -386,7 +387,7 @@ fn channel_invitation_maps_single_and_batch_failures_and_filters_non_users() {
     requests.extend(vec![invite_channel_request(131, &[134, 133]); 7]);
     check([contract(
         input,
-        json!({(GET_PARTICIPANT):vec!["USER_NOT_PARTICIPANT";11],(INVITE_CHANNEL):replies}),
+        json!({(GET_PARTICIPANT):vec!["USER_NOT_PARTICIPANT";10],(INVITE_CHANNEL):replies}),
         actions,
         trace,
         json!({(GET_PARTICIPANT):lookups,(INVITE_CHANNEL):requests}),

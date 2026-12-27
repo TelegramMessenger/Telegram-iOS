@@ -16,6 +16,10 @@ mod cached_channels;
 mod cached_peers;
 #[path = "linked/cached_users.rs"]
 mod cached_users;
+#[path = "linked/call_broadcast.rs"]
+mod call_broadcast;
+#[path = "linked/call_context.rs"]
+mod call_context;
 #[path = "linked/channels.rs"]
 mod channels;
 mod common;
@@ -23,18 +27,24 @@ mod common;
 mod communities;
 #[path = "linked/contact_requests.rs"]
 mod contact_requests;
+#[path = "linked/engine_peer_data.rs"]
+mod engine_peer_data;
 #[path = "linked/enqueue.rs"]
 mod enqueue;
 #[path = "linked/entities.rs"]
 mod entities;
 #[path = "linked/ephemeral.rs"]
 mod ephemeral;
+#[path = "linked/feed.rs"]
+mod feed;
 #[path = "linked/files.rs"]
 mod files;
 #[path = "linked/folders.rs"]
 mod folders;
 #[path = "linked/forums_rpc.rs"]
 mod forums_rpc;
+#[path = "linked/gift_mutations.rs"]
+mod gift_mutations;
 #[path = "linked/gifts.rs"]
 mod gifts;
 #[path = "linked/group_calls.rs"]
@@ -49,6 +59,10 @@ mod input_pages;
 mod invitations;
 #[path = "linked/message_actions.rs"]
 mod message_actions;
+#[path = "linked/message_facade.rs"]
+mod message_facade;
+#[path = "linked/message_search.rs"]
+mod message_search;
 #[path = "linked/payments.rs"]
 mod payments;
 #[path = "linked/peer_facade.rs"]
@@ -57,6 +71,8 @@ mod peer_facade;
 mod peer_membership;
 #[path = "linked/peer_photos.rs"]
 mod peer_photos;
+#[path = "linked/pending_content.rs"]
+mod pending_content;
 #[path = "linked/pins.rs"]
 mod pins;
 #[path = "linked/poll_requests.rs"]

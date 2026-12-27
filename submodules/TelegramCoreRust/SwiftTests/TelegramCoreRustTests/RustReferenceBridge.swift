@@ -16,6 +16,14 @@ final class RustReferenceBridge: OfflineAccountCase {
         }
         let observe: ([String: Any]) throws -> Any
         switch suite {
+        case "linked-call_context": observe = { try observeLinkedCallContext($0, host: self) }
+        case "linked-gift_mutations": observe = { try observeLinkedGiftMutations($0, host: self) }
+        case "linked-call_broadcast": observe = { try observeLinkedCallBroadcast($0, host: self) }
+        case "linked-message_search": observe = { try observeLinkedMessageSearch($0, host: self) }
+        case "linked-message_facade": observe = { try observeLinkedMessageFacade($0, host: self) }
+        case "linked-engine_peer_data": observe = { try observeLinkedEnginePeerData($0, host: self) }
+        case "linked-pending_content": observe = { try observeLinkedPendingContent($0, host: self) }
+        case "linked-feed": observe = { try observeLinkedFeed($0, host: self) }
         case "linked-standalone": observe = { try observeLinkedStandalone($0, host: self) }
         case "linked-view_tracker": observe = { try observeLinkedViewTracker($0, host: self) }
         case "linked-store_payments": observe = { try observeLinkedStorePayments($0, host: self) }
@@ -158,6 +166,10 @@ final class RustReferenceBridge: OfflineAccountCase {
         case "strings": observe = StringsTests().observeLocalizationPackWireAndEquality
         case "suggested-post": observe = observeSuggestedPost
         case "thread": observe = ThreadTests().observeReplyThreadOpenPlan
+        #if os(macOS)
+        case "transcription-stream": observe = { try TranscriptionTests().observeStream($0, host: self) }
+        case "transcription": observe = TranscriptionTests().observeTranscription
+        #endif
         case "throughput": observe = CoreBehaviorTests().observeThroughput
         case "utils-text": observe = UtilsTextTests().observeRestrictionPlatformMatching
         case "video-metadata": observe = observeVideoMetadata
