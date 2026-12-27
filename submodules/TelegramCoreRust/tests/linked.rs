@@ -1,5 +1,7 @@
 #[path = "linked/accounts.rs"]
 mod accounts;
+#[path = "linked/boosts.rs"]
+mod boosts;
 #[path = "linked/cached_channels.rs"]
 mod cached_channels;
 #[path = "linked/cached_users.rs"]
@@ -11,6 +13,8 @@ mod common;
 mod entities;
 #[path = "linked/files.rs"]
 mod files;
+#[path = "linked/folders.rs"]
+mod folders;
 #[path = "linked/groups.rs"]
 mod groups;
 #[path = "linked/input_pages.rs"]

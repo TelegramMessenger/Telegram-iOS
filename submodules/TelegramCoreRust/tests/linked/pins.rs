@@ -103,3 +103,24 @@ fn group_admins_override_default_bans_and_non_channels_keep_their_tags() {
         );
     }
 }
+
+#[test]
+fn missing_cloud_target_keeps_the_scheduled_twin_and_unpin_all_omits_thread_bytes() {
+    super::require_linked_backend();
+    let input = json!({
+        "kind":"channel","peer":63,"allowed":true,
+        "rows":[{"id":42,"thread":6,"pinned":false,"scheduled":true},
+                {"id":43,"thread":6,"pinned":true}],
+        "replies":{(UPDATE):[empty_updates()],(ALL):[words(&[0xb45c69d1,20,1,0])]},
+        "actions":[{"op":"pin","id":42,"silent":false,"local":false},{"op":"all"}]
+    });
+    let result = invoke("linked-pins", input);
+    assert_eq!(
+        result,
+        json!({
+            "trace":[[true,[row(42,6,false),row(43,6,true)]],[true,[row(42,6,false),row(43,6,false)]]],
+            "update":[words(&[0xd2aaf7ec,0,0x27bcbbfc,63,0,2063,0,42])],
+            "all":[words(&[0x062dd747,0,0x27bcbbfc,63,0,2063,0])]
+        })
+    );
+}
