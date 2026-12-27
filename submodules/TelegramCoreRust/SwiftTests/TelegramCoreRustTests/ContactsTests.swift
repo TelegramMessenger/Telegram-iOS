@@ -18,25 +18,32 @@ private func fixtureContact(_ input: [String: Any]) throws -> DeviceContact {
 final class ContactsTests: XCTestCase {
     func testDeviceContactValues() throws {
         try replay("contacts") { input in
-            if let strings = input["rawNumbers"] as? [String] {
-                let numbers = strings.map(DeviceContactNormalizedPhoneNumber.init(rawValue:))
-                return ["rawValues": numbers.map(\.rawValue), "distinct": Set(numbers).count] as [String: Any]
+            for pair in input["labeledPairs"] as? [[[String: String]]] ?? [] {
+                XCTAssertEqual(pair.count, 2)
             }
-            if let pairs = input["labeledPairs"] as? [[[String: String]]] {
-                return try pairs.map { pair in
-                    XCTAssertEqual(pair.count, 2)
-                    let numbers = try pair.map { fields in
-                        PhoneNumberWithLabel(label: try XCTUnwrap(fields["label"]), number: try XCTUnwrap(fields["number"]))
-                    }
-                    return numbers[0] == numbers[1]
-                }
-            }
-            let fields = try XCTUnwrap(input["contact"] as? [String: Any])
-            let original = try fixtureContact(fields)
-            return try XCTUnwrap(input["changes"] as? [[String: Any]]).map { changes in
-                let changed = try fixtureContact(fields.merging(changes, uniquingKeysWith: { _, new in new }))
-                return original == changed
-            }
+            return try observeContacts(input)
         }
+    }
+}
+
+func observeContacts(_ input: [String: Any]) throws -> Any {
+    if let strings = input["rawNumbers"] as? [String] {
+        let numbers = strings.map(DeviceContactNormalizedPhoneNumber.init(rawValue:))
+        return ["rawValues": numbers.map(\.rawValue), "distinct": Set(numbers).count] as [String: Any]
+    }
+    if let pairs = input["labeledPairs"] as? [[[String: String]]] {
+        return try pairs.map { pair in
+            guard pair.count == 2 else { throw CocoaError(.fileReadCorruptFile) }
+            let numbers = try pair.map { fields in
+                PhoneNumberWithLabel(label: try XCTUnwrap(fields["label"]), number: try XCTUnwrap(fields["number"]))
+            }
+            return numbers[0] == numbers[1]
+        }
+    }
+    let fields = try XCTUnwrap(input["contact"] as? [String: Any])
+    let original = try fixtureContact(fields)
+    return try XCTUnwrap(input["changes"] as? [[String: Any]]).map { changes in
+        let changed = try fixtureContact(fields.merging(changes, uniquingKeysWith: { _, new in new }))
+        return original == changed
     }
 }

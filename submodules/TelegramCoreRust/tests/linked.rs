@@ -1,5 +1,9 @@
 #[path = "linked/accounts.rs"]
 mod accounts;
+#[path = "linked/cached_channels.rs"]
+mod cached_channels;
+#[path = "linked/cached_users.rs"]
+mod cached_users;
 #[path = "linked/channels.rs"]
 mod channels;
 mod common;
@@ -7,10 +11,16 @@ mod common;
 mod entities;
 #[path = "linked/files.rs"]
 mod files;
+#[path = "linked/groups.rs"]
+mod groups;
 #[path = "linked/input_pages.rs"]
 mod input_pages;
+#[path = "linked/pins.rs"]
+mod pins;
 #[path = "linked/polls.rs"]
 mod polls;
+#[path = "linked/users.rs"]
+mod users;
 
 fn require_linked_backend() {
     assert!(
@@ -74,6 +84,9 @@ macro_rules! linked_suite {
 
 linked_suite!(account_session, "account-session", 12);
 linked_suite!(admin_errors, "admin-errors", 19);
+linked_suite!(admin_rights, "admin-rights", 40);
+linked_suite!(contacts, "contacts", 8);
+linked_suite!(contact_settings, "contact-settings", 29);
 linked_suite!(app_log, "app-log", 21);
 linked_suite!(auth, "auth", 18);
 linked_suite!(batches, "batches", 12);

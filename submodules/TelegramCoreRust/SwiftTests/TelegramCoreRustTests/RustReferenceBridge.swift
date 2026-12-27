@@ -16,6 +16,11 @@ final class RustReferenceBridge: OfflineAccountCase {
         }
         let observe: ([String: Any]) throws -> Any
         switch suite {
+        case "linked-pins": observe = { try AdAndPinNetworkContracts().observePins($0, host: self) }
+        case "linked-cached_users": observe = observeLinkedCachedUsers
+        case "linked-cached_channels": observe = observeLinkedCachedChannels
+        case "linked-users": observe = observeLinkedUsers
+        case "linked-groups": observe = observeLinkedGroups
         case "linked-polls": observe = observeLinkedPolls
         case "linked-input_pages": observe = observeLinkedInputPages
         case "linked-channels": observe = observeLinkedChannels
@@ -23,6 +28,13 @@ final class RustReferenceBridge: OfflineAccountCase {
         case "linked-files": observe = observeLinkedFiles
         case "linked-entities": observe = observeLinkedEntities
         case "account-session": observe = SessionTests().observeAccountSessionFlags
+        case "admin-rights":
+            observe = { input in
+                let flags = try adminFlags(input)
+                return [flags.rawValue, flags.count] as [Any]
+            }
+        case "contacts": observe = observeContacts
+        case "contact-settings": observe = observeContactSettings
         case "admin-errors": observe = AdminErrorsTests().observeChannelAdminRightsErrorClassification
         case "app-log": observe = LogPrivacyTests().observeAppLogEvents
         case "auth":

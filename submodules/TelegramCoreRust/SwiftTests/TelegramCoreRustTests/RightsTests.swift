@@ -5,16 +5,7 @@ import Postbox
 final class RightsTests: XCTestCase {
     func testPermissionMasksAndCount() throws {
         try replay("admin-rights") { input in
-            let presets: [String: TelegramChatAdminRightsFlags] = [
-                "channel": .allChannel, "community": .allCommunity, "all": .all,
-                "broadcast": .internal_broadcastSpecific, "group": .internal_groupSpecific
-            ]
-            let flags: TelegramChatAdminRightsFlags
-            if let preset = input["preset"] as? String {
-                flags = try XCTUnwrap(presets[preset])
-            } else {
-                flags = TelegramChatAdminRightsFlags(rawValue: try XCTUnwrap(input["raw"] as? Int32))
-            }
+            let flags = try adminFlags(input)
             let rights = TelegramChatAdminRights(rights: flags)
             let encoder = PostboxEncoder()
             rights.encode(encoder)
@@ -43,4 +34,18 @@ final class RightsTests: XCTestCase {
         XCTAssertNotEqual(ban, TelegramChatBannedRights(flags: flags, untilDate: 0))
         XCTAssertNotEqual(ban, TelegramChatBannedRights(flags: [], untilDate: Int32.max))
     }
+}
+
+func adminFlags(_ input: [String: Any]) throws -> TelegramChatAdminRightsFlags {
+    let presets: [String: TelegramChatAdminRightsFlags] = [
+        "channel": .allChannel, "community": .allCommunity, "all": .all,
+        "broadcast": .internal_broadcastSpecific, "group": .internal_groupSpecific
+    ]
+    let flags: TelegramChatAdminRightsFlags
+    if let preset = input["preset"] as? String {
+        flags = try XCTUnwrap(presets[preset])
+    } else {
+        flags = TelegramChatAdminRightsFlags(rawValue: try XCTUnwrap(input["raw"] as? Int32))
+    }
+    return flags
 }

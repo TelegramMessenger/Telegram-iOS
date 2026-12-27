@@ -417,3 +417,68 @@ final class AdAndPinNetworkContracts: OfflineAccountCase {
         }
     }
 }
+
+#if RUST_REFERENCE
+extension AdAndPinNetworkContracts {
+    func observePins(_ input: [String: Any], host: OfflineAccountCase) throws -> Any {
+        let number = input["peer"] as! Int64
+        let allowed = input["allowed"] as! Bool
+        let peer: Peer
+        switch input["kind"] as! String {
+        case "user", "absent": peer = host.fixtureUser(number)
+        case "channel": peer = channel(number, allowed: allowed)
+        case "group": peer = group(number, role: .member, banned: !allowed)
+        case "admin": peer = group(number, role: .admin(TelegramChatAdminRights(rights: [.canPinMessages]), rank: nil), banned: !allowed)
+        case "creator": peer = group(number, role: .creator(rank: nil), banned: !allowed)
+        default: throw CocoaError(.featureUnsupported)
+        }
+        var result: [String: Any] = [:]
+        try host.withAccount { account, engine in
+            let rows = input["rows"] as! [[String: Any]]
+            let ids = rows.map { pinId(peer.id, $0["id"] as! Int32, namespace: $0["scheduled"] as? Bool == true ? Namespaces.Message.ScheduledCloud : Namespaces.Message.Cloud) }
+            let messages = zip(ids, rows).map { pinRow($0, thread: $1["thread"] as? Int64, pinned: $1["pinned"] as! Bool) }
+            if input["kind"] as? String != "absent" {
+                _ = try host.first(account.postbox.transaction { tx in
+                    updatePeersCustom(transaction: tx, peers: [peer], update: { _, new in new })
+                    if peer is TelegramUser {
+                        tx.updatePeerCachedData(peerIds: [peer.id]) { _, _ in CachedUserData().withUpdatedCanPinMessages(allowed) }
+                    }
+                    _ = tx.addMessages(messages, location: .UpperHistoryBlock)
+                })
+            }
+            for (method, replies) in input["replies"] as! [String: [Any]] {
+                engine.enqueue(method, replies.map { value in
+                    if let error = value as? String { return .error(error) }
+                    return .value(Data(value as! [UInt8]))
+                })
+            }
+            let api = TelegramEngine(account: account).messages
+            var trace: [Any] = []
+            for action in input["actions"] as! [[String: Any]] {
+                let completed: Bool
+                switch action["op"] as! String {
+                case "all":
+                    completed = try host.terminal(api.requestUnpinAllMessages(peerId: peer.id, threadId: action["thread"] as? Int64))
+                case "pin":
+                    let update = PinnedMessageUpdate.pin(id: pinId(peer.id, action["id"] as! Int32), silent: action["silent"] as! Bool, forThisPeerOnlyIfPossible: action["local"] as! Bool)
+                    completed = try host.terminal(api.requestUpdatePinnedMessage(peerId: peer.id, update: update))
+                case "clear":
+                    completed = try host.terminal(api.requestUpdatePinnedMessage(peerId: peer.id, update: .clear(id: pinId(peer.id, action["id"] as! Int32))))
+                default: throw CocoaError(.featureUnsupported)
+                }
+                let state = try host.first(account.postbox.transaction { tx -> [Any] in
+                    ids.map { id -> Any in
+                        guard let row = tx.getMessage(id) else { return NSNull() }
+                        return [row.tags.contains(.pinned), row.tags.contains(.file), row.threadId as Any, row.text, row.timestamp, row.attributes.compactMap { ($0 as? ViewCountMessageAttribute)?.count }] as [Any]
+                    }
+                })
+                trace.append([completed, state] as [Any])
+            }
+            result["trace"] = trace
+            result["update"] = engine.payloads(updatePinRPC).map { Array($0) }
+            result["all"] = engine.payloads(unpinRPC).map { Array($0) }
+        }
+        return result
+    }
+}
+#endif
