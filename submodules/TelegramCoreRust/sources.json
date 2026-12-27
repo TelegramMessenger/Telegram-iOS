@@ -31,6 +31,7 @@
   "Sources/State/UserLimitsConfiguration.swift": "8f7ca109ec0f03fcbe3fa0b43f0469a74cbe7a189a23af040c919c7667d61ff2",
   "Sources/State/WidgetPublicDataPolling.swift": "56efb3e10145b77eae2b36855f799ab72f97b040ad73661ae030e9833f59c7b2",
   "Sources/Statistics/PeerStatistics.swift": "fd74434608906bf2ff5bb4f829fa33f38e11c73999ca3b5e1bb6d35f7d86ecb5",
+  "Sources/SyncCore/SuggestedPostMessageAttribute.swift": "ebe667b7c9ac67c20a045ea754d945907d80a195e356b3c443627ee945fc798f",
   "Sources/SyncCore/SyncCore_AccountBackupDataAttribute.swift": "41599808aca0fd51adf2723ce7b24986c3d672f9e10d4145219d4f5c6a57d56d",
   "Sources/SyncCore/SyncCore_CacheStorageSettings.swift": "3339fc13d35873daa026c3173a37cef268aaa0556e901a69ebce9201337c935b",
   "Sources/SyncCore/SyncCore_CloudChatRemoveMessagesOperation.swift": "37713aaf63b93f0a8d782656ef9ae4843803b661d6c79f8099b091abd0cfb68e",

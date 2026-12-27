@@ -1,0 +1,1 @@
+{"id":"suggested-post.debug.fractional-ton","input":{"value":"1","ton":true,"nanos":1},"expected":{"failure":"assertion","source":"TelegramEngine/Payments/Stars.swift","line":412}}

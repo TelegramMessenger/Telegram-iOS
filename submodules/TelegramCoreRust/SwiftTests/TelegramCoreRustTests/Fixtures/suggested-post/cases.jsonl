@@ -1,0 +1,8 @@
+{"id":"suggested-post.empty","input":{},"expected":{"stored":[null,null,null],"nilKeys":["amt","ts","st"],"wire":[0,null,null],"same":true}}
+{"id":"suggested-post.both","input":{"flags":15,"ts":-2,"minimum":0,"value":"9007199254740993","nanos":999999999},"expected":{"stored":[[0,"9007199254740993",999999999],-2,0],"nilKeys":[],"wire":[11,[0,"9007199254740993",999999999],0],"same":true}}
+{"id":"suggested-post.ton","input":{"flags":12,"value":"-9223372036854775808","ton":true,"minimum":30},"expected":{"stored":[[1,"-9223372036854775808",0],null,1],"nilKeys":["ts"],"wire":[12,[1,"-9223372036854775808",0],null],"same":true}}
+{"id":"suggested-post.unknown","input":{"ts":2147483647,"st":2,"minimum":-1},"expected":{"stored":[null,2147483647,null],"nilKeys":["amt","st"],"wire":[1,null,2147483647],"same":true}}
+{"id":"suggested-post.stored","input":{"ts":0,"st":1,"value":"9223372036854775807","nanos":-1},"expected":{"stored":[[0,"9223372036854775807",-1],0,1],"nilKeys":[],"wire":[13,[0,"9223372036854775807",-1],0],"same":true}}
+{"id":"suggested-post.flags-only","input":{"flags":9},"expected":{"stored":[null,null,null],"nilKeys":["amt","ts","st"],"wire":[0,null,null],"same":true}}
+{"id":"suggested-post.published","input":{"published":[null,-1,0,1,2]},"expected":[[0,true],[0,true],[0,true],[1,false],[0,true]]}
+{"id":"suggested-post.equality","input":{"compare":[{},{"st":0},{"ts":0},{"value":"0"},{"flags":2}]},"expected":[[true,false,false,false,false],[false,true,false,false,true],[false,false,true,false,false],[false,false,false,true,false],[false,true,false,false,true]]}

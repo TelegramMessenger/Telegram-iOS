@@ -59,3 +59,12 @@ python3 -B -m Roadmap.groups "$bundle" --out "$results/groups" \
 ```
 
 Each group must report at least one test, match the requested class and finish with no skips or failures. Inspect each test.log for diagnostics. Use the fast run to isolate failures. The complete linked run in one process still checks shared state, and only the combined compatible simulator profiles update the Swift coverage report.
+
+For full macOS isolation, capture the test list from the same SwiftPM build and scratch directory as the bundle. Run the command below with that list in `$results/tests.log`. The inventory check rejects duplicate identifiers, missing classes, unexpected methods, incomplete runs, skips and failures.
+
+```sh
+python3 -B -m Roadmap.groups "$bundle" --out "$results/groups" \
+  --xctest "$DEVELOPER_DIR/usr/bin/xctest" --jobs 4 --inventory "$results/tests.log"
+```
+
+Always report a single-process failure separately even when every isolated class passes. The SQLite journal setup issue is tracked in [the review list](../BLOCKERS.md).

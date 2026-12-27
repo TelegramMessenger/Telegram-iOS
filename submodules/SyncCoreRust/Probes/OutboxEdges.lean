@@ -3,6 +3,12 @@ import SyncCore.Outbox.Step
 open SyncCore.Outbox
 
 @[noinline, nospecialize]
+private def extract {α β : Type} [Inhabited β] {P : Nat → Type} (idx : α → Nat)
+    (f : (n : Nat) → (v : α) → n = idx v → P n → β)
+    (n : Nat) (v : α) (g : P n) : β :=
+  if h : n = idx v then f n v h g else default
+
+@[noinline, nospecialize]
 private def same [DecidableEq α] (a b : α) : Bool := decide (a = b)
 
 private def tags : List Tag := [
@@ -20,44 +26,44 @@ private def profile (t : Tag) : String :=
   String.intercalate "|" [peers (·.rule.key) t, peers (·.rule.coalescing) t, peers (·.rule.merge) t]
 
 private def keyText (k : EntryKey) : String :=
-  match h : k.ctorIdx with
-  | 0 => EntryKey.global.elim (motive := fun _ => String) k h "global"
-  | 1 => EntryKey.peer.elim (motive := fun _ => String) k h fun p => s!"peer/{p}"
-  | 2 => EntryKey.thread.elim (motive := fun _ => String) k h fun p th => s!"thread/{p}/{(th.map toString).getD "-"}"
-  | 3 => EntryKey.folder.elim (motive := fun _ => String) k h fun f => s!"folder/{f}"
-  | 4 => EntryKey.language.elim (motive := fun _ => String) k h fun l => s!"language/{l}"
+  match k.ctorIdx with
+  | 0 => extract EntryKey.ctorIdx (@EntryKey.ctorElim (fun _ => String)) 0 k <| PULift.up "global"
+  | 1 => extract EntryKey.ctorIdx (@EntryKey.ctorElim (fun _ => String)) 1 k <| PULift.up fun p => s!"peer/{p}"
+  | 2 => extract EntryKey.ctorIdx (@EntryKey.ctorElim (fun _ => String)) 2 k <| PULift.up fun p th => s!"thread/{p}/{(th.map toString).getD "-"}"
+  | 3 => extract EntryKey.ctorIdx (@EntryKey.ctorElim (fun _ => String)) 3 k <| PULift.up fun f => s!"folder/{f}"
+  | 4 => extract EntryKey.ctorIdx (@EntryKey.ctorElim (fun _ => String)) 4 k <| PULift.up fun l => s!"language/{l}"
   | _ => panic! "Unknown entry key"
 
 private def slotText (s : Slot) := s!"{s.tag.ctorIdx}@{keyText s.key}"
 private def entryText (e : Entry) := s!"{slotText e.slot}[{e.first}-{e.last}]"
 
 private def answerText (a : Answer Nat) : String :=
-  match h : a.ctorIdx with
-  | 0 => Answer.ok.elim (motive := fun _ => String) a h fun value => s!"ok/{value}"
-  | 1 => Answer.failed.elim (motive := fun _ => String) a h fun err => reprStr err
+  match a.ctorIdx with
+  | 0 => extract Answer.ctorIdx (@Answer.ctorElim Nat (fun _ => String)) 0 a <| PULift.up fun value => s!"ok/{value}"
+  | 1 => extract Answer.ctorIdx (@Answer.ctorElim Nat (fun _ => String)) 1 a <| PULift.up fun err => reprStr err
   | _ => panic! "Unknown answer"
 
 private def planText (p : Plan Nat) : String :=
-  match h : p.ctorIdx with
-  | 0 => Plan.applied.elim (motive := fun _ => String) p h fun e value => s!"apply/{entryText e}/{value}"
-  | 1 => Plan.rejected.elim (motive := fun _ => String) p h fun e err => s!"reject/{entryText e}/{reprStr err}"
+  match p.ctorIdx with
+  | 0 => extract Plan.ctorIdx (@Plan.ctorElim Nat (fun _ => String)) 0 p <| PULift.up fun e value => s!"apply/{entryText e}/{value}"
+  | 1 => extract Plan.ctorIdx (@Plan.ctorElim Nat (fun _ => String)) 1 p <| PULift.up fun e err => s!"reject/{entryText e}/{reprStr err}"
   | _ => panic! "Unknown plan"
 
 private def inputText (i : Input Nat) : String :=
-  match h : i.ctorIdx with
-  | 0 => Input.added.elim (motive := fun _ => String) i h fun e pull => s!"add/{entryText e}/{pull}"
-  | 1 => Input.removed.elim (motive := fun _ => String) i h fun s => s!"drop/{slotText s}"
-  | 2 => Input.answered.elim (motive := fun _ => String) i h fun t a => s!"reply/{t.n}/{answerText a}"
-  | 3 => Input.committed.elim (motive := fun _ => String) i h fun t => s!"done/{t.n}"
-  | 4 => Input.timerFired.elim (motive := fun _ => String) i h fun t => s!"fire/{t.n}"
+  match i.ctorIdx with
+  | 0 => extract Input.ctorIdx (@Input.ctorElim Nat (fun _ => String)) 0 i <| PULift.up fun e pull => s!"add/{entryText e}/{pull}"
+  | 1 => extract Input.ctorIdx (@Input.ctorElim Nat (fun _ => String)) 1 i <| PULift.up fun s => s!"drop/{slotText s}"
+  | 2 => extract Input.ctorIdx (@Input.ctorElim Nat (fun _ => String)) 2 i <| PULift.up fun t a => s!"reply/{t.n}/{answerText a}"
+  | 3 => extract Input.ctorIdx (@Input.ctorElim Nat (fun _ => String)) 3 i <| PULift.up fun t => s!"done/{t.n}"
+  | 4 => extract Input.ctorIdx (@Input.ctorElim Nat (fun _ => String)) 4 i <| PULift.up fun t => s!"fire/{t.n}"
   | _ => panic! "Unknown input"
 
 private def effectText (fx : Effect Nat) : String :=
-  match h : fx.ctorIdx with
-  | 0 => Effect.send.elim (motive := fun _ => String) fx h fun t e => s!"send/{t.n}/{entryText e}"
-  | 1 => Effect.commit.elim (motive := fun _ => String) fx h fun t req p => s!"commit/{t.n}/{req.n}/{planText p}"
-  | 2 => Effect.startTimer.elim (motive := fun _ => String) fx h fun t ms => s!"timer/{t.n}/{ms}"
-  | 3 => Effect.cancel.elim (motive := fun _ => String) fx h fun t => s!"cancel/{t.n}"
+  match fx.ctorIdx with
+  | 0 => extract Effect.ctorIdx (@Effect.ctorElim Nat (fun _ => String)) 0 fx <| PULift.up fun t e => s!"send/{t.n}/{entryText e}"
+  | 1 => extract Effect.ctorIdx (@Effect.ctorElim Nat (fun _ => String)) 1 fx <| PULift.up fun t req p => s!"commit/{t.n}/{req.n}/{planText p}"
+  | 2 => extract Effect.ctorIdx (@Effect.ctorElim Nat (fun _ => String)) 2 fx <| PULift.up fun t ms => s!"timer/{t.n}/{ms}"
+  | 3 => extract Effect.ctorIdx (@Effect.ctorElim Nat (fun _ => String)) 3 fx <| PULift.up fun t => s!"cancel/{t.n}"
   | _ => panic! "Unknown effect"
 
 private def slotOf : String → Option Slot

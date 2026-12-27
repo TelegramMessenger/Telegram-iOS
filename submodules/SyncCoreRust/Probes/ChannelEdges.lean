@@ -3,6 +3,12 @@ import SyncCore.Channels.Host
 open SyncCore SyncCore.Channels SyncCore.Channels.Host
 
 @[noinline, nospecialize]
+private def extract {α β : Type} [Inhabited β] {P : Nat → Type} (idx : α → Nat)
+    (f : (n : Nat) → (v : α) → n = idx v → P n → β)
+    (n : Nat) (v : α) (g : P n) : β :=
+  if h : n = idx v then f n v h g else default
+
+@[noinline, nospecialize]
 private def pair (f : α → β → γ) (x : α) (y : β) := f x y
 
 @[noinline, nospecialize]
@@ -12,49 +18,49 @@ private def same [DecidableEq α] (x y : α) := decide (x = y)
 private def fallback [Inhabited α] (x : Option α) := x.getD default
 
 private def requestText (r : Request) : String :=
-  if h : r.ctorIdx = 0 then
-    Request.difference.elim (motive := fun _ => String) r h fun id pts limit => s!"diff/{id.id}/{pts}/{limit}"
-  else if h : r.ctorIdx = 1 then
-    Request.dialog.elim (motive := fun _ => String) r h fun id => s!"dialog/{id.id}"
+  if r.ctorIdx == 0 then
+    extract Request.ctorIdx (@Request.ctorElim (fun _ => String)) 0 r <| PULift.up fun id pts limit => s!"diff/{id.id}/{pts}/{limit}"
+  else if r.ctorIdx == 1 then
+    extract Request.ctorIdx (@Request.ctorElim (fun _ => String)) 1 r <| PULift.up fun id => s!"dialog/{id.id}"
   else "unknown"
 
 private def originText (o : PlanOrigin) : String :=
-  if h : o.ctorIdx = 1 then PlanOrigin.difference.elim (motive := fun _ => String) o h "difference"
-  else if h : o.ctorIdx = 2 then PlanOrigin.tooLong.elim (motive := fun _ => String) o h "hole"
+  if o.ctorIdx == 1 then extract PlanOrigin.ctorIdx (@PlanOrigin.ctorElim (fun _ => String)) 1 o <| PULift.up "difference"
+  else if o.ctorIdx == 2 then extract PlanOrigin.ctorIdx (@PlanOrigin.ctorElim (fun _ => String)) 2 o <| PULift.up "hole"
   else "other"
 
 private def effectText (e : Effect H) : String :=
-  if h : e.ctorIdx = 0 then
-    Effect.readState.elim (motive := fun _ => String) e h fun t id => s!"read/{t.n}/{id.id}"
-  else if h : e.ctorIdx = 1 then
-    Effect.send.elim (motive := fun _ => String) e h fun t r => s!"send/{t.n}/{requestText r}"
-  else if h : e.ctorIdx = 2 then
-    Effect.commit.elim (motive := fun _ => String) e h fun t p =>
+  if e.ctorIdx == 0 then
+    extract Effect.ctorIdx (@Effect.ctorElim H (fun _ => String)) 0 e <| PULift.up fun t id => s!"read/{t.n}/{id.id}"
+  else if e.ctorIdx == 1 then
+    extract Effect.ctorIdx (@Effect.ctorElim H (fun _ => String)) 1 e <| PULift.up fun t r => s!"send/{t.n}/{requestText r}"
+  else if e.ctorIdx == 2 then
+    extract Effect.ctorIdx (@Effect.ctorElim H (fun _ => String)) 2 e <| PULift.up fun t p =>
       s!"write/{t.n}/{originText p.origin}/{p.channel.id}/{p.state.pts}/{p.hole.join.getD 0}"
-  else if h : e.ctorIdx = 3 then
-    Effect.startTimer.elim (motive := fun _ => String) e h fun t ms => s!"delay/{t.n}/{ms}"
+  else if e.ctorIdx == 3 then
+    extract Effect.ctorIdx (@Effect.ctorElim H (fun _ => String)) 3 e <| PULift.up fun t ms => s!"delay/{t.n}/{ms}"
   else "settled"
 
 private def runningText (r : Running) : String :=
-  if h : r.ctorIdx = 2 then
-    Running.retry.elim (motive := fun _ => String) r h fun t req basis n =>
+  if r.ctorIdx == 2 then
+    extract Running.ctorIdx (@Running.ctorElim (fun _ => String)) 2 r <| PULift.up fun t req basis n =>
       s!"retry/{t.n}/{requestText req}/{(basis.map (·.pts)).getD 0}/{n}"
-  else if h : r.ctorIdx = 3 then
-    Running.commit.elim (motive := fun _ => String) r h fun t planned after =>
-      let again := if ha : after.ctorIdx = 1 then
-        After.difference.elim (motive := fun _ => Bool) after ha id
+  else if r.ctorIdx == 3 then
+    extract Running.ctorIdx (@Running.ctorElim (fun _ => String)) 3 r <| PULift.up fun t planned after =>
+      let again := if after.ctorIdx == 1 then
+        extract After.ctorIdx (@After.ctorElim (fun _ => Bool)) 1 after <| PULift.up (fun (again : Bool) => again)
         else false
       s!"commit/{t.n}/{planned.pts}/{planned.invalidated.getD 0}/{again}"
   else s!"busy/{r.token.n}"
 
 private def replyText (i : Input Nat) : String :=
-  if h : i.ctorIdx = 8 then
-    Input.answered.elim (motive := fun _ => String) i h fun t req a =>
-      let payload := if ha : a.ctorIdx = 0 then
-        Answer.difference.elim (motive := fun _ => String) a ha fun pts final timeout _ _ src =>
+  if i.ctorIdx == 8 then
+    extract Input.ctorIdx (@Input.ctorElim Nat (fun _ => String)) 8 i <| PULift.up fun t req a =>
+      let payload := if a.ctorIdx == 0 then
+        extract Answer.ctorIdx (@Answer.ctorElim Nat (fun _ => String)) 0 a <| PULift.up fun pts final timeout _ _ src =>
           s!"{pts}/{final}/{timeout.getD 0}/{src}"
-        else if ha : a.ctorIdx = 1 then
-          Answer.tooLong.elim (motive := fun _ => String) a ha fun pts top timeout _ src =>
+        else if a.ctorIdx == 1 then
+          extract Answer.ctorIdx (@Answer.ctorElim Nat (fun _ => String)) 1 a <| PULift.up fun pts top timeout _ src =>
             s!"{pts.getD 0}/{top.getD 0}/{timeout.getD 0}/{src}"
         else "unknown"
       s!"{t.n}/{requestText req}/{payload}"
@@ -62,8 +68,8 @@ private def replyText (i : Input Nat) : String :=
 
 private def poll (a : Answer Nat) : String := Id.run do
   let group : ChannelGroup Nat := .tooLong ⟨31⟩ (some ⟨90, some 71⟩) true (some 91)
-  let hint := if h : group.ctorIdx = 1 then
-    ChannelGroup.tooLong.elim (motive := fun _ => String) group h fun id stored reachable pts =>
+  let hint := if group.ctorIdx == 1 then
+    extract ChannelGroup.ctorIdx (@ChannelGroup.ctorElim Nat (fun _ => String)) 1 group <| PULift.up fun id stored reachable pts =>
       s!"{id.id}/{reachable}/{pts.getD 0}/{pair pastHint stored pts}"
     else "unknown"
   let first := (initial {limit := 8}).step (.pushed group 20)
@@ -79,8 +85,8 @@ private def host (outcome : CommitResult) : String := Id.run do
   let c : Channel Handle := {running := some (.commit ⟨12⟩ ⟨75, some 75⟩ .reset), wantPoll := true}
   let base := channelInitial {kind := .notificationExtension, limit := 23}
   let start := { base.set id c with nextToken := 13, accountAsked := [id] }
-  let tag := if h : outcome.ctorIdx = 1 then
-    CommitResult.rejected.elim (motive := fun _ => String) outcome h fun found =>
+  let tag := if outcome.ctorIdx == 1 then
+    extract CommitResult.ctorIdx (@CommitResult.ctorElim (fun _ => String)) 1 outcome <| PULift.up fun found =>
       s!"reject/{(found.map (·.pts)).getD 0}"
     else "apply"
   let (stale, a) := pair channelStep start (.committed ⟨11⟩ outcome)
@@ -89,8 +95,8 @@ private def host (outcome : CommitResult) : String := Id.run do
   let (sent, d) := pair channelStep next (.stateRead ⟨13⟩ stored)
   let (retry, e) := pair channelStep sent (.answered ⟨14⟩ (.dialog id) (.failed .transient))
   let kind := retry.policy.kind
-  let policy := if h : kind.ctorIdx = 1 then
-    PolicyKind.notificationExtension.elim (motive := fun _ => String) kind h "extension"
+  let policy := if kind.ctorIdx == 1 then
+    extract PolicyKind.ctorIdx (@PolicyKind.ctorElim (fun _ => String)) 1 kind <| PULift.up "extension"
     else "main"
   let events := (a ++ b ++ d ++ e).toList.map effectText
   let row := retry.get id

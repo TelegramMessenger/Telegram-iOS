@@ -32,15 +32,55 @@ def check(bundle, executable, folder, name, timeout):
     return len(observed), time.monotonic() - start
 
 
+def inventory(lines):
+    methods = {}
+    for line in lines:
+        name = line.strip()
+        if not name.startswith("TelegramCoreRustTests."):
+            continue
+        match = re.fullmatch(r"TelegramCoreRustTests\.([A-Za-z_][A-Za-z_0-9]*)/([^/\s]+)", name)
+        if not match:
+            raise ValueError(f"Malformed XCTest identifier: {name}")
+        suite, method = match.groups()
+        names = methods.setdefault(suite, set())
+        if method in names:
+            raise ValueError(f"Duplicate XCTest identifier: {name}")
+        names.add(method)
+    if not methods:
+        raise ValueError("No TelegramCoreRustTests methods discovered")
+    return methods
+
+
+def audit(folder, methods):
+    observed = set()
+    for log in folder.glob("*/test.log"):
+        with log.open(errors="replace") as stream:
+            records = results(stream)
+        for name, status in records.items():
+            if name in observed or name.split(".")[0] != log.parent.name or status != "passed":
+                raise ValueError(f"Unexpected group result: {name} {status}")
+            observed.add(name)
+    expected = {f"{suite}.{method}" for suite, names in methods.items() for method in names}
+    if observed != expected:
+        raise ValueError(f"Missing: {sorted(expected - observed)}. Unexpected: {sorted(observed - expected)}")
+    return len(observed)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run selected offline suites in separate processes using one built macOS XCTest bundle.")
     parser.add_argument("bundle", type=Path)
-    parser.add_argument("suites", nargs="+")
+    parser.add_argument("suites", nargs="*")
+    parser.add_argument("--inventory", type=Path, help="Run and verify every method in a SwiftPM test list")
     parser.add_argument("--xctest", default="xctest")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--timeout", type=int, default=90)
     args = parser.parse_args()
+    if bool(args.inventory) == bool(args.suites):
+        parser.error("Provide either explicit suites or --inventory")
+    if args.inventory:
+        methods = inventory(args.inventory.read_text().splitlines())
+        args.suites = sorted(methods)
     if not args.bundle.is_dir() or args.jobs < 1 or args.timeout < 1:
         parser.error("Provide an existing bundle and positive jobs and timeout")
     if len(set(args.suites)) != len(args.suites) or any(not re.fullmatch("[A-Za-z_][A-Za-z_0-9]*", name) for name in args.suites):
@@ -60,6 +100,8 @@ def main():
                 print(f"{tasks[task]} failed ({error}). See {folder / tasks[task] / 'test.log'}", flush=True)
     if failures:
         raise SystemExit(1)
+    if args.inventory:
+        print(f"Verified {audit(folder, methods)} methods across {len(methods)} classes")
 
 
 if __name__ == "__main__":

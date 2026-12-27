@@ -352,6 +352,7 @@ final class ThemeNetworkContracts: OfflineAccountCase {
         defer { try? FileManager.default.removeItem(at: path) }
         var manager: AccountManager<TelegramAccountManagerTypes>? = AccountManager(basePath: path.path, isTemporary: true, isReadOnly: false, useCaches: false, removeDatabaseOnError: true, accessChallenge: AccountManagerAccessChallenge(prepare: { _ in }, resolve: { current, _ in current }, finishInitialization: {}))
         defer {
+            if let manager { drainManager(manager) }
             manager = nil
             AccountManager<TelegramAccountManagerTypes>.sharedQueue.sync {}
         }

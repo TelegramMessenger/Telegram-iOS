@@ -45,15 +45,17 @@ The equality, formatting and scheduler test helpers use `@[noinline, nospecializ
 
 The three scheduler probes apply a local Lean reducibility attribute to `State.step` and `State.stepAll`. This keeps calls in the instrumented production library. With identical inputs and expectations, the 429-test suite measured 1,724 scheduler lines before this change and 5,874 after it. The other 61 module reports were identical. These 4,150 additional hits reflect where the code ran.
 
+A separate control reran the 545 Rust tests from `e7d3bd21` with typed generic helpers for ChannelEdges, OutboxEdges, SyncEdges and WriteEdges. Passing the generated `ctorElim` function as a value keeps its production implementation visible to LLVM. The original run covered 154,669 lines and the control covered 155,485. The 816-line increase came from the helper change. In the same instrumented build, adding 33 tests covered another 2,340 lines.
+
 ## Reference measurement
 
-At TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`, 545 Rust tests passed in debug, release and compiled coverage mode using 71 probes. All 62 production modules had hits. The [per-module report](coverage.csv) uses the original module names to identify the corresponding generated C files.
+At TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`, 578 Rust tests passed in debug, release and compiled coverage mode using 77 probes. All 62 production modules had hits. The [per-module report](coverage.csv) uses the original module names to identify the corresponding generated C files.
 
 | Generated C | Hit | Total | Coverage |
 |---|---:|---:|---:|
-| Lines | 154,669 | 227,927 | 67.86% |
-| Functions | 3,177 | 8,561 | 37.11% |
-| Branches | 12,104 | 15,814 | 76.54% |
-| Regions | 25,776 | 40,442 | 63.74% |
+| Lines | 157,825 | 227,927 | 69.24% |
+| Functions | 3,317 | 8,561 | 38.75% |
+| Branches | 12,477 | 15,814 | 78.90% |
+| Regions | 26,338 | 40,442 | 65.13% |
 
 Coverage runs use the original 4.36.0 compiler and unoptimized generated code. Review generated helpers separately before attributing a gap to a source decision. Keep the full raw denominator. The ordinary interpreter runs and compiled runs share the same assertions. Each probe projects selected fields, so a pass does not guarantee unobserved side effects or every possible event order.

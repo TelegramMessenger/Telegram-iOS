@@ -7,6 +7,12 @@ open SyncCore.Index (Space IdRange)
 private def same [DecidableEq α] (left right : α) : String :=
   toString (decide (left = right))
 
+@[noinline, nospecialize]
+private def dispatch {α β : Type} {P : Nat → Type} (ctorIdx : α → Nat)
+    (eliminate : (n : Nat) → (value : α) → n = ctorIdx value → P n → β)
+    (fallback : β) (index : Nat) (value : α) (projection : P index) : β :=
+  if valid : index = ctorIdx value then eliminate index value valid projection else fallback
+
 private def numbers (value : String) : Option (List Nat) :=
   if value == "-" then some [] else (value.splitOn ".").mapM String.toNat?
 
@@ -48,26 +54,22 @@ private def callOf (value : String) : Option L1Call := do
   | ["invalidate"] => return .markUnverifiedAll
   | _ => none
 
-@[noinline, nospecialize]
-private def recoverCall (index : Nat) (call : L1Call) (valid : index = call.ctorIdx)
-    (projection : @L1Call.ctorElimType (fun _ => L1Call) index) : L1Call :=
-  L1Call.ctorElim index call valid projection
-
 private def recover (call : L1Call) : L1Call :=
-  match h : call.ctorIdx with
-  | 0 => recoverCall 0 call h.symm ⟨L1Call.storeUpper⟩
-  | 1 => recoverCall 1 call h.symm ⟨L1Call.addHole⟩
-  | 2 => recoverCall 2 call h.symm ⟨L1Call.addHoleEverywhere⟩
-  | 3 => recoverCall 3 call h.symm ⟨L1Call.setAnchor⟩
-  | 4 => recoverCall 4 call h.symm ⟨L1Call.storeFill⟩
-  | 5 => recoverCall 5 call h.symm ⟨L1Call.deleteIds⟩
-  | 6 => recoverCall 6 call h.symm ⟨L1Call.markUnverified⟩
-  | 7 => recoverCall 7 call h.symm ⟨L1Call.closeRange⟩
-  | 8 => recoverCall 8 call h.symm ⟨L1Call.raiseMark⟩
-  | 9 => recoverCall 9 call h.symm ⟨L1Call.storeRandom⟩
-  | 10 => recoverCall 10 call h.symm ⟨L1Call.deleteAsReceived⟩
-  | 11 => recoverCall 11 call h.symm ⟨L1Call.dropAnchor⟩
-  | 12 => recoverCall 12 call h.symm ⟨L1Call.markUnverifiedAll⟩
+  let project := dispatch L1Call.ctorIdx (@L1Call.ctorElim (fun _ => L1Call)) call
+  match call.ctorIdx with
+  | 0 => project 0 call (PULift.up L1Call.storeUpper)
+  | 1 => project 1 call (PULift.up L1Call.addHole)
+  | 2 => project 2 call (PULift.up L1Call.addHoleEverywhere)
+  | 3 => project 3 call (PULift.up L1Call.setAnchor)
+  | 4 => project 4 call (PULift.up L1Call.storeFill)
+  | 5 => project 5 call (PULift.up L1Call.deleteIds)
+  | 6 => project 6 call (PULift.up L1Call.markUnverified)
+  | 7 => project 7 call (PULift.up L1Call.closeRange)
+  | 8 => project 8 call (PULift.up L1Call.raiseMark)
+  | 9 => project 9 call (PULift.up L1Call.storeRandom)
+  | 10 => project 10 call (PULift.up L1Call.deleteAsReceived)
+  | 11 => project 11 call (PULift.up L1Call.dropAnchor)
+  | 12 => project 12 call (PULift.up L1Call.markUnverifiedAll)
   | _ => call
 
 private def idsText (value : List Nat) : String :=
@@ -82,26 +84,22 @@ private def rangeText (range : IdRange) : String :=
 private def rangesText (ranges : List IdRange) : String :=
   if ranges.isEmpty then "-" else String.intercalate "." (ranges.map rangeText)
 
-@[noinline, nospecialize]
-private def projectCall (index : Nat) (call : Call) (valid : index = call.ctorIdx)
-    (projection : @Call.ctorElimType (fun _ => String) index) : String :=
-  Call.ctorElim index call valid projection
-
 private def callText (call : Call) : String :=
-  match h : call.ctorIdx with
-  | 0 => projectCall 0 call h.symm ⟨fun ids => s!"upper/{idsText ids}"⟩
-  | 1 => projectCall 1 call h.symm ⟨fun space lo hi => s!"hole/{spaceText space}/{lo}/{hi}"⟩
-  | 2 => projectCall 2 call h.symm ⟨fun lo hi => s!"all/{lo}/{hi}"⟩
-  | 3 => projectCall 3 call h.symm ⟨fun anchor => s!"anchor/{anchor}"⟩
-  | 4 => projectCall 4 call h.symm ⟨fun space page closed => s!"fill/{spaceText space}/{idsText page}/{rangeText closed}"⟩
-  | 5 => projectCall 5 call h.symm ⟨fun ids => s!"delete/{idsText ids}"⟩
-  | 6 => projectCall 6 call h.symm ⟨fun ids => s!"unverified/{idsText ids}"⟩
-  | 7 => projectCall 7 call h.symm ⟨fun space lo hi => s!"close/{spaceText space}/{lo}/{hi}"⟩
-  | 8 => projectCall 8 call h.symm ⟨fun thread closed top => s!"mark/{thread}/{rangesText closed}/{top}"⟩
-  | 9 => projectCall 9 call h.symm ⟨fun ids => s!"random/{idsText ids}"⟩
-  | 10 => projectCall 10 call h.symm ⟨fun ids => s!"received/{idsText ids}"⟩
-  | 11 => projectCall 11 call h.symm ⟨"drop"⟩
-  | 12 => projectCall 12 call h.symm ⟨"invalidate"⟩
+  let project := dispatch Call.ctorIdx (@Call.ctorElim (fun _ => String)) "unknown call"
+  match call.ctorIdx with
+  | 0 => project 0 call <| PULift.up fun ids => s!"upper/{idsText ids}"
+  | 1 => project 1 call <| PULift.up fun space lo hi => s!"hole/{spaceText space}/{lo}/{hi}"
+  | 2 => project 2 call <| PULift.up fun lo hi => s!"all/{lo}/{hi}"
+  | 3 => project 3 call <| PULift.up fun anchor => s!"anchor/{anchor}"
+  | 4 => project 4 call <| PULift.up fun space page closed => s!"fill/{spaceText space}/{idsText page}/{rangeText closed}"
+  | 5 => project 5 call <| PULift.up fun ids => s!"delete/{idsText ids}"
+  | 6 => project 6 call <| PULift.up fun ids => s!"unverified/{idsText ids}"
+  | 7 => project 7 call <| PULift.up fun space lo hi => s!"close/{spaceText space}/{lo}/{hi}"
+  | 8 => project 8 call <| PULift.up fun thread closed top => s!"mark/{thread}/{rangesText closed}/{top}"
+  | 9 => project 9 call <| PULift.up fun ids => s!"random/{idsText ids}"
+  | 10 => project 10 call <| PULift.up fun ids => s!"received/{idsText ids}"
+  | 11 => project 11 call (PULift.up "drop")
+  | 12 => project 12 call (PULift.up "invalidate")
   | _ => "unknown call"
 
 private def stepOf (value : String) : Option WriteStep := do
@@ -112,45 +110,34 @@ private def stepOf (value : String) : Option WriteStep := do
   | ["raise", n] => return .raiseOverMainHoles (← n.toNat?)
   | _ => none
 
-@[noinline, nospecialize]
-private def projectRawStep (index : Nat) (step : WriteStep) (valid : index = step.ctorIdx)
-    (projection : @WriteStep.ctorElimType (fun _ => Step) index) : Step :=
-  WriteStep.ctorElim index step valid projection
-
 private def recoverStep (step : WriteStep) : Step :=
-  match h : step.ctorIdx with
-  | 0 => projectRawStep 0 step h.symm ⟨fun call => .call (.ofCall (recover call))⟩
-  | 1 => projectRawStep 1 step h.symm ⟨fun space ids closed newest channel => .closeFill space ids (toRange closed) newest channel⟩
-  | 2 => projectRawStep 2 step h.symm ⟨Step.raiseOverMainHoles⟩
-  | _ => .ofStep step
-
-@[noinline, nospecialize]
-private def projectStep (index : Nat) (step : Step) (valid : index = step.ctorIdx)
-    (projection : @Step.ctorElimType (fun _ => String) index) : String :=
-  Step.ctorElim index step valid projection
+  let fallback := Step.ofStep step
+  let project := dispatch WriteStep.ctorIdx (@WriteStep.ctorElim (fun _ => Step)) fallback
+  match step.ctorIdx with
+  | 0 => project 0 step <| PULift.up fun call => .call (.ofCall (recover call))
+  | 1 => project 1 step <| PULift.up fun space ids closed newest channel => .closeFill space ids (toRange closed) newest channel
+  | 2 => project 2 step (PULift.up Step.raiseOverMainHoles)
+  | _ => fallback
 
 private def stepText (step : Step) : String :=
-  match h : step.ctorIdx with
-  | 0 => projectStep 0 step h.symm ⟨fun call => "call/" ++ callText call⟩
-  | 1 => projectStep 1 step h.symm ⟨fun space ids closed newest channel =>
-           s!"close/{spaceText space}/{idsText ids}/{rangeText closed}/{newest}/{channel}"⟩
-  | 2 => projectStep 2 step h.symm ⟨fun n => s!"raise/{n}"⟩
+  let project := dispatch Step.ctorIdx (@Step.ctorElim (fun _ => String)) "unknown step"
+  match step.ctorIdx with
+  | 0 => project 0 step <| PULift.up fun call => "call/" ++ callText call
+  | 1 => project 1 step <| PULift.up fun space ids closed newest channel =>
+           s!"close/{spaceText space}/{idsText ids}/{rangeText closed}/{newest}/{channel}"
+  | 2 => project 2 step <| PULift.up fun n => s!"raise/{n}"
   | _ => "unknown step"
-
-@[noinline, nospecialize]
-private def projectOutcome (index : Nat) (result : Outcome) (valid : index = result.ctorIdx)
-    (projection : @Outcome.ctorElimType (fun _ => String) index) : String :=
-  Outcome.ctorElim index result valid projection
 
 private def stepsText (steps : List Step) : String :=
   String.intercalate ";" (steps.map stepText)
 
 private def outcomeText (result : Outcome) : String :=
-  match h : result.ctorIdx with
-  | 0 => projectOutcome 0 result h.symm ⟨"guarded"⟩
-  | 1 => projectOutcome 1 result h.symm ⟨"raced"⟩
-  | 2 => projectOutcome 2 result h.symm ⟨fun steps => "stale|" ++ stepsText steps⟩
-  | 3 => projectOutcome 3 result h.symm ⟨fun steps => "applied|" ++ stepsText steps⟩
+  let project := dispatch Outcome.ctorIdx (@Outcome.ctorElim (fun _ => String)) "unknown outcome"
+  match result.ctorIdx with
+  | 0 => project 0 result (PULift.up "guarded")
+  | 1 => project 1 result (PULift.up "raced")
+  | 2 => project 2 result <| PULift.up fun steps => "stale|" ++ stepsText steps
+  | 3 => project 3 result <| PULift.up fun steps => "applied|" ++ stepsText steps
   | _ => "unknown outcome"
 
 private def callsText (calls : Array Call) : String :=

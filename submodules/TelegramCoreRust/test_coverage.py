@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from coverage_report import report
+from Roadmap.groups import audit, inventory
 from Roadmap.variants import results
 
 
@@ -33,6 +34,29 @@ class CoverageTests(unittest.TestCase):
             partial.write_text("SF:A.swift\nDA:1,1\n")
             with self.assertRaises(ValueError):
                 report([partial], root)
+
+    def test_group_inventory_requires_each_discovered_method_exactly_once(self):
+        case = "TelegramCoreRustTests.Example/testValues"
+        expected = inventory(["Building for debugging...", case])
+        for invalid in ([], [case, case], [case, "TelegramCoreRustTests.Broken"]):
+            with self.assertRaises(ValueError):
+                inventory(invalid)
+        work = Path(__file__).parent / ".build"
+        work.mkdir(exist_ok=True)
+        with TemporaryDirectory(dir=work) as directory:
+            folder = Path(directory)
+            with self.assertRaises(ValueError):
+                audit(folder, expected)
+            suite = folder / "Example"
+            suite.mkdir()
+            prefix = "Test Case '-[TelegramCoreRustTests.Example testValues]' "
+            (suite / "test.log").write_text("\n".join([prefix + "started.", prefix + "passed (0.01 seconds).",
+                "Test Suite 'Selected tests' passed at noon.", "Executed 1 test, with 0 failures"]))
+            self.assertEqual(audit(folder, expected), 1)
+            with self.assertRaises(ValueError):
+                audit(folder, inventory([case, "TelegramCoreRustTests.Example/testMissing"]))
+            with self.assertRaises(ValueError):
+                audit(folder, inventory(["TelegramCoreRustTests.Example/testDifferent"]))
 
     def test_matrix_requires_completed_consistent_runs(self):
         prefix = "Test Case '-[Target.Suite testName]' "

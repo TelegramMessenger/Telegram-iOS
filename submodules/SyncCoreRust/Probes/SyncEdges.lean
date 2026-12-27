@@ -36,34 +36,42 @@ private def eventOf : String → Option (Sync.Input Nat)
   | "tick" => some (.refresh (.timerFired ⟨0⟩))
   | _ => none
 
+@[noinline, nospecialize]
+private def extract {α : Type} {P : Nat → Type} (idx : α → Nat)
+    (f : (n : Nat) → (v : α) → n = idx v → P n → Nat)
+    (n : Nat) (v : α) (g : P n) : Nat :=
+  if h : n = idx v then f n v h g else panic! "Unexpected domain"
+
 private def inputTag (i : Sync.Input Nat) : Nat :=
-  match h : i.ctorIdx with
-  | 0 => Sync.Input.account.elim (motive := fun _ => Nat) i h (·.ctorIdx)
-  | 1 => Sync.Input.channels.elim (motive := fun _ => Nat) i h (·.ctorIdx)
-  | 2 => Sync.Input.chatList.elim (motive := fun _ => Nat) i h (·.ctorIdx)
-  | 3 => Sync.Input.history.elim (motive := fun _ => Nat) i h (·.ctorIdx)
-  | 4 => Sync.Input.topicList.elim (motive := fun _ => Nat) i h (·.ctorIdx)
-  | 5 => Sync.Input.readState.elim (motive := fun _ => Nat) i h (·.ctorIdx)
-  | 6 => Sync.Input.outbox.elim (motive := fun _ => Nat) i h (·.ctorIdx)
-  | 7 => Sync.Input.priority.elim (motive := fun _ => Nat) i h (·.ctorIdx)
-  | 8 => Sync.Input.refs.elim (motive := fun _ => Nat) i h (·.ctorIdx)
-  | 9 => Sync.Input.counters.elim (motive := fun _ => Nat) i h (·.ctorIdx)
-  | 10 => Sync.Input.refresh.elim (motive := fun _ => Nat) i h (·.ctorIdx)
+  let project := extract Sync.Input.ctorIdx (@Sync.Input.ctorElim Nat (fun _ => Nat))
+  match i.ctorIdx with
+  | 0 => project 0 i (PULift.up (·.ctorIdx))
+  | 1 => project 1 i (PULift.up (·.ctorIdx))
+  | 2 => project 2 i (PULift.up (·.ctorIdx))
+  | 3 => project 3 i (PULift.up (·.ctorIdx))
+  | 4 => project 4 i (PULift.up (·.ctorIdx))
+  | 5 => project 5 i (PULift.up (·.ctorIdx))
+  | 6 => project 6 i (PULift.up (·.ctorIdx))
+  | 7 => project 7 i (PULift.up (·.ctorIdx))
+  | 8 => project 8 i (PULift.up (·.ctorIdx))
+  | 9 => project 9 i (PULift.up (·.ctorIdx))
+  | 10 => project 10 i (PULift.up (·.ctorIdx))
   | _ => panic! "Unknown Input domain"
 
 private def effectTag (e : Sync.Effect Nat) : Nat :=
-  match h : e.ctorIdx with
-  | 0 => Sync.Effect.account.elim (motive := fun _ => Nat) e h (·.ctorIdx)
-  | 1 => Sync.Effect.channels.elim (motive := fun _ => Nat) e h (·.ctorIdx)
-  | 2 => Sync.Effect.chatList.elim (motive := fun _ => Nat) e h (·.ctorIdx)
-  | 3 => Sync.Effect.history.elim (motive := fun _ => Nat) e h (·.ctorIdx)
-  | 4 => Sync.Effect.topicList.elim (motive := fun _ => Nat) e h (·.ctorIdx)
-  | 5 => Sync.Effect.readState.elim (motive := fun _ => Nat) e h (·.ctorIdx)
-  | 6 => Sync.Effect.outbox.elim (motive := fun _ => Nat) e h (·.ctorIdx)
-  | 7 => Sync.Effect.priority.elim (motive := fun _ => Nat) e h (·.ctorIdx)
-  | 8 => Sync.Effect.refs.elim (motive := fun _ => Nat) e h (·.ctorIdx)
-  | 9 => Sync.Effect.counters.elim (motive := fun _ => Nat) e h (·.ctorIdx)
-  | 10 => Sync.Effect.refresh.elim (motive := fun _ => Nat) e h (·.ctorIdx)
+  let project := extract Sync.Effect.ctorIdx (@Sync.Effect.ctorElim Nat (fun _ => Nat))
+  match e.ctorIdx with
+  | 0 => project 0 e (PULift.up (·.ctorIdx))
+  | 1 => project 1 e (PULift.up (·.ctorIdx))
+  | 2 => project 2 e (PULift.up (·.ctorIdx))
+  | 3 => project 3 e (PULift.up (·.ctorIdx))
+  | 4 => project 4 e (PULift.up (·.ctorIdx))
+  | 5 => project 5 e (PULift.up (·.ctorIdx))
+  | 6 => project 6 e (PULift.up (·.ctorIdx))
+  | 7 => project 7 e (PULift.up (·.ctorIdx))
+  | 8 => project 8 e (PULift.up (·.ctorIdx))
+  | 9 => project 9 e (PULift.up (·.ctorIdx))
+  | 10 => project 10 e (PULift.up (·.ctorIdx))
   | _ => panic! "Unknown Effect domain"
 
 private def runOf (flow : String) : Option (Sync.Stepped Nat × List String) := do

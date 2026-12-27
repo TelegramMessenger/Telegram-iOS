@@ -1,0 +1,1 @@
+{"id":"suggested-post.release.fractional-ton","input":{"value":"1","ton":true,"nanos":1},"expected":{"stored":[[1,"1",1],null,null],"nilKeys":["ts","st"],"wire":[8,[1,"1",0],null],"same":true}}

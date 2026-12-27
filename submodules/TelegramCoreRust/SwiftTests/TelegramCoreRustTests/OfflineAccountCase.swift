@@ -160,6 +160,13 @@ class OfflineAccountCase: XCTestCase {
         return try XCTUnwrap(success.with { $0 }, file: file, line: line)
     }
 
+    func drainManager(_ manager: AccountManager<TelegramAccountManagerTypes>) {
+        AccountManager<TelegramAccountManagerTypes>.sharedQueue.sync {}
+        _ = try? first(manager.mediaBox.storageBox.all())
+        _ = try? first(manager.mediaBox.cacheStorageBox.all())
+        manager.mediaBox.dataQueue.sync {}
+    }
+
     func withAccount(_ body: (Account, ScriptedEngine) throws -> Void) throws {
         _ = contractLogger
         initializeAccountManagement()
@@ -181,6 +188,7 @@ class OfflineAccountCase: XCTestCase {
         var account: Account? = Account(accountManager: manager, id: AccountRecordId(rawValue: 1), basePath: directory.path, testingEnvironment: true, postbox: postbox, network: network, networkArguments: arguments, peerId: PeerId(1000), auxiliaryMethods: auxiliary, supplementary: true, isSupportUser: false)
         defer {
             account = nil
+            drainManager(manager)
             _ = try? first(postbox.transaction { _ in true })
             _ = try? first(postbox.mediaBox.storageBox.all())
             _ = try? first(postbox.mediaBox.cacheStorageBox.all())
