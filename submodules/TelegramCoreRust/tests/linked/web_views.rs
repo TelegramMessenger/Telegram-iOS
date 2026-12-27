@@ -52,13 +52,7 @@ fn theme() -> Bytes {
     data_json(r##"{"bg_color":"#101010"}"##)
 }
 fn platform() -> Bytes {
-    text(
-        if std::env::var_os("TELEGRAM_CORE_SIMULATOR").is_some_and(|id| !id.is_empty()) {
-            "ios"
-        } else {
-            "macos"
-        },
-    )
+    text(super::reference_platform())
 }
 fn updates() -> Bytes {
     words(&[0x74ae4240, VECTOR, 0, VECTOR, 0, VECTOR, 0, 7200, 0])

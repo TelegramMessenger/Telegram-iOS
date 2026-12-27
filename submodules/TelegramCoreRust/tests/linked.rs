@@ -1,5 +1,7 @@
 #[path = "linked/accounts.rs"]
 mod accounts;
+#[path = "linked/admin_logs.rs"]
+mod admin_logs;
 #[path = "linked/boosts.rs"]
 mod boosts;
 #[path = "linked/cached_channels.rs"]
@@ -11,6 +13,12 @@ mod cached_users;
 #[path = "linked/channels.rs"]
 mod channels;
 mod common;
+#[path = "linked/communities.rs"]
+mod communities;
+#[path = "linked/contact_requests.rs"]
+mod contact_requests;
+#[path = "linked/enqueue.rs"]
+mod enqueue;
 #[path = "linked/entities.rs"]
 mod entities;
 #[path = "linked/files.rs"]
@@ -37,6 +45,8 @@ mod pins;
 mod poll_requests;
 #[path = "linked/polls.rs"]
 mod polls;
+#[path = "linked/quick_replies.rs"]
+mod quick_replies;
 #[path = "linked/reactions_rpc.rs"]
 mod reactions_rpc;
 #[path = "linked/reply_threads.rs"]
@@ -47,12 +57,30 @@ mod stars;
 mod sticker_requests;
 #[path = "linked/stories.rs"]
 mod stories;
+#[path = "linked/story_lists.rs"]
+mod story_lists;
+#[path = "linked/themes.rs"]
+mod themes;
 #[path = "linked/translations.rs"]
 mod translations;
+#[path = "linked/uploads.rs"]
+mod uploads;
 #[path = "linked/users.rs"]
 mod users;
+#[path = "linked/web_previews.rs"]
+mod web_previews;
 #[path = "linked/web_views.rs"]
 mod web_views;
+
+fn reference_platform() -> &'static str {
+    if cfg!(target_os = "ios")
+        || std::env::var_os("TELEGRAM_CORE_SIMULATOR").is_some_and(|id| !id.is_empty())
+    {
+        "ios"
+    } else {
+        "macos"
+    }
+}
 
 fn require_linked_backend() {
     assert!(
