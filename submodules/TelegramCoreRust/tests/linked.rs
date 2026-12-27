@@ -15,6 +15,8 @@ mod entities;
 mod files;
 #[path = "linked/folders.rs"]
 mod folders;
+#[path = "linked/forums_rpc.rs"]
+mod forums_rpc;
 #[path = "linked/groups.rs"]
 mod groups;
 #[path = "linked/input_pages.rs"]
@@ -23,8 +25,12 @@ mod input_pages;
 mod pins;
 #[path = "linked/polls.rs"]
 mod polls;
+#[path = "linked/reactions_rpc.rs"]
+mod reactions_rpc;
 #[path = "linked/users.rs"]
 mod users;
+#[path = "linked/web_views.rs"]
+mod web_views;
 
 fn require_linked_backend() {
     assert!(
