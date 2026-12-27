@@ -3,7 +3,7 @@ import XCTest
 import Postbox
 @testable import TelegramCore
 
-final class CacheUsageContracts: XCTestCase {
+final class CacheUsageContracts: OfflineAccountCase {
     private struct Resource {
         let name: String
         let peer: PeerId
@@ -12,6 +12,90 @@ final class CacheUsageContracts: XCTestCase {
         var partial = false
 
         var id: MediaResourceId { MediaResourceId(name) }
+    }
+
+    private struct IndexedResource {
+        let id: MediaResourceId
+        let message: MessageId?
+        let type: UInt8
+        let size: Int64
+
+        init(_ name: String, _ message: MessageId?, _ type: UInt8, _ size: Int64) {
+            self.id = MediaResourceId(name)
+            self.message = message
+            self.type = type
+            self.size = size
+        }
+    }
+
+    private func indexResources(_ resources: [IndexedResource], in storage: StorageBox) {
+        storage.batchAdd(items: resources.map { item in
+            let reference = StorageBox.Reference(
+                peerId: item.message?.peerId.toInt64() ?? 0,
+                messageNamespace: UInt8(item.message?.namespace ?? 0), messageId: item.message?.id ?? 0
+            )
+            return (reference: reference, id: Data(item.id.stringRepresentation.utf8), contentType: item.type, size: item.size)
+        })
+    }
+
+    private func cloudMessage(_ peer: Int64, _ id: Int32) -> MessageId {
+        MessageId(peerId: PeerId(peer), namespace: Namespaces.Message.Cloud, id: id)
+    }
+
+    private func storedMessage(_ id: MessageId, media: [Media] = [], attributes: [MessageAttribute] = []) -> StoreMessage {
+        StoreMessage(
+            id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil,
+            timestamp: 7200 + id.id, flags: [.Incoming], tags: [], globalTags: [], localTags: [],
+            forwardInfo: nil, authorId: id.peerId, text: "Message \(id.id)", attributes: attributes, media: media
+        )
+    }
+
+    private func message(_ id: MessageId, media: [Media] = [], attributes: [MessageAttribute] = []) -> Message {
+        Message(
+            stableId: UInt32(id.id), stableVersion: 0, id: id, globallyUniqueId: nil, groupingKey: nil,
+            groupInfo: nil, threadId: nil, timestamp: 7200 + id.id, flags: [.Incoming], tags: [], globalTags: [],
+            localTags: [], customTags: [], forwardInfo: nil, author: nil, text: "Cached \(id.id)",
+            attributes: attributes, media: media, peers: .init(), associatedMessages: .init(),
+            associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:]
+        )
+    }
+
+    private func installMessages(_ messages: [StoreMessage], visiblePeers: [PeerId], in account: Account) throws {
+        _ = try first(account.postbox.transaction { transaction in
+            _ = transaction.addMessages(messages, location: .Random)
+            for peer in visiblePeers {
+                transaction.updatePeerChatListInclusion(peer, inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: nil, minTimestamp: nil))
+            }
+        })
+    }
+
+    private func writeResource(_ item: IndexedResource, to box: MediaBox) throws {
+        try Data(repeating: 7, count: Int(item.size)).write(to: URL(fileURLWithPath: box.storePathsForId(item.id).complete))
+    }
+
+    private func representation(_ id: Int64) -> TelegramMediaImageRepresentation {
+        TelegramMediaImageRepresentation(
+            dimensions: PixelDimensions(width: 32, height: 24), resource: LocalFileMediaResource(fileId: id),
+            progressiveSizes: [], immediateThumbnailData: nil
+        )
+    }
+
+    private func image(_ id: Int64, resources: [Int64]) -> TelegramMediaImage {
+        TelegramMediaImage(imageId: MediaId(namespace: Namespaces.Media.CloudImage, id: id), representations: resources.map(representation), immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
+    }
+
+    private func mediaFile(_ id: Int64, mimeType: String = "application/octet-stream", attributes: [TelegramMediaFileAttribute] = []) -> TelegramMediaFile {
+        TelegramMediaFile(
+            fileId: MediaId(namespace: Namespaces.Media.CloudFile, id: id), partialReference: nil,
+            resource: LocalFileMediaResource(fileId: id), previewRepresentations: [],
+            videoThumbnails: [], immediateThumbnailData: nil, mimeType: mimeType, size: nil,
+            attributes: attributes, alternativeRepresentations: []
+        )
+    }
+
+    private func writeBytes(_ count: Int, at path: URL) throws {
+        try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 7, count: count).write(to: path)
     }
 
     private func withDirectory(_ body: (URL) throws -> Void) throws {
@@ -79,6 +163,202 @@ final class CacheUsageContracts: XCTestCase {
             Thread.sleep(forTimeInterval: 0.02)
         } while Date() < deadline
         XCTAssertEqual(observed, expected, file: file, line: line)
+    }
+
+    func testCollectedStorageUsageMapsEveryContentTypeAndFiltersInvisiblePeers() throws {
+        try withAccount { account, _ in
+            let box = account.postbox.mediaBox
+            let empty = try first(_internal_collectStorageUsageStats(account: account))
+            XCTAssertTrue(empty.totalStats.categories.isEmpty)
+            XCTAssertTrue(empty.peers.isEmpty)
+
+            indexResources([IndexedResource("generated-cache", nil, 0, 10)], in: box.cacheStorageBox)
+            let generatedOnly = try first(_internal_collectStorageUsageStats(account: account))
+            XCTAssertEqual(generatedOnly.totalStats.categories.mapValues(\.size), [.misc: 10])
+            XCTAssertEqual(generatedOnly.totalStats.categories[.misc]?.messages, [:])
+
+            let visible = PeerId(11)
+            let unlisted = PeerId(12)
+            try seedUsers([11, 12, 13], in: account)
+            try installMessages([storedMessage(cloudMessage(11, 1)), storedMessage(cloudMessage(12, 1))], visiblePeers: [visible], in: account)
+            _ = try first(account.postbox.transaction { transaction in
+                transaction.updatePeerChatListInclusion(unlisted, inclusion: .notIncluded)
+                transaction.updatePeerChatListInclusion(PeerId(13), inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: nil, minTimestamp: 1))
+            })
+            var visibleRows: [IndexedResource] = []
+            for offset in 0 ..< 11 {
+                let id = cloudMessage(11, Int32(offset + 1))
+                let rawType: UInt8 = offset == 10 ? 200 : UInt8(offset)
+                let size = Int64(11 + offset)
+                visibleRows.append(IndexedResource("aggregate-\(offset)", id, rawType, size))
+            }
+            indexResources(visibleRows + [
+                IndexedResource("unlisted-file", cloudMessage(12, 1), 4, 22),
+                IndexedResource("missing-peer-file", cloudMessage(404, 1), 4, 23),
+                IndexedResource("anonymous-file", nil, 0, 24),
+                IndexedResource("zero-size-file", cloudMessage(13, 1), 4, 0)
+            ], in: box.storageBox)
+
+            let stats = try first(_internal_collectStorageUsageStats(account: account))
+            XCTAssertEqual(stats.totalStats.categories.mapValues(\.size), [
+                .photos: 12, .videos: 13, .music: 14, .files: 60,
+                .stickers: 17, .avatars: 18, .misc: 101, .stories: 20
+            ])
+            XCTAssertEqual(Set(stats.peers.keys), [visible])
+            XCTAssertEqual(stats.peers[visible]?.peer.id, visible)
+            XCTAssertEqual(stats.peers[visible]?.stats.categories.mapValues(\.size), [
+                .photos: 12, .videos: 13, .music: 14, .files: 15,
+                .stickers: 17, .avatars: 18, .misc: 67, .stories: 20
+            ])
+            XCTAssertEqual(stats.totalStats.categories[.files]?.messages, [
+                cloudMessage(11, 5): 15, cloudMessage(12, 1): 22, cloudMessage(404, 1): 23
+            ])
+            XCTAssertEqual(stats.peers[visible]?.stats.categories[.misc]?.messages, [
+                cloudMessage(11, 6): 16, cloudMessage(11, 9): 19, cloudMessage(11, 11): 21
+            ])
+            XCTAssertGreaterThan(stats.deviceAvailableSpace, 0)
+            XCTAssertLessThanOrEqual(stats.deviceFreeSpace, stats.deviceAvailableSpace)
+        }
+    }
+
+    func testRenderingStorageMessagesUsesPreloadedRowsAndHidesSelfExpiringMedia() throws {
+        try withAccount { account, _ in
+            try seedUsers([11, 12], in: account)
+            let expiring = AutoclearTimeoutMessageAttribute(timeout: 8, countdownBeginTime: nil)
+            let visible1 = cloudMessage(11, 1)
+            let visible2 = cloudMessage(11, 2)
+            let visibleExpiring = cloudMessage(11, 3)
+            let unlisted = cloudMessage(12, 1)
+            let missing = cloudMessage(11, 88)
+            let cached = cloudMessage(99, 1)
+            let cachedExpiring = cloudMessage(99, 2)
+            let excluded = cloudMessage(99, 3)
+            try installMessages([
+                storedMessage(visible1), storedMessage(visible2), storedMessage(visibleExpiring, attributes: [expiring]),
+                storedMessage(unlisted)
+            ], visiblePeers: [PeerId(11)], in: account)
+            _ = try first(account.postbox.transaction { transaction in
+                transaction.updatePeerChatListInclusion(PeerId(12), inclusion: .notIncluded)
+            })
+            let stats = StorageUsageStats(categories: [
+                .photos: .init(size: 100, messages: [visible1: 33, visible2: 27, visibleExpiring: 20, unlisted: 11, missing: 9]),
+                .files: .init(size: 25, messages: [visible1: 12, cached: 10, cachedExpiring: 3]),
+                .videos: .init(size: 3, messages: [excluded: 3])
+            ])
+            let rendered = try first(_internal_renderStorageUsageStatsMessages(
+                account: account, stats: stats, categories: [.photos, .files], existingMessages: [
+                    cached: message(cached), cachedExpiring: message(cachedExpiring, attributes: [expiring]), excluded: message(excluded)
+                ]
+            ))
+            XCTAssertEqual(Set(rendered.keys), [visible1, visible2, cached])
+            XCTAssertEqual(rendered[visible1]?.text, "Message 1")
+            XCTAssertEqual(rendered[cached]?.text, "Cached 1")
+            let noCategories = try first(_internal_renderStorageUsageStatsMessages(account: account, stats: stats, categories: [], existingMessages: [:]))
+            XCTAssertTrue(noCategories.isEmpty)
+        }
+    }
+
+    func testRenderingStorageMessagesKeepsTheThousandLargestRows() throws {
+        try withAccount { account, _ in
+            let ids = (1 ... 1001).map { cloudMessage(11, Int32($0)) }
+            let messages = Dictionary(uniqueKeysWithValues: ids.map { ($0, message($0)) })
+            let sizes = Dictionary(uniqueKeysWithValues: ids.map { ($0, Int64($0.id)) })
+            let stats = StorageUsageStats(categories: [.files: .init(size: 501_501, messages: sizes)])
+            let rendered = try first(_internal_renderStorageUsageStatsMessages(account: account, stats: stats, categories: [.files], existingMessages: messages))
+            XCTAssertEqual(rendered.count, 1000)
+            XCTAssertNil(rendered[cloudMessage(11, 1)])
+            XCTAssertNotNil(rendered[cloudMessage(11, 2)])
+            XCTAssertNotNil(rendered[cloudMessage(11, 1001)])
+        }
+    }
+
+    func testLegacyCacheUsageCollectsMessageResourcesAndRecursiveCacheFiles() throws {
+        try withAccount { account, _ in
+            try seedUsers([11], in: account)
+            let box = account.postbox.mediaBox
+            let photo = image(101, resources: [101, 105])
+            let dimensions = PixelDimensions(width: 32, height: 24)
+            let video = mediaFile(102, mimeType: "video/mp4", attributes: [.Video(duration: 2, size: dimensions, flags: [], preloadSize: nil, coverTime: nil, videoCodec: nil)])
+            let music = mediaFile(103, mimeType: "audio/mpeg", attributes: [.Audio(isVoice: false, duration: 2, title: nil, performer: nil, waveform: nil)])
+            let file = mediaFile(104)
+            let assets: [(MessageId, Media, IndexedResource)] = [
+                (cloudMessage(11, 1), photo, IndexedResource("telegram-local-file-101", cloudMessage(11, 1), 1, 11)),
+                (cloudMessage(11, 2), video, IndexedResource("telegram-local-file-102", cloudMessage(11, 2), 2, 12)),
+                (cloudMessage(11, 3), music, IndexedResource("telegram-local-file-103", cloudMessage(11, 3), 3, 13)),
+                (cloudMessage(11, 4), file, IndexedResource("telegram-local-file-104", cloudMessage(11, 4), 4, 14))
+            ]
+            try installMessages(assets.map { storedMessage($0.0, media: [$0.1]) }, visiblePeers: [PeerId(11)], in: account)
+            let secondPhoto = IndexedResource("telegram-local-file-105", cloudMessage(11, 1), 1, 15)
+            let orphan = IndexedResource("legacy-orphan-cache", nil, 0, 16)
+            let dangling = IndexedResource("legacy-dangling-cache", cloudMessage(11, 90), 4, 17)
+            let missing = IndexedResource("legacy-missing-cache", cloudMessage(11, 1), 1, 18)
+            let scanTail = IndexedResource("legacy-scan-tail", nil, 0, 0)
+            let assetResources = assets.map { $0.2 }
+            for item in assetResources + [secondPhoto, orphan, dangling] {
+                try writeResource(item, to: box)
+            }
+            indexResources(assetResources + [secondPhoto, orphan, dangling, missing, scanTail], in: box.storageBox)
+
+            let base = URL(fileURLWithPath: box.basePath, isDirectory: true)
+            try writeBytes(21, at: base.appendingPathComponent("cache/fixture-regular"))
+            try writeBytes(22, at: base.appendingPathComponent("animation-cache/nested/fixture-animation"))
+            try writeBytes(23, at: base.appendingPathComponent("short-cache/fixture-short"))
+            try writeBytes(0, at: base.appendingPathComponent("cache/fixture-empty"))
+            try writeBytes(99, at: base.appendingPathComponent("cache/.fixture-hidden"))
+            let scratch = URL(fileURLWithPath: account.basePath, isDirectory: true).appendingPathComponent("fixture-extra")
+            let additional = scratch.appendingPathComponent("nested/fixture-temp")
+            try writeBytes(43, at: additional)
+            let alias = scratch.appendingPathComponent("fixture-alias")
+            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: additional)
+            let logs = URL(fileURLWithPath: account.basePath, isDirectory: true).appendingPathComponent("fixture-logs")
+            try writeBytes(55, at: logs.appendingPathComponent("fixture.log"))
+
+            let output = try first(_internal_collectCacheUsageStats(account: account, additionalCachePaths: [scratch.path], logFilesPath: logs.path))
+            guard case let .result(stats) = output else { return XCTFail("Expected a completed cache report") }
+            XCTAssertEqual(stats.media[PeerId(11)]?[.image]?[try XCTUnwrap(photo.id)], 26)
+            XCTAssertEqual(stats.media[PeerId(11)]?[.video]?[video.fileId], 12)
+            XCTAssertEqual(stats.media[PeerId(11)]?[.audio]?[music.fileId], 13)
+            XCTAssertEqual(stats.media[PeerId(11)]?[.file]?[file.fileId], 14)
+            XCTAssertEqual(Set(stats.mediaResourceIds[try XCTUnwrap(photo.id)] ?? []), [assets[0].2.id, secondPhoto.id])
+            XCTAssertEqual(stats.peers[PeerId(11)]?.id, PeerId(11))
+            XCTAssertEqual(stats.otherSize, 16)
+            XCTAssertEqual(stats.cacheSize, 66)
+            let orphanPaths = box.storePathsForId(orphan.id)
+            XCTAssertEqual(Set(stats.otherPaths), [orphanPaths.complete, orphanPaths.partial, "cache/fixture-regular", "animation-cache/nested/fixture-animation", "short-cache/fixture-short"])
+            func directoryIdentity(_ url: URL) -> [NSNumber]? {
+                guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                      let device = attributes[.systemNumber] as? NSNumber,
+                      let inode = attributes[.systemFileNumber] as? NSNumber else {
+                    return nil
+                }
+                return [device, inode]
+            }
+            let scratchIdentity = try XCTUnwrap(directoryIdentity(scratch))
+            let nestedIdentity = try XCTUnwrap(directoryIdentity(additional.deletingLastPathComponent()))
+            let fixturePaths = Set(stats.tempPaths.compactMap { path -> String? in
+                let entry = URL(fileURLWithPath: path)
+                let parentIdentity = directoryIdentity(entry.deletingLastPathComponent())
+                if parentIdentity == scratchIdentity {
+                    return entry.lastPathComponent
+                }
+                if parentIdentity == nestedIdentity {
+                    return "nested/\(entry.lastPathComponent)"
+                }
+                return nil
+            })
+            #if os(iOS)
+            XCTAssertEqual(fixturePaths, ["nested", "nested/fixture-temp", "fixture-alias"])
+            #else
+            XCTAssertEqual(fixturePaths, ["nested/fixture-temp", "fixture-alias"])
+            #endif
+            let allocated = try XCTUnwrap(additional.resourceValues(forKeys: [.fileAllocatedSizeKey]).fileAllocatedSize)
+            #if os(macOS)
+            XCTAssertEqual(stats.tempSize, Int64(allocated))
+            #else
+            XCTAssertGreaterThanOrEqual(stats.tempSize, Int64(allocated))
+            #endif
+            XCTAssertGreaterThanOrEqual(stats.immutableSize, 55)
+        }
     }
 
     func testAutomaticCacheEvictionUsesStoredPeerTypeExceptionsAndStoryPolicy() throws {

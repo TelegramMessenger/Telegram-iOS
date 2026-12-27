@@ -1,9 +1,432 @@
 import Foundation
 import Postbox
+import SwiftSignalKit
 @testable import TelegramCore
 import XCTest
 
-final class InvitationContracts: XCTestCase {
+private enum InvitationObservation<Value, Failure> {
+    case value(Value)
+    case failure(Failure)
+}
+
+private func inviteString(_ text: String) -> Data {
+    let bytes = Data(text.utf8)
+    precondition(bytes.count < 254)
+    return Data([UInt8(bytes.count)]) + bytes + Data(count: (4 - (bytes.count + 1) % 4) % 4)
+}
+
+private func inviteWire(_ link: String, date: UInt32 = 80, flags: UInt32 = 0, title: String? = nil, count: UInt32? = nil, price: Int64? = nil) -> Data {
+    let fields = flags | (title == nil ? 0 : 0x100) | (count == nil ? 0 : 8) | (price == nil ? 0 : 0x200)
+    var data = wireWords(0xa22cbd96, fields) + inviteString(link) + wireLong(1000) + wireWords(date)
+    if let count { data += wireWords(count) }
+    if let title { data += inviteString(title) }
+    if let price { data += wireWords(0x05416d58, 300) + wireLong(price) }
+    return data
+}
+
+private func invitesWire(_ links: [Data], total: UInt32, users: [Data] = []) -> Data {
+    wireWords(0xbdc62dcc, total) + wireVector(links) + wireVector(users)
+}
+
+private func importerWire(_ id: Int64, date: UInt32, about: String? = nil, approver: Int64? = nil, folder: Bool = false) -> Data {
+    let flags: UInt32 = (folder ? 8 : 0) | (about == nil ? 0 : 4) | (approver == nil ? 0 : 2)
+    var data = wireWords(0x8c5adfd9, flags) + wireLong(id) + wireWords(date)
+    if let about { data += inviteString(about) }
+    if let approver { data += wireLong(approver) }
+    return data
+}
+
+private func importersWire(_ rows: [Data], total: UInt32) -> Data {
+    wireWords(0x81b6b00a, total) + wireVector(rows) + wireVector([])
+}
+
+private func inviteInputGroup(_ id: Int64) -> Data {
+    wireWords(0x35a95cb9) + wireLong(id)
+}
+
+private func inviteInputChannel(_ id: Int64) -> Data {
+    wireWords(0x27bcbbfc) + wireLong(id) + wireLong(id + 1000)
+}
+
+private func inviteInputUser(_ id: Int64) -> Data {
+    wireWords(0xf21158c6) + wireLong(id) + wireLong(id + 1000)
+}
+
+private func inviteUserEmpty(_ id: Int64) -> Data {
+    wireWords(0xd3bc4b7a) + wireLong(id)
+}
+
+final class InvitationContracts: OfflineAccountCase {
+    func testOfflineCreateAndEditSerializeOptionalFieldsAndClassifyFailures() throws {
+        try withAccount { account, engine in
+            let group = try seedInviteGroup(81, account: account)
+            let link = "https://example.test/invite"
+            let created = inviteWire(link, flags: 0x60, title: "Paid", count: 9, price: 25)
+            let edited = inviteWire(link, date: 91, title: "Edited", count: 8)
+            engine.enqueue("messages.exportChatInvite", [.value(created), .error("CHAT_ADMIN_REQUIRED")])
+            engine.enqueue("messages.editExportedChatInvite", [
+                .value(wireWords(0x1871be50) + edited + wireVector([inviteUserEmpty(77)])),
+                .value(wireWords(0x222600ef) + edited + created + wireVector([])),
+                .error("INVITE_HASH_EXPIRED")
+            ])
+            let pricing = StarsSubscriptionPricing(period: 300, amount: StarsAmount(value: 25, nanos: 0))
+            let create = _internal_createPeerExportedInvitation(
+                account: account, peerId: group, title: "Paid", expireDate: 120, usageLimit: 20, requestNeeded: true, subscriptionPricing: pricing
+            )
+            guard case let .value(invite?) = try observeInvitation(create),
+                  case let .link(resultLink, title, permanent, approval, revoked, admin, date, _, _, _, count, _, resultPrice) = invite else {
+                return XCTFail("Expected a created invite")
+            }
+            XCTAssertEqual(resultLink, link)
+            XCTAssertEqual(title, "Paid")
+            XCTAssertTrue(permanent)
+            XCTAssertTrue(approval)
+            XCTAssertFalse(revoked)
+            XCTAssertEqual(admin, account.peerId)
+            XCTAssertEqual(date, 80)
+            XCTAssertEqual(count, 9)
+            XCTAssertEqual(resultPrice, pricing)
+
+            let edit = _internal_editPeerExportedInvitation(account: account, peerId: group, link: link, title: "Edited", expireDate: 130, usageLimit: 17, requestNeeded: false)
+            guard case let .value(changed?) = try observeInvitation(edit) else { return XCTFail("Expected an edited invite") }
+            XCTAssertEqual(changed.link, link)
+            XCTAssertEqual(changed.date, 91)
+            XCTAssertEqual(try first(account.postbox.transaction { $0.getPeer(PeerId(77))?.id }), PeerId(77))
+            let minimalEdit = _internal_editPeerExportedInvitation(account: account, peerId: group, link: link, title: nil, expireDate: nil, usageLimit: nil, requestNeeded: nil)
+            guard case .value(nil) = try observeInvitation(minimalEdit) else { return XCTFail("Expected an unhandled edit replacement") }
+            guard case .failure(.generic) = try observeInvitation(minimalEdit) else { return XCTFail("Expected generic edit error") }
+            let minimalCreate = _internal_createPeerExportedInvitation(account: account, peerId: group, title: nil, expireDate: nil, usageLimit: nil, requestNeeded: false, subscriptionPricing: nil)
+            guard case .failure(.generic) = try observeInvitation(minimalCreate) else { return XCTFail("Expected generic create error") }
+
+            XCTAssertEqual(engine.payloads("messages.exportChatInvite"), [
+                wireWords(0xa455de90, 0x3b) + inviteInputGroup(81) + wireWords(120, 20) + inviteString("Paid") + wireWords(0x05416d58, 300) + wireLong(25),
+                wireWords(0xa455de90, 0) + inviteInputGroup(81)
+            ])
+            let basicEdit = wireWords(0xbdca2f75, 0) + inviteInputGroup(81) + inviteString(link)
+            XCTAssertEqual(engine.payloads("messages.editExportedChatInvite"), [
+                wireWords(0xbdca2f75, 0x1b) + inviteInputGroup(81) + inviteString(link) + wireWords(130, 17, 0xbc799737) + inviteString("Edited"),
+                basicEdit, basicEdit
+            ])
+        }
+    }
+
+    func testOfflinePermanentReplacementUpdatesGroupAndChannelCachesOnlyForPermanentLinks() throws {
+        try withAccount { account, engine in
+            let group = try seedInviteGroup(81, account: account)
+            let channel = try seedInviteChannel(82, account: account)
+            let old = "https://example.test/old"
+            let new = "https://example.test/new"
+            let replacement = wireWords(0x222600ef) + inviteWire(old, flags: 0x21) + inviteWire(new, flags: 0x20) + wireVector([])
+            let ordinary = wireWords(0x222600ef) + inviteWire(old, flags: 1) + inviteWire("other") + wireVector([])
+            let single = wireWords(0x1871be50) + inviteWire(old, flags: 1) + wireVector([])
+            engine.enqueue("messages.editExportedChatInvite", [.value(replacement), .value(replacement), .value(ordinary), .value(single), .error("INVITE_HASH_EXPIRED")])
+            _ = try first(account.postbox.transaction { transaction in
+                transaction.updatePeerCachedData(peerIds: [group, channel]) { id, _ in
+                    if id == group { return CachedGroupData().withUpdatedAbout("Group details") }
+                    return CachedChannelData().withUpdatedAbout("Channel details")
+                }
+            })
+            for id in [group, channel] {
+                guard case let .value(.replace(previous, next)?) = try observeInvitation(_internal_revokePeerExportedInvitation(account: account, peerId: id, link: old)) else {
+                    return XCTFail("Expected a permanent replacement")
+                }
+                XCTAssertEqual(previous.link, old)
+                XCTAssertEqual(next.link, new)
+                XCTAssertTrue(previous.isRevoked)
+                XCTAssertFalse(next.isRevoked)
+            }
+            let groupCache = try first(account.postbox.transaction { $0.getPeerCachedData(peerId: group) as? CachedGroupData })
+            let channelCache = try first(account.postbox.transaction { $0.getPeerCachedData(peerId: channel) as? CachedChannelData })
+            XCTAssertEqual(groupCache?.exportedInvitation?.link, new)
+            XCTAssertEqual(groupCache?.about, "Group details")
+            XCTAssertEqual(channelCache?.exportedInvitation?.link, new)
+            XCTAssertEqual(channelCache?.about, "Channel details")
+
+            let revoke = _internal_revokePeerExportedInvitation(account: account, peerId: channel, link: old)
+            guard case let .value(.replace(_, next)?) = try observeInvitation(revoke) else { return XCTFail("Expected regular replacement") }
+            XCTAssertFalse(next.isPermanent)
+            guard case let .value(.update(revoked)?) = try observeInvitation(revoke) else { return XCTFail("Expected single updated invite") }
+            XCTAssertTrue(revoked.isRevoked)
+            guard case .failure(.generic) = try observeInvitation(revoke) else { return XCTFail("Expected generic revoke error") }
+            XCTAssertEqual(try first(account.postbox.transaction { ($0.getPeerCachedData(peerId: channel) as? CachedChannelData)?.exportedInvitation?.link }), new)
+            XCTAssertEqual(engine.payloads("messages.editExportedChatInvite"), [inviteInputGroup(81), inviteInputChannel(82), inviteInputChannel(82), inviteInputChannel(82), inviteInputChannel(82)].map {
+                wireWords(0xbdca2f75, 4) + $0 + inviteString(old)
+            })
+        }
+    }
+
+    func testPersistentRevocationCreatesOnlyChannelCacheAndUpdatesExistingGroupCache() throws {
+        try withAccount { account, engine in
+            let group = try seedInviteGroup(81, account: account)
+            let channel = try seedInviteChannel(82, account: account)
+            try seedUsers([13], in: account)
+            engine.enqueue("messages.exportChatInvite", [.value(inviteWire("permanent-group", flags: 0x20)), .value(inviteWire("permanent-channel", flags: 0x20))])
+            XCTAssertEqual(try first(_internal_revokePersistentPeerExportedInvitation(account: account, peerId: group))?.link, "permanent-group")
+            XCTAssertEqual(try first(_internal_revokePersistentPeerExportedInvitation(account: account, peerId: channel))?.link, "permanent-channel")
+            XCTAssertTrue(try terminal(_internal_revokePersistentPeerExportedInvitation(account: account, peerId: PeerId(13))))
+            XCTAssertTrue(try terminal(_internal_revokePersistentPeerExportedInvitation(account: account, peerId: PeerId(404))))
+            let saved = try first(account.postbox.transaction { transaction in
+                [
+                    (transaction.getPeerCachedData(peerId: group) as? CachedGroupData)?.exportedInvitation?.link,
+                    (transaction.getPeerCachedData(peerId: channel) as? CachedChannelData)?.exportedInvitation?.link
+                ]
+            })
+            XCTAssertEqual(saved, [nil, "permanent-channel"])
+            _ = try first(account.postbox.transaction { transaction in
+                transaction.updatePeerCachedData(peerIds: [group], update: { _, _ in CachedGroupData() })
+            })
+            engine.enqueue("messages.exportChatInvite", [.value(inviteWire("replacement-group", flags: 0x20))])
+            XCTAssertEqual(try first(_internal_revokePersistentPeerExportedInvitation(account: account, peerId: group))?.link, "replacement-group")
+            let cached = try first(account.postbox.transaction { transaction in
+                (transaction.getPeerCachedData(peerId: group) as? CachedGroupData)?.exportedInvitation?.link
+            })
+            XCTAssertEqual(cached, "replacement-group")
+            XCTAssertEqual(engine.payloads("messages.exportChatInvite"), [
+                wireWords(0xa455de90, 4) + inviteInputGroup(81), wireWords(0xa455de90, 4) + inviteInputChannel(82),
+                wireWords(0xa455de90, 4) + inviteInputGroup(81)
+            ])
+        }
+    }
+
+    func testOfflineListingAndDeletionDistinguishUnavailablePeersAndRpcErrors() throws {
+        try withAccount { account, engine in
+            let group = try seedInviteGroup(81, account: account)
+            try seedUsers([11, 1000], in: account)
+            engine.enqueue("messages.getExportedChatInvites", [
+                .value(invitesWire([inviteWire("old", date: 70, flags: 1), wireWords(0xed107ab7)], total: 20, users: [inviteUserEmpty(78)])),
+                .error("CHAT_ADMIN_REQUIRED")
+            ])
+            let page = try XCTUnwrap(first(_internal_peerExportedInvitations(account: account, peerId: group, revoked: true, adminId: PeerId(11), offsetLink: paidLink())))
+            XCTAssertEqual(page.totalCount, 20)
+            XCTAssertEqual(page.list?.map(\.link), ["old", nil])
+            XCTAssertEqual(page.list?.map(\.isRevoked), [true, false])
+            XCTAssertEqual(try first(account.postbox.transaction { $0.getPeer(PeerId(78))?.id }), PeerId(78))
+            XCTAssertNil(try first(_internal_peerExportedInvitations(account: account, peerId: group, revoked: false)))
+            XCTAssertNil(try first(_internal_peerExportedInvitations(account: account, peerId: PeerId(404), revoked: false)))
+            XCTAssertNil(try first(_internal_peerExportedInvitations(account: account, peerId: group, revoked: false, adminId: PeerId(404))))
+            XCTAssertEqual(engine.payloads("messages.getExportedChatInvites"), [
+                wireWords(0xa2b5a3f6, 12) + inviteInputGroup(81) + inviteInputUser(11) + wireWords(80) + inviteString("https://t.me/+study") + wireWords(50),
+                wireWords(0xa2b5a3f6, 0) + inviteInputGroup(81) + inviteInputUser(1000) + wireWords(50)
+            ])
+
+            engine.enqueue("messages.deleteExportedChatInvite", [.value(wireWords(0x997275b5)), .error("INVITE_HASH_EXPIRED")])
+            engine.enqueue("messages.deleteRevokedExportedChatInvites", [.value(wireWords(0x997275b5)), .error("CHAT_ADMIN_REQUIRED")])
+            XCTAssertTrue(try terminal(_internal_deletePeerExportedInvitation(account: account, peerId: group, link: "old")))
+            guard case .failure(.generic) = try observeInvitation(_internal_deletePeerExportedInvitation(account: account, peerId: group, link: "old")) else {
+                return XCTFail("Expected generic deletion error")
+            }
+            XCTAssertTrue(try terminal(_internal_deletePeerExportedInvitation(account: account, peerId: PeerId(404), link: "old")))
+            XCTAssertTrue(try terminal(_internal_deleteAllRevokedPeerExportedInvitations(account: account, peerId: group, adminId: PeerId(11))))
+            XCTAssertTrue(try terminal(_internal_deleteAllRevokedPeerExportedInvitations(account: account, peerId: group, adminId: PeerId(11))))
+            XCTAssertTrue(try terminal(_internal_deleteAllRevokedPeerExportedInvitations(account: account, peerId: group, adminId: PeerId(404))))
+            XCTAssertEqual(engine.payloads("messages.deleteExportedChatInvite"), Array(repeating: wireWords(0xd464a42b) + inviteInputGroup(81) + inviteString("old"), count: 2))
+            XCTAssertEqual(engine.payloads("messages.deleteRevokedExportedChatInvites"), Array(repeating: wireWords(0x56987bd5) + inviteInputGroup(81) + inviteInputUser(11), count: 2))
+        }
+    }
+
+    func testOfflineExportedContextPaginatesDeduplicatesUpdatesCacheAndReloads() throws {
+        try withAccount { account, engine in
+            let group = try seedInviteGroup(81, account: account)
+            try seedUsers([1000], in: account)
+            let key = ItemCacheEntryId(
+                collectionId: Namespaces.CachedItemCollection.cachedPeerExportedInvitations,
+                key: CachedPeerExportedInvitations.key(peerId: group, revoked: true)
+            )
+            let stale = try XCTUnwrap(CodableEntry(CachedPeerExportedInvitations(invitations: [paidLink()], canLoadMore: true, count: 81)))
+            _ = try first(account.postbox.transaction { $0.putItemCacheEntry(id: key, entry: stale) })
+            engine.enqueue("messages.getExportedChatInvites", [
+                .value(invitesWire([inviteWire("a", date: 90), inviteWire("b", date: 80), inviteWire("a", date: 70)], total: 55)),
+                .value(invitesWire([inviteWire("b", date: 60), inviteWire("c", date: 50)], total: 30)),
+                .value(invitesWire([], total: 15)),
+                .value(invitesWire([inviteWire("fresh", date: 99)], total: 1))
+            ])
+            let context = PeerExportedInvitationsContext(account: account, peerId: group, adminId: nil, revoked: true, forceUpdate: true)
+            let firstPage = try exportedState(context, links: ["a", "b"])
+            XCTAssertEqual(firstPage.count, 55)
+            XCTAssertTrue(firstPage.canLoadMore)
+            XCTAssertEqual(firstPage.invitations.map(\.date), [90, 80])
+
+            context.loadMore()
+            let second = try exportedState(context, links: ["a", "b", "c"])
+            XCTAssertEqual(second.count, 30)
+            XCTAssertTrue(second.canLoadMore)
+            XCTAssertEqual(second.invitations.map(\.date), [90, 80, 50])
+
+            context.loadMore()
+            let exhausted = try exportedState(context, links: ["a", "b", "c"], test: { !$0.canLoadMore })
+            XCTAssertEqual(exhausted.count, 3)
+            let latest = try XCTUnwrap(exhausted.invitations.last)
+            context.add(latest)
+            XCTAssertEqual(try exportedState(context, links: ["c", "a", "b"]).count, 3)
+            context.update(latest.withUpdated(isRevoked: true))
+            let updated = try exportedState(context, links: ["c", "a", "b"], test: { $0.invitations.first?.isRevoked == true })
+            let removed = try XCTUnwrap(updated.invitations.last)
+            context.remove(removed)
+            XCTAssertEqual(try exportedState(context, links: ["c", "a"]).count, 3)
+            context.clear()
+            XCTAssertEqual(try exportedState(context, links: []).count, 0)
+            let cleared = try first(account.postbox.combinedView(keys: [.cachedItem(key)]) |> map { view in
+                (view.views[.cachedItem(key)] as? CachedItemView)?.value?.get(CachedPeerExportedInvitations.self)
+            } |> filter { $0?.count == 0 })
+            XCTAssertEqual(cleared?.invitations, [])
+            XCTAssertEqual(cleared?.canLoadMore, false)
+
+            context.reload()
+            let reloaded = try exportedState(context, links: ["fresh"])
+            XCTAssertEqual(reloaded.count, 1)
+            XCTAssertTrue(reloaded.canLoadMore)
+            let start = wireWords(0xa2b5a3f6, 8) + inviteInputGroup(81) + inviteInputUser(1000) + wireWords(50)
+            let page = wireWords(0xa2b5a3f6, 12) + inviteInputGroup(81) + inviteInputUser(1000)
+            let secondRequest = page + wireWords(80) + inviteString("b") + wireWords(100)
+            let thirdRequest = page + wireWords(50) + inviteString("c") + wireWords(100)
+            XCTAssertEqual(engine.payloads("messages.getExportedChatInvites"), [start, secondRequest, thirdRequest, start])
+        }
+    }
+
+    func testOfflineImporterPaginationUsesLastRenderedPeerAndDeduplicatesServerRows() throws {
+        try withAccount { account, engine in
+            let group = try seedInviteGroup(81, account: account)
+            try seedUsers([11, 12, 13], in: account)
+            engine.enqueue("messages.getChatInviteImporters", [
+                .value(importersWire([importerWire(11, date: 90, about: "Hello", approver: 99, folder: true),
+                                      importerWire(404, date: 89), importerWire(12, date: 85), importerWire(11, date: 80)], total: 15)),
+                .value(importersWire([importerWire(12, date: 70), importerWire(13, date: 65)], total: 1)),
+                .value(importersWire([], total: 100))
+            ])
+            let context = PeerInvitationImportersContext(account: account, peerId: group, subject: .invite(invite: paidLink(), requested: false))
+            let firstPage = try importerState(context, ids: [11, 12])
+            XCTAssertEqual(firstPage.waitingCount, 15)
+            XCTAssertTrue(firstPage.canLoadMore)
+            XCTAssertEqual(firstPage.importers.map(\.date), [90, 85])
+            XCTAssertEqual(firstPage.importers.first?.about, "Hello")
+            XCTAssertEqual(firstPage.importers.first?.approvedBy, PeerId(99))
+            XCTAssertEqual(firstPage.importers.map(\.joinedViaFolderLink), [true, false])
+
+            context.loadMore()
+            let secondPage = try importerState(context, ids: [11, 12, 13])
+            XCTAssertEqual(secondPage.waitingCount, 3)
+            XCTAssertEqual(secondPage.importers.map(\.date), [90, 85, 65])
+            context.loadMore()
+            let exhausted = try importerState(context, ids: [11, 12, 13], test: { !$0.canLoadMore })
+            XCTAssertEqual(exhausted.waitingCount, 3)
+            let prefix = wireWords(0xdf04dd4e, 2) + inviteInputGroup(81) + inviteString("https://t.me/+study")
+            XCTAssertEqual(engine.payloads("messages.getChatInviteImporters"), [
+                prefix + wireWords(0, 0xb98886cf, 10),
+                prefix + wireWords(85) + inviteInputUser(12) + wireWords(50),
+                prefix + wireWords(65) + inviteInputUser(13) + wireWords(50)
+            ])
+        }
+    }
+
+    func testOfflineRequestModerationUpdatesGroupMembershipAndSkipsSearchCache() throws {
+        try withAccount { account, engine in
+            let group = try seedInviteGroup(81, account: account)
+            try seedUsers([11, 12, 13], in: account)
+            engine.enqueue("messages.getChatInviteImporters", [
+                .value(importersWire([importerWire(11, date: 90), importerWire(12, date: 85), importerWire(13, date: 80)], total: 5))
+            ])
+            engine.enqueue("messages.hideChatJoinRequest", [.value(wireWords(0xe317af7e)), .value(wireWords(0xe317af7e))])
+            engine.enqueue("messages.hideAllChatJoinRequests", [.value(wireWords(0xe317af7e))])
+            let context = PeerInvitationImportersContext(account: account, peerId: group, subject: .requests(query: "invitee"))
+            XCTAssertEqual(try importerState(context, ids: [11, 12, 13]).waitingCount, 5)
+            context.update(PeerId(11), action: .approve)
+            XCTAssertEqual(try importerState(context, ids: [12, 13]).waitingCount, 4)
+            let updatedPeer = try first(account.postbox.peerView(id: group) |> filter {
+                ($0.peers[group] as? TelegramGroup)?.participantCount == 7
+            })
+            XCTAssertEqual((updatedPeer.peers[group] as? TelegramGroup)?.participantCount, 7)
+            context.update(PeerId(12), action: .deny)
+            XCTAssertEqual(try importerState(context, ids: [13]).waitingCount, 3)
+            context.updateAll(action: .approve)
+            XCTAssertEqual(try importerState(context, ids: []).waitingCount, 0)
+            let key = ItemCacheEntryId(
+                collectionId: Namespaces.CachedItemCollection.cachedPeerInvitationImporters,
+                key: CachedPeerInvitationImporters.key(peerId: group, link: "requests", requested: false)
+            )
+            XCTAssertNil(try first(account.postbox.transaction { $0.retrieveItemCacheEntry(id: key) }))
+            XCTAssertEqual(try first(account.postbox.transaction { ($0.getPeer(group) as? TelegramGroup)?.participantCount }), 7)
+            XCTAssertEqual(engine.payloads("messages.getChatInviteImporters"), [
+                wireWords(0xdf04dd4e, 5) + inviteInputGroup(81) + inviteString("invitee") + wireWords(0, 0xb98886cf, 10)
+            ])
+            awaitInviteRPC(engine, "messages.hideChatJoinRequest", count: 2)
+            awaitInviteRPC(engine, "messages.hideAllChatJoinRequests", count: 1)
+            XCTAssertEqual(engine.payloads("messages.hideChatJoinRequest"), [
+                wireWords(0x7fe7e815, 1) + inviteInputGroup(81) + inviteInputUser(11),
+                wireWords(0x7fe7e815, 0) + inviteInputGroup(81) + inviteInputUser(12)
+            ])
+            XCTAssertEqual(engine.payloads("messages.hideAllChatJoinRequests"), [wireWords(0xe085f4ea, 1) + inviteInputGroup(81)])
+        }
+    }
+
+    func testOfflineRequestedInviteApprovalUpdatesChannelSummaryAndImporterCache() throws {
+        try withAccount { account, engine in
+            let channel = try seedInviteChannel(82, account: account)
+            try seedUsers([11, 12], in: account)
+            _ = try first(account.postbox.transaction { transaction in
+                transaction.updatePeerCachedData(peerIds: [channel]) { _, _ in
+                    CachedChannelData().withUpdatedParticipantsSummary(
+                        CachedChannelParticipantsSummary(memberCount: 20, adminCount: 3, bannedCount: 2, kickedCount: 1)
+                    )
+                }
+            })
+            engine.enqueue("messages.getChatInviteImporters", [
+                .value(importersWire([importerWire(11, date: 90), importerWire(12, date: 85)], total: 2))
+            ])
+            engine.enqueue("messages.hideChatJoinRequest", [.value(wireWords(0xe317af7e))])
+            engine.enqueue("messages.hideAllChatJoinRequests", [.value(wireWords(0xe317af7e))])
+            let context = PeerInvitationImportersContext(account: account, peerId: channel, subject: .invite(invite: paidLink(), requested: true))
+            XCTAssertEqual(try importerState(context, ids: [11, 12]).waitingCount, 2)
+            context.update(PeerId(11), action: .approve)
+            XCTAssertEqual(try importerState(context, ids: [12]).waitingCount, 1)
+            let view = try first(account.postbox.peerView(id: channel) |> filter {
+                ($0.cachedData as? CachedChannelData)?.participantsSummary.memberCount == 21
+            })
+            XCTAssertEqual((view.cachedData as? CachedChannelData)?.participantsSummary, .init(memberCount: 21, adminCount: 3, bannedCount: 2, kickedCount: 1))
+            context.updateAll(action: .deny)
+            XCTAssertEqual(try importerState(context, ids: []).waitingCount, 0)
+            let key = ItemCacheEntryId(
+                collectionId: Namespaces.CachedItemCollection.cachedPeerInvitationImporters,
+                key: CachedPeerInvitationImporters.key(peerId: channel, link: "https://t.me/+study", requested: true)
+            )
+            let cached = try first(account.postbox.combinedView(keys: [.cachedItem(key)]) |> map { view in
+                (view.views[.cachedItem(key)] as? CachedItemView)?.value?.get(CachedPeerInvitationImporters.self)
+            } |> filter { $0?.count == 0 })
+            XCTAssertEqual(cached?.peerIds, [])
+            XCTAssertEqual(engine.payloads("messages.getChatInviteImporters"), [
+                wireWords(0xdf04dd4e, 3) + inviteInputChannel(82) + inviteString("https://t.me/+study") + wireWords(0, 0xb98886cf, 50)
+            ])
+            awaitInviteRPC(engine, "messages.hideAllChatJoinRequests", count: 1)
+            XCTAssertEqual(engine.payloads("messages.hideAllChatJoinRequests"), [wireWords(0xe085f4ea, 0) + inviteInputChannel(82)])
+        }
+    }
+
+    func testOfflineInvitationCreatorsRequireOwnershipAndExcludeSelfAndMissingUsers() throws {
+        try withAccount { account, engine in
+            let group = try seedInviteGroup(81, account: account, creator: true)
+            let channel = try seedInviteChannel(82, account: account, creator: true)
+            let member = try seedInviteGroup(83, account: account)
+            let reply = wireWords(0xb69b72d7) + wireVector([
+                wireWords(0xf2ecef23) + wireLong(1000) + wireWords(13, 11),
+                wireWords(0xf2ecef23) + wireLong(77) + wireWords(8, 3),
+                wireWords(0xf2ecef23) + wireLong(404) + wireWords(10, 4)
+            ]) + wireVector([inviteUserEmpty(1000), inviteUserEmpty(77)])
+            engine.enqueue("messages.getAdminsWithInvites", [.value(reply), .value(reply), .error("CHAT_ADMIN_REQUIRED")])
+            for id in [group, channel] {
+                let creators = try first(_internal_peerExportedInvitationsCreators(account: account, peerId: id))
+                XCTAssertEqual(creators.map { $0.peer.peerId }, [PeerId(77)])
+                XCTAssertEqual(creators.map(\.count), [8])
+                XCTAssertEqual(creators.map(\.revokedCount), [3])
+            }
+            XCTAssertEqual(try first(account.postbox.transaction { $0.getPeer(PeerId(77))?.id }), PeerId(77))
+            XCTAssertTrue(try first(_internal_peerExportedInvitationsCreators(account: account, peerId: group)).isEmpty)
+            XCTAssertTrue(try first(_internal_peerExportedInvitationsCreators(account: account, peerId: member)).isEmpty)
+            XCTAssertTrue(try first(_internal_peerExportedInvitationsCreators(account: account, peerId: PeerId(505))).isEmpty)
+            XCTAssertEqual(engine.payloads("messages.getAdminsWithInvites"), [
+                wireWords(0x3920e6ef) + inviteInputGroup(81), wireWords(0x3920e6ef) + inviteInputChannel(82),
+                wireWords(0x3920e6ef) + inviteInputGroup(81)
+            ])
+        }
+    }
     func testExportedInvitationPageKeepsLoadingFlagsAndServerCountIndependent() {
         let empty = PeerExportedInvitationsState()
         XCTAssertEqual(empty.invitations, [])
@@ -241,6 +664,63 @@ final class InvitationContracts: XCTestCase {
         XCTAssertNotEqual(creator, ExportedInvitationCreator(peer: rendered(45), count: 27, revokedCount: 8))
         XCTAssertNotEqual(creator, ExportedInvitationCreator(peer: rendered(44), count: 26, revokedCount: 8))
         XCTAssertNotEqual(creator, ExportedInvitationCreator(peer: rendered(44), count: 27, revokedCount: 9))
+    }
+
+    private func observeInvitation<Value, Failure>(_ signal: Signal<Value, Failure>) throws -> InvitationObservation<Value, Failure> {
+        try first(signal
+            |> map { InvitationObservation<Value, Failure>.value($0) }
+            |> `catch` { error -> Signal<InvitationObservation<Value, Failure>, NoError> in
+                .single(.failure(error))
+            })
+    }
+
+    private func seedInviteGroup(_ id: Int64, account: Account, creator: Bool = false) throws -> PeerId {
+        let peerId = PeerId(namespace: Namespaces.Peer.CloudGroup, id: ._internalFromInt64Value(id))
+        let group = TelegramGroup(
+            id: peerId, title: "Fixture group", photo: [], participantCount: 6, role: creator ? .creator(rank: nil) : .member,
+            membership: .Member, flags: [], defaultBannedRights: nil, migrationReference: nil, creationDate: 0, version: 0
+        )
+        _ = try first(account.postbox.transaction { transaction in
+            updatePeersCustom(transaction: transaction, peers: [group], update: { _, updated in updated })
+        })
+        return peerId
+    }
+
+    private func seedInviteChannel(_ id: Int64, account: Account, creator: Bool = false) throws -> PeerId {
+        let peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: ._internalFromInt64Value(id))
+        let channel = TelegramChannel(
+            id: peerId, accessHash: .personal(id + 1000), title: "Fixture channel", username: nil, photo: [],
+            creationDate: 0, version: 0, participationStatus: .member, info: .group(TelegramChannelGroupInfo(flags: [])),
+            flags: creator ? [.isCreator] : [], restrictionInfo: nil, adminRights: nil, bannedRights: nil,
+            defaultBannedRights: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil,
+            profileColor: nil, profileBackgroundEmojiId: nil, emojiStatus: nil, approximateBoostLevel: nil,
+            subscriptionUntilDate: nil, verificationIconFileId: nil, sendPaidMessageStars: nil, linkedMonoforumId: nil
+        )
+        _ = try first(account.postbox.transaction { transaction in
+            updatePeersCustom(transaction: transaction, peers: [channel], update: { _, updated in updated })
+        })
+        return peerId
+    }
+
+    private func exportedState(
+        _ context: PeerExportedInvitationsContext, links: [String], test: @escaping (PeerExportedInvitationsState) -> Bool = { _ in true }
+    ) throws -> PeerExportedInvitationsState {
+        try first(context.state |> filter {
+            $0.hasLoadedOnce && !$0.isLoadingMore && $0.invitations.map(\.link) == links.map(Optional.some) && test($0)
+        })
+    }
+
+    private func importerState(
+        _ context: PeerInvitationImportersContext, ids: [Int64], test: @escaping (PeerInvitationImportersState) -> Bool = { _ in true }
+    ) throws -> PeerInvitationImportersState {
+        try first(context.state |> filter {
+            $0.hasLoadedOnce && !$0.isLoadingMore && $0.importers.map { $0.peer.peerId } == ids.map(PeerId.init) && test($0)
+        })
+    }
+
+    private func awaitInviteRPC(_ engine: ScriptedEngine, _ method: String, count: Int) {
+        let sent = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in engine.payloads(method).count == count }, object: nil)
+        wait(for: [sent], timeout: 5)
     }
 
     private func paidLink() -> ExportedInvitation {

@@ -41,3 +41,8 @@ CachedPeerInvitationImporters in TelegramEngine/Peers/InvitationLinks.swift iter
 ## Cache enumeration
 
 In Postbox/Sources/StorageBox/StorageBox.swift, all(completion:) emits a resource group when a different ID arrives. It does not flush the final group after scanning. The eviction fixture observed a missing retained ID with bulk enumeration. It uses get(ids:) for all seeded IDs and verifies file contents separately. No Postbox implementation was changed.
+
+## Offline account observations
+
+- TelegramEngine/Peers/InvitationLinks.swift only saves a persistent replacement for a group with existing CachedGroupData. The channel path creates its cache if missing. Tests verify both cases and the group return value independently.
+- TelegramEngine/Peers/AddressNames.swift passes a nil slug with bit zero set when updating a theme. Keep this potential serialization trap out of the shared process pending an isolated test. Theme availability is covered.

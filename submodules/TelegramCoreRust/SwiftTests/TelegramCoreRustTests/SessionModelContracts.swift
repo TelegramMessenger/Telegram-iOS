@@ -67,7 +67,223 @@ final class SessionContractTransport: NetworkEngine, NetworkEngineSession, Netwo
     }
 }
 
-final class SessionModelContracts: XCTestCase {
+final class SessionModelContracts: OfflineAccountCase {
+    @MainActor
+    func testActiveSessionReloadCoalescesRequestsAndReplacesLocallyAddedSessions() throws {
+        try withAccount { account, engine in
+            let remote: Int64 = 9_007_199_254_740_993
+            engine.enqueue("account.getAuthorizations", [
+                .value(authorizationPage(45, [authorizationRow(0, device: "Current"), authorizationRow(remote, device: "Laptop", flags: 2)])),
+                .error("FROZEN_METHOD_INVALID"),
+                .value(authorizationPage(73, [authorizationRow(0, device: "Current"), authorizationRow(-25, device: "New desktop", flags: 16)]))
+            ])
+            let context = ActiveSessionsContext(account: account)
+            let initial = try currentState(context)
+            XCTAssertEqual(initial.ttlDays, 45)
+            XCTAssertEqual(initial.sessions.map(\.hash), [0, remote])
+            XCTAssertEqual(initial.sessions.map(\.deviceModel), ["Current", "Laptop"])
+
+            context.addSession(activeSession(hash: remote, device: "Duplicate", flags: 0))
+            XCTAssertEqual(try currentState(context).sessions.map(\.deviceModel), ["Current", "Laptop"])
+            context.addSession(activeSession(hash: -17, device: "Locally added", flags: 0))
+            XCTAssertEqual(try currentState(context).sessions.map(\.hash), [-17, 0, remote])
+
+            let snapshots = Atomic<[ActiveSessionsContextState]>(value: [])
+            let subscription = context.state.start(next: { state in _ = snapshots.modify { $0 + [state] } })
+            defer { subscription.dispose() }
+            context.loadMore()
+            context.loadMore()
+            let frozen = try currentState(context)
+            XCTAssertEqual(frozen.ttlDays, 1)
+            XCTAssertTrue(frozen.sessions.isEmpty)
+            XCTAssertEqual(engine.payloads("account.getAuthorizations").count, 2)
+            XCTAssertTrue(snapshots.with { $0 }.contains { $0.isLoadingMore && $0.ttlDays == 45 && $0.sessions.map(\.hash) == [-17, 0, remote] })
+
+            context.loadMore()
+            let reloaded = try currentState(context)
+            XCTAssertEqual(reloaded.ttlDays, 73)
+            XCTAssertEqual(reloaded.sessions.map(\.hash), [0, -25])
+            XCTAssertEqual(reloaded.sessions.map { $0.flags.rawValue }, [24, 8])
+            XCTAssertEqual(engine.payloads("account.getAuthorizations"), Array(repeating: wireWords(0xe320c158), count: 3))
+        }
+    }
+
+    @MainActor
+    func testActiveSessionPermissionAndTTLUpdatesKeepOptimisticStateOnFailure() throws {
+        try withAccount { account, engine in
+            let remote: Int64 = -9_007_199_254_740_993
+            let methods = "account.changeAuthorizationSettings"
+            let ttlMethod = "account.setAuthorizationTTL"
+            engine.enqueue("account.getAuthorizations", [.value(authorizationPage(90, [authorizationRow(0, device: "Current"), authorizationRow(remote, device: "Laptop", flags: 2)]))])
+            engine.enqueue(methods, [.error("REJECTED"), .value(wireWords(0x997275b5)), .value(wireWords(0xbc799737)), .error("MISSING_SESSION")])
+            engine.enqueue(ttlMethod, [.error("REJECTED"), .value(wireWords(0x997275b5))])
+            let context = ActiveSessionsContext(account: account)
+            let initial = try currentState(context)
+            let laptop = try XCTUnwrap(initial.sessions.last)
+
+            let secretError = receive(context.updateSessionAcceptsSecretChats(laptop, accepts: false))
+            guard case .generic? = secretError.error else { return XCTFail("Expected a generic permission failure") }
+            XCTAssertEqual(try currentState(context).sessions.map { $0.flags.rawValue }, [24, 18])
+            XCTAssertTrue(try terminal(context.updateSessionAcceptsIncomingCalls(laptop, accepts: false)))
+            XCTAssertEqual(try currentState(context).sessions.map { $0.flags.rawValue }, [24, 2])
+            XCTAssertTrue(try terminal(context.updateSessionAcceptsSecretChats(laptop, accepts: true)))
+            XCTAssertEqual(try currentState(context).sessions.map { $0.flags.rawValue }, [24, 10])
+
+            let missing = activeSession(hash: 77, device: "Missing", flags: 0)
+            XCTAssertFalse(try terminal(context.updateSessionAcceptsIncomingCalls(missing, accepts: true)))
+            XCTAssertEqual(try currentState(context).sessions.map(\.hash), [0, remote])
+            XCTAssertEqual(engine.payloads(methods), [
+                wireWords(0x40f48462, 1) + wireLong(remote) + wireWords(0x997275b5),
+                wireWords(0x40f48462, 2) + wireLong(remote) + wireWords(0x997275b5),
+                wireWords(0x40f48462, 1) + wireLong(remote) + wireWords(0xbc799737),
+                wireWords(0x40f48462, 2) + wireLong(77) + wireWords(0xbc799737)
+            ])
+
+            XCTAssertFalse(try terminal(context.updateAuthorizationTTL(days: Int32.min)))
+            XCTAssertEqual(try currentState(context).ttlDays, 1)
+            XCTAssertTrue(try terminal(context.updateAuthorizationTTL(days: Int32.max)))
+            XCTAssertEqual(try currentState(context).ttlDays, 365)
+            XCTAssertEqual(engine.payloads(ttlMethod), [wireWords(0xbf899aa0, 1), wireWords(0xbf899aa0, 365)])
+        }
+    }
+
+    @MainActor
+    func testActiveSessionTerminationKeepsSessionsOnErrorAndRetainsCurrentOnBulkSuccess() throws {
+        try withAccount { account, engine in
+            let remote: Int64 = -42
+            engine.enqueue("account.getAuthorizations", [.value(authorizationPage(30, [authorizationRow(remote, device: "Phone"), authorizationRow(0, device: "Current"), authorizationRow(17, device: "Tablet")]))])
+            engine.enqueue("account.resetAuthorization", [.rpcError(406, "FRESH_RESET_AUTHORISATION_FORBIDDEN"), .error("REJECTED"), .value(wireWords(0x997275b5)), .value(wireWords(0xbc799737))])
+            engine.enqueue("auth.resetAuthorizations", [.rpcError(406, "FRESH_RESET_AUTHORISATION_FORBIDDEN"), .error("REJECTED"), .value(wireWords(0x997275b5))])
+            let context = ActiveSessionsContext(account: account)
+            XCTAssertEqual(try currentState(context).sessions.map(\.hash), [remote, 0, 17])
+
+            let fresh = receive(context.remove(hash: remote))
+            guard case .freshReset? = fresh.error else { return XCTFail("Expected a fresh-session termination failure") }
+            XCTAssertFalse(fresh.completed)
+            XCTAssertEqual(try currentState(context).sessions.map(\.hash), [remote, 0, 17])
+            let failed = receive(context.remove(hash: remote))
+            guard case .generic? = failed.error else { return XCTFail("Expected a generic termination failure") }
+            XCTAssertFalse(failed.completed)
+            XCTAssertEqual(try currentState(context).sessions.map(\.hash), [remote, 0, 17])
+            XCTAssertTrue(try terminal(context.remove(hash: 999)))
+            XCTAssertEqual(try currentState(context).sessions.map(\.hash), [remote, 0, 17])
+            XCTAssertTrue(try terminal(context.remove(hash: remote)))
+            XCTAssertEqual(try currentState(context).sessions.map(\.hash), [0, 17])
+            let freshBulk = receive(context.removeOther())
+            guard case .freshReset? = freshBulk.error else { return XCTFail("Expected a fresh-session bulk termination failure") }
+            XCTAssertFalse(freshBulk.completed)
+            XCTAssertEqual(try currentState(context).sessions.map(\.hash), [0, 17])
+            XCTAssertFalse(try terminal(context.removeOther()))
+            XCTAssertEqual(try currentState(context).sessions.map(\.hash), [0, 17])
+            XCTAssertTrue(try terminal(context.removeOther()))
+            XCTAssertEqual(try currentState(context).sessions.map(\.hash), [0])
+            XCTAssertEqual(try currentState(context).ttlDays, 30)
+            XCTAssertEqual(engine.payloads("account.resetAuthorization"), [remote, remote, 999, remote].map { wireWords(0xdf77f3bc) + wireLong($0) })
+            XCTAssertEqual(engine.payloads("auth.resetAuthorizations"), Array(repeating: wireWords(0x9fab0d1a), count: 3))
+        }
+    }
+
+    @MainActor
+    func testWebSessionFrozenReloadClearsProjectionWithoutWritingPeersToPostbox() throws {
+        try withAccount { account, engine in
+            try seedUsers([200], in: account)
+            engine.enqueue("account.getWebAuthorizations", [
+                .value(webAuthorizationPage([webAuthorizationRow(41, bot: 200, domain: "reader.example"), webAuthorizationRow(-17, bot: 201, domain: "other.example")], bots: [200, 201])),
+                .error("FROZEN_METHOD_INVALID"),
+                .value(webAuthorizationPage([webAuthorizationRow(43, bot: 202, domain: "new.example")], bots: [202]))
+            ])
+            let context = WebSessionsContext(account: account)
+            let initial = try currentWebState(context)
+            XCTAssertEqual(initial.sessions.map(\.hash), [41, -17])
+            XCTAssertEqual(initial.sessions.map(\.domain), ["reader.example", "other.example"])
+            XCTAssertEqual(initial.sessions.map(\.botId), [PeerId(200), PeerId(201)])
+            XCTAssertEqual(Set(initial.peers.keys), [PeerId(200), PeerId(201)])
+            XCTAssertEqual(initial.sessions.first?.dateActive, 300)
+
+            context.loadMore()
+            context.loadMore()
+            let frozen = try currentWebState(context)
+            XCTAssertTrue(frozen.sessions.isEmpty)
+            XCTAssertTrue(frozen.peers.isEmpty)
+            XCTAssertEqual(engine.payloads("account.getWebAuthorizations").count, 2)
+
+            context.loadMore()
+            let reloaded = try currentWebState(context)
+            XCTAssertEqual(reloaded.sessions.map(\.hash), [43])
+            XCTAssertEqual(Set(reloaded.peers.keys), [PeerId(202)])
+            XCTAssertEqual(engine.payloads("account.getWebAuthorizations"), Array(repeating: wireWords(0x182e6d6f), count: 3))
+            let stored = try first(account.postbox.transaction { transaction in
+                [Int64(200), 201, 202].map { (transaction.getPeer(PeerId($0)) as? TelegramUser)?.firstName }
+            })
+            XCTAssertEqual(stored, ["Fixture 200", nil, nil])
+        }
+    }
+
+    @MainActor
+    func testWebTerminationRetriesAnRPCFailureAndOnlyChangesStateOnTrueReplies() throws {
+        try withAccount { account, engine in
+            engine.enqueue("account.getWebAuthorizations", [.value(webAuthorizationPage([webAuthorizationRow(41, bot: 200, domain: "reader.example"), webAuthorizationRow(42, bot: 201, domain: "other.example")], bots: [200, 201]))])
+            engine.enqueue("account.resetWebAuthorization", [
+                .error("REJECTED"), .value(wireWords(0xbc799737)), .value(wireWords(0x997275b5)), .value(wireWords(0x997275b5))
+            ])
+            engine.enqueue("account.resetWebAuthorizations", [.value(wireWords(0xbc799737)), .value(wireWords(0x997275b5))])
+            let context = WebSessionsContext(account: account)
+            XCTAssertEqual(try currentWebState(context).sessions.map(\.hash), [41, 42])
+            XCTAssertFalse(try first(context.remove(hash: 41)))
+            XCTAssertEqual(try currentWebState(context).sessions.map(\.hash), [41, 42])
+            XCTAssertTrue(try first(context.remove(hash: 999)))
+            XCTAssertEqual(try currentWebState(context).sessions.map(\.hash), [41, 42])
+            XCTAssertTrue(try first(context.remove(hash: 41)))
+            let remaining = try currentWebState(context)
+            XCTAssertEqual(remaining.sessions.map(\.hash), [42])
+            XCTAssertEqual(Set(remaining.peers.keys), [PeerId(200), PeerId(201)])
+            XCTAssertFalse(try first(context.removeAll()))
+            XCTAssertEqual(try currentWebState(context), remaining)
+            XCTAssertTrue(try first(context.removeAll()))
+            XCTAssertTrue(try currentWebState(context).sessions.isEmpty)
+            XCTAssertTrue(try currentWebState(context).peers.isEmpty)
+            XCTAssertEqual(engine.payloads("account.resetWebAuthorization"), [Int64(41), 41, 999, 41].map { wireWords(0x2d01b9ef) + wireLong($0) })
+            XCTAssertEqual(engine.payloads("account.resetWebAuthorizations"), [wireWords(0x682d2594), wireWords(0x682d2594)])
+        }
+    }
+
+    @MainActor
+    func testSessionListMutationsAndSessionReviewActionsHaveSeparateStorageEffects() throws {
+        try withAccount { account, engine in
+            let collection = Namespaces.OrderedItemList.NewSessionReviews
+            let firstReview = NewSessionReview(id: 41, device: "First", location: "North", timestamp: 7200)
+            let secondReview = NewSessionReview(id: 42, device: "Second", location: "South", timestamp: 7201)
+            let reviewEntries = try [firstReview, secondReview].map { review in
+                OrderedItemListEntry(id: NewSessionReview.Id(id: review.id).rawValue, contents: try XCTUnwrap(CodableEntry(review)))
+            }
+            _ = try first(account.postbox.transaction { transaction in
+                for entry in reviewEntries {
+                    transaction.addOrMoveToFirstPositionOrderedItemListItem(collectionId: collection, item: entry, removeTailIfCountExceeds: 200)
+                }
+            })
+            let stored = account.postbox.transaction { transaction in
+                transaction.getOrderedListItems(collectionId: collection).compactMap { $0.contents.get(NewSessionReview.self)?.id }
+            }
+            XCTAssertEqual(try first(newSessionReviews(postbox: account.postbox)).map(\.id), [42, 41])
+            engine.enqueue("account.getAuthorizations", [.value(authorizationPage(30, [authorizationRow(41, device: "First")]))])
+            engine.enqueue("account.resetAuthorization", [.value(wireWords(0x997275b5)), .error("REJECTED")])
+            engine.enqueue("account.changeAuthorizationSettings", [.error("REJECTED")])
+            let context = ActiveSessionsContext(account: account)
+            XCTAssertEqual(try currentState(context).sessions.map(\.hash), [41])
+            XCTAssertTrue(try terminal(context.remove(hash: 41)))
+            XCTAssertTrue(try currentState(context).sessions.isEmpty)
+            XCTAssertEqual(try first(stored), [42, 41])
+
+            let privacy = TelegramEngine(account: account).privacy
+            XCTAssertTrue(try terminal(privacy.confirmNewSessionReview(id: 41)))
+            XCTAssertEqual(try first(stored), [42])
+            XCTAssertFalse(try terminal(privacy.terminateAnotherSession(id: 42)))
+            XCTAssertTrue(try first(stored).isEmpty)
+            XCTAssertEqual(engine.payloads("account.changeAuthorizationSettings"), [wireWords(0x40f48462, 8) + wireLong(41)])
+            XCTAssertEqual(engine.payloads("account.resetAuthorization"), [wireWords(0xdf77f3bc) + wireLong(41), wireWords(0xdf77f3bc) + wireLong(42)])
+        }
+    }
+
     func testActiveSessionStateEqualityIncludesLoadingTTLOrderAndSessionChanges() {
         let current = activeSession(hash: 0, device: "Current", flags: 0)
         let remote = activeSession(hash: 9_007_199_254_740_993, device: "Laptop", flags: 2)
@@ -388,6 +604,35 @@ final class SessionModelContracts: XCTestCase {
         RecentAccountSession(apiAuthorization: .authorization(.init(flags: flags, hash: hash, deviceModel: device,
             platform: "macOS", systemVersion: "15", apiId: 3, appName: "Telegram", appVersion: "12",
             dateCreated: 200, dateActive: 300, ip: "192.0.2.1", country: "US", region: "North")))
+    }
+
+    private func currentState(_ context: ActiveSessionsContext) throws -> ActiveSessionsContextState {
+        try first(context.state |> filter { !$0.isLoadingMore })
+    }
+
+    private func currentWebState(_ context: WebSessionsContext) throws -> WebSessionsContextState {
+        try first(context.state |> filter { !$0.isLoadingMore })
+    }
+
+    private func authorizationPage(_ ttl: UInt32, _ sessions: [Data]) -> Data {
+        wireWords(0x4bff8ea0, ttl) + wireVector(sessions)
+    }
+
+    private func authorizationRow(_ hash: Int64, device: String, flags: UInt32 = 0) -> Data {
+        let header = wireWords(0xad01d61d, flags) + wireLong(hash)
+        let client = shortText(device) + shortText("macOS") + shortText("15") + wireWords(3)
+        let app = shortText("Telegram") + shortText("12") + wireWords(200, 300)
+        return header + client + app + shortText("192.0.2.1") + shortText("US") + shortText("North")
+    }
+
+    private func webAuthorizationPage(_ sessions: [Data], bots: [Int64]) -> Data {
+        wireWords(0xed56c9fc) + wireVector(sessions) + wireVector(bots.map { wireWords(0xd3bc4b7a) + wireLong($0) })
+    }
+
+    private func webAuthorizationRow(_ hash: Int64, bot: Int64, domain: String) -> Data {
+        let header = wireWords(0xa6f8f452) + wireLong(hash) + wireLong(bot)
+        let client = shortText(domain) + shortText("Browser") + shortText("Desktop") + wireWords(200, 300)
+        return header + client + shortText("192.0.2.1") + shortText("North")
     }
 
     private func webAuthorization(hash: Int64 = 41, botId: PeerId = PeerId(200), domain: String = "sample.example",
