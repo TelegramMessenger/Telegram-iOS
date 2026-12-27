@@ -1,0 +1,101 @@
+import argparse
+import concurrent.futures
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent
+CORE = ROOT.parent / "TelegramCore" / "SyncCore"
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="LLVM coverage of generated SyncCore C, excluding probes and runtime headers")
+    parser.add_argument("--build", type=Path, default=ROOT / ".build/reference/.lake/build")
+    parser.add_argument("--out", type=Path, default=ROOT / ".build/coverage")
+    parser.add_argument("--jobs", type=int, default=4)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--prepare-only", action="store_true")
+    mode.add_argument("--report-only", action="store_true")
+    args = parser.parse_args()
+    build = args.build.resolve()
+    out = args.out.resolve()
+    objects, binaries, profiles = (out / name for name in ("objects", "bin", "profiles"))
+    ir = build / "ir" / "SyncCore"
+    sources = sorted(ir / p.relative_to(CORE / "SyncCore").with_suffix(".c")
+                     for p in (CORE / "SyncCore").rglob("*.lean")
+                     if "Tests" not in p.relative_to(CORE / "SyncCore").parts)
+    if not sources or any(not p.is_file() for p in sources):
+        parser.error(f"Build SyncCore with Lake first. Expected generated C under {ir}")
+    darwin = sys.platform == "darwin"
+    if darwin:
+        tools = Path(subprocess.check_output(["xcrun", "--no-cache", "--find", "llvm-cov"], text=True).strip()).parent
+        os.environ["PATH"] = str(tools) + os.pathsep + os.environ["PATH"]
+        os.environ.setdefault("SDKROOT", subprocess.check_output(["xcrun", "--no-cache", "--sdk", "macosx", "--show-sdk-path"], text=True).strip())
+    library = out / ("libSyncCore.dylib" if darwin else "libSyncCore.so")
+    if not args.report_only:
+        if profiles.exists() and any(profiles.iterdir()):
+            parser.error("Use a fresh --out directory to avoid merging unrelated profiles")
+        for directory in (objects, binaries, profiles):
+            directory.mkdir(parents=True, exist_ok=True)
+        lean = Path(os.environ["LEAN_TOOLCHAIN"]) / "bin/lean" if "LEAN_TOOLCHAIN" in os.environ else "lean"
+        prefix = Path(subprocess.check_output([lean, "--print-prefix"], cwd=CORE, text=True).strip())
+        version = (CORE / "lean-toolchain").read_text().strip().split(":v")[-1]
+        if f"version {version}," not in subprocess.check_output([lean, "--version"], cwd=CORE, text=True):
+            parser.error(f"Expected Lean {version}")
+        clang = os.environ.get("CC", "clang")
+        runtime = prefix / "lib/lean"
+        headers = ["-I", prefix / "include"]
+        link = ["-L", runtime, "-Xlinker", "-rpath", "-Xlinker", runtime, "-lleanshared"]
+        os.environ.update(LEAN_PATH=str(build / "lib/lean"), TMPDIR=str(out), CLANG_MODULE_CACHE_PATH=str(out / "clang"))
+        os.environ.pop("SYNC_CORE_CANDIDATE", None)
+
+        def compile_module(source):
+            obj = objects / (".".join(source.relative_to(ir.parent).parts) + ".o")
+            flags = ["-fprofile-instr-generate", "-fcoverage-mapping"] if ir in source.parents else []
+            run(clang, *headers, "-O0", "-fPIC", *flags, "-c", source, "-o", obj)
+            return obj
+
+        def compile_probe(source):
+            c = objects / source.with_suffix(".c").name
+            run(lean, "-c", c, source.name, cwd=source.parent)
+            run(clang, *headers, c, library, *link, "-o", binaries / source.stem)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            models = sorted((ir.parent / "Model").glob("*.c"))
+            modules = list(pool.map(compile_module, sources + models))
+            null = objects / "null.o"
+            run(clang, *headers, "-fPIC", "-x", "c", "-c", "-", "-o", null,
+                input=b"#include <lean/lean.h>\nlean_obj_res lean_sync_core_handle_null(lean_obj_arg unit) { return lean_box(0); }\n")
+            run(clang, "-dynamiclib" if darwin else "-shared", "-fprofile-instr-generate", *modules, null,
+                *link, "-o", library)
+            list(pool.map(compile_probe, sorted((ROOT / "Probes").glob("*.lean"))))
+        if args.prepare_only:
+            return
+        os.environ.update(SYNC_CORE_PROBE_BIN=str(binaries), LLVM_PROFILE_FILE=str(profiles / "%p.profraw"),
+                          CARGO_TARGET_DIR=str(out / "target"))
+        run("cargo", "test", "--offline", "--locked", cwd=ROOT)
+
+    if not any(profiles.glob("*.profraw")):
+        parser.error(f"No raw LLVM profiles under {profiles}")
+    merged = out / "generated.profdata"
+    run("llvm-profdata", "merge", "-sparse", profiles, "-o", merged)
+    cmd = ["llvm-cov", "export", library, "-instr-profile", merged, "-summary-only", *sources]
+    report = json.loads(subprocess.check_output(cmd))["data"][0]
+    files = {Path(f["filename"]): f["summary"] for f in report["files"]}
+    if set(files) != set(sources):
+        parser.error("LLVM file list differs from the production SyncCore module list")
+    summary = {"scope": "Generated C from production SyncCore modules", "totals": report["totals"],
+               "profile_count": len(list(profiles.glob("*.profraw"))),
+               "files": {p.relative_to(ir).as_posix(): files[p] for p in sources}}
+    (out / "generated.json").write_text(json.dumps(summary, indent=2) + "\n")
+    print(json.dumps(summary["totals"], indent=2))
+
+
+if __name__ == "__main__":
+    main()
