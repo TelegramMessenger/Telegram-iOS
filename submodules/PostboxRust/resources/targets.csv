@@ -1,0 +1,47 @@
+source,line,cases,evidence
+Sources/Coding.swift,2010,,This SDK supplies a nonnil base address even for empty Foundation Data. The empty input reaches the length guard at 2012.
+Sources/MediaBoxContent.swift,513,immutable lease parent,Block creation of the item directory in a synthetic lease store. Restore access and retry with the same bytes.
+Sources/MediaBoxFile.swift,645,PN02,Reentrant initial fetch during delivery to the first waiting request records duplicate callbacks for the second request in order.
+Sources/MediaBoxFileContextV2Impl.swift,213,PN01,The full path appears during partial-state initialization. Compare the observed local status with an absent-path control.
+Sources/MediaBoxFileContextV2Impl.swift,214,PN01,The full path appears during partial-state initialization. Compare the observed local status with an absent-path control.
+Sources/SqliteValueBox.swift,159,D02-sql-columns,The SQL NULL and zero-length BLOB return nil. The nonempty sample preserves UTF-8 and an embedded NUL.
+Sources/SqliteValueBox.swift,160,D02-sql-columns,The SQL NULL and zero-length BLOB return nil. The nonempty sample preserves UTF-8 and an embedded NUL.
+Sources/SqliteValueBox.swift,1823,,The built-in page_size read returns an integer at sqlcipher/Sources/sqlite3.c 152033–152038. The guard needs a missing or nonnumeric result on a successfully opened connection.
+Sources/SqliteValueBox.swift,2654,D02-RESTORED,Restoring a previous synthetic snapshot after export requires a second reopen attempt. Check the original bytes again after restarting.
+Sources/SqliteValueBoxReencryption.swift,474,D02-LATE-WAL,A nonempty sidecar appears after verification. The migration must abort and keep the original row.
+Sources/SqliteValueBoxReencryption.swift,627,,The bundled integrity check emits text diagnostics. No SQL NULL was observed or identified as a normal result. Inspect sqlcipher/Sources/sqlite3.c 112975–113056.
+Sources/SqliteValueBoxReencryption.swift,628,,The bundled integrity check emits text diagnostics. No SQL NULL was observed or identified as a normal result. Inspect sqlcipher/Sources/sqlite3.c 112975–113056.
+Sources/SqliteValueBoxReencryption.swift,637,,The private integrity check would need an exceptional diagnostic such as a read failure on its temporary copy. The ordinary input and filesystem failures tested here do not produce that diagnostic.
+Sources/SqliteValueBoxReencryption.swift,638,,The private integrity check would need an exceptional diagnostic such as a read failure on its temporary copy. The ordinary input and filesystem failures tested here do not produce that diagnostic.
+Sources/SqliteValueBoxReencryption.swift,639,,The private integrity check would need an exceptional diagnostic such as a read failure on its temporary copy. The ordinary input and filesystem failures tested here do not produce that diagnostic.
+Sources/SqliteValueBoxReencryption.swift,687,WAL-LOCK,Hold an exclusive database lock through the retry and check that SQLite busy is reported.
+Sources/SqliteValueBoxReencryption.swift,708,SNAP-3|SNAP-4,A shortened main file with a real WAL can pass the schema probe. Check the result of querying the stored row separately.
+Sources/SqliteValueBoxReencryption.swift,709,SNAP-3|SNAP-4,A shortened main file with a real WAL can pass the schema probe. Check the result of querying the stored row separately.
+Sources/SqliteValueBoxReencryption.swift,712,SNAP-6,Deny read access to the synthetic WAL when only the first 100 bytes of the main file are available.
+Sources/SqliteValueBoxReencryption.swift,724,SNAP-1|SNAP-2,A one-page checkpoint cannot supply the full schema. A matching WAL restores the committed record.
+Sources/SqliteValueBoxReencryption.swift,725,SNAP-1|SNAP-2,A one-page checkpoint cannot supply the full schema. A matching WAL restores the committed record.
+Sources/SqliteValueBoxReencryption.swift,726,SNAP-1|SNAP-2,A one-page checkpoint cannot supply the full schema. A matching WAL restores the committed record.
+Sources/SqliteValueBoxReencryption.swift,727,SNAP-1|SNAP-2,A one-page checkpoint cannot supply the full schema. A matching WAL restores the committed record.
+Sources/SqliteValueBoxReencryption.swift,728,SNAP-1|SNAP-2,A one-page checkpoint cannot supply the full schema. A matching WAL restores the committed record.
+Sources/SqliteValueBoxReencryption.swift,729,SNAP-1|SNAP-2,A one-page checkpoint cannot supply the full schema. A matching WAL restores the committed record.
+Sources/SqliteValueBoxReencryption.swift,730,SNAP-5,Deny read access to the matching WAL and check the transient open error.
+Sources/SqliteValueBoxReencryption.swift,731,SNAP-5,Deny read access to the matching WAL and check the transient open error.
+Sources/SqliteValueBoxReencryption.swift,732,SNAP-5,Deny read access to the matching WAL and check the transient open error.
+Sources/SqliteValueBoxReencryption.swift,733,SNAP-1,A partial schema with no WAL returns SQLite corruption.
+Sources/SqliteValueBoxReencryption.swift,734,SNAP-1,A partial schema with no WAL returns SQLite corruption.
+Sources/SqliteValueBoxReencryption.swift,735,,"After successful page-one validation, the immutable schema reader must return SQLITE_NOTADB. SNAP-1 reports SQLITE_CORRUPT directly. No valid reproduction of the conversion has been verified."
+Sources/SqliteValueBoxReencryption.swift,736,SNAP-1,A partial schema with no WAL returns SQLite corruption.
+Sources/SqliteValueBoxReencryption.swift,737,SNAP-1,A partial schema with no WAL returns SQLite corruption.
+Sources/SqliteValueBoxReencryption.swift,771,WAL-PATH,Use a directory where a file should be. Check that probing stops on the first unavailable result.
+Sources/SqliteValueBoxReencryption.swift,772,WAL-PATH,Use a directory where a file should be. Check that probing stops on the first unavailable result.
+Sources/SqliteValueBoxReencryption.swift,776,WAL-RECOVER|WAL-LOCK,Use a synthetic plaintext main file and an intact WAL. Check recovery and exclusive lock contention separately.
+Sources/SqliteValueBoxReencryption.swift,777,WAL-RECOVER|WAL-LOCK,Use a synthetic plaintext main file and an intact WAL. Check recovery and exclusive lock contention separately.
+Sources/SqliteValueBoxReencryption.swift,778,WAL-RECOVER|WAL-LOCK,Use a synthetic plaintext main file and an intact WAL. Check recovery and exclusive lock contention separately.
+Sources/SqliteValueBoxReencryption.swift,779,WAL-RECOVER|WAL-LOCK,Use a synthetic plaintext main file and an intact WAL. Check recovery and exclusive lock contention separately.
+Sources/SqliteValueBoxReencryption.swift,780,WAL-RECOVER|WAL-LOCK,Use a synthetic plaintext main file and an intact WAL. Check recovery and exclusive lock contention separately.
+Sources/SqliteValueBoxReencryption.swift,781,WAL-RECOVER|WAL-LOCK,Use a synthetic plaintext main file and an intact WAL. Check recovery and exclusive lock contention separately.
+Sources/SqliteValueBoxReencryption.swift,782,WAL-RECOVER|WAL-LOCK,Use a synthetic plaintext main file and an intact WAL. Check recovery and exclusive lock contention separately.
+Sources/SqliteValueBoxReencryption.swift,783,WAL-RECOVER|WAL-LOCK,Use a synthetic plaintext main file and an intact WAL. Check recovery and exclusive lock contention separately.
+Sources/SqliteValueBoxReencryption.swift,784,WAL-RECOVER|WAL-LOCK,Use a synthetic plaintext main file and an intact WAL. Check recovery and exclusive lock contention separately.
+Sources/TimeBasedCleanup.swift,311,,The synthetic test directory uses the fallback after the fast dirstat_np call returns -1. A filesystem that supports the fast path is required.
+Sources/TimeBasedCleanup.swift,593,,The timer callback requires an already released owner. Teardown invalidates the timer on its own queue. There is no deterministic public fixture for this ordering.

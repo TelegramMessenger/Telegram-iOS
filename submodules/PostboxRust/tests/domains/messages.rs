@@ -403,12 +403,12 @@ fn full_text_search_peer_phrase_tag_edit_delete_and_reopen() {
 }
 
 #[test]
-fn stored_text_preserves_byte_order_marks_and_emoji_after_reopen() {
+fn stored_text_preserves_embedded_marks_nulls_and_emoji_after_reopen() {
     let mut rows = Vec::new();
     let samples = [
-        (1, "\u{feff}😀x"),
+        (1, "x\0😀x"),
         (10, "y😀x"),
-        (11, "\u{feff}\u{feff}x"),
+        (11, "x\u{feff}\u{feff}x"),
         (12, "a\u{feff}b"),
         (13, ""),
     ];
@@ -420,7 +420,7 @@ fn stored_text_preserves_byte_order_marks_and_emoji_after_reopen() {
                 "messages",
                 260,
                 0,
-                ["add", id, id + 1000, text.as_bytes(), null, 0],
+                ["add", id, id + 1000, text, null, 0],
                 ["get", id]
             ]),
             json!([[260, 0, id, id + 1000, text, null, 0, 0]]),

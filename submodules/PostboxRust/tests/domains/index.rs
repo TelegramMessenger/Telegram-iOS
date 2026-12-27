@@ -1165,3 +1165,86 @@ fn scoped_clear_migrated_group_reopens_only_old_history() {
         json!([]),
     );
 }
+
+fn check_index_holes(case: &str, moves: Value, holes: Value) {
+    let mut rows = vec![];
+    push(
+        &mut rows,
+        case,
+        json!(["index", "swift", false, moves]),
+        json!([holes, [], [], []]),
+        json!([]),
+    );
+    check(rows);
+}
+
+#[test]
+fn unpin_preserves_closed_tag_range_and_open_chat_gap() {
+    check_index_holes(
+        "index-unpin",
+        json!([
+            ["anchor", 10],
+            ["close", null, 0, 1, 2147483646],
+            ["random", [20], null, 2],
+            ["holes", null, 2, 1, 60],
+            ["close", null, 2, 11, 19],
+            ["tag", 20, 0],
+            ["holes", null, 2, 1, 60],
+            ["holes", null, 0, 1, 60]
+        ]),
+        json!([[[[11, 19]]], [[]], [[[11, 19]]]]),
+    );
+}
+
+#[test]
+fn pin_below_anchor_leaves_tag_and_chat_complete() {
+    check_index_holes(
+        "index-pin-below",
+        json!([
+            ["anchor", 10],
+            ["close", null, 0, 1, 2147483646],
+            ["random", [8], null, 0],
+            ["tag", 8, 2],
+            ["holes", null, 2, 1, 60],
+            ["holes", null, 0, 1, 60],
+            ["rows", 0, [8]]
+        ]),
+        json!([[[]], [[]], [10, [8]]]),
+    );
+}
+
+#[test]
+fn topic_creation_trims_only_the_thread_prefix() {
+    check_index_holes(
+        "index-topic-created",
+        json!([
+            ["anchor", 10],
+            ["close", null, 0, 1, 2147483646],
+            ["add", 5, 0, 1, 2147483646],
+            ["add", null, 0, 30, 40],
+            ["holes", 5, 0, 1, 60],
+            ["start", 5, 20],
+            ["holes", 5, 0, 1, 60],
+            ["holes", null, 0, 1, 60]
+        ]),
+        json!([[[[1, 60]]], [[[20, 60]]], [[[30, 40]]]]),
+    );
+}
+
+#[test]
+fn history_start_at_one_preserves_chat_and_thread_gaps() {
+    check_index_holes(
+        "index-first-id",
+        json!([
+            ["none"],
+            ["close", null, 0, 1, 2147483646],
+            ["add", null, 0, 1, 40],
+            ["add", 5, 0, 1, 2147483646],
+            ["start", null, 1],
+            ["start", 5, 1],
+            ["holes", null, 0, 1, 60],
+            ["holes", 5, 0, 1, 60]
+        ]),
+        json!([[[[1, 40]]], [[[1, 60]]]]),
+    );
+}

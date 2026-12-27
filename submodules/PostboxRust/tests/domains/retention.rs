@@ -311,3 +311,37 @@ fn cleanup_scan_maps_symlink_aliases_without_counting_target_bytes() {
     );
     check(rows);
 }
+
+#[test]
+fn storage_clamps_negative_resize_in_type_and_peer_stats_across_reopen() {
+    let mut rows = vec![];
+    let id = "RT08";
+    let stats = json!(["stats", [3, 4], [1, 2]]);
+    let clamped = json!([[0, 9], [[0, 9], [0, 0]]]);
+    store(
+        &mut rows,
+        id,
+        json!([
+            [
+                "batch",
+                [
+                    [1, 0, 10, "shared", 3, 5],
+                    [2, 0, 20, "shared", 3, 5],
+                    [1, 0, 11, "other", 4, 9]
+                ]
+            ],
+            stats,
+            ["batch", [[1, 0, 10, "shared", 3, -1]]],
+            stats
+        ]),
+        json!([[[5, 9], [[5, 9], [5, 0]]], clamped]),
+    );
+    step(&mut rows, id, json!(["restart"]), json!([]));
+    store(
+        &mut rows,
+        id,
+        json!([stats, ["total"], ["get", ["shared"]]]),
+        json!([clamped, 9, [["shared", [[1, 0, 10], [2, 0, 20]]]]]),
+    );
+    check(rows);
+}

@@ -739,31 +739,41 @@ fn array_record_keyed_blob_overruns_distinguish_nil_and_empty() {
 }
 
 #[test]
-fn restore_only_a_byte_order_mark_dropped_by_the_decoder() {
+fn keyed_required_optional_and_array_strings_preserve_the_leading_mark() {
     let mut rows = vec![];
-    let plain = "78";
-    let one = "efbbbf78";
-    let two = "efbbbfefbbbf78";
-    push(
+    let text = "\u{feff}😀x";
+    let bytes = text.as_bytes();
+    let wire = [
+        field("s", 4, &sized(bytes)),
+        field("o", 4, &sized(bytes)),
+        field(
+            "a",
+            12,
+            &sequence(2, [sized(bytes), sized(b"plain")].concat()),
+        ),
+    ]
+    .concat();
+    encode(
         &mut rows,
-        "C17",
+        "C18",
         json!([
-            "coding",
-            "restoreMark",
-            [plain, one],
-            [one, one],
-            [one, two],
-            [two, two],
-            [plain, plain]
+            ["string", "s", hex_wire(bytes)],
+            ["string", "o", hex_wire(bytes)],
+            ["string-array", "a", [hex_wire(bytes), hex_wire(b"plain")]]
         ]),
+        &wire,
+    );
+    decode(
+        &mut rows,
+        "C18",
+        &wire,
         json!([
-            [0xfeff, 120],
-            [0xfeff, 120],
-            [0xfeff, 0xfeff, 120],
-            [0xfeff, 0xfeff, 120],
-            [120]
+            ["string", "s", "fallback"],
+            ["string", "o"],
+            ["string-array", "a"],
+            ["string", "missing"]
         ]),
-        json!([]),
+        json!([text, text, [text, "plain"], null]),
     );
     check(rows);
 }

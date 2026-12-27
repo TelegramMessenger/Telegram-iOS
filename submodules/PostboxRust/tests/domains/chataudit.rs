@@ -333,3 +333,120 @@ fn filtered_search_skips_a_stale_name_index_when_peer_data_is_missing() {
         ],
     );
 }
+
+#[test]
+fn fresh_chat_list_retains_earlier_failure_until_failed_row_is_removed() {
+    audit_chat(
+        "FRESH-FAILURE",
+        vec![
+            (
+                json!([
+                    "chataudit",
+                    ["peer", 1, "sender", false, null],
+                    ["peer", 2, "other", false, null],
+                    ["message", 1, null],
+                    ["message", 2, null],
+                    ["include", 1],
+                    ["include", 2]
+                ]),
+                json!([]),
+            ),
+            (
+                json!(["chataudit", ["fresh-status", 1], ["failed", 1]]),
+                json!([[10, false]]),
+            ),
+            (
+                json!([
+                    "chataudit",
+                    ["fresh-status", 1],
+                    ["fresh-status", 2],
+                    ["later", 1]
+                ]),
+                json!([[11, true], [10, false]]),
+            ),
+            (
+                json!(["chataudit", ["fresh-status", 1], ["remove-failure", 1]]),
+                json!([[12, true]]),
+            ),
+            (
+                json!(["chataudit", ["fresh-status", 1], ["fresh-status", 2]]),
+                json!([[12, false], [10, false]]),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn chataudit_reindex_clamps_wrapped_totals_but_preserves_namespace_counts() {
+    let count = 1_i32 << 30;
+    let empty = json!([[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0], [0, 0]]);
+    audit_chat(
+        "audit-chat-reindex-wrap",
+        vec![
+            (
+                json!(["reindex", ["seed", 1, 0, 100], ["seed", 3, 0, 200]]),
+                json!([]),
+            ),
+            (
+                json!([
+                    "reindex",
+                    ["read", 1, 0, 0, false],
+                    ["read", 3, 1, 0, false]
+                ]),
+                json!([]),
+            ),
+            (
+                json!([
+                    "reindex",
+                    ["read", 1, 0, count, false],
+                    ["read", 3, 1, count, false],
+                    ["rebuild"],
+                    ["stats", 0],
+                    ["read", 1, 0, 0, false],
+                    ["read", 3, 1, 0, false],
+                    ["rebuild"],
+                    ["stats", 0]
+                ]),
+                json!([
+                    [
+                        [0, 2, 0, 2],
+                        [0, 0, 0, 0],
+                        [0, 2, 0, 2],
+                        [count, 1],
+                        [count, 1]
+                    ],
+                    empty
+                ]),
+            ),
+            (json!(["reindex", ["stats", 0]]), json!([empty])),
+        ],
+    );
+}
+
+#[test]
+fn chataudit_group_recount_skips_max_namespace_message_rows() {
+    let reserved = (7_i64 << 32) | 42;
+    audit_chat(
+        "audit-chat-max-namespace",
+        vec![
+            (
+                json!([
+                    "chataudit",
+                    ["peer", 1, "regular", false, null],
+                    ["peer", reserved, "reserved", false, null],
+                    ["message", 1, null],
+                    ["message", reserved, null],
+                    ["include", 1],
+                    ["include", reserved],
+                    ["read", 1, 3],
+                    ["read", reserved, 5]
+                ]),
+                json!([]),
+            ),
+            (
+                json!(["chataudit", ["lookup", reserved], ["recount"]]),
+                json!([[500, 500], [8, 3, 1]]),
+            ),
+        ],
+    );
+}

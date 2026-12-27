@@ -1,6 +1,6 @@
 # Find a Postbox test
 
-Run commands from the PostboxRust directory. Listing reads the catalog without building Swift. The first test run builds the isolated Swift probe. A filter selects conformance tests. Run the six known defects separately with `./run.sh regressions`.
+Run commands from the PostboxRust directory. Listing reads the catalog without building Swift. The first test run builds the isolated Swift probe. A filter selects conformance tests. Run the four known defects separately with `./run.sh regressions`.
 
 ```sh
 ./run.sh list message_matrix mutation=undo persistence=reopen
@@ -10,7 +10,7 @@ Run commands from the PostboxRust directory. Listing reads the catalog without b
 ./run.sh test D09
 ```
 
-The first two commands select 48 message cases. The third runs one case with tied timestamps, an edit followed by undo, a removal, Unicode text and a reopened store. Copy a full test name from the list to reproduce a failure. Filters combine with AND. A task ID selects the corresponding row in the [roadmap](../tasks.md).
+The first two commands select 48 message cases. The third runs one case with tied timestamps, an edit followed by undo, a removal, Unicode text and a reopened store. Copy a full test name from the list to reproduce a failure. Filters combine with AND. A task ID selects the corresponding row in the [roadmap](../docs/tasks.md).
 
 ## Explore by behavior
 
@@ -29,7 +29,7 @@ Each row links to the Rust model that predicts results and the set of inputs it 
 | [Ordered lists](domains/list_matrix.rs) | [540](domains/list_matrix.axes) | Promotion, replacement, eviction, payload lookup and observer snapshots | [List boundaries](domains/list_boundaries.rs) |
 | [Messages](domains/message_matrix.rs) | [576](domains/message_matrix.axes) | History order, revisions, removal, restoration, tags and timestamp lookups | [Message boundaries](domains/message_boundaries.rs) |
 
-The [behavior catalog](../behaviors.csv) also covers migrations, media, caches, transactions and other areas outside these matrices. The [regressions](regressions.rs) describe the intended outcomes of known defects. The [coverage report](../progress.md) measures execution of Swift source lines separately.
+The [behavior catalog](../resources/behaviors.csv) also covers migrations, media, caches, transactions and other areas outside these matrices. The [regressions](regressions.rs) describe the intended outcomes of known defects. The [coverage report](../reports/progress.md) measures execution of Swift source lines separately.
 
 ## Exercise rare paths
 
@@ -46,7 +46,7 @@ The [behavior catalog](../behaviors.csv) also covers migrations, media, caches, 
 
 ### Find a Swift reference case
 
-Run `python3 -B verify_references.py --by-file` in the package root to see gaps and partial matches first. The [reference inventory](../references.csv) links a specific declaration and source line to its Rust case. Replace the dot between the module and function name with `::` when copying an ID into Cargo.
+Run `python3 -B scripts/verify_references.py --by-file` in the package root to see gaps and partial matches first. The [reference inventory](../resources/references.csv) links a specific declaration and source line to its Rust case. Replace the dot between the module and function name with `::` when copying an ID into Cargo.
 
 ### Reproduce a migration or history failure
 
@@ -71,5 +71,5 @@ Use `./run.sh coverage` for this diagnostic run. A replacement backend need not 
 
 1. Start with one small example. Make each operation and its expected reads and events clear. The [shared comparator](conformance.rs) checks the entire ordered response and rejects missing or extra replies.
 2. For a set of interactions, read the lines of the domain's `.axes` file in order. Each line names an input and its choices. The corresponding `scenario` function has a parameter for each input. Use an independent reference model to calculate the expected result.
-3. [Cargo's build script](../build.rs) generates test functions under the build directory. Each function passes its input choices to the model. Add a choice only if it changes a real request. The [report checker](../report.py) rejects duplicate request sequences across the suite, ignoring case IDs.
+3. [Cargo's build script](../scripts/build.rs) generates test functions under the build directory. Each function passes its input choices to the model. Add a choice only if it changes a real request. The [report checker](../scripts/report.py) rejects duplicate request sequences across the suite, ignoring case IDs.
 4. Use Cargo directly for new tests before they enter the catalog. After building the probe, run `cargo test --locked --test conformance -- message_matrix::`. Review the changed steps and follow the [catalog update instructions](../README.md). Keep generated wrappers and temporary traces out of Git.

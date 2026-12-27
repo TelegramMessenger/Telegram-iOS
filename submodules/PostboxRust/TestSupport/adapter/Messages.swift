@@ -1,5 +1,6 @@
 import Foundation
 import Postbox
+
 private func messageFields(_ message: Message) -> [Any] {
     [message.id.peerId.toInt64(), message.id.namespace, message.id.id, message.timestamp,
      message.text, message.groupingKey as Any, message.tags.rawValue, message.stableVersion]
@@ -17,11 +18,10 @@ func messagesProbe(_ op: [Any]) -> [Any] {
             func mid(_ i: Int) -> MessageId { id(number(i).int32Value) }
             switch a[0] as! String {
             case "add", "edit":
-                let text = a[3] as? String ?? String(decoding: a[3] as! [UInt8], as: UTF8.self)
                 let message = StoreMessage(id: mid(1), customStableId: nil, globallyUniqueId: nil,
                     groupingKey: (a[4] as? NSNumber)?.int64Value, threadId: nil, timestamp: number(2).int32Value,
                     flags: [], tags: MessageTags(rawValue: number(5).uint32Value), globalTags: [], localTags: [],
-                    forwardInfo: nil, authorId: nil, text: text, attributes: [], media: [])
+                    forwardInfo: nil, authorId: nil, text: a[3] as! String, attributes: [], media: [])
                 if a[0] as! String == "add" {
                     _ = tx.addMessages([message], location: .Random)
                 } else {

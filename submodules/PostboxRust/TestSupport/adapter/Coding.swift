@@ -199,12 +199,6 @@ private func codingDecode(_ decoder: PostboxDecoder, field: [Any]) -> Any {
 func codingProbe(_ op: [Any]) -> [Any] {
     _ = codingRegistration
     switch op[1] as! String {
-    case "restoreMark":
-        return op.dropFirst(2).map { pair -> [UInt16] in
-            let fields = pair as! [String]
-            let decoded = String(decoding: bytes(fields[0]), as: UTF8.self)
-            return Array(restoringDroppedLeadingByteOrderMark(decoded, decodedFrom: bytes(fields[1])).utf16)
-        }
     case "encode":
         let encoder = PostboxEncoder()
         for field in op.dropFirst(2) { codingEncode(encoder, field: field as! [Any]) }

@@ -1,0 +1,72 @@
+task,source,missed,line_ranges,unhit_explicit_traps
+D14,Sources/MessageHistoryViewState.swift,122,271-273 282 318-323 325-328 330-336 338-344 346-352 355-357 431-446 528-542 631-669 773-774 781 801 842-843 854 874 2128-2129 2147-2148 2213 2271,271 2128 2147
+D04,Sources/Postbox.swift,120,71-72 148 167 191 359-360 367-368 383-384 554-555 568-569 612-614 676 684 709 728 742 763-764 772-773 814 855-856 864-865 903-904 957-958 971-972 986-987 1029-1030 1048-1049 1057-1058 1135 1143 1176-1177 1195-1196 1249-1250 1265-1266 1272 1301-1302 1320-1321 1329-1330 1343-1344 1358-1359 1367-1368 1376-1377 1385-1386 1438 1608 1620 1628 1636 1663 1737 1745 1766 2058-2059 2148-2151 2165-2166 2168-2178 2186-2189 2825-2829 2980 3007 3056 3059 3186 4141 4977-4978 5039-5040,612 1663
+D03,Sources/PostboxUpgrade_15to16.swift,95,104-106 112-148 150-204,
+D03,Sources/PostboxUpgrade_16to17.swift,95,104-106 112-148 150-204,
+D01,Sources/Coding.swift,89,331 434-436 1032-1078 1081-1114 1936-1937 1943 2010,
+D14,Sources/MessageHistoryTable.swift,74,28-29 34-35 166-179 236-237 410-411 448-449 466-467 1137 1157 1457-1459 1468-1470 1497-1499 1577 2211-2213 2222-2224 2360-2365 2582-2584 2593-2595 2642-2650 3186-3187 3213-3214 3240-3241 3691-3693,3186 3213 3240
+D08,Sources/ChatListViewState.swift,68,382 1076-1082 1116 1280-1293 1307-1320 1373-1381 1387-1389 1408-1423 1804-1805 1825,1804
+D06,Sources/GlobalMessageTagsView.swift,45,54-56 250-255 441-474 503-504,462 466 503
+D11,Sources/MediaBox.swift,40,18-20 23 25-27 207-208 210-211 321 372-374 1037 1055-1056 1621-1622 1654-1655 1722-1730 1820-1821 1848-1849 2423-2425 2619 2622,
+D13,Sources/ItemCacheMetaTable.swift,31,27-30 32-43 45-48 57-67,
+D02,Sources/SqliteValueBox.swift,29,537 605 632 772-773 1478 1561-1575 1996 2296 2337 2355 2501 2613-2615,1569 2614
+D13,Sources/OrderedItemListTable.swift,24,36-41 43-48 58-63 65-70,
+D02,Sources/SqliteValueBoxReencryption.swift,22,76 211-212 219 245-246 264-265 318-319 512 543-544 627-628 642-643 650-651 694-695 819,
+D11,Sources/TimeBasedCleanup.swift,22,28 67 223-225 311 321-330 407-410 447 593,
+D07,Sources/MessageHistoryReadStateTable.swift,18,130-131 168-169 198-199 207-208 225-226 274-275 288-289 319-320 338-339,
+D10,Sources/PeerNotificationSettingsTable.swift,17,7-23,
+D11,Sources/MediaBoxFileCipher.swift,16,31 91-92 122-125 285 308 321 326 567 724-725 753 777,
+D13,Sources/ItemCacheTable.swift,14,52-58 60-66,
+D11,Sources/MediaBoxEncryptionMigration.swift,13,262 268-274 281 286-287 566-567,
+D14,Sources/MessageHistoryView.swift,9,413-414 436 445 513 654 1112 1260 1452,513 1452
+D08,Sources/ChatListTable.swift,8,367-374,
+D06,Sources/ProvedIndexRules.swift,8,72-73 260 301 334 350 369 422,72
+D06,Sources/ReverseIndexReferenceTable.swift,8,40 158-163 238,
+D08,Sources/ChatListIndexTable.swift,7,70-74 510-511,
+D11,Sources/MediaBoxFileContextV2Impl.swift,7,282 592-593 796-797 895-896,
+D10,Sources/PendingPeerNotificationSettingsIndexTable.swift,7,16-22,
+D03,Sources/PostboxUpgrade_14to15.swift,7,11-17,
+D03,Sources/PostboxUpgrade_19to20.swift,7,10-13 53-55,
+D03,Sources/PostboxUpgrade_20to21.swift,7,10-13 53-55,
+D11,Sources/StorageBox/StorageBox.swift,7,81-83 190-193,
+D11,Sources/MediaBoxContent.swift,6,99 166-167 758-759 798,
+D06,Sources/MessageHistoryTagsSummaryTable.swift,5,281-283 285-286,281 285
+D07,Sources/GroupMessageStatsTable.swift,4,215-216 219-220,219
+D11,Sources/MediaBoxFileMap.swift,4,39 199 206-207,
+D05,Sources/MessageOfInterestHolesView.swift,4,111 250-251 274,
+D03,Sources/PostboxUpgrade_18to19.swift,4,10-13,
+D07,Sources/MessageCountersIndex.swift,3,144-145 623,
+D14,Sources/MessageHistoryMetadataTable.swift,3,591 701-702,
+D14,Sources/MessageThreadIndexTable.swift,3,55-57,
+D07,Sources/UnreadMessageCountsView.swift,3,19 29-30,
+D04,Sources/ViewTracker.swift,3,264-265 302,302
+D08,Sources/AdditionalChatListItemsTable.swift,2,102-103,102
+D15,Sources/BinarySearch.swift,2,27 51,
+D08,Sources/ChatListView.swift,2,1035 1070,1035 1070
+D10,Sources/ContactTable.swift,2,88-89,88
+D13,Sources/ItemCollectionInfoTable.swift,2,116 139,
+D10,Sources/Peer.swift,2,173-174,173
+D10,Sources/PeerThreadCombinedStateTable.swift,2,84 210,84 210
+D09,Sources/PendingMessageActionsMetadataTable.swift,2,80-81,80
+D10,Sources/ReverseAssociatedPeerTable.swift,2,92-93,92
+D12,Sources/StoryStatesView.swift,2,30-31,30
+D13,Sources/UnorderedItemListTable.swift,2,208-209,208
+D01,Sources/Utils/Decoder/AdaptedPostboxKeyedDecodingContainer.swift,2,52-53,
+D11,Sources/MediaBoxFile.swift,1,84,
+D14,Sources/Message.swift,1,122,
+D05,Sources/MessageHistoryAnchorTable.swift,1,65,
+D04,Sources/PostboxTransaction.swift,1,128,
+D04,Sources/PostboxView.swift,1,45,45
+D04,Sources/PreferencesTable.swift,1,91,
+D14,Sources/AdditionalMessageHistoryViewData.swift,,,
+D10,Sources/CachedPeerData.swift,,,
+D14,Sources/InitialMessageHistoryData.swift,,,
+D11,Sources/MediaBoxFileContext.swift,,,
+D11,Sources/MediaResourceStatus.swift,,,
+D14,Sources/MessageHistoryOperation.swift,,,
+D06,Sources/OrderStatisticTable.swift,,,
+D13,Sources/OrderedList.swift,,,
+D08,Sources/PinnedItemId.swift,,,
+D04,Sources/PostboxAccess.swift,,,
+D15,Sources/RedBlackTree.swift,,,
+D01,Sources/Utils/PostboxCodingAdapter.swift,,,

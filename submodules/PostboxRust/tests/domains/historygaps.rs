@@ -302,3 +302,98 @@ fn pre_epoch_anchor_includes_only_the_selected_positive_indices() {
         json!([[[2, 5, 8], false, false, false, null, null]]),
     );
 }
+
+#[test]
+fn tagged_album_keeps_the_pre_epoch_anchor_and_excludes_its_older_sibling() {
+    probe(
+        "HG14",
+        "views",
+        json!([[1, -30, 0, 88], [2, -20, 1, 88]]),
+        json!([{"input":"chat","message":2,"tag":1,"expand":true}]),
+        json!([[[2], false, false, false, null, null]]),
+    );
+}
+
+#[test]
+fn contact_and_identity_alias_are_resolved_before_history_opens() {
+    let mut rows = vec![];
+    let mut step = |op, reads| push(&mut rows, "HG11", op, reads, json!([]));
+    step(
+        json!([
+            "windows",
+            0,
+            "tx",
+            ["peers"],
+            ["contacts", [603]],
+            ["put", [3, true, null, 0]],
+            ["related", [601], null],
+            ["pref", "ab"]
+        ]),
+        json!([]),
+    );
+    step(
+        json!(["windows", 0, "details", {}, [["contacts", []]]]),
+        json!([
+            [[
+                "Initial",
+                ["author", true, true, [601, 602], [3], "ab", null]
+            ]],
+            [[
+                "Generic",
+                ["author", false, false, [601, 602], [3], "ab", null]
+            ]]
+        ]),
+    );
+    check(rows);
+}
+
+fn filled_chat(case: &str, count: i32, hole: [i32; 2]) -> Vec<Value> {
+    let mut rows = vec![];
+    let mut messages = vec![json!("put")];
+    messages.extend((1..=count).map(|id| json!([id, true, null, 0])));
+    for op in [
+        json!([
+            "windows",
+            3,
+            "tx",
+            ["peers"],
+            messages,
+            ["close", 1, i32::MAX - 1]
+        ]),
+        json!(["windows", 3, "tx", ["hole", hole[0], hole[1]]]),
+    ] {
+        push(&mut rows, case, op, json!([]), json!([]));
+    }
+    rows
+}
+
+#[test]
+fn retained_history_removes_a_deleted_message_before_the_hole_closes() {
+    let mut rows = filled_chat("HG12", 9, [1, 8]);
+    let keep = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    push(
+        &mut rows,
+        "HG12",
+        json!(["windows", 3, "clip", {"id":5, "keep":keep}, [["delete", 3]]]),
+        json!([
+            [["Initial", 5, keep, false, false, null]],
+            [["Generic", 5, [1, 2, 4, 5, 6, 7, 8, 9], false, false, null]]
+        ]),
+        json!([]),
+    );
+    check(rows);
+}
+
+#[test]
+fn rebuilt_bottom_window_keeps_all_messages_across_a_new_middle_hole() {
+    let mut rows = filled_chat("HG13", 5, [3, 4]);
+    let keep = [1, 2, 3, 4, 5];
+    push(
+        &mut rows,
+        "HG13",
+        json!(["windows", 3, "clip", {"keep":keep}]),
+        json!([[["Initial", "upper", keep, false, false, null]]]),
+        json!([]),
+    );
+    check(rows);
+}

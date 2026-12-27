@@ -1,0 +1,65 @@
+Postbox Rust verification · 28 December 2026
+macOS Debug · standalone SwiftPM host · synthetic stores
+Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+Target: arm64-apple-macosx27.2.0
+cargo 1.96.1 (356927216 2026-06-26)
+27.2
+246 reference files verified
+6150 distinct Rust request sequences, 29975 steps, 6205 fresh stores
+6137 previous checksums unchanged. All 6151 behavior IDs matched Cargo discovery.
+Rust conformance in two disjoint groups
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 6147 filtered out; finished in 301.25s
+test result: ok. 6147 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 123.68s
+All 6151 conformance tests passed exactly once
+13 new cases passed three consecutive focused runs.
+Isolated Swift guards
+test result: ok. 195 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.87s
+8860 verified Swift process profiles
+52908/54819 conformance lines (96.51%), 546 additional lines from isolated guards
+53454/54819 combined mapped lines (97.51%), 1365 missed, 12 files without counters
+53454/53879 adjusted mapped lines (99.21%), 940 reviewed skips, 425 remaining. Four report tests passed.
+7416/7714 functions (96.14%), 23833/24813 regions (96.05%), no branch counters
+36/46 original unresolved lines executed in the full run and in isolated cases
+1365 missed lines accounted for exactly once. Strict coverage gate failed.
+652 Swift declarations reviewed, 315 matched, 257 partial, 80 gaps. Strict reference gate failed.
+Previous mutation and descriptor checks at 6c9d706f9f
+Hide failed sends when rendering a fresh chat list | chataudit::fresh_chat_list_retains_earlier_failure_until_failed_row_is_removed | mismatch
+Ignore a cleared pending action summary | txextra::edge_review_single_change_keeps_transaction_visible | mismatch
+Skip missing legacy tag intersections | tags::edge_review_thread_custom_tag_repair_survives_restart | mismatch
+Keep the losing lease directory | leasenext::cleanup_parity_competing_lease_shares_winner_until_last_release | mismatch
+Publish a lease across a purge | leasenext::cleanup_parity_purge_during_decryption_discards_copy_and_allows_retry | mismatch
+Advance the marker after an incomplete directory scan | purge::cleanup_parity_directory_lookup_error_forces_retry | mismatch
+Discard the existing file on failed append | medialast::append_rollback_restores_plain_tail_and_empty_header_before_retry | mismatch
+Leave one unread message after a stale decrement | openedge::stale_badge_decrement_clamps_both_totals_and_preserves_archive | mismatch
+Drop the thread tag filter | tags::committed_range_crossed_dates_keep_thread_tag_filter | mismatch
+Ignore reverse order in ID scans | tags::committed_range_ids_ignore_dates_other_peers_and_namespaces | mismatch
+Consult the seed twice | index::seed_is_consulted_only_once_on_first_read | mismatch
+Read the seed instead of the persisted anchor | index::seed_is_not_reconsulted_when_reopening_both_anchor_kinds | mismatch
+Lose the counter change signal | counters::counter_parity_hole_versions | mismatch
+Skip membership refresh after a media update | counters::counter_parity_poll_media_update_removes_membership_without_message_edit | mismatch
+Forget a numeric anchor on disk | holegaps::anchor_round_trip_distinguishes_unknown_from_explicitly_incomplete | mismatch
+Drop a pending unread count | countaudit::read_state_eviction_before_flush_removes_the_persisted_row_after_two_ages | mismatch
+Report the old database as already current | recovery::rotation_snapshots_encrypted_with_committed_wal | mismatch
+Report completion before export | recovery::rotation_parity_owner_recovers_at_every_phase | mismatch
+Treat disk full as permanent | recovery::value_box_recovery_classifies_sqlite_results_and_scopes_file_removal | mismatch
+Classify an empty database as busy | recovery::value_box_recovery_marks_wal_only_unavailable_and_detects_replaced_handles | mismatch
+Ignore a changed forwarding signature | groups::each_forward_field_participates_in_equality | mismatch
+Ignore a changed forwarding source ID | groups::each_forward_field_participates_in_equality | mismatch
+Omit preference notifications | preferences_commit_events_and_reopen | mismatch
+Retain a deleted preference | preferences_commit_events_and_reopen | mismatch
+Forget recently deleted IDs | messages::delete_ranges_cover_gaps_but_recent_deletions_are_ephemeral | mismatch
+Skip the unread reindex marker | upgrades::historical_chat_list_index_upgrade_preserves_pins_timestamps_and_groups | mismatch
+Write the wrong migration version | upgrades::historical_chat_list_index_upgrade_preserves_pins_timestamps_and_groups | mismatch
+Write a different nil tag | exact_coding_bytes_and_independent_decoding | mismatch
+Detected 28 of 28 selected changes
+The descriptor lifetime test passed 25 consecutive runs after separating the hard-link setup from the open-file check.
+Separate regression run
+Postbox/SqliteValueBox.swift:2667: Precondition failed
+test unequal_namespaces_must_not_each_precede_the_other ... FAILED
+test vacuum_should_succeed_after_size_query ... FAILED
+test album_should_rejoin_after_separator_is_deleted ... FAILED
+Postbox/ChatListViewState.swift:1130: Fatal error: Inserting an existing index is not allowed
+test pinned_folder_should_survive_archive_move ... FAILED
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
+Rust formatting and Clippy with warnings denied passed.
+Synthetic stores emit t19 diagnostics. Error fixtures include a missing sample table and an intentionally locked database.

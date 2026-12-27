@@ -82,6 +82,10 @@ if let name = ProcessInfo.processInfo.environment["POSTBOX_STORE_GUARD"] {
     case "history": historyGuard(name, box)
     case "database": databaseGuard(name, box, directory)
     case "migration": migrationGuard(name, box, directory)
+    case "p1media": phase1MediaGuard(name, box, directory)
+    case "p1storage": phase1StorageGuard(name, box, directory)
+    case "p1chattx": phase1ChatTxGuard(name, box, directory)
+    case "p1histmig": phase1HistMigGuard(name, box, directory)
     default: exit(2)
     }
     exit(0)
@@ -270,6 +274,17 @@ while let line = readLine() {
     case "walnext": reads = walnextProbe(op)
     case "partialnext": reads = partialnextProbe(op)
     case "snapshotnext": reads = snapshotnextProbe(op)
+    case "p1media": reads = phase1MediaProbe(op)
+    case "p1storage": reads = phase1StorageProbe(op)
+    case "p1chattx": reads = phase1ChatTxProbe(op)
+    case "p1histmig": reads = phase1HistMigProbe(op)
+    case "p2mediaa": reads = phase2MediaAProbe(op)
+    case "p2mediab": reads = phase2MediaStorageBProbe(op)
+    case "p2indexc": reads = phase2IndexCountersCProbe(op)
+    case "p2histd": reads = phase2HistoryMiscDProbe(op)
+    case "p3api": reads = phase3PublicApiProbe(op)
+    case "p3mig": reads = phase3MigrationsProbe(op)
+    case "p3fmt": reads = phase3StorageFormatProbe(op)
     default: fatalError("unknown operation")
     }
     var reply = request

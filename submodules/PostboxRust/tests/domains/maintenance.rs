@@ -11,6 +11,112 @@ fn restart(rows: &mut Vec<Value>, id: &str) {
 }
 
 #[test]
+fn overlapping_preference_subscribers_keep_commit_order_and_cancel_independently() {
+    let mut rows = vec![];
+    let id = "D04-preference-subscribers";
+    for (operation, reads) in [
+        (json!(["external", "open", "client"]), json!([])),
+        (
+            json!([
+                "external",
+                "watch",
+                "single",
+                "client",
+                ["preferences", ["01"]]
+            ]),
+            json!([]),
+        ),
+        (
+            json!([
+                "external",
+                "watch",
+                "pair",
+                "client",
+                ["preferences", ["01", "02"]]
+            ]),
+            json!([]),
+        ),
+        (
+            json!([
+                "external",
+                "tx",
+                "client",
+                ["put", "01", "aa"],
+                ["put", "02", "bb"]
+            ]),
+            json!([]),
+        ),
+        (
+            json!([
+                "external",
+                "tx",
+                "client",
+                ["put", "01", "aa"],
+                ["put", "02", "bb"]
+            ]),
+            json!([]),
+        ),
+        (
+            json!(["external", "tx", "client", ["put", "02", "cc"]]),
+            json!([]),
+        ),
+        (
+            json!(["external", "tx", "client", ["put", "01", "dd"]]),
+            json!([]),
+        ),
+        (
+            json!(["external", "drain", "single", "pair"]),
+            json!([
+                [{}, {"01":"aa"}, {"01":"dd"}],
+                [{}, {"01":"aa", "02":"bb"}, {"01":"aa", "02":"cc"}, {"01":"dd", "02":"cc"}]
+            ]),
+        ),
+        (json!(["external", "unwatch", "single"]), json!([])),
+        (
+            json!([
+                "external",
+                "tx",
+                "client",
+                ["put", "01", "ee"],
+                ["put", "02", null]
+            ]),
+            json!([]),
+        ),
+        (
+            json!(["external", "drain", "single", "pair"]),
+            json!([[], [{"01":"ee"}]]),
+        ),
+    ] {
+        push(&mut rows, id, operation, reads, json!([]));
+    }
+    restart(&mut rows, id);
+    for (operation, reads) in [
+        (json!(["external", "open", "client"]), json!([])),
+        (
+            json!([
+                "external",
+                "watch",
+                "pair",
+                "client",
+                ["preferences", ["01", "02"]]
+            ]),
+            json!([]),
+        ),
+        (
+            json!(["external", "tx", "client", ["put", "02", "ff"]]),
+            json!([]),
+        ),
+        (
+            json!(["external", "drain", "pair"]),
+            json!([[{"01":"ee"}, {"01":"ee", "02":"ff"}]]),
+        ),
+    ] {
+        push(&mut rows, id, operation, reads, json!([]));
+    }
+    check(rows);
+}
+
+#[test]
 fn view_keys_distinguish_parameters_and_same_key_replaces_dictionary_value() {
     let parameterized = [
         "itemInfos",

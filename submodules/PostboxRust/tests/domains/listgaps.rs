@@ -307,3 +307,87 @@ fn cache_clear_keeps_other_signed_collection_ids_after_reopen() {
     );
     check(rows);
 }
+
+#[test]
+fn generational_cache_promotes_a_read_key_for_ten_generations() {
+    let mut actions = vec![json!(["set", "hot", 1])];
+    for _ in 0..10 {
+        actions.extend([json!(["age"]), json!(["get", "hot"])]);
+    }
+    actions.push(json!(["stats"]));
+    let mut reads = vec![json!(1); 10];
+    reads.push(json!([1, false]));
+    one(
+        "LG09",
+        json!(["listgaps", "generation", actions]),
+        json!(reads),
+    );
+}
+
+#[test]
+fn generational_cache_replacement_expires_after_two_unused_generations() {
+    one(
+        "LG10",
+        json!([
+            "listgaps",
+            "generation",
+            [
+                ["set", "key", 1],
+                ["age"],
+                ["set", "key", 2],
+                ["stats"],
+                ["get", "key"],
+                ["age"],
+                ["age"],
+                ["get", "key"],
+                ["stats"]
+            ]
+        ]),
+        json!([[1, false], 2, null, [0, true]]),
+    );
+}
+
+#[test]
+fn generational_cache_nil_removes_old_and_young_keys_independently() {
+    one(
+        "LG11",
+        json!([
+            "listgaps",
+            "generation",
+            [
+                ["set", "old", 1],
+                ["age"],
+                ["set", "old", null],
+                ["stats"],
+                ["get", "old"],
+                ["set", "young", 2],
+                ["set", "young", null],
+                ["stats"],
+                ["get", "young"]
+            ]
+        ]),
+        json!([[0, true], null, [0, true], null]),
+    );
+}
+
+#[test]
+fn generational_cache_clear_removes_both_populated_generations() {
+    one(
+        "LG12",
+        json!([
+            "listgaps",
+            "generation",
+            [
+                ["set", "old", 1],
+                ["age"],
+                ["set", "young", 2],
+                ["stats"],
+                ["clear"],
+                ["stats"],
+                ["get", "old"],
+                ["get", "young"]
+            ]
+        ]),
+        json!([[2, false], [0, true], null, null]),
+    );
+}

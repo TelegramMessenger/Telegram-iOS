@@ -10,29 +10,26 @@ private func lastMediaKey(_ root: String) -> MediaBoxEncryption {
     return key
 }
 
-private func lastMediaScan(_ root: String, _ data: Data, descriptors: Bool) -> [Any] {
+private func lastMediaScan(_ root: String, _ data: Data) -> [Any] {
     let fm = FileManager.default
     let path = root + "/first/probe.bin"
     for name in ["first", "second"] {
         try! fm.createDirectory(atPath: root + "/" + name, withIntermediateDirectories: true)
     }
     try! data.write(to: URL(fileURLWithPath: path))
-    if descriptors {
-        let handle = FileHandle(forReadingAtPath: path)!
-        let seen = Atomic<Bool>(value: false)
-        setPostboxLogger({ message in
-            if message.hasSuffix("/medialast/first/probe.bin") { _ = seen.swap(true) }
-        }, sync: {})
-        printOpenFiles()
-        let before = seen.swap(false)
-        handle.closeFile()
-        printOpenFiles()
-        let after = seen.swap(false)
-        setPostboxLogger({ _ in }, sync: {})
-        return [before, after]
-    }
+    let handle = FileHandle(forReadingAtPath: path)!
+    let seen = Atomic<Bool>(value: false)
+    setPostboxLogger({ message in
+        if message.hasSuffix("/medialast/first/probe.bin") { _ = seen.swap(true) }
+    }, sync: {})
+    printOpenFiles()
+    let before = seen.swap(false)
+    handle.closeFile()
+    printOpenFiles()
+    let after = seen.swap(false)
+    setPostboxLogger({ _ in }, sync: {})
     try! fm.linkItem(atPath: path, toPath: root + "/second/alias")
-    var reads: [Any] = []
+    var reads: [Any] = [before, after]
     let queue = Queue(name: "fixture.media.scan")
     queue.sync {
         let db = TempScanDatabase(queue: queue, basePath: root + "/db")!
@@ -131,8 +128,7 @@ func medialastProbe(_ op: [Any]) -> [Any] {
     let store = MediaBoxPlaintextLeaseStore(rootPath: root + "/leases")
     var reads: [Any] = []
     switch mode {
-    case "scan": return lastMediaScan(root, data, descriptors: false)
-    case "descriptors": return lastMediaScan(root, data, descriptors: true)
+    case "scan": return lastMediaScan(root, data)
     case "move", "reopen", "reset": return lastMediaPartial(root, data, mode)
     case "lease":
         try! data.write(to: URL(fileURLWithPath: path))

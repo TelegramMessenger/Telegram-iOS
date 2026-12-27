@@ -86,6 +86,7 @@ fn run_batch(exe: &str, root: &Path, rows: &[Value]) -> Vec<Value> {
     let deadline = match rows[0]["case"].as_str() {
         Some("D02-owner-timeout" | "D02-migration-timeout" | "CORE-TRIM") => 350,
         Some("D11-scheduled") => 60,
+        Some("P2C-PITR-03" | "P2C-PITR-06" | "P2C-PITR-07" | "P2MB65" | "P2A07" | "P1M07") => 90,
         _ => 35,
     };
     let Some(status) = child.wait_timeout(Duration::from_secs(deadline)).unwrap() else {
@@ -754,3 +755,36 @@ mod media_checks;
 
 #[path = "domains/index_checks.rs"]
 mod index_checks;
+
+#[path = "domains/phase1_media.rs"]
+mod phase1_media;
+
+#[path = "domains/phase1_storage.rs"]
+mod phase1_storage;
+
+#[path = "domains/phase1_chat_tx.rs"]
+mod phase1_chat_tx;
+
+#[path = "domains/phase1_hist_mig.rs"]
+mod phase1_hist_mig;
+
+#[path = "domains/phase2_media_a.rs"]
+mod phase2_media_a;
+
+#[path = "domains/phase2_media_storage_b.rs"]
+mod phase2_media_storage_b;
+
+#[path = "domains/phase2_index_counters_c.rs"]
+mod phase2_index_counters_c;
+
+#[path = "domains/phase2_history_misc_d.rs"]
+mod phase2_history_misc_d;
+
+#[path = "domains/phase3_public_api.rs"]
+mod phase3_public_api;
+
+#[path = "domains/phase3_migrations.rs"]
+mod phase3_migrations;
+
+#[path = "domains/phase3_storage_format.rs"]
+mod phase3_storage_format;

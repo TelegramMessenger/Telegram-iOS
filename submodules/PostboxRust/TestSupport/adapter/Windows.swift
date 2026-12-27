@@ -50,8 +50,6 @@ private func windowSnapshot(_ update: WindowUpdate, mode: String, peer: PeerId) 
     case "grouped":
         return [kind, ids, view.entries.map { $0.message.groupingKey as Any },
                 view.entries.map { $0.message.groupInfo != nil }]
-    case "anchorText":
-        return [kind, anchor, view.entries.map { $0.message.text }, view.isLoading, view.isAnchorOnlyWhileLoading]
     case "clip", "anchor":
         return [kind, anchor, ids, view.isLoading, view.isAnchorOnlyWhileLoading, view.maxReadIndex?.id.id as Any]
     default: fatalError("unknown history window")
@@ -97,7 +95,7 @@ func windowsProbe(_ op: [Any]) -> [Any] {
                     } else {
                         tx.removeItemCacheEntry(id: cache)
                     }
-                case "put", "old", "edit":
+                case "put", "old":
                     let owner = name == "old" ? old : peer
                     let messages = action.dropFirst().map { item -> StoreMessage in
                         let fields = item as! [Any]
@@ -107,14 +105,9 @@ func windowsProbe(_ op: [Any]) -> [Any] {
                             groupingKey: fields[2] as? Int64, threadId: nil, timestamp: (name == "old" ? 100 : 1000) + n,
                             flags: fields[1] as! Bool ? [.Incoming] : [], tags: MessageTags(rawValue: fields[3] as! UInt32),
                             globalTags: [], localTags: [], forwardInfo: nil, authorId: PeerId(603),
-                            text: fields.count > 4 ? fields[4] as! String : String(n), attributes: [], media: [])
+                            text: String(n), attributes: [], media: [])
                     }
-                    if name == "edit" {
-                        let fields = action[1] as! [Any]
-                        tx.updateMessage(id(fields[0] as! Int32)) { _ in .update(messages[0]) }
-                    } else {
-                        _ = tx.addMessages(messages, location: .Random)
-                    }
+                    _ = tx.addMessages(messages, location: .Random)
                 case "delete", "deleteOld":
                     let owner = name == "deleteOld" ? old : peer
                     tx.deleteMessages([MessageId(peerId: owner, namespace: 0, id: action[1] as! Int32)], forEachMedia: nil)
@@ -154,7 +147,7 @@ func windowsProbe(_ op: [Any]) -> [Any] {
             appendMessagesFromTheSameGroup: false, namespaces: .just([0]), orderStatistics: [],
             customUnreadMessageId: (params["custom"] as? Int32).map(id), additionalData: [],
             useRootInterfaceStateForThread: false)
-    } else if mode == "anchor" || mode == "anchorText" {
+    } else if mode == "anchor" {
         signal = box.aroundIdMessageHistoryViewForLocation(location, ignoreMessagesInTimestampRange: nil,
             ignoreMessageIds: [], count: count, messageId: id(params["id"] as! Int32),
             topTaggedMessageIdNamespaces: [], tag: nil, appendMessagesFromTheSameGroup: false,

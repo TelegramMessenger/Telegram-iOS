@@ -123,3 +123,82 @@ fn cached_message_views_ignore_read_replay_and_unrelated_removals() {
     );
     check(rows);
 }
+
+fn peer_steps(id: &str, steps: impl IntoIterator<Item = (Value, Value)>) {
+    let mut rows = vec![];
+    for (op, reads) in steps {
+        push(&mut rows, id, op, reads, json!([]));
+    }
+    check(rows);
+}
+
+#[test]
+fn associated_peer_view_accumulates_secret_chats_in_separate_transactions() {
+    peer_steps(
+        "D10-peer-audit-incremental-associations",
+        [
+            (
+                json!([
+                    "peers",
+                    "tx",
+                    ["put", 600, "User", null, null, false],
+                    ["put", 601, "Other", null, null, false]
+                ]),
+                json!([]),
+            ),
+            (json!(["peers", "watch", "associated", 600]), json!([{}])),
+            (
+                json!(["peers", "tx", ["put", 610, "Secret", 600, null, true]]),
+                json!([]),
+            ),
+            (json!(["peers", "events"]), json!([{"600": [610]}])),
+            (
+                json!(["peers", "tx", ["put", 611, "Secret", 600, null, true]]),
+                json!([]),
+            ),
+            (json!(["peers", "events"]), json!([{"600": [610, 611]}])),
+        ],
+    );
+}
+
+#[test]
+fn cached_peer_write_replaces_repeated_misses_before_and_after_commit() {
+    peer_steps(
+        "D10-peer-audit-replace-miss",
+        [
+            (
+                json!([
+                    "peers",
+                    "tx",
+                    ["cached", 1],
+                    ["cached", 1],
+                    ["cache", 1, [2], null],
+                    ["cached", 1]
+                ]),
+                json!([null, null, [[2], null]]),
+            ),
+            (json!(["peers", "tx", ["cached", 1]]), json!([[[2], null]])),
+        ],
+    );
+}
+
+#[test]
+fn stored_cached_peer_loads_between_misses_for_another_peer() {
+    peer_steps(
+        "D10-peer-audit-independent-misses",
+        [
+            (json!(["peers", "tx", ["cache", 10, [11], null]]), json!([])),
+            (json!(["restart"]), json!([])),
+            (
+                json!([
+                    "peers",
+                    "tx",
+                    ["cached", 12],
+                    ["cached", 10],
+                    ["cached", 12]
+                ]),
+                json!([null, [[11], null], null]),
+            ),
+        ],
+    );
+}

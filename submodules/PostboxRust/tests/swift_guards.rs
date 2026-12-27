@@ -12,6 +12,7 @@ fn expect_guard(name: &str, source: &str, line: usize, diagnostic: &str) {
     fs::create_dir(root.path().join("db")).unwrap();
     let profiles = env::var_os("POSTBOX_PROFILES").map(PathBuf::from);
     let mut probe = Command::new(env::var_os("POSTBOX_SWIFT").unwrap());
+    probe.env("SWIFT_BACKTRACE", "enable=no");
     if let Some(folder) = &profiles {
         probe.env("LLVM_PROFILE_FILE", folder.join("%p-%m%c.profraw"));
     } else {
@@ -189,3 +190,11 @@ include!("guards/window.rs");
 include!("guards/index.rs");
 
 include!("guards/media.rs");
+
+include!("guards/phase1_media.rs");
+
+include!("guards/phase1_storage.rs");
+
+include!("guards/phase1_chat_tx.rs");
+
+include!("guards/phase1_hist_mig.rs");

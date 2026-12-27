@@ -1,0 +1,19 @@
+{
+  "functions": {
+    "count": 7714,
+    "covered": 7448
+  },
+  "regions": {
+    "count": 24813,
+    "covered": 24002
+  },
+  "branches": {
+    "count": 0,
+    "covered": 0
+  },
+  "guard_processes": 208,
+  "conformance_lines": {
+    "covered": 53085,
+    "count": 54819
+  }
+}

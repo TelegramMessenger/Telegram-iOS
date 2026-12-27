@@ -15,8 +15,12 @@ fn last_media_case(name: &str, mode: &str, reads: Value) {
 }
 
 #[test]
-fn hard_links_in_separate_roots_count_once_without_size_mapping() {
-    last_media_case("scan hard links across roots", "scan", json!([8, 0, []]));
+fn medialast_descriptor_lifetime_and_unmapped_link() {
+    last_media_case(
+        "scan hard links across roots",
+        "scan",
+        json!([true, false, 8, 0, []]),
+    );
 }
 
 #[test]

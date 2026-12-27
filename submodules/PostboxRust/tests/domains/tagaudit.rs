@@ -331,3 +331,40 @@ fn adding_a_tag_to_an_existing_row_compares_different_intermediate_versions() {
         ]),
     );
 }
+
+#[test]
+fn collection_union_deduplicates_tokens_and_orders_partial_metadata() {
+    let orphan = json!([0, 1, "unlisted", ["ab"]]);
+    let mut groups = vec![];
+    let mut infos = vec![];
+    let mut expected = vec![];
+    for id in 1..=20 {
+        let item = json!([0, id, "listed", ["ab", "cd"]]);
+        groups.push(json!([id, "listed", [item]]));
+        groups.push(json!([100 + id, "unlisted", [orphan]]));
+        infos.push(json!([id, "listed"]));
+        expected.push(item);
+    }
+    infos.reverse();
+    expected.reverse();
+    expected.extend(vec![orphan; infos.len()]);
+    let mut rows = vec![];
+    step(
+        &mut rows,
+        "TA12",
+        json!([
+            "lists",
+            "tx",
+            ["collectionsReplace", 20, groups],
+            ["collectionInfosReplace", 20, infos]
+        ]),
+        json!([]),
+    );
+    step(
+        &mut rows,
+        "TA12",
+        json!(["lists", "tx", ["collectionSearch", 20, "any", ["ab", "cd"]]]),
+        json!([expected]),
+    );
+    check(rows);
+}

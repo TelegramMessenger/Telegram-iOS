@@ -414,30 +414,83 @@ fn same_batch_insert_into_a_singleton_hole_admits_the_successor() {
 }
 
 #[test]
-fn editing_the_loading_anchor_updates_text_without_finishing_the_load() {
+fn partial_single_message_anchor_makes_no_read_claim() {
     let mut rows = vec![];
-    push(
-        &mut rows,
-        "WV10",
+    let mut step = |op, reads| push(&mut rows, "WV11", op, reads, json!([]));
+    step(
         json!([
             "windows",
             3,
             "tx",
             ["peers"],
-            ["put", [5, true, null, 0, "post"]]
+            ["read", [3, 0, 10, 2]],
+            ["put", [5, true, null, 0]]
         ]),
-        json!([]),
         json!([]),
     );
-    push(
-        &mut rows,
-        "WV10",
-        json!(["windows", 3, "anchorText", {"id": 5}, [["edit", [5, true, null, 0, "edited"]]]]),
+    step(
+        json!(["windows", 3, "anchor", {"id": 5, "count": 10}]),
+        json!([[["Initial", 5, [5], true, true, null]]]),
+    );
+    check(rows);
+}
+
+#[test]
+fn closing_the_history_hole_loads_the_same_anchor_once() {
+    let mut rows = vec![];
+    let mut step = |op, reads| push(&mut rows, "WV12", op, reads, json!([]));
+    step(
+        json!(["windows", 3, "tx", ["peers"], ["put", [5, true, null, 0]]]),
+        json!([]),
+    );
+    step(
         json!([
-            [["Initial", 5, ["post"], true, true]],
-            [["Generic", 5, ["edited"], true, true]]
+            "windows",
+            3,
+            "anchor",
+            {"id": 5, "count": 10},
+            [["close", 1, i32::MAX - 1]]
+        ]),
+        json!([
+            [["Initial", 5, [5], true, true, null]],
+            [["FillHole", 5, [5], false, false, null]]
+        ]),
+    );
+    step(
+        json!(["windows", 3, "anchor", {"id": 5, "count": 10}]),
+        json!([[["Initial", 5, [5], false, false, null]]]),
+    );
+    check(rows);
+}
+
+#[test]
+fn open_history_admits_the_next_message_without_loading_or_evicting() {
+    let mut rows = vec![];
+    let mut step = |op, reads| push(&mut rows, "WV13", op, reads, json!([]));
+    step(
+        json!([
+            "windows",
+            3,
+            "tx",
+            ["peers"],
+            [
+                "put",
+                [1, true, null, 0],
+                [2, true, null, 0],
+                [3, true, null, 0],
+                [4, true, null, 0],
+                [5, true, null, 0]
+            ],
+            ["close", 1, i32::MAX - 1]
         ]),
         json!([]),
+    );
+    step(
+        json!(["windows", 3, "clip", {}, [["put", [6, true, null, 0]]]]),
+        json!([
+            [["Initial", "upper", [1, 2, 3, 4, 5], false, false, null]],
+            [["Generic", "upper", [1, 2, 3, 4, 5, 6], false, false, null]]
+        ]),
     );
     check(rows);
 }
