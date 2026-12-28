@@ -417,10 +417,11 @@ fn app_log_events_of_the_context_go_in_one_batch_on_a_flush() {
             ])]),
         ])
     };
-    let request = join(&[
-        w(&[0x6f02f748]),
-        vector(&[event(first, "first"), event(second, "second")]),
-    ]);
+    let mut events = vec![event(first, "first"), event(second, "second")];
+    if super::reference_platform() == "ios" {
+        events.insert(0, event(first, "outside"));
+    }
+    let request = join(&[w(&[0x6f02f748]), vector(&events)]);
     assert_eq!(
         Value::Array(result),
         json!([requests(&[("help.saveAppLog", vec![request])])])

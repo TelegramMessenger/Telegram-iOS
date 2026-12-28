@@ -238,10 +238,11 @@ fn server_notification_settings_are_translated_field_by_field() {
             json!([
                 "notify",
                 notify(
-                    1 | 4 | 32 | 64 | 128 | 1024,
+                    1 | 4 | 8 | 32 | 64 | 128 | 1024,
                     vec![
                         words(&[FALSE]),
                         words(&[0]),
+                        [words(&[0xff6c8049]), long(9)].concat(),
                         [words(&[0xff6c8049]), long(7)].concat(),
                         words(&[TRUE]),
                         words(&[TRUE]),
@@ -264,11 +265,16 @@ fn server_notification_settings_are_translated_field_by_field() {
         ],
         json!({}),
     );
+    let sound = if super::reference_platform() == "ios" {
+        "cloud(fileId: 9)"
+    } else {
+        "cloud(fileId: 7)"
+    };
     assert_eq!(
         output["trace"],
         json!([
             [false, true, "default", 0, 0, "default"],
-            [true, false, "cloud(fileId: 7)", 2, 1, "cloud(fileId: 7)"],
+            [true, false, sound, 2, 1, sound],
             [false, true, "default", 1, 2, "default"],
         ])
     );

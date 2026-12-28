@@ -31,6 +31,8 @@ All 854 instrumented files have hits. Ten more files have no instrumented code. 
 
 These add up to 2,536 lines. Another 28 lines are hit, but the coverage report leaves them out because their counters overflow. The reasons come from reading the source. A second reader checked the dead-code, impossible-type, race and long-timer groups, and every line shown to be reachable got a test. Crash guards were only sampled. A line hit alone does not prove that every outcome is checked.
 
+The complete suite last ran on the simulator with eight tests at a time. Of 4,308 finished tests, 4,306 passed. The two failures came from timing under that load. One had a cause in the test, which is fixed. The other, `a_push_for_an_unstored_channel_asks_its_difference_from_pts_one`, passes alone and its cause is not known. An earlier full run had one more failure of this kind, in `editing_a_cloud_message_with_a_secretly_pre_uploaded_document_sends_the_text_without_media`. Use at most four tests at a time.
+
 Two transcription modules run only on macOS. [FINDINGS.md](FINDINGS.md) lists behavior that looks wrong. The tests record it as it is now.
 
 The older notes below describe earlier runs.

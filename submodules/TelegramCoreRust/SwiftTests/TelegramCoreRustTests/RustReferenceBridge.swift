@@ -5,7 +5,7 @@ import XCTest
 
 final class OfflineWebProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool {
-        ["http", "https"].contains(request.url?.scheme?.lowercased() ?? "")
+        ["http", "https"].contains(request.url?.scheme?.lowercased() ?? "") && request.url?.host != "127.0.0.1"
     }
 
     override class func canonicalRequest(for request: URLRequest) -> URLRequest {

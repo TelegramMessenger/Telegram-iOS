@@ -149,6 +149,7 @@ func observeLinkedZ8AccountRuntime(_ input: [String: Any], host: OfflineAccountC
             account = makeAccount(harness.postbox, true)
             _ = try host.first(harness.postbox.transaction { _ in true })
             Logger.setSharedLogger(logger)
+            setPostboxLogger({ _ in }, sync: {})
             account!.network.didReceiveSoftAuthResetError?()
             try z8RuntimeWait("refused log posted") { engine.payloads("help.saveAppLog").count >= expected * 2 }
             _ = try host.first(harness.postbox.transaction { _ in true })
@@ -158,6 +159,7 @@ func observeLinkedZ8AccountRuntime(_ input: [String: Any], host: OfflineAccountC
             account = makeAccount(harness.postbox, true)
             _ = try host.first(harness.postbox.transaction { _ in true })
             Logger.setSharedLogger(logger)
+            setPostboxLogger({ _ in }, sync: {})
             account!.network.didReceiveSoftAuthResetError?()
             _ = try host.first(logger.collectShortLog())
             _ = try host.first(harness.postbox.transaction { _ in true })
