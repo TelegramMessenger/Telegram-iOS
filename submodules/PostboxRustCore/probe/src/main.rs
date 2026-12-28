@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod files;
 mod keys;
 mod lists;
 mod media;
@@ -211,6 +212,11 @@ impl Probe {
             "encryption" => Ok(media::encryption(&self.directory, op)),
             "fetch" if op[1] == "reentry" => Ok(media::reentry(&self.directory, &bytes(&op[2]))),
             "p2mediaa" => Ok(media::scenario(&self.directory, text(&op[1]))),
+            "files" => Ok(files::run(&self.directory, op)),
+            "fileaudit" if op[1] == "stats" => Ok(files::stats(&self.directory)),
+            "p2mediab" if ["scan_", "cleanup_"].iter().any(|prefix| text(&op[1]).starts_with(prefix)) => {
+                Ok(files::cleanup(&self.directory, text(&op[1])))
+            }
             "p2mediab" => Ok(media::file_scenario(&self.directory, text(&op[1]))),
             name => unsupported(name),
         }

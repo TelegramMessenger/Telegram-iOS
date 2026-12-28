@@ -16,6 +16,7 @@ mod system {
     const HMAC_SHA256: u32 = 2;
 
     extern "C" {
+        fn CC_MD5(data: *const c_void, length: u32, output: *mut u8) -> *mut u8;
         fn CCHmac(
             algorithm: u32,
             key: *const c_void,
@@ -48,6 +49,12 @@ mod system {
             moved: *mut usize,
         ) -> i32;
         fn CCCryptorRelease(cryptor: *mut c_void) -> i32;
+    }
+
+    pub fn md5(data: &[u8], output: &mut [u8; 16]) -> bool {
+        let Ok(length) = u32::try_from(data.len()) else { return false };
+        // SAFETY: the pointer and the length describe a live slice, and MD5 writes 16 bytes.
+        unsafe { !CC_MD5(data.as_ptr().cast(), length, output.as_mut_ptr()).is_null() }
     }
 
     pub fn hmac(key: &[u8], data: &[u8], output: &mut [u8; 32]) -> bool {
@@ -116,6 +123,15 @@ mod system {
     use super::*;
 
     extern "C" {
+        fn EVP_md5() -> *const c_void;
+        fn EVP_Digest(
+            data: *const c_void,
+            length: usize,
+            output: *mut u8,
+            output_length: *mut u32,
+            digest: *const c_void,
+            engine: *mut c_void,
+        ) -> c_int;
         fn EVP_sha256() -> *const c_void;
         fn HMAC(
             digest: *const c_void,
@@ -144,6 +160,12 @@ mod system {
             input: *const u8,
             input_length: c_int,
         ) -> c_int;
+    }
+
+    pub fn md5(data: &[u8], output: &mut [u8; 16]) -> bool {
+        let (length, none) = (data.len(), ptr::null_mut());
+        // SAFETY: the pointer and the length describe a live slice, and MD5 writes 16 bytes.
+        unsafe { EVP_Digest(data.as_ptr().cast(), length, output.as_mut_ptr(), ptr::null_mut(), EVP_md5(), none) == 1 }
     }
 
     pub fn hmac(key: &[u8], data: &[u8], output: &mut [u8; 32]) -> bool {
@@ -199,6 +221,12 @@ mod system {
         // SAFETY: the owner calls this once.
         unsafe { EVP_CIPHER_CTX_free(context) };
     }
+}
+
+pub fn md5(data: &[u8]) -> [u8; 16] {
+    let mut output = [0; 16];
+    assert!(system::md5(data, &mut output), "MD5 is available");
+    output
 }
 
 pub fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
