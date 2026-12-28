@@ -3,7 +3,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use postbox_sqlite::crypto::{hmac_sha256, random_bytes, AesCtr};
 
@@ -135,13 +135,13 @@ fn read_header(file: &File) -> Option<[u8; HEADER_SIZE]> {
     header.starts_with(MAGIC).then_some(header)
 }
 
-type KeyProvider = Box<dyn Fn() -> Option<MediaKey>>;
+type KeyProvider = Box<dyn Fn() -> Option<MediaKey> + Send + Sync>;
 
 #[derive(Default)]
 pub struct MediaEncryption {
     key_provider: Option<KeyProvider>,
     encrypts_writes: bool,
-    cipher: RefCell<Option<Rc<FileCipher>>>,
+    cipher: Mutex<Option<Arc<FileCipher>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,23 +151,24 @@ pub enum ReadFailure {
 }
 
 impl MediaEncryption {
-    pub fn new(key_provider: impl Fn() -> Option<MediaKey> + 'static, encrypts_writes: bool) -> Self {
-        Self { key_provider: Some(Box::new(key_provider)), encrypts_writes, cipher: RefCell::default() }
+    pub fn new(key_provider: impl Fn() -> Option<MediaKey> + Send + Sync + 'static, encrypts_writes: bool) -> Self {
+        Self { key_provider: Some(Box::new(key_provider)), encrypts_writes, cipher: Mutex::default() }
     }
 
     pub fn is_configured(&self) -> bool {
         self.key_provider.is_some()
     }
 
-    pub fn cipher(&self) -> Option<Rc<FileCipher>> {
-        let mut cipher = self.cipher.borrow_mut();
-        if cipher.is_none() {
-            *cipher = self.key_provider.as_ref()?().map(|key| Rc::new(FileCipher::new(&key)));
+    pub fn cipher(&self) -> Option<Arc<FileCipher>> {
+        let stored = || self.cipher.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cipher) = stored().clone() {
+            return Some(cipher);
         }
-        cipher.clone()
+        let key = self.key_provider.as_ref()?()?;
+        Some(stored().get_or_insert_with(|| Arc::new(FileCipher::new(&key))).clone())
     }
 
-    pub fn write_cipher(&self) -> Option<Rc<FileCipher>> {
+    pub fn write_cipher(&self) -> Option<Arc<FileCipher>> {
         self.cipher().filter(|_| self.encrypts_writes)
     }
 
@@ -197,15 +198,6 @@ impl MediaEncryption {
         let is_sealed = || File::open(path).is_ok_and(|file| read_header(&file).is_some());
         let header = if self.is_configured() && is_sealed() { HEADER_SIZE as u64 } else { 0 };
         Some(size.saturating_sub(header))
-    }
-
-    pub fn export(&self, source: &Path, destination: &Path) -> Result<(), ReadFailure> {
-        let reader = self.open(source)?;
-        let result = File::create(destination).and_then(|mut file| reader.copy_to(&mut file));
-        result.map_err(|_| {
-            let _ = fs::remove_file(destination);
-            ReadFailure::Unavailable
-        })
     }
 }
 
@@ -292,7 +284,11 @@ impl MediaReader {
         self.read(0, self.size)
     }
 
-    fn copy_to(&self, destination: &mut File) -> io::Result<()> {
+    pub(crate) fn file(&self) -> &File {
+        &self.file
+    }
+
+    pub(crate) fn copy_to(&self, destination: &mut File) -> io::Result<()> {
         let mut offset = 0;
         while offset < self.size {
             let bytes = self.read(offset, CHUNK as u64).ok_or(io::ErrorKind::UnexpectedEof)?;

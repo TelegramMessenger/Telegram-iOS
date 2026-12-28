@@ -2,7 +2,7 @@ use std::fs::{self, OpenOptions};
 use std::ops::Range;
 use std::os::unix::fs::symlink;
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use postbox_core::byte_ranges::ByteRanges;
 use postbox_core::media_cipher::{FileCipher, Keystream, MediaEncryption, MediaKey, ReadFailure, HEADER_SIZE};
@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::{bytes, hex, list, long, text, unsupported};
 
-fn payload(count: usize, seed: u32) -> Vec<u8> {
+pub fn payload(count: usize, seed: u32) -> Vec<u8> {
     let mut state = seed;
     let next = || {
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -36,8 +36,8 @@ fn base64(bytes: Option<Vec<u8>>) -> Value {
     bytes.map_or(Value::Null, |bytes| json!(bytes.chunks(3).map(encode).collect::<String>()))
 }
 
-fn sealed(key: MediaKey) -> Rc<MediaEncryption> {
-    Rc::new(MediaEncryption::new(move || Some(key.clone()), true))
+fn sealed(key: MediaKey) -> Arc<MediaEncryption> {
+    Arc::new(MediaEncryption::new(move || Some(key.clone()), true))
 }
 
 fn without_key() -> MediaEncryption {
@@ -48,7 +48,7 @@ fn numbered_key(id: u32, seed: u8) -> MediaKey {
     MediaKey { id, key: std::array::from_fn(|index| (index as u8).wrapping_mul(7).wrapping_add(seed)) }
 }
 
-fn contents(path: &Path) -> Value {
+pub fn contents(path: &Path) -> Value {
     fs::read(path).map_or(Value::Null, |bytes| json!(hex(&bytes)))
 }
 
@@ -83,12 +83,12 @@ fn paths(directory: &str, complete: &str, partial: &str) -> FilePaths {
 
 struct Harness {
     paths: FilePaths,
-    encryption: Rc<MediaEncryption>,
+    encryption: Arc<MediaEncryption>,
     file: MediaFile,
 }
 
 impl Harness {
-    fn new(paths: FilePaths, encryption: Rc<MediaEncryption>) -> Self {
+    fn new(paths: FilePaths, encryption: Arc<MediaEncryption>) -> Self {
         Self { file: MediaFile::new(paths.clone(), encryption.clone()), paths, encryption }
     }
 
@@ -300,7 +300,7 @@ pub fn partial(directory: &str, op: &[Value]) -> Vec<Value> {
         "locked" => without_key(),
         _ => MediaEncryption::new(move || Some(key.clone()), mode != "disabled"),
     };
-    let harness = Harness::new(paths(&root, "data", "incomplete"), Rc::new(encryption));
+    let harness = Harness::new(paths(&root, "data", "incomplete"), Arc::new(encryption));
     let mut session = Session { harness, fetch: None, request: None, messages: Vec::new() };
     let mut output = Vec::new();
     for action in &op[2..] {
@@ -320,7 +320,7 @@ pub fn partial_next(directory: &str, op: &[Value]) -> Vec<Value> {
     if is_linked {
         symlink(&paths.map, &paths.complete).expect("link");
     }
-    let mut harness = Harness::new(paths.clone(), Rc::default());
+    let mut harness = Harness::new(paths.clone(), Arc::default());
     let existed = paths.complete.exists();
     let request = harness.file.fetch_whole();
     let events = harness.file.take_events().into_iter().filter_map(|event| match event {
@@ -348,7 +348,7 @@ pub fn encryption(directory: &str, op: &[Value]) -> Vec<Value> {
     let path = Path::new(&root).join(hex(text(&op[2]).as_bytes()));
     let key = MediaKey { id: 5, key: std::array::from_fn(|index| index as u8 * 3 + 1) };
     let encryption = match action {
-        "locked" => Rc::new(without_key()),
+        "locked" => Arc::new(without_key()),
         _ => sealed(key),
     };
     let write = |bytes: &[u8]| encryption.write_cipher().expect("key").write(&mut &*bytes, &path).is_ok();
@@ -383,7 +383,7 @@ pub fn encryption(directory: &str, op: &[Value]) -> Vec<Value> {
 }
 
 pub fn reentry(directory: &str, payload: &[u8]) -> Vec<Value> {
-    let mut harness = Harness::new(paths(directory, "reentry", "reentry.part"), Rc::default());
+    let mut harness = Harness::new(paths(directory, "reentry", "reentry.part"), Arc::default());
     let count = payload.len() as i64;
     let mut pending: Vec<_> = (0..count).map(|at| harness.file.fetch(at..at + 1, FetchPriority::Default)).collect();
     let requests = pending.clone();
@@ -511,7 +511,7 @@ fn locked(root: &str) -> Vec<Value> {
     let start = [FetchResult::Size(1000), part(0, &data[..400])];
     let written = Harness::new(paths.clone(), sealed(numbered_key(1, 1))).fetch(0..1000, &start);
     let before = contents(&paths.partial);
-    let refused = Harness::new(paths.clone(), Rc::new(without_key())).fetch(0..1000, &[part(400, &data[400..])]);
+    let refused = Harness::new(paths.clone(), Arc::new(without_key())).fetch(0..1000, &[part(400, &data[400..])]);
     vec![json!(written), json!(refused), before, contents(&paths.partial), json!(paths.complete.exists())]
 }
 
@@ -562,7 +562,7 @@ fn unverifiable(root: &str) -> Vec<Value> {
     let key = sealed(numbered_key(1, 1));
     let start = [FetchResult::Size(1000), part(0, &data[..400])];
     let rest = [part(400, &data[400..])];
-    let legacy = Harness::new(own.clone(), Rc::default()).fetch(0..1000, &start);
+    let legacy = Harness::new(own.clone(), Arc::default()).fetch(0..1000, &start);
     let legacy_bytes = contents(&own.partial);
     let resumed = Harness::new(own.clone(), key.clone()).fetch(400..1000, &rest);
     let plain = contents(&own.complete);
@@ -610,7 +610,7 @@ fn discarded_maps(root: &str) -> Vec<Value> {
 pub fn scenario(directory: &str, name: &str) -> Vec<Value> {
     let root = format!("{directory}/p2a-{name}");
     fs::create_dir_all(&root).expect("directory");
-    let mut harness = Harness::new(paths(&root, "resource", "resource_partial"), Rc::default());
+    let mut harness = Harness::new(paths(&root, "resource", "resource_partial"), Arc::default());
     let files = harness.paths.clone();
     match name {
         "v2_moved_temp_file" => vec![json!(moved(&mut harness, 0x22, &[])), contents(&files.complete)],
@@ -729,7 +729,7 @@ fn many_requests(harness: &mut Harness) -> Vec<Value> {
 pub fn file_scenario(directory: &str, name: &str) -> Vec<Value> {
     let root = format!("{directory}/p2mb-{name}");
     fs::create_dir_all(&root).expect("directory");
-    let mut harness = Harness::new(paths(&root, "resource", "resource_partial"), Rc::default());
+    let mut harness = Harness::new(paths(&root, "resource", "resource_partial"), Arc::default());
     let files = harness.paths.clone();
     match name {
         "v2_reopen_consistent" => {

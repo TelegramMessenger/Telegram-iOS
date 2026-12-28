@@ -4,7 +4,7 @@ use std::io;
 use std::ops::Range;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::byte_ranges::ByteRanges;
 use crate::media_cipher::{
@@ -114,7 +114,7 @@ enum Storage {
 
 pub struct MediaFile {
     paths: FilePaths,
-    encryption: Rc<MediaEncryption>,
+    encryption: Arc<MediaEncryption>,
     partial: Option<PartialFile>,
     next_request: u64,
     events: Vec<FileEvent>,
@@ -122,7 +122,7 @@ pub struct MediaFile {
 
 struct PartialFile {
     paths: FilePaths,
-    encryption: Rc<MediaEncryption>,
+    encryption: Arc<MediaEncryption>,
     storage: Storage,
     map: FileMap,
     is_complete: bool,
@@ -142,7 +142,7 @@ fn clamped(range: &Range<i64>, path: &Path, size: u64) -> FileData {
 }
 
 impl MediaFile {
-    pub fn new(paths: FilePaths, encryption: Rc<MediaEncryption>) -> Self {
+    pub fn new(paths: FilePaths, encryption: Arc<MediaEncryption>) -> Self {
         Self { paths, encryption, partial: None, next_request: 0, events: Vec::new() }
     }
 
@@ -265,7 +265,7 @@ impl MediaFile {
 }
 
 impl PartialFile {
-    fn open(paths: FilePaths, encryption: Rc<MediaEncryption>) -> Self {
+    fn open(paths: FilePaths, encryption: Arc<MediaEncryption>) -> Self {
         let size = fs::metadata(&paths.partial).map(|metadata| metadata.len()).ok();
         let mut storage = match File::open(&paths.partial) {
             _ if !encryption.is_configured() => Storage::Plain,

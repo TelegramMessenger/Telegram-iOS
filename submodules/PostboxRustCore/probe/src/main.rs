@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod content;
 mod files;
 mod keys;
 mod lists;
@@ -212,11 +213,18 @@ impl Probe {
             "encryption" => Ok(media::encryption(&self.directory, op)),
             "fetch" if op[1] == "reentry" => Ok(media::reentry(&self.directory, &bytes(&op[2]))),
             "p2mediaa" => Ok(media::scenario(&self.directory, text(&op[1]))),
+            "content" => Ok(content::run(&self.directory, op)),
+            "leasenext" => Ok(content::lease_race(&self.directory, op)),
+            "medialast" if op[1] == "truncate" => Ok(content::failed_export(&self.directory, op)),
+            "protected" if op[1] == "leases" => Ok(content::recreated_leases(&self.directory)),
+            "mediagaps" if op[1] == "cursor" => Ok(content::cursor(&self.directory, op)),
+            "mediaaudit" if op[1] == "copy" => Ok(content::temporary_copy(&self.directory, op)),
             "files" => Ok(files::run(&self.directory, op)),
             "fileaudit" if op[1] == "stats" => Ok(files::stats(&self.directory)),
             "p2mediab" if ["scan_", "cleanup_"].iter().any(|prefix| text(&op[1]).starts_with(prefix)) => {
                 Ok(files::cleanup(&self.directory, text(&op[1])))
             }
+            "p2mediab" if text(&op[1]).starts_with("content_") => Ok(content::scenario(&self.directory, text(&op[1]))),
             "p2mediab" => Ok(media::file_scenario(&self.directory, text(&op[1]))),
             name => unsupported(name),
         }
