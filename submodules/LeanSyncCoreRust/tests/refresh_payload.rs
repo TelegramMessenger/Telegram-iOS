@@ -224,3 +224,50 @@ fn effect_identity_and_send_classification_preserve_every_payload_field() {
     );
     assert_eq!(actual, ["1/0/chatThemes/0", "1/0/chatThemes/1", "0/0/0"]);
 }
+
+#[test]
+fn reverse_triggers_under_hold_coalesce_and_refill_in_catalog_order_after_lease_expiry() {
+    let mut commands = vec!["quiet".to_string(), "hold:on".to_string()];
+    let mut expected = vec!["quiet".to_string(), "-".to_string()];
+    for &(name, ..) in RULES.iter().rev() {
+        commands.push(format!("due:{name}"));
+        expected.push("-".into());
+    }
+    commands.extend(["reset", "state", "hold:off"].map(String::from));
+    expected.extend(["-", "state:1:1:91:0:0:50"].map(String::from));
+    let sends: Vec<_> = RULES
+        .iter()
+        .enumerate()
+        .map(|(index, &(name, _, _, hash))| {
+            let token = 91 + index;
+            format!("send:{token}:{name}:{}+timer:{token}:30000", u8::from(hash))
+        })
+        .collect();
+    expected.push(sends[..4].join("+"));
+    for (index, send) in sends.iter().skip(4).enumerate() {
+        commands.push(format!("tick:{}", 91 + index));
+        expected.push(send.clone());
+    }
+    commands.extend(
+        [
+            "state", "tick:91", "fail:91", "tick:141", "state", "tick:140", "state",
+        ]
+        .map(String::from),
+    );
+    expected.extend(
+        [
+            "state:1:0:141:50:4:0",
+            "-",
+            "timer:141:200",
+            "-",
+            "state:1:0:142:49:4:1",
+            "send:142:appConfiguration:1+timer:142:30000",
+            "state:1:0:143:50:4:0",
+        ]
+        .map(String::from),
+    );
+    assert_eq!(
+        common::run("Refresh", &[&commands.join(",")]),
+        [expected.join("|")]
+    );
+}

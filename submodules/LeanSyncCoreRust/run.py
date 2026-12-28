@@ -13,8 +13,11 @@ targets = ["SyncCore", "SyncCoreTests", "ModelTests", "SchedEquiv", "Proofs", "B
 
 
 def inventory(folder):
-    files = sorted(p for p in folder.rglob("*.lean") if ".lake" not in p.parts)
-    files.append(folder / "lean-toolchain")
+    generated = {folder / ".swiftpm-work/gen" / name for name in ("SyncCoreExport.lean", "SyncIndexExport.lean")}
+    files = sorted(p for p in folder.rglob("*.lean") if ".lake" not in p.parts and p not in generated)
+    for name in ("lean-toolchain", "Host/lean_sync_core_host.c", "Host/lean_sync_core_host.h"):
+        if (folder / name).is_file():
+            files.append(folder / name)
     return {str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 
 
@@ -46,6 +49,7 @@ def main():
         if f"version {version}," not in subprocess.check_output(["lean", "--version"], cwd=reference, text=True):
             parser.error("Use Lean " + version)
         os.environ.pop("LEAN_PATH", None)
+        os.environ.pop("SYNC_CORE_PROBE_BIN", None)
         subprocess.run(["lake", "build", *(targets if args.full else ["SyncCore", "Model"])], cwd=reference, check=True)
         os.environ["LEAN_PATH"] = str(reference / ".lake/build/lib/lean")
     subprocess.run(["cargo", "test", "--locked", *(["--release"] if args.release else [])], cwd=root, check=True)

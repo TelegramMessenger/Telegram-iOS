@@ -3,6 +3,10 @@ import SyncCore.Sched.Step
 
 open SyncCore
 
+private def observations (u r : String) (unchanged : Bool) : String :=
+  let line (s : String) := ((s.replace "\\" "\\\\").replace "\n" "\\n").replace "\t" "\\t"
+  s!"{line u}\t{line r}\t{unchanged}"
+
 private structure Held where
   text : String
   again : Unit → String
@@ -17,10 +21,10 @@ private def holdList {α : Type} [Repr α] : List α → Array Held
 
 private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.text
 
-@[noinline] private def checkEq {α : Type} [Repr α] (u r : α) (hs : Array Held) : String :=
+@[noinline] private def observePair {α : Type} [Repr α] (u r : α) (hs : Array Held) : String :=
   let su := reprStr u
   let sr := reprStr r
-  if su == sr && intact hs then "ok" else s!"mismatch:{su}!={sr}"
+  observations su sr (intact hs)
 
 @[noinline] private def mkKey (k peer : Nat) (th : Option Nat) (kind : Counters.Kind) : Counters.Key :=
   { peer := peer + k, thread := th.map (· + k), kind := kind }
@@ -65,7 +69,7 @@ private def holdCounterState (s : Counters.State) : Array Held :=
     { state := { mkCounterState k [] with nextToken := k + 51 }, effects := #[.startTimer ⟨k + 9⟩ 100] }
   let hs := #[hold kept, hold kept.state, hold kept.effects]
   let r := (mkSt k).andThen fun _ => kept
-  checkEq u r hs
+  observePair u r hs
 
 @[noinline] private def runCountersHelpers (k : Nat) : String :=
   let mkKeys (m : Nat) : List Counters.Key :=
@@ -107,7 +111,7 @@ private def holdCounterState (s : Counters.State) : Array Held :=
   let rNext1 := stN1.nextRequest
   let rNext2 := stN2.nextRequest
   let rNext3 := stN3.nextRequest
-  checkEq (uSlots, uTake, uFail, uBatchT, uBatchC, uConf, uNext1, uNext2, uNext3)
+  observePair (uSlots, uTake, uFail, uBatchT, uBatchC, uConf, uNext1, uNext2, uNext3)
           (rSlots, rTake, rFail, rBatchT, rBatchC, rConf, rNext1, rNext2, rNext3)
           (hs1 ++ hs2 ++ hs3 ++ hs4 ++ hs5)
 
@@ -152,7 +156,7 @@ private def holdCounterState (s : Counters.State) : Array Held :=
   let rT1 : Counters.Stepped Nat := stT1.onTimerFired ⟨k + 20⟩
   let rT2 : Counters.Stepped Nat := stT2.onTimerFired ⟨k + 30⟩
   let rT3 : Counters.Stepped Nat := stT3.onTimerFired ⟨k + 10⟩
-  checkEq (uAdv, uStd, uVis, uRA, uBO, uT1, uT2, uT3)
+  observePair (uAdv, uStd, uVis, uRA, uBO, uT1, uT2, uT3)
           (rAdv, rStd, rVis, rRA, rBO, rT1, rT2, rT3)
           (hsA ++ hsS ++ hsV ++ hsR ++ hsB ++ hsT)
 
@@ -204,7 +208,7 @@ private def holdSchedState (s : Sched.State Nat Nat) : Array Held :=
     { state := { mkSchedState k with nextToken := k + 51 }, effects := #[.startTimer ⟨k + 9⟩ 100] }
   let hs := #[hold kept, hold kept.state, hold kept.effects]
   let r := (mkSt k).andThen fun _ => kept
-  checkEq u r hs
+  observePair u r hs
 
 @[noinline] private def runSchedOps (k : Nat) : String :=
   let sp1 := mkSpec .newestFirst (.pause (k + 100)) (some (k + 50)) (some (k + 200))
@@ -259,7 +263,7 @@ private def holdSchedState (s : Sched.State Nat Nat) : Array Held :=
     holdSchedState stE1 ++ holdSchedState stE2 ++ holdSchedState stF1 ++ holdSchedState stF2 ++
     holdSchedState stD1 ++ holdSchedState stD2 ++ holdSchedState stT1 ++ holdSchedState stT2 ++
     holdSchedState stT3 ++ holdSchedState stT4 ++ holdSchedState stH
-  checkEq (uAdv, uIF, uPB, uEnq1, uEnq2, uFin1, uFin2, uDef1, uDef2, uTF1, uTF2, uTF3, uTF4, uH)
+  observePair (uAdv, uIF, uPB, uEnq1, uEnq2, uFin1, uFin2, uDef1, uDef2, uTF1, uTF2, uTF3, uTF4, uH)
           (rAdv, rIF, rPB, rEnq1, rEnq2, rFin1, rFin2, rDef1, rDef2, rTF1, rTF2, rTF3, rTF4, rH)
           hs
 

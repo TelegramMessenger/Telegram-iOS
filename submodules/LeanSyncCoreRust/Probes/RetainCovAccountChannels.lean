@@ -3,6 +3,10 @@ import SyncCore.Channels.Step
 
 open SyncCore
 
+private def observations (u r : String) (unchanged : Bool) : String :=
+  let line (s : String) := ((s.replace "\\" "\\\\").replace "\n" "\\n").replace "\t" "\\t"
+  s!"{line u}\t{line r}\t{unchanged}"
+
 private structure Held where
   text : String
   again : Unit → String
@@ -17,10 +21,10 @@ private def holdList {α : Type} [Repr α] : List α → Array Held
 
 private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.text
 
-@[noinline] private def checkEq {α : Type} [Repr α] (u r : α) (hs : Array Held) : String :=
+@[noinline] private def observePair {α : Type} [Repr α] (u r : α) (hs : Array Held) : String :=
   let su := reprStr u
   let sr := reprStr r
-  if su == sr && intact hs then "ok" else s!"mismatch:{su}!={sr}"
+  observations su sr (intact hs)
 
 private def runSnap (r : Account.Run Nat) : String :=
   s!"{r.value}/{r.date}/{r.afterHole}/{r.collected.size}/{r.merged.size}/{r.advanced}"
@@ -91,7 +95,7 @@ private def contSnap (c : Account.Container Nat) : String :=
   let uSeq := Account.sequence ⟨k + 9, k + 9, k + 5, k + 9⟩ gs
   let hs7 := #[hold st, hold gs]
   let rSeq := Account.sequence st gs
-  checkEq (uSp, uGp, uGc, uP1, uP2, uP3, uQ1, uQ2, uQ3, uS1, uS2, uSeq)
+  observePair (uSp, uGp, uGc, uP1, uP2, uP3, uQ1, uQ2, uQ3, uS1, uS2, uSeq)
           (rSp, rGp, rGc, rP1, rP2, rP3, rQ1, rQ2, rQ3, rS1, rS2, rSeq)
           (hs1 ++ hs2 ++ hs3 ++ hs4 ++ hs5 ++ hs6 ++ hs7)
 
@@ -125,7 +129,7 @@ private def holdAcctState (s : Account.State Nat) : Array Held :=
     { state := (mkAcctState k .mainApp [{ op := .custom (k + 1), running := none }]).bump, effects := #[.probe ⟨k + 5⟩] }
   let hs := #[hold keptAfter, hold keptAfter.state, hold keptAfter.effects]
   let r := (mkSt k).andThen fun _ => keptAfter
-  checkEq u r hs
+  observePair u r hs
 
 @[noinline] private def runAccountExtPlan (k : Nat) : String :=
   let mkBasis (m : Nat) : AccountState := ⟨m + 10, m + 20, m + 30, m + 40⟩
@@ -143,7 +147,7 @@ private def holdAcctState (s : Account.State Nat) : Array Held :=
   let r1 := Account.extensionDifferencePlan b1 a1
   let r2 := Account.extensionDifferencePlan b1 a2
   let r3 := Account.extensionDifferencePlan b1 a3
-  checkEq (u1, u2, u3) (r1, r2, r3) hs
+  observePair (u1, u2, u3) (r1, r2, r3) hs
 
 @[noinline] private def runAccountStep (k : Nat) : String :=
   let mkDisp (m : Nat) := mkAcctState m .mainApp [{ op := .dispatchEvents #[m + 1, m + 2], running := none }]
@@ -177,7 +181,7 @@ private def holdAcctState (s : Account.State Nat) : Array Held :=
     s5.onProbed,
     s6.replaceWith (.fetchDifference #[k + 20])
   )
-  checkEq u r hs
+  observePair u r hs
 
 @[noinline] private def mkChan (k : Nat) (run : Option Channels.Running) (excl : Bool) : Channels.Channel Nat :=
   { stored := some ⟨k + 10, some (k + 5)⟩,
@@ -216,7 +220,7 @@ private def holdChanState (s : Channels.State Nat) : Array Held :=
     { state := { mkChanState k id (mkChan k none false) with nextToken := k + 3 }, effects := #[.readState ⟨k + 8⟩ id] }
   let hs := #[hold kept, hold kept.state, hold kept.effects]
   let r := (mkSt k).andThen fun _ => kept
-  checkEq u r hs
+  observePair u r hs
 
 @[noinline] private def runChannelsSeq (k : Nat) : String :=
   let mkSeq (m : Nat) : Channels.Sequenced Nat := { pts := m + 9, afterHole := false, kept := #[] }
@@ -242,7 +246,7 @@ private def holdChanState (s : Channels.State Nat) : Array Held :=
   let a := arr k
   let hs2 := #[hold a]
   let rRec := Channels.sequenceRecords (k + 9) a
-  checkEq (u1, u2, u3, u4, uRec) (r1, r2, r3, r4, rRec) (hs ++ hs2)
+  observePair (u1, u2, u3, u4, uRec) (r1, r2, r3, r4, rRec) (hs ++ hs2)
 
 @[noinline] private def runChannelsDirect (k : Nat) : String :=
   let id : ChannelId := ⟨k + 1⟩
@@ -296,7 +300,7 @@ private def holdChanState (s : Channels.State Nat) : Array Held :=
   let uRA := (st0 k).onResetAsked [id, ⟨k + 99⟩, ⟨k + 50⟩] true
   let hsRA := holdChanState sRA ++ holdList ids
   let rRA := sRA.onResetAsked ids true
-  checkEq (uSR1, uSR2, uA1, uA2, uA3, uA4, uC1, uC2, uT1, uT2, uRA)
+  observePair (uSR1, uSR2, uA1, uA2, uA3, uA4, uC1, uC2, uT1, uT2, uRA)
           (rSR1, rSR2, rA1, rA2, rA3, rA4, rC1, rC2, rT1, rT2, rRA)
           (hsSR ++ hsA ++ hsC ++ hsT ++ hsRA)
 

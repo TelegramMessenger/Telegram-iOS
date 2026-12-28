@@ -1,64 +1,88 @@
-# Generated C the Lean tests do not reach
+# SyncCore behavioral and generated C audit
 
-This audit covers all 62 production SyncCore modules in the generated C and the 1,287 Rust tests. It compares the coverage export with the generated source line by line.
+The tested revision is `6e7316a65a86d12d545fa9186b83a8bedae25709`, with TelegramCore tree `faaffc5de61b912e874dcf7095f407a725a71514`. Lean 4.36.0 built a private copy. The 343 Lean files, toolchain file and two production C host inputs matched [the source hashes](sources.json). The only extra local Lean files were the two generated SwiftPM exports. The host build regenerates them. The set of 62 Lake roots agrees with the source inventory, generated files and LLVM export.
 
-## Summary
+**Behavioral completeness is unproven.** [behavior.csv](behavior.csv) identifies a test and an unverified area for every production module. Each of the 62 tests passed in a separate process with its own profile. Each isolated profile recorded a non-initializer call in the selected production file. The `Core.lean` witness invokes the actual generated `lp_SyncCore_SyncCore_Handle_null___boxed` through the host and verifies that the persistent default retains its identity, has no payload and never releases an object. A module can have a hit even when a test misses the behavior of interest.
 
-| Metric | Covered | Total | Unhit | Coverage |
+## Execution evidence
+
+- The earlier full Lake build at this pin completed all 667 jobs. The log records 195 proof modules, 16 SyncCore test modules, 18 model test modules, eight scheduler comparisons and their harness, and the binding fixtures. The original `Model.Tests.HistoryWorldTests` took 2,259 seconds. These build jobs are separate from the Rust test counts. This follow-up rebuilt SyncCore and Model in a fresh private copy (183 jobs). It did not repeat the 667-job build, run a separate axiom check or build the application.
+- The compiled run passed 1,334 Rust tests in 158 Cargo targets, with zero failures, ignored or filtered tests. It used 150 Lean probe sources and one separate production-host executable. The coverage merge had 1,332 profiles. Batching and sharing probe calls make process counts different from test counts.
+- The final interpreter sweep passed 1,334 tests in 158 targets with zero failures, ignored or filtered tests. I compared the executed target and test identifiers with the final compiled run and found identical sets. The nine host tests build and run native code in both modes. I checked both private and live copies against all 346 final hashes, and the host builder checked the private copy again before compiling.
+- The [host tests](tests/host.rs) port the cross-thread handle and startup-order scenarios. They also check a live handle across callback registration, callback replacement attempts, a creator retain held across worker consumption, a drop before registration, a null payload and UTF-8 round trips after retaining a string. Rust checks callback counts, thread identity, object identity and timing. The executable links the real host, generated core and index exports and the original Lean modules. Other probes retain the null sentinel. A separate retained-state test verifies three consecutive pushed resets for each startup order. Dropping effects keeps the source alive. Dropping state releases it exactly once.
+- The [world replay](tests/world_replay.rs) executes all 3,400 concrete actions from the original 13 sessions without passing a seed to the adapter. The fixture holds inputs only. Rust checks store progress, queue order, token transfers, rejected actions and restart behavior. The [shorter traces](tests/world.rs) assert exact frames for both startup states, retry saturation, intervening receives before installation, holds and cap timing. The original seeded model runs remain as supplemental checks. Rust verifies their raw vectors and bounds, while the model supplies its own predicates and quiescence procedure.
+- The eight original scheduler comparisons reported equality for compared moves. The refresh comparison replaced 70 excluded inputs with inert timer events. [audit_refresh](tests/audit_refresh.rs) checks all six orderings of a due trigger, failure and retry timer at four lease expiry positions, plus retry replacement while held. These target the excluded behavior in the current machine. They do not establish scheduler equivalence for those 70 inputs.
+- [audit_counters](tests/audit_counters.rs) covers batching, duplicate visibility, repair timers, retry saturation, queued versions and replay order. [audit_sched](tests/audit_sched.rs) covers failed commits, cancellation order, slot aliases, batching and zero-duration timers. [audit_writes](tests/audit_writes.rs) checks guarded and raced writes, confirmation limits, reset order and ID boundaries. [audit_sequence](tests/audit_sequence.rs) supplies 600 span cases around integer representation boundaries. The [refresh catalog test](tests/refresh_payload.rs) queues every entry in reverse under hold and asserts release and refill order.
+- The seven `retain_cov_*` tests now check 115 input cases in both ownership modes. Rust checks each of the 230 results against explicit expectations before comparing the pair byte for byte. Expectations include ordered sends, commit and retry stages, queue positions, anchor writes, per-space operations, timer deadlines, hold rules, token consumption and generated effect order. The original retained-input integrity checks remain. One also retains its full state and effect equality checks. Rust checks selected fields independently, so an identical error in two unasserted fields could still pass. The retained observations use Lean formatting. These tests do not prove the runtime allocated every value uniquely.
+- [Mixed queues](tests/mixed_queues.rs) covers 240 saturated arrival and timer histories and 12 retry, replacement and capacity histories. [Repeated resets](tests/mixed_resets.rs) checks two peer and account traces in both ownership modes with late, duplicate, canceled and wrong-stage completions. [Competing expiry](tests/mixed_expiry.rs) checks six orders each of foreground, idle and priority cap, and refresh hold, period expiry and lease expiry.
+- The replay now exposes 2,800 priority or integrated frames including 110 priority frames under hold, 71 integrated frames with kept reads and 200 integrated frames without stored state. Rust checks cap ownership, pre-login silence, channel membership and matching running reset reads. The original 13 sessions never entered the current-page phase. The additional `current_page_requires_both_chain_end_and_page_even_when_the_cap_fires_first` test drives all six permutations of page, chain end and cap in 14-step scripts. It checks the ordered channel rows, transition to current, duplicate-cap rejection and idle. The integrated model's separate current-page path, all histories outside these bounds, and model-driven quiescence remain open.
+
+### Isolated Swift ownership check
+
+A temporary Swift executable used the unmodified `Sources/State/Core/LeanSyncCore.swift` (SHA-256 `959b3fb0d1231fe827310d4dd0ebc6a61596009b994361e69585567d1ede0846`), the generated Swift and C bindings, the production C host and the instrumented objects. It ran without a profile, account or application. An initial prediction that clearing the Swift input would release its source failed. The returned state still owned it. A separate Rust checker ran both direct startup and startup after a null callback, with three fresh states per process. In each cycle the weak reference stayed live after clearing the caller's reference, after `syncCoreStep` with a pushed reset and after clearing the input. It became nil at state teardown and the deinitialization count advanced exactly once. Both startup orders passed. The persistent C host test asserts this same release boundary.
+
+This one-off check used `swiftc -swift-version 5 -profile-generate` with the shared Lean runtime and a temporary module map for `LeanSyncCoreC`. Its Swift and Rust drivers and profiles were isolated and removed. It is outside the Cargo count, coverage merge and 346-file manifest. The original C worker-thread case still uses an opaque C payload. Cross-thread Swift deinitialization, concurrent registration and the trimmed application runtime remain unverified.
+
+## Source declarations
+
+The current sources contain 702 column-zero `def` declarations. The runner resolves their namespaces and matches exact Lean 4.36.0 symbol spellings within the owning generated file. Of these declarations, 666 had a called entry with the matching name, 25 more had a called initializer, and 10 were exported as static constant data. `SyncCore.Handle` is a type alias with no matching executable entry. The `___redArg` column records reduced-arity implementations separately. These overlapping counters must not be added. Blank columns indicate absent symbols and zero denotes a present symbol with no calls.
+
+This lexical inventory only describes the current file layout. It does not enumerate constructors, instances, opaque declarations, local functions, proofs, inlined expressions or distinct behaviors. In particular, an entry may execute through setup or a diagnostic test alone. See `source-definitions.csv` in the measurement directory for names, Lean line numbers and call counts.
+
+## Generated C
+
+The [per-module report](coverage.csv) includes every compiler helper in the 62 files. It excludes adapters, host C, runtime headers, model drivers and proofs. Coverage used unoptimized generated code and the same Rust assertions as the interpreter path.
+
+| Metric | Hit | Total | Unhit | Coverage |
 |---|---:|---:|---:|---:|
-| Lines | 196,070 | 227,927 | 31,857 | 86.02% |
-| Functions | 5,480 | 8,561 | 3,081 | 64.01% |
-| Branches | 14,860 | 15,814 | 954 | 93.97% |
-| Regions | 33,325 | 40,442 | 7,117 | 82.40% |
+| Lines | 196,094 | 227,927 | 31,833 | 86.03% |
+| Functions | 5,481 | 8,561 | 3,080 | 64.02% |
+| Branch outcomes | 14,864 | 15,814 | 950 | 93.99% |
+| Regions | 33,331 | 40,442 | 7,111 | 82.42% |
 
-**The audit found no reachable function and no reachable behavioral line that is still unhit across all 62 production modules.** Every remaining unhit function (`3,081 / 3,081`) and unhit line (`31,857 / 31,857`) is a Lean 4.36.0 compiler artifact, a statically dead internal wrapper, an LLVM region-boundary artifact, or a mathematically unreachable invariant guard.
+Relative to the preceding 1,325-test measurement, the boxed default covers eight more lines, one function and two regions in Core. The One coordinator gained 16 lines, two branch outcomes and two regions. The 62-file denominator is unchanged. Additional reference-count paths can be affected by how a probe formats results. None of these increments measures behavioral completeness.
 
----
+### Independent gap checks
 
-## Breakdown of All 3,081 Unhit Functions
+Counting zero-execution lines in `llvm-cov show` across the production paths reproduced 31,833 lines in 58 modules. Intersecting those line numbers with the union of zero-count outer function regions accounted for 26,085 lines. The other 5,748 occur outside those regions. Adding full function spans would double count overlapping regions and include non-executable lines.
 
-| Category | Functions | % of Unhit | Unhit Lines | Why Unreachable from Lean Probes |
-|---|---:|---:|---:|---|
-| Inductive `ctorElim` / per-ctor `_elim` helpers | 1,745 | 56.64% | 14,213 | Compiler-synthesized eliminators unused by `SyncCore` |
-| Inductive `ctorIdx___impl` helpers | 344 | 11.17% | 2,990 | Compiler-synthesized tag helpers (inlined directly as `lean_obj_tag`) |
-| Specialized stdlib/helper `___boxed` wrappers (`___at___00...___boxed`) | 318 | 10.32% | 3,201 | Boxed closure adapters for internal specialized loops never passed as closures |
-| Dead inlined `inst*___redArg` | 274 | 8.89% | 2,380 | MONO `Simp` inlined small `._redArg` into the public wrapper inside `.olean`; no `.olean` declaration references `._redArg` |
-| Dead inlined `inst*___redArg___boxed` | 174 | 5.65% | 1,486 | Boxed wrappers of the dead inlined `inst*___redArg` functions above |
-| Specialized stdlib/helper wrappers (`___at___00`, all 8L) | 127 | 4.12% | 1,016 | Non-`___redArg` forwarding wrappers for internal `___at___00` specializations (all callers invoke `___redArg` directly) |
-| 0-arg void-dummy `instInhabited*_default___redArg___boxed` | 80 | 2.60% | 640 | `ReduceArity` gives 0-arg `default._redArg` an `ImpureType.void` `_dummy` param and calls it as `default._redArg ◾`; `etaContractibleDecl?` requires `.fvar` args so no Lean closure can target `___boxed` |
-| Dead inlined `fn___redArg` | 7 | 0.23% | 63 | 6 `*_token` getters + `Channels.ChannelGroup.channel` whose `._redArg` was inlined into the wrapper in `.olean` |
-| Dead inlined `fn___redArg___boxed` | 7 | 0.23% | 63 | Boxed wrappers of the 7 dead inlined functions above |
-| 0-arg void-dummy `initial___redArg___boxed` | 3 | 0.10% | 24 | `History.initial`, `Sched.initial`, `TopicList.initial` (`ImpureType.void` `_dummy`, same as `instInhabited_default`) |
-| Dead lifted lambda `___boxed` | 1 | 0.03% | 9 | `Counters.State.reAskLater___redArg___lam__0___boxed` (only called unboxed directly) |
-| Extern C trampoline `___boxed` | 1 | 0.03% | 8 | `Handle.null___boxed` (`@[extern "lean_sync_core_handle_null"]`, calls invoke extern directly) |
-| **Total** | **3,081** | **100.00%** | **26,093** | **0 reachable public/behavioral functions** |
+Of 3,080 unhit symbols, 1,745 have constructor eliminator names, 344 are constructor-index helpers, 445 are specializations, 281 more end in `___redArg` and 265 more end in `___boxed`. These labels describe generated names. They cannot establish reachability. The two historical review CSVs contain 3,694 distinct names together. Of the current unhit symbols, 89 are absent from that union, and 703 historical names are absent from the current unhit set.
 
----
+The new branch inventory contains 949 conditions with 950 missed outcomes. The nested condition at `One/Step.c:784` has neither outcome recorded. Each of the other conditions has one missed outcome.
 
-## Breakdown of All 31,857 Unhit Generated C Lines
+| Generated condition or enclosing helper | Missed outcomes |
+|---|---:|
+| Shared-object checks with `Shared` in the condition | 572 |
+| `lean_io_result_is_error(res)` | 236 |
+| `_G_initialized` | 28 |
+| Specialized list formatting through `joinSep` | 70 |
+| Specialized option comparisons | 18 |
+| Remaining conditions | 26 |
 
-Exact line-by-line reconstruction from `llvm-cov show` (`31,857 / 31,857`, 0 discrepancy):
+The earlier attribution of 532 missed branches to initializer error propagation does not match the generated code. There are 236 such conditions. The earlier account of `Writes.expandRaise` also used the wrong operand. In `Writes/Fill.lean:173–177` and generated C at lines 4370–4385, the test is `anchor + 1 ≤ n` after excluding `n ≤ anchor`. It follows for natural numbers regardless of the length of the passed list. The new successor test supplies two ranges for a target of one and crosses the 64-bit boundary.
 
-| Category | Unhit Lines | % of Unhit | Notes |
-|---|---:|---:|---|
-| Unhit functions (all 3,081 compiler wrappers above) | 26,093 | 81.91% | Complete sum of the 12 categories in the function table |
-| Closing-brace / `else` / `goto` LLVM region artifacts (in hit functions) | 2,815 | 8.84% | Uncovered `}`, `else`, `{`, `break;`, `goto` lines adjacent to dead/unhit inner regions |
-| `lean_is_exclusive` / RC reset-reuse arms (in hit functions) | 2,689 | 8.44% | Statically invariant exclusive/shared RC reuse arms (e.g. freshly allocated or static-closed objects) |
-| Redundant compiler / type-invariant guards (in hit functions) | 260 | 0.82% | 57 functions, all statically unreachable (detailed below) |
-| `initialize_*` OOM/error propagation guards | 0 | 0.00% | Single-line `if (lean_io_result_is_error(res)) return res;` contributes **0 unhit lines** and **532 unhit regions/branches** |
-| **Total** | **31,857** | **100.00%** | **0 reachable behavioral lines** |
+Other checked examples include the duplicated comparison of the same boolean at `Account/Sequencing.c:3154`, the paired minimum and maximum of the same list in `History/Boundary.lean:122–152`, wall-based rearming after filtering timers in `One/Step.lean:102–106`, and the constructor filters before `Counters.State.nextRequest` matches a fill or read-all. The branch report still retains those outcomes. This audit does not certify every generated reference-count path, specialization or remaining condition as unreachable.
 
-### Verification of the 260 Lines in Partially-Hit Non-RC Guards (57 Functions)
+## Reproduction
 
-Every function in this 260-line bucket was inspected directly in the generated C:
-- **Specialized `Std.Format.joinSep` empty-list arms (`35` functions, ~140 lines)**: `List.repr` checks for `[]` before invoking `joinSep`, making `joinSep`'s empty-list branch unreachable.
-- **Specialized `Option.beq` RHS-`none` arms (`9` functions, 55 lines)**: callers compare `opt == some x` where the right-hand side is always `some _`.
-- **`Account.sequence___redArg` (11 lines, L3156–3166)**: compiler-duplicated `0 < groups.size` check (`v > 0 && !(v > 0)`).
-- **`History.aroundRange` (9 lines, L4374–4382) & `History.closedBy` (5 lines, L4939–4943)**: `listMin ids = some _` paired with `listMax ids = none` (impossible).
-- **`One.State.preRun` `Array.filterMapM` (9 lines, L782–794)**: checks `!(stop <= as.size)` when `stop` is unconditionally `as.size`.
-- **`One.State.rearmByWall` foldl (5 lines, L1798–1802)**: matches `wallAt = none` after immediately filtering to `wallAt.isSome`.
-- **`Counters.State.reAskLater___redArg` (4 lines, L9933–9936)**: redundant `else` branch shadowed by the preceding `if` guard.
-- **`Index.decideClear` (4 lines, L548–551) & `Index.decideInOrder` (4 lines, L2210–2213)**: `listMin = some _` paired with `listMax = none`.
-- **`One.State.holdPost` `List.eraseTR_go` (4 lines, L839–842)**: empty-list fallback after guarding with `contains`.
-- **`Writes.expandRaise` (4 lines, L4381–4385)**: `passed.length + 1 <= n` false arm after bounded prefix take.
-- **`Sched.State.foreground` (3 lines, L7006–7008), `One.State.name` (1 line, L2551), `Outbox.State.foreground` (1 line, L3279)**: specialized `List.any` return arms shadowed by preceding boolean checks.
+Use [the runner instructions](README.md) with Lean 4.36.0 on PATH, a matching Clang and LLVM toolchain, and a fresh output directory. Run `python3 -B run.py --full`, `python3 -B coverage.py --out .build/coverage-1` and `python3 -B verify_behavior.py --out .build/coverage-1`. The native output contains `generated.json`, `coverage.csv`, `unhit-functions.csv`, `missed-branches.csv` and the isolated `witnesses.csv`. This follow-up used `python3 -B run.py` and `python3 -B coverage.py --jobs 3 --prepare-only --out "$native"`. After recompiling the final Host and WorldReplay adapters against those objects, it ran the compiled tests with a fresh profile directory and used `coverage.py --report-only`. The isolated witnesses stayed outside the merge.
+
+The following commands reproduce the Rust executions with offline Cargo and separate profile paths. The private Lake build must already exist for direct Cargo runs. Use a new temporary directory and set `native` to the absolute path of the output of the coverage build. The initial host compilation failed with the Lean distribution's Clang and missing system headers. The macOS runner now selects the system compiler and SDK through Xcode. In the earlier audit the first empty-payload test expected four frames for five actions. I added the missing no-release frame and repeated the suite. I discarded a measurement with reused profiles and collected the reported results in a new directory.
+
+```sh
+export CARGO_NET_OFFLINE=true LEAN_NUM_THREADS=4 RUST_TEST_THREADS=4 CARGO_BUILD_JOBS=4
+cargo test --offline --locked --no-fail-fast
+cargo test --offline --locked --test world_replay --test host
+tmp=$(mktemp -d)
+mkdir "$tmp/profiles"
+CARGO_TARGET_DIR="$native/target" SYNC_CORE_PROBE_BIN="$native/bin" \
+  LLVM_PROFILE_FILE="$tmp/profiles/%p.profraw" cargo test --offline --locked --no-fail-fast
+```
+
+## Changed paths
+
+- The follow-up changed the seven `Probes/RetainCov*.lean` adapters, their seven `tests/retain_cov_*.rs` targets, `tests/common/retained.rs`, `tests/mixed_queues.rs`, `tests/mixed_resets.rs` and `tests/mixed_expiry.rs`. It also updated the host and replay paths, witness verification and reports listed below.
+- Reference setup and measurement use `run.py`, `sources.json`, `coverage.py`, `verify_behavior.py`, `host.py`, `Host.c` and `tests/common/mod.rs`.
+- Rust assertions and inputs are in `tests/audit_counters.rs`, `tests/audit_refresh.rs`, `tests/audit_sched.rs`, `tests/audit_sequence.rs`, `tests/audit_writes.rs`, `tests/host.rs`, `tests/refresh_payload.rs`, `tests/world.rs`, `tests/world_inputs.jsonl` and `tests/world_replay.rs`.
+- World adapters are in `Probes/World.lean`, `Probes/WorldModel.lean` and `Probes/WorldReplay.lean`.
+- The audit and reproduction material comprises `README.md`, `behavior.csv`, `coverage.csv` and `coverage-audit.md`.

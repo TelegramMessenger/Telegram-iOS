@@ -1,49 +1,87 @@
-import Model.Run
 import Model.SyncWorld
 
-open Model
+open Model SyncCore
 
-namespace WorldProbe
+private def effect : Account.Effect Unit → String
+  | .readPollInputs t => s!"read{t.n}"
+  | .send t (.getDifference state _) => s!"diff{t.n}@{state.pts}"
+  | .send t (.firstPage a b) => s!"page{t.n}@{a}/{b}"
+  | .startTimer t ms => s!"timer{t.n}@{ms}"
+  | .firstLaunchCommit t batch state => s!"install{t.n}@{batch.n}/{state.pts}"
+  | .commit t _ => s!"commit{t.n}"
+  | .status s => s!"status{s.ctorIdx}"
+  | e => (reprStr e).replace "\n" " "
 
-def observeWorld (mode : String) (run : WorldRunSummary) : String :=
-  let transitions := run.kindCounts.foldl (· + ·) 0
-  let channelActivity := (List.range 13).any fun n => run.kindCounts.getD (26 + n) 0 > 0
-  s!"{mode} seed={run.seed} transitions={transitions} agreement={run.agreedEveryStep} monotone={run.ptsNeverDecreased} synced={run.synced} bounded={decide (run.quiescentSteps ≤ run.bound)} requests={decide (run.requests > 0)} channelActivity={channelActivity}"
+private def frame (w : World) : String :=
+  let effects := String.intercalate "," (w.effects.map effect)
+  let requests := String.intercalate "," (w.requests.map fun r => toString r.1.n)
+  let timers := String.intercalate "," (w.timers.map fun t => toString t.n)
+  let store := (w.store.state.map fun s => toString s.pts).getD "-"
+  s!"{store}/{w.server.pts}/{w.chan.core.isSome}:{effects}:{requests}:{timers}:{w.inbox.length}:{w.firstLaunches.length}:{w.batchPages.length}:{w.firstLaunchAnswers.length}"
 
-def observePriority (run : PriorityRunSummary) : String :=
-  s!"priority seed={run.seed} agreement={run.agreedEveryStep} sound={run.soundEveryStep} timers={run.timerEveryStep} synced={run.synced} held={decide (run.holds > 0)} kept={decide (run.kept > 0)}"
+private def action (command : String) : Option Choice :=
+  match command.splitOn "/" with
+  | ["receive", user] => some (.mutate (.receive (.user user.toNat!) none))
+  | ["delete", user, id] => some (.mutate (.delete (.user user.toNat!) #[id.toNat!]))
+  | ["launch"] => some .launch
+  | ["kill"] => some .kill
+  | ["perform", index] => some (.perform index.toNat!)
+  | ["deliver", index] => some (.deliver index.toNat!)
+  | ["answer", index] => some (.answer index.toNat!)
+  | ["fail", index] => some (.fail index.toNat!)
+  | ["fire", index] => some (.fire index.toNat!)
+  | ["pages", index] => some (.answerFirstPages index.toNat!)
+  | ["install", index] => some (.commitFirstLaunch index.toNat!)
+  | ["push", index] => some (.deliverPush index.toNat!)
+  | ["drop", index] => some (.dropPush index.toNat!)
+  | _ => none
 
-def observeOne (mode : String) (run : SyncRunSummary) (history : Bool) : String :=
-  let flags := [run.agreedEveryStep, run.soundEveryStep, run.keptEveryStep, run.silentEveryStep,
-    run.observedEveryStep, run.inboxEveryStep, run.refinedEveryStep, run.historyAgreedEveryStep]
-  let invariants := String.intercalate "," (flags.map toString)
-  let brokenClauses := (run.brokenClauses.filter (· != 0)).length
-  let summary := s!"{mode} seed={run.seed} invariants={invariants} synced={run.synced} broken={brokenClauses} ordinaryWrite={(run.writes.take 5).any (· > 0)} freshWrite={decide (run.writes.getD 6 0 > 0)} pastResetWrite={decide (run.writes.getD 5 0 > 0)}"
-  if history then
-    let broken := (run.brokenHistory ++ run.brokenGood).filter (· != 0) |>.length
-    summary ++ s!" domains={run.domainsSynced} history={run.historySynced} brokenHistory={broken}"
-  else
-    summary
+private def priorityTrace (commands : List String) : IO String := do
+  let mut w : PWorld := { main := World.initial Shape.small 1700000000 Limits.small {} }
+  let mut rows := #[]
+  for command in commands do
+    let some c := (match command.splitOn "/" with
+      | ["cap", index] => some (PChoice.fireCap index.toNat!)
+      | _ => (action command).map PChoice.main) | throw (IO.userError command)
+    let next := w.next c
+    w := next.getD w
+    let timers := String.intercalate "," (w.timers.map fun t => toString t.n)
+    rows := rows.push s!"{next.isSome}:{frame w.main}:{w.prio.held}:{timers}"
+  return String.intercalate ";" rows.toList
 
-def observe (argument : String) : String :=
-  match argument.splitOn ":" with
-  | [mode, seedText, stepsText, pageText] =>
-    match seedText.toNat?, stepsText.toNat?, pageText.toNat? with
-    | some seed, some steps, some page =>
-      match mode with
-      | "account" => observeWorld mode (worldRun seed steps Shape.account Limits.small)
-      | "channels" => observeWorld mode (worldRun seed steps Shape.small Limits.small)
-      | "priority" => observePriority (priorityRun seed steps page Shape.small Limits.small)
-      | "one" => observeOne mode (syncRun seed steps page Shape.small Limits.small) false
-      | "oneFresh" => observeOne mode (syncRun seed steps page Shape.small Limits.small .fresh) false
-      | "oneOvertake" => observeOne mode (syncRun seed steps page Shape.small Limits.small .overtake) false
-      | "oneHistory" => observeOne mode (syncRun seed steps page Shape.small Limits.small .initial true) true
-      | _ => "invalid mode"
-    | _, _, _ => "invalid input"
-  | _ => "invalid input"
-
-end WorldProbe
+private def oneTrace (fresh : Bool) (commands : List String) : IO String := do
+  let main := if fresh then World.fresh Shape.small 1700000000 Limits.small {} none 50
+              else World.initial Shape.small 1700000000 Limits.small {}
+  let mut w : SyncWorld := { main, rstore := RStore.ofStore main.store }
+  let mut rows := #[]
+  for command in commands do
+    let some c := (match command.splitOn "/" with
+      | ["tick", wall, up, connected] => some (SChoice.tick ⟨wall.toNat!, up.toNat!, connected.toNat!⟩)
+      | ["run"] => some SChoice.run
+      | _ => (action command).map SChoice.main) | throw (IO.userError command)
+    let next := w.next c
+    w := next.getD w
+    let timers := String.intercalate "," (w.glue.timers.map fun t => toString t.token.n)
+    rows := rows.push s!"{next.isSome}:{frame w.main}:{w.prio.held}:{w.glue.started}:{w.glue.launchHold}:{w.view.next.isSome}:{timers}"
+  return String.intercalate ";" rows.toList
 
 def main (args : List String) : IO Unit := do
-  for argument in args do
-    IO.println (WorldProbe.observe argument)
+  for arg in args do
+    let mode :: commands := arg.splitOn ";" | throw (IO.userError arg)
+    if mode == "priority" then
+      IO.println (← priorityTrace commands)
+      continue
+    if mode == "one" || mode == "oneFresh" then
+      IO.println (← oneTrace (mode == "oneFresh") commands)
+      continue
+    let mut w ← match mode with
+      | "fresh" => pure (World.fresh Shape.small 1000 Limits.standard {} none 1)
+      | "existing" => pure (World.initial Shape.oneChat 1000 Limits.standard {})
+      | _ => throw (IO.userError mode)
+    let mut rows := #[]
+    for command in commands do
+      let some c := action command | throw (IO.userError command)
+      let next := w.next c
+      w := next.getD w
+      rows := rows.push (s!"{next.isSome}:{frame w}")
+    IO.println (String.intercalate ";" rows.toList)

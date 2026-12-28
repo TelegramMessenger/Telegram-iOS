@@ -2,6 +2,12 @@ import SyncCore.One.Step
 
 open SyncCore SyncCore.One
 
+deriving instance Repr for History.HostPlan, History.HostEffect, MachineEffect, One.Effect
+
+private def observations (u r : String) (unchanged : Bool) : String :=
+  let line (s : String) := ((s.replace "\\" "\\\\").replace "\n" "\\n").replace "\t" "\\t"
+  s!"{line u}\t{line r}\t{unchanged}"
+
 private structure Held where
   text : String
   again : Unit → String
@@ -22,11 +28,12 @@ private def steppedSnap (st : One.Stepped Nat) : String :=
 @[noinline, nospecialize] private def holdStepped (st : One.Stepped Nat) : Held :=
   ⟨steppedSnap st, later steppedSnap st⟩
 
-@[noinline] private def checkStepped (u r : One.Stepped Nat) (hs : Array Held) : String :=
-  if u.state == r.state && u.effects == r.effects && intact hs then "ok" else "mismatch"
+private def stepView (st : One.Stepped Nat) : String :=
+  reprStr (st.state.glue, st.effects)
 
-@[noinline] private def checkAll (same : Bool) (hs : Array Held) : String :=
-  if same && intact hs then "ok" else "mismatch"
+private def ruleView : HoldRule Nat → String
+  | .consumed s => "consumed " ++ reprStr s.glue.kept
+  | .pass s => "pass " ++ reprStr s.glue.kept
 
 @[noinline] private def mkHistEntry (k n : Nat) : History.Entry :=
   { key := { peer := k + n, thread := none, space := 0 },
@@ -174,7 +181,9 @@ private def holdRuleEq (a b : HoldRule Nat) : Bool :=
     uRel.state == rRel.state && uRel.effects == rRel.effects &&
     uSt1.state == rSt1.state && uSt1.effects == rSt1.effects &&
     uSt2.state == rSt2.state && uSt2.effects == rSt2.effects
-  checkAll same hs
+  let left := String.intercalate "|" [ruleView u1, ruleView u2, ruleView u3, ruleView u4, ruleView u5, ruleView u6, ruleView u7, ruleView u8, stepView uHB, stepView uRel, stepView uSt1, stepView uSt2]
+  let right := String.intercalate "|" [ruleView r1, ruleView r2, ruleView r3, ruleView r4, ruleView r5, ruleView r6, ruleView r7, ruleView r8, stepView rHB, stepView rRel, stepView rSt1, stepView rSt2]
+  observations left right (same && intact hs)
 
 @[noinline] private def runOneStep (k : Nat) : String :=
   let mkSt (m : Nat) : One.Stepped Nat := { state := mkOneState m, effects := #[.more] }
@@ -221,7 +230,9 @@ private def holdRuleEq (a b : HoldRule Nat) : Bool :=
     uH2.state == rH2.state && uH2.effects == rH2.effects &&
     uH3.state == rH3.state && uH3.effects == rH3.effects &&
     uSN.state == rSN.state && uSN.effects == rSN.effects
-  checkAll same hs
+  let left := String.intercalate "|" [stepView uThen, stepView uFR, stepView uRW, stepView uFl, reprStr uHd, stepView uH1, stepView uH2, stepView uH3, stepView uSN]
+  let right := String.intercalate "|" [stepView rThen, stepView rFR, stepView rRW, stepView rFl, reprStr rHd, stepView rH1, stepView rH2, stepView rH3, stepView rSN]
+  observations left right (same && intact hs)
 
 @[noinline] private def runOneTimers (k : Nat) : String :=
   let ranOut : Option (Sync.Input Nat) := some (.outbox (.added (mkOutEntry k 1 .drafts) false))
@@ -268,7 +279,9 @@ private def holdRuleEq (a b : HoldRule Nat) : Bool :=
     uAbs.state == rAbs.state && uAbs.effects == rAbs.effects &&
     uWW.state == rWW.state && uWW.effects == rWW.effects &&
     uDT == rDT && uEar == rEar
-  checkAll same hs
+  let left := String.intercalate "|" [reprStr uAO1.glue.timers, reprStr uAO2.glue.timers, reprStr uAO3.glue.timers, reprStr uAO4.glue.timers, stepView uAbs, stepView uWW, reprStr uDT, reprStr uEar]
+  let right := String.intercalate "|" [reprStr rAO1.glue.timers, reprStr rAO2.glue.timers, reprStr rAO3.glue.timers, reprStr rAO4.glue.timers, stepView rAbs, stepView rWW, reprStr rDT, reprStr rEar]
+  observations left right (same && intact hs)
 
 private def namingSnap (n : Naming) : String :=
   s!"{n.ranked.length}/{n.unranked.length}/{(n.ranked.map fun x => x.rank.length).foldl (· + ·) 0}"
@@ -395,7 +408,9 @@ private def holdNaming (n : Naming) : Held := ⟨namingSnap n, later namingSnap 
     uFO.fresh == rFO.fresh && uFO.asked == rFO.asked &&
     uPace.state == rPace.state && uPace.effects == rPace.effects &&
     uME == rME && uPRepr == rPRepr
-  checkAll same hs
+  let left := String.intercalate "|" [uN1, uN2, uN3, reprStr uRFP, reprStr uSNm, stepView uPS, stepView uSP, reprStr uGE1, reprStr uGE2, reprStr uGE3, reprStr (uFO.fresh, uFO.asked), stepView uPace, reprStr uME, uPRepr]
+  let right := String.intercalate "|" [rN1, rN2, rN3, reprStr rRFP, reprStr rSNm, stepView rPS, stepView rSP, reprStr rGE1, reprStr rGE2, reprStr rGE3, reprStr (rFO.fresh, rFO.asked), stepView rPace, reprStr rME, rPRepr]
+  observations left right (same && intact hs)
 
 private def dispatch (arg : String) : Option String := do
   match arg.splitOn ":" with

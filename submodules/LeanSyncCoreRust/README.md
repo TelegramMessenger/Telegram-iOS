@@ -1,10 +1,10 @@
 # LeanSyncCoreRust
 
-This Cargo package tests the Lean decision core linked into TelegramCore. Production stays in `../TelegramCore/SyncCore`. Each domain in `tests/` supplies explicit inputs, runs a probe, and compares literal observations. The Lean adapters under `Probes/` call the original functions. There is no replacement library yet.
+This Cargo package tests the Lean decision core linked into TelegramCore. Production stays in `../TelegramCore/SyncCore`. Rust tests in `tests/` supply inputs and compare observations with explicit expectations. Some older tests check only relations or model invariants. The Lean adapters under `Probes/` call the original functions. There is no replacement library yet.
 
 ## Run
 
-Use the toolchain in the sibling `lean-toolchain` file (Lean 4.36.0 for this pin), Python 3.9 or later and a current Rust toolchain. Put the pinned Lean bin directory first on PATH. From this directory run the following.
+Use the toolchain in the sibling `lean-toolchain` file (Lean 4.36.0 for this pin), Python 3.9 or later and a current Rust toolchain. Put the pinned Lean bin directory first on PATH. The host tests also need a system Clang and pthreads. On macOS the host builder uses the active Xcode SDK. From this directory run the following.
 
 ```sh
 python3 -B run.py
@@ -13,9 +13,11 @@ python3 -B run.py --full
 python3 -B run.py --release
 ```
 
-The runner checks the source hashes, copies the Lean sources to `.build/reference` and builds SyncCore and Model there. Full mode also builds the original test modules, scheduler comparisons, binding fixtures and proofs. Release mode optimizes the Rust test binary. The reference interpreter still runs the same Lean definitions. If using a preexisting private source copy, pass `--reference /absolute/path/to/SyncCore`. The source digests must match. Plain Cargo uses the default build directory or an explicit LEAN_PATH.
+The runner checks the source hashes including the C host and its header, copies the Lean sources to `.build/reference` and builds SyncCore and Model there. Full mode also builds the original test modules, scheduler comparisons, binding fixtures and proofs. Release mode optimizes the Rust test binary. The reference interpreter still runs the same Lean definitions. If using a preexisting private source copy, pass `--reference /absolute/path/to/SyncCore`. The source digests must match. Plain Cargo uses the default build directory or an explicit LEAN_PATH.
 
 The Rust sequence suite also loads the JSONL expectations from TelegramCoreRust for the common natural-number domain, using the already normalized span and classification. Negative Swift numbers are outside this domain. The independent large-number cases exercise Lean values beyond the host integer width.
+
+A reference created before the host files were pinned lacks those two inputs. Use a fresh `--reference` directory in that case and point `coverage.py --build` at its `.lake/build` directory. Normal local SwiftPM generation writes two additional files under `.swiftpm-work/gen`. Only those two named exports are ignored when checking Lean sources. The host tests regenerate both exports from the pinned specifications.
 
 ## Candidate protocol
 
@@ -23,7 +25,19 @@ The Rust sequence suite also loads the JSONL expectations from TelegramCoreRust 
 SYNC_CORE_CANDIDATE=/absolute/path/to/adapter cargo test --locked
 ```
 
-The first argument is the case-sensitive probe stem. Each remaining argument describes one independent scenario, sometimes a sequence of state transitions. Write exactly one UTF-8 line per argument, including empty lines, in order. Exit successfully. The test compares exact effects, state projections, IDs and ordering. Read each domain test and probe together for its input syntax. This path requires no Lean toolchain.
+The first argument is the case-sensitive probe stem. Each remaining argument describes one independent scenario, sometimes a sequence of state transitions. The Host protocol below uses one process for one sequence. Write exactly one UTF-8 line per argument, including empty lines, in order. Exit successfully. The test compares exact effects, state projections, IDs and ordering. Read each domain test and probe together for its input syntax. This path requires no Lean toolchain.
+
+### Host and world inputs
+
+`Host` starts a fresh process for each test. Each argument is one action. The three initialization actions `postbox`, `core` and `other` select a null, primary or alternate release callback. The actions `make`, `retain`, `drop` and `push` create a handle, add a reference, release a reference or transfer one reference into a pushed reset consumed on another thread. The `keep` action steps a pushed reset on the current thread, drops the effects and retains the resulting state until `end`. The `default` action calls the pinned generated boxed default twice and returns `default=same/empty` with both identity and null-payload observations. The `empty` action creates a handle with a null payload. The `string=` prefix carries a UTF-8 string with no embedded null. The host returns the borrowed bytes in lowercase hex after one retain and release. Each response contains the cumulative primary releases, primary releases on the creator thread, alternate releases and last released identity match, separated by slashes. Initialization and creation prepend their result code or identity check. A matching payload has identity 1, a null payload 0 and an unexpected pointer −1. Rust asserts every step. The payload is an opaque C identity. The production host and both generated export modules run against the pinned shared Lean runtime.
+
+`World` accepts one semicolon-separated action script per argument. The first word selects `fresh`, `existing`, `priority`, `one` or `oneFresh`. See [the input and observation pairs](tests/world.rs) for the wire format. Each step returns acceptance, stored and server pts, channel startup, ordered account effects, request tokens, timer tokens and queue sizes. Priority and integrated worlds also report holds and timer identities. [World inputs](tests/world_inputs.jsonl) freezes all 3,400 moves of the original 13 sessions. The inputs were expanded once from the pinned model's enabled choices, including the first-page, overtake and history selections. The file contains actions and initial conditions only. `WorldReplay` receives JSON without the provenance seed and executes the supplied moves directly through `World.next`, `PWorld.next` or `SyncWorld.next`. Rust checks ordered queue removal, effect-to-request and timer transfer, no changes after rejected moves, launch and kill behavior, and stored and server progress. Each returned frame contains acceptance, running and held flags, stored and server pts, pending account effects, requests, timers, channel effects and inbox length. Effects use the constructor ordinal and optional token. Priority and integrated replay append the phase ordinal, committed flag, page known flag, hole flag, page channel rows, optional cap token and next token. Each channel row contains its ID and, when a core is present, exclusion, running, reset demand, poll demand and held count. Priority adds outstanding timers. Integrated replay instead appends started and launch hold flags, kept reads, queued effects and running read tokens with channel IDs and reset flags.
+
+The separate `WorldModel` protocol preserves the original seeded model regressions. It exposes raw counters, vectors and model predicates. Rust checks their lengths, bounds, totals, activity and invariant outcomes. Those seeded checks still depend on the model driver for random choices and quiescence.
+
+### Ownership observations
+
+The seven `RetainCov*` probes accept the existing `operation:seed` inputs. Their response has three tab-separated fields. The first two contain the unique and retained results respectively, with backslashes, newlines and tabs escaped in that order. The final flag reports whether retained values survived unchanged. The One probe additionally requires equality of the complete original comparisons in that flag. The [Rust reader](tests/common/retained.rs) checks each result independently and preserves byte equality between them. The individual Rust targets describe the selected fields, effect sequences and expected values. The larger result records use the pinned Lean representation, so a replacement adapter needs to preserve the observed text structure or provide a compatible serializer.
 
 ## Instrumented reference
 
@@ -31,9 +45,12 @@ After the first run, use Clang, llvm-profdata and llvm-cov from a matching LLVM 
 
 ```sh
 python3 -B coverage.py --out .build/coverage-1
+python3 -B verify_behavior.py --out .build/coverage-1
 ```
 
-The runner writes generated.json and coverage.csv to the selected output directory. The instrumented library contains the generated C for all 62 production modules. Only those paths enter generated.json. Test adapters, model drivers, the Lean runtime and proofs are outside this denominator. The handle sentinel represents a null Swift object. The tests do not simulate the lifetime of a live Swift object. The linked simulator configurations check additional integration behavior.
+The runner writes generated.json and coverage.csv to the selected output directory. The instrumented library contains the generated C for all 62 production modules. Only those paths enter generated.json. Test adapters, model drivers, the Lean runtime and proofs are outside this denominator. Ordinary Lean probes link a null sentinel. The separate Host executable links the instrumented production objects directly with the actual C host and freshly generated bindings. Its nine Rust tests exercise release callbacks and the generated boxed default without the sentinel. Neither routine path executes live Swift ARC or the application's trimmed runtime. See the audit for a separate isolated Swift check.
+
+The [behavior inventory](behavior.csv) maps each module to one named Rust test and a residual risk. `verify_behavior.py` executes each test alone with a fresh profile and writes `witnesses.csv` outside the suite profiles. It fails if the test does not run or if no non-initializer function in the named module executes. This identifies compilation and projection gaps. A function hit alone does not prove that its output was asserted. `missed-branches.csv` lists conditions with one or both outcomes unobserved, including the generated file location and counts.
 
 Use `unhit-functions.csv` in the same directory to assign remaining work. Each row identifies an uncalled generated function, its owning Lean module, and the first and last lines of its outer region in the generated C file. The runner checks the row count against LLVM's function totals. The span helps prioritize review. It can include blank lines, overlap other regions and omit branches in partially hit functions, so never add spans to calculate coverage.
 
@@ -49,15 +66,4 @@ A separate control reran the 545 Rust tests from `e7d3bd21` with typed generic h
 
 ## Reference measurement
 
-At TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6`, all 1,287 Rust tests passed in compiled coverage mode using 148 probes, and again in release mode against the Lean interpreter. All 62 production modules had hits. The [per-module report](coverage.csv) uses the original module names to identify the corresponding generated C files.
-
-| Generated C | Hit | Total | Coverage |
-|---|---:|---:|---:|
-| Lines | 196,070 | 227,927 | 86.02% |
-| Functions | 5,480 | 8,561 | 64.01% |
-| Branches | 14,860 | 15,814 | 93.97% |
-| Regions | 33,325 | 40,442 | 82.40% |
-
-The [coverage audit](coverage-audit.md) sorts every unhit line. It found compiler helpers, reference-count paths and checks that cannot fail, and no reachable decision.
-
-Coverage runs use the original 4.36.0 compiler and unoptimized generated code. Review generated helpers separately before attributing a gap to a source decision. Keep the full raw denominator. The ordinary interpreter runs and compiled runs share the same assertions. Each probe projects selected fields, so a pass does not guarantee unobserved side effects or every possible event order.
+See the [current audit](coverage-audit.md) for execution counts, coverage totals, source checks and behavioral limits, and [coverage.csv](coverage.csv) for the raw generated C counts per production module.

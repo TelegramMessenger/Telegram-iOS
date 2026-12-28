@@ -4,6 +4,10 @@ import SyncCore.Smoke
 
 open SyncCore SyncCore.Index SyncCore.Writes
 
+private def observations (u r : String) (unchanged : Bool) : String :=
+  let line (s : String) := ((s.replace "\\" "\\\\").replace "\n" "\\n").replace "\t" "\\t"
+  s!"{line u}\t{line r}\t{unchanged}"
+
 private structure Held where
   text : String
   again : Unit → String
@@ -68,31 +72,31 @@ private def holdFillView (v : FillView) : Array Held :=
 private def holdClearView (v : ClearView) : Array Held :=
   #[hold v] ++ holdList v.threads ++ holdList v.items ++ (v.items.map holdItem).toArray.flatten
 
-@[noinline] private def checkEq {α : Type} [Repr α] (u r : α) (hs : Array Held) : String :=
+@[noinline] private def observePair {α : Type} [Repr α] (u r : α) (hs : Array Held) : String :=
   let su := reprStr u
   let sr := reprStr r
-  if su == sr && intact hs then "ok" else s!"mismatch:{su}!={sr}"
+  observations su sr (intact hs)
 
 @[noinline] private def runItemOtherSpaces (k : Nat) : String :=
   let u := (mkItem k 10 3 false).otherSpaces
   let i := mkItem k 10 3 false
   let hs := holdItem i
   let r := i.otherSpaces
-  checkEq u r hs
+  observePair u r hs
 
 @[noinline] private def runItemR2 (k : Nat) : String :=
   let u := (mkItem k 10 3 false).r2 (k + 2)
   let i := mkItem k 10 3 false
   let hs := holdItem i
   let r := i.r2 (k + 2)
-  checkEq u r hs
+  observePair u r hs
 
 @[noinline] private def runItemThreadOccurrences (k : Nat) : String :=
   let u := (mkItem k 10 3 false).threadOccurrences
   let i := mkItem k 10 3 false
   let hs := holdItem i
   let r := i.threadOccurrences
-  checkEq u r hs
+  observePair u r hs
 
 @[noinline] private def runInOrderHoles (k : Nat) : String :=
   let u1 := inOrderHoles (mkStoreView k true) (some (k + 2)) (k + 10) (k + 30)
@@ -103,14 +107,14 @@ private def holdClearView (v : ClearView) : Array Held :=
   let v2 := mkStoreView k false
   let hs2 := holdStoreView v2
   let r2 := inOrderHoles v2 none (k + 10) (k + 30)
-  checkEq (u1, u2) (r1, r2) (hs1 ++ hs2)
+  observePair (u1, u2) (r1, r2) (hs1 ++ hs2)
 
 @[noinline] private def runDecideRandom (k : Nat) : String :=
   let u := decideRandom (mkStoreView k true)
   let v := mkStoreView k true
   let hs := holdStoreView v
   let r := decideRandom v
-  checkEq u r hs
+  observePair u r hs
 
 @[noinline] private def runDecideInOrder (k : Nat) : String :=
   let u1 := decideInOrder (mkStoreView k true)
@@ -121,14 +125,14 @@ private def holdClearView (v : ClearView) : Array Held :=
   let v2 := mkStoreView k false
   let hs2 := holdStoreView v2
   let r2 := decideInOrder v2
-  checkEq (u1, u2) (r1, r2) (hs1 ++ hs2)
+  observePair (u1, u2) (r1, r2) (hs1 ++ hs2)
 
 @[noinline] private def runDecideUpper (k : Nat) : String :=
   let u := decideUpper (mkStoreView k true)
   let v := mkStoreView k true
   let hs := holdStoreView v
   let r := decideUpper v
-  checkEq u r hs
+  observePair u r hs
 
 @[noinline] private def runDecideFill (k : Nat) : String :=
   let u1 := decideFill (mkFillView k true)
@@ -139,7 +143,7 @@ private def holdClearView (v : ClearView) : Array Held :=
   let v2 := mkFillView k false
   let hs2 := holdFillView v2
   let r2 := decideFill v2
-  checkEq (u1, u2) (r1, r2) (hs1 ++ hs2)
+  observePair (u1, u2) (r1, r2) (hs1 ++ hs2)
 
 @[noinline] private def runDecideClear (k : Nat) : String :=
   let u1 := decideClear (mkClearView k) 0
@@ -150,7 +154,7 @@ private def holdClearView (v : ClearView) : Array Held :=
   let v2 := mkClearView k
   let hs2 := holdClearView v2
   let r2 := decideClear v2 (k + 3)
-  checkEq (u1, u2) (r1, r2) (hs1 ++ hs2)
+  observePair (u1, u2) (r1, r2) (hs1 ++ hs2)
 
 @[noinline] private def runDecideRetag (k : Nat) : String :=
   let mkSingle (m : Nat) : StoreView :=
@@ -161,7 +165,7 @@ private def holdClearView (v : ClearView) : Array Held :=
   let sp := mkSpaces k
   let hs := holdStoreView v ++ holdList sp
   let r := decideRetag v sp
-  checkEq u r hs
+  observePair u r hs
 
 @[noinline] private def runDecideSentInPlace (k : Nat) : String :=
   let mkSingle (m : Nat) : StoreView :=
@@ -175,7 +179,7 @@ private def holdClearView (v : ClearView) : Array Held :=
   let v2 := mkSingle k
   let hs2 := holdStoreView v2
   let r2 := decideSentInPlace v2 true
-  checkEq (u1, u2) (r1, r2) (hs1 ++ hs2)
+  observePair (u1, u2) (r1, r2) (hs1 ++ hs2)
 
 @[noinline] private def mkFillCommitView (k : Nat) (reconciles : Bool) : FillCommitView :=
   { gapMoved := false,
@@ -220,7 +224,7 @@ private def holdFillCommitView (v : FillCommitView) : Array Held :=
   let vRai := mkRaise k
   let hsRai := #[hold vRai] ++ holdList vRai.passed
   let rRai := expandRaise vRai (k + 70)
-  checkEq (uTop, uReh, uCls, uRai) (rTop, rReh, rCls, rRai) (hsTop ++ hsReh ++ hsCls ++ hsRai)
+  observePair (uTop, uReh, uCls, uRai) (rTop, rReh, rCls, rRai) (hsTop ++ hsReh ++ hsCls ++ hsRai)
 
 @[noinline] private def mkWriteSteps (k : Nat) : List WriteStep :=
   [.call (.storeUpper [k + 1, k + 2]),
@@ -248,7 +252,7 @@ private def holdFillCommitView (v : FillCommitView) : Array Held :=
     { holes := mkCalls k, tops := mkCalls (k + 1), tail := mkCalls (k + 2), anchor := mkCalls (k + 3), close := mkCalls (k + 4) }
   let hs3 := #[hold rcR, hold rcR.holes, hold rcR.tops, hold rcR.tail, hold rcR.anchor, hold rcR.close]
   let rcRstr := reprStr rcR
-  checkEq (u1, u2, rcUstr) (r1, r2, rcRstr) (hs1 ++ hs2 ++ hs3)
+  observePair (u1, u2, rcUstr) (r1, r2, rcRstr) (hs1 ++ hs2 ++ hs3)
 
 @[noinline] private def runWritesPrev (k : Nat) : String :=
   let mkTags (m : Nat) : List Nat := [m + 1, m + 2, m + 3, m + 4]
@@ -256,7 +260,7 @@ private def holdFillCommitView (v : FillCommitView) : Array Held :=
   let ts := mkTags k
   let hs := holdList ts
   let r := topicReset ts (k + 5) (k + 2)
-  checkEq u r hs
+  observePair u r hs
 
 @[noinline] private def runSmoke (k : Nat) : String :=
   let mkArr (m : Nat) : Array Nat := #[m + 1, m + 2, m + 3, m + 4]
@@ -264,7 +268,7 @@ private def holdFillCommitView (v : FillCommitView) : Array Held :=
   let a := mkArr k
   let hs := #[hold a]
   let r := describeAll a
-  checkEq u r hs
+  observePair u r hs
 
 private def dispatch (arg : String) : Option String := do
   match arg.splitOn ":" with

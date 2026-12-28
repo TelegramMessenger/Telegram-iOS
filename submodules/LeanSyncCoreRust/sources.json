@@ -7,6 +7,8 @@
   "Bindings/tests/Fixture.lean": "6583a404d94087ba222dbde26c9f756bd8a0293e9287157b4420cbc495c47e9b",
   "Bindings/tests/FixtureSpec.lean": "57747742a53696602e57473db0cd6e4c5b0b1b2a3abec72aee02aef9ead609d3",
   "Bindings/tests/GeneratorTests.lean": "3b79022ca071af887e76e0b894e08b9b2f9e2a48e3e37577814104d43d2aead5",
+  "Host/lean_sync_core_host.c": "8b46d4a84192a27082736a82531120a7f7420ed6ee6cf585f8e2807c98195807",
+  "Host/lean_sync_core_host.h": "ee8245a1f3368b48e40ee657bcf79b4588ab8b6cd44d865cff579b10e5e53124",
   "Model/Answers.lean": "3c990d00c21a2e155c91082ef43523c99a24b60de8b34c7aefcf6f1665cf1fd3",
   "Model/Bound.lean": "ad20fd298235639289d5d80298ff6d23b6f6950e67917e1cc1e6631b71bd1b6e",
   "Model/ChannelCost.lean": "88ee94e2c907a327fbb179aceef460887722e610ba036a72ea63f0ba90f071bc",

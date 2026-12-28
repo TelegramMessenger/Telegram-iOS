@@ -3,6 +3,10 @@ import SyncCore.Sched.Step
 
 open SyncCore
 
+private def observations (u r : String) (unchanged : Bool) : String :=
+  let line (s : String) := ((s.replace "\\" "\\\\").replace "\n" "\\n").replace "\t" "\\t"
+  s!"{line u}\t{line r}\t{unchanged}"
+
 private structure Held where
   text : String
   again : Unit → String
@@ -49,64 +53,64 @@ private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.t
   let ks := [mkKey k 10 none .mention, mkKey k 10 none .reaction, mkKey k 20 none .pollVote, mkKey k 30 none .mention]
   reprStr (Counters.takePeers 2 ks)
 
-@[noinline] private def rTakePeers (k : Nat) : String :=
+@[noinline] private def rTakePeers (k : Nat) : String × Bool :=
   let ks := [mkKey k 10 none .mention, mkKey k 10 none .reaction, mkKey k 20 none .pollVote, mkKey k 30 none .mention]
   let hs := holdList ks
   let out := reprStr (Counters.takePeers 2 ks)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uCountersAdvance (k : Nat) : String :=
   let op : Counters.Op := { token := ⟨k + 1⟩, request := .confirm [mkKey k 10 none .mention, mkKey k 30 none .pollVote], failures := 1, stage := .request }
   reprStr ((mkCounterState k).advance op)
 
-@[noinline] private def rCountersAdvance (k : Nat) : String :=
+@[noinline] private def rCountersAdvance (k : Nat) : String × Bool :=
   let s := mkCounterState k
   let op : Counters.Op := { token := ⟨k + 1⟩, request := .confirm [mkKey k 10 none .mention, mkKey k 30 none .pollVote], failures := 1, stage := .request }
   let hs := #[hold s] ++ holdList s.running
   let out := reprStr (s.advance op)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uCountersStarted (k : Nat) : String :=
   let req : Counters.Request := .confirm [mkKey k 10 none .mention]
   reprStr ((mkCounterState k).started req)
 
-@[noinline] private def rCountersStarted (k : Nat) : String :=
+@[noinline] private def rCountersStarted (k : Nat) : String × Bool :=
   let s := mkCounterState k
   let req : Counters.Request := .confirm [mkKey k 10 none .mention]
   let hs := #[hold s] ++ holdList s.wanted
   let out := reprStr (s.started req)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uCountersOnVisible (k : Nat) : String :=
   let ks := [mkKey k 10 none .mention, mkKey k 40 none .mention, mkKey k 50 none .reaction]
   reprStr ((mkCounterState k).onVisible ks : Counters.Stepped Nat)
 
-@[noinline] private def rCountersOnVisible (k : Nat) : String :=
+@[noinline] private def rCountersOnVisible (k : Nat) : String × Bool :=
   let s := mkCounterState k
   let ks := [mkKey k 10 none .mention, mkKey k 40 none .mention, mkKey k 50 none .reaction]
   let hs := #[hold s] ++ holdList ks
   let out := reprStr (s.onVisible ks : Counters.Stepped Nat)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uCountersOnReadAll (k : Nat) : String :=
   reprStr ((mkCounterState k).onReadAll (mkKey k 10 none .mention) (k + 9) : Counters.Stepped Nat)
 
-@[noinline] private def rCountersOnReadAll (k : Nat) : String :=
+@[noinline] private def rCountersOnReadAll (k : Nat) : String × Bool :=
   let s := mkCounterState k
   let hs := #[hold s] ++ holdList s.wanted ++ holdList s.running
   let out := reprStr (s.onReadAll (mkKey k 10 none .mention) (k + 9) : Counters.Stepped Nat)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uCountersBackOff (k : Nat) : String :=
   let op : Counters.Op := { token := ⟨k + 1⟩, request := .confirm [mkKey k 10 none .mention, mkKey k 30 none .pollVote], failures := 1, stage := .request }
   reprStr ((mkCounterState k).backOff op 2 : Counters.Stepped Nat)
 
-@[noinline] private def rCountersBackOff (k : Nat) : String :=
+@[noinline] private def rCountersBackOff (k : Nat) : String × Bool :=
   let s := mkCounterState k
   let op : Counters.Op := { token := ⟨k + 1⟩, request := .confirm [mkKey k 10 none .mention, mkKey k 30 none .pollVote], failures := 1, stage := .request }
   let hs := #[hold s, hold op] ++ holdList s.waiting
   let out := reprStr (s.backOff op 2 : Counters.Stepped Nat)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def mkPolicy (order : Sched.Order) (defRule : Sched.OnDefinite) (cd : Option Nat) (ls : Option Nat) : Sched.Policy :=
   { cls := .background, group := 1, limit := 3, perKey := true, order := order, requeue := .back,
@@ -135,93 +139,93 @@ private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.t
   let q : List (Sched.Queued Nat Nat) := [{ key := k + 1, want := k + 10 }, { key := k + 2, want := k + 20 }]
   reprStr (Sched.putBack sp q { key := k + 1, want := k + 99 } true)
 
-@[noinline] private def rSchedPutBack (k : Nat) : String :=
+@[noinline] private def rSchedPutBack (k : Nat) : String × Bool :=
   let sp := mkSpec .newestFirst .reject none none
   let q : List (Sched.Queued Nat Nat) := [{ key := k + 1, want := k + 10 }, { key := k + 2, want := k + 20 }]
   let hs := holdList q
   let out := reprStr (Sched.putBack sp q { key := k + 1, want := k + 99 } true)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uSchedEnqNew (k : Nat) : String :=
   let sp := mkSpec .newestFirst .reject none none
   reprStr ((mkSchedState k).enqueue sp (k + 1) (k + 99))
 
-@[noinline] private def rSchedEnqNew (k : Nat) : String :=
+@[noinline] private def rSchedEnqNew (k : Nat) : String × Bool :=
   let sp := mkSpec .newestFirst .reject none none
   let s := mkSchedState k
   let hs := #[hold s] ++ holdList s.queue
   let out := reprStr (s.enqueue sp (k + 1) (k + 99))
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uSchedEnqOld (k : Nat) : String :=
   let sp := mkSpec .oldestFirst .reject none none
   reprStr ((mkSchedState k).enqueue sp (k + 1) (k + 99))
 
-@[noinline] private def rSchedEnqOld (k : Nat) : String :=
+@[noinline] private def rSchedEnqOld (k : Nat) : String × Bool :=
   let sp := mkSpec .oldestFirst .reject none none
   let s := mkSchedState k
   let hs := #[hold s] ++ holdList s.queue
   let out := reprStr (s.enqueue sp (k + 1) (k + 99))
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uSchedAdvance (k : Nat) : String :=
   let r : Sched.Running Nat Nat := { token := ⟨k + 1⟩, key := k + 1, want := k + 10, others := [], failures := 1, stage := .at 0, expired := false }
   reprStr ((mkSchedState k).advance r (.at 1))
 
-@[noinline] private def rSchedAdvance (k : Nat) : String :=
+@[noinline] private def rSchedAdvance (k : Nat) : String × Bool :=
   let s := mkSchedState k
   let r : Sched.Running Nat Nat := { token := ⟨k + 1⟩, key := k + 1, want := k + 10, others := [], failures := 1, stage := .at 0, expired := false }
   let hs := #[hold s] ++ holdList s.running
   let out := reprStr (s.advance r (.at 1))
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uSchedFinish (k : Nat) : String :=
   let sp := mkSpec .newestFirst (.pause (k + 100)) (some (k + 50)) (some (k + 200))
   let r : Sched.Running Nat Nat := { token := ⟨k + 1⟩, key := k + 1, want := k + 10, others := [], failures := 1, stage := .at 0, expired := false }
   reprStr ((mkSchedState k).finish sp r .done)
 
-@[noinline] private def rSchedFinish (k : Nat) : String :=
+@[noinline] private def rSchedFinish (k : Nat) : String × Bool :=
   let sp := mkSpec .newestFirst (.pause (k + 100)) (some (k + 50)) (some (k + 200))
   let s := mkSchedState k
   let r : Sched.Running Nat Nat := { token := ⟨k + 1⟩, key := k + 1, want := k + 10, others := [], failures := 1, stage := .at 0, expired := false }
   let hs := #[hold s, hold r]
   let out := reprStr (s.finish sp r .done)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uSchedDefinite (k : Nat) : String :=
   let sp := mkSpec .newestFirst (.pause (k + 100)) (some (k + 50)) (some (k + 200))
   let r : Sched.Running Nat Nat := { token := ⟨k + 1⟩, key := k + 1, want := k + 10, others := [], failures := 1, stage := .at 0, expired := false }
   reprStr ((mkSchedState k).onDefinite sp r)
 
-@[noinline] private def rSchedDefinite (k : Nat) : String :=
+@[noinline] private def rSchedDefinite (k : Nat) : String × Bool :=
   let sp := mkSpec .newestFirst (.pause (k + 100)) (some (k + 50)) (some (k + 200))
   let s := mkSchedState k
   let r : Sched.Running Nat Nat := { token := ⟨k + 1⟩, key := k + 1, want := k + 10, others := [], failures := 1, stage := .at 0, expired := false }
   let hs := #[hold s, hold r]
   let out := reprStr (s.onDefinite sp r)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uSchedTimer (k : Nat) : String :=
   let sp := mkSpec .newestFirst (.pause (k + 100)) (some (k + 50)) (some (k + 200))
   reprStr ((mkSchedState k).onTimerFired sp ⟨k + 20⟩)
 
-@[noinline] private def rSchedTimer (k : Nat) : String :=
+@[noinline] private def rSchedTimer (k : Nat) : String × Bool :=
   let sp := mkSpec .newestFirst (.pause (k + 100)) (some (k + 50)) (some (k + 200))
   let s := mkSchedState k
   let hs := #[hold s] ++ holdList s.waiting
   let out := reprStr (s.onTimerFired sp ⟨k + 20⟩)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uSchedLease (k : Nat) : String :=
   let sp := mkSpec .newestFirst (.pause (k + 100)) (some (k + 50)) (some (k + 200))
   reprStr ((mkSchedState k).onTimerFired sp ⟨k + 1⟩)
 
-@[noinline] private def rSchedLease (k : Nat) : String :=
+@[noinline] private def rSchedLease (k : Nat) : String × Bool :=
   let sp := mkSpec .newestFirst (.pause (k + 100)) (some (k + 50)) (some (k + 200))
   let s := mkSchedState k
   let hs := #[hold s] ++ holdList s.running
   let out := reprStr (s.onTimerFired sp ⟨k + 1⟩)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uChatWAT (k : Nat) : String :=
   let h1 : ChatList.Hole := { folder := 0, index := ⟨k + 10, k + 1, k + 100⟩ }
@@ -229,13 +233,13 @@ private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.t
   let st : ChatList.State := { wanted := [h1], running := none, waiting := [{ hole := h1, timer := some ⟨k + 10⟩, failures := 1 }, { hole := h2, timer := some ⟨k + 10⟩, failures := 2 }], nextToken := k + 20 }
   reprStr (st.waitingAfterTimer ⟨k + 10⟩)
 
-@[noinline] private def rChatWAT (k : Nat) : String :=
+@[noinline] private def rChatWAT (k : Nat) : String × Bool :=
   let h1 : ChatList.Hole := { folder := 0, index := ⟨k + 10, k + 1, k + 100⟩ }
   let h2 : ChatList.Hole := { folder := 0, index := ⟨k + 20, k + 2, k + 200⟩ }
   let st : ChatList.State := { wanted := [h1], running := none, waiting := [{ hole := h1, timer := some ⟨k + 10⟩, failures := 1 }, { hole := h2, timer := some ⟨k + 10⟩, failures := 2 }], nextToken := k + 20 }
   let hs := #[hold st] ++ holdList st.waiting
   let out := reprStr (st.waitingAfterTimer ⟨k + 10⟩)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uTopicAdv (k : Nat) : String :=
   let h1 : TopicList.Hole := { peer := k + 1, index := none }
@@ -243,13 +247,13 @@ private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.t
   let st : TopicList.State Nat := { wanted := [h1], running := [f], waiting := [], nextToken := k + 10 }
   reprStr (st.advance f .committing)
 
-@[noinline] private def rTopicAdv (k : Nat) : String :=
+@[noinline] private def rTopicAdv (k : Nat) : String × Bool :=
   let h1 : TopicList.Hole := { peer := k + 1, index := none }
   let f : TopicList.Fill Nat := { token := ⟨k + 1⟩, hole := h1, failures := 1, stage := .request }
   let st : TopicList.State Nat := { wanted := [h1], running := [f], waiting := [], nextToken := k + 10 }
   let hs := #[hold st] ++ holdList st.running
   let out := reprStr (st.advance f .committing)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uTopicWAT (k : Nat) : String :=
   let h1 : TopicList.Hole := { peer := k + 1, index := none }
@@ -257,13 +261,13 @@ private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.t
   let st : TopicList.State Nat := { wanted := [h1], running := [], waiting := [{ hole := h1, timer := some ⟨k + 10⟩, failures := 1 }, { hole := h2, timer := some ⟨k + 10⟩, failures := 2 }], nextToken := k + 20 }
   reprStr (st.waitingAfterTimer ⟨k + 10⟩)
 
-@[noinline] private def rTopicWAT (k : Nat) : String :=
+@[noinline] private def rTopicWAT (k : Nat) : String × Bool :=
   let h1 : TopicList.Hole := { peer := k + 1, index := none }
   let h2 : TopicList.Hole := { peer := k + 2, index := none }
   let st : TopicList.State Nat := { wanted := [h1], running := [], waiting := [{ hole := h1, timer := some ⟨k + 10⟩, failures := 1 }, { hole := h2, timer := some ⟨k + 10⟩, failures := 2 }], nextToken := k + 20 }
   let hs := #[hold st] ++ holdList st.waiting
   let out := reprStr (st.waitingAfterTimer ⟨k + 10⟩)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uOutboxAdv (k : Nat) : String :=
   let e : Outbox.Entry := { slot := { tag := .drafts, key := .peer (k + 1) }, first := k + 1, last := k + 5 }
@@ -271,13 +275,13 @@ private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.t
   let st : Outbox.State := { wanted := [e], running := [op], waiting := [], nextToken := k + 10 }
   reprStr (st.advance op)
 
-@[noinline] private def rOutboxAdv (k : Nat) : String :=
+@[noinline] private def rOutboxAdv (k : Nat) : String × Bool :=
   let e : Outbox.Entry := { slot := { tag := .drafts, key := .peer (k + 1) }, first := k + 1, last := k + 5 }
   let op : Outbox.Op := { token := ⟨k + 1⟩, entry := e, failures := 1, stage := .request, request := ⟨k + 1⟩ }
   let st : Outbox.State := { wanted := [e], running := [op], waiting := [], nextToken := k + 10 }
   let hs := #[hold st] ++ holdList st.running
   let out := reprStr (st.advance op)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uOutboxStd (k : Nat) : String :=
   let e1 : Outbox.Entry := { slot := { tag := .drafts, key := .peer (k + 1) }, first := k + 1, last := k + 5 }
@@ -285,13 +289,13 @@ private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.t
   let st : Outbox.State := { wanted := [e1, e2], running := [], waiting := [], nextToken := k + 10 }
   reprStr (st.started e1)
 
-@[noinline] private def rOutboxStd (k : Nat) : String :=
+@[noinline] private def rOutboxStd (k : Nat) : String × Bool :=
   let e1 : Outbox.Entry := { slot := { tag := .drafts, key := .peer (k + 1) }, first := k + 1, last := k + 5 }
   let e2 : Outbox.Entry := { slot := { tag := .drafts, key := .peer (k + 2) }, first := k + 2, last := k + 6 }
   let st : Outbox.State := { wanted := [e1, e2], running := [], waiting := [], nextToken := k + 10 }
   let hs := #[hold st] ++ holdList st.wanted
   let out := reprStr (st.started e1)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uHistReplace (k : Nat) : String :=
   let e : History.Entry := { key := { peer := k + 1, thread := none, space := 0 }, direction := .around (k + 20), count := 40 }
@@ -299,13 +303,13 @@ private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.t
   let st : History.State Nat := { wanted := [(.view, e)], running := [f], waiting := [], paused := [], nextToken := k + 10 }
   reprStr (st.replace f .committing)
 
-@[noinline] private def rHistReplace (k : Nat) : String :=
+@[noinline] private def rHistReplace (k : Nat) : String × Bool :=
   let e : History.Entry := { key := { peer := k + 1, thread := none, space := 0 }, direction := .around (k + 20), count := 40 }
   let f : History.Fill Nat := { token := ⟨k + 1⟩, source := .view, entry := e, stage := .request 0 }
   let st : History.State Nat := { wanted := [(.view, e)], running := [f], waiting := [], paused := [], nextToken := k + 10 }
   let hs := #[hold st] ++ holdList st.running
   let out := reprStr (st.replace f .committing)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uRefsAdv (k : Nat) : String :=
   let w : Refs.Want := { key := { peer := k + 1, kind := .reply }, gen := k + 5, visible := true }
@@ -313,13 +317,13 @@ private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.t
   let st : Refs.State := { wanted := [], running := [op], waiting := [], nextToken := k + 10 }
   reprStr (st.advance op)
 
-@[noinline] private def rRefsAdv (k : Nat) : String :=
+@[noinline] private def rRefsAdv (k : Nat) : String × Bool :=
   let w : Refs.Want := { key := { peer := k + 1, kind := .reply }, gen := k + 5, visible := true }
   let op : Refs.Op := { token := ⟨k + 1⟩, want := w, failures := 1, stage := .request }
   let st : Refs.State := { wanted := [], running := [op], waiting := [], nextToken := k + 10 }
   let hs := #[hold st] ++ holdList st.running
   let out := reprStr (st.advance op)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uReadAdv (k : Nat) : String :=
   let w : ReadState.Want := { key := { peer := k + 1, thread := none }, mark := k + 5, push := true }
@@ -327,13 +331,13 @@ private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.t
   let st : ReadState.State := { wanted := [], running := [op], waiting := [], nextToken := k + 10 }
   reprStr (st.advance op)
 
-@[noinline] private def rReadAdv (k : Nat) : String :=
+@[noinline] private def rReadAdv (k : Nat) : String × Bool :=
   let w : ReadState.Want := { key := { peer := k + 1, thread := none }, mark := k + 5, push := true }
   let op : ReadState.Op := { token := ⟨k + 1⟩, want := w, failures := 1, stage := .request }
   let st : ReadState.State := { wanted := [], running := [op], waiting := [], nextToken := k + 10 }
   let hs := #[hold st] ++ holdList st.running
   let out := reprStr (st.advance op)
-  if intact hs then out else "mutated"
+  (out, intact hs)
 
 @[noinline] private def uOnePaceBeforeStart (k : Nat) : String :=
   let base : One.State Nat := One.initial { kind := .mainApp, gapWaitMillis := k + 50, channelLimit := k + 20, capMillis := k + 1000, refreshScalePerMille := 1000 }
@@ -341,12 +345,12 @@ private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.t
   let st := base.pace p
   s!"{st.state.glue.beforeStart.length}/{st.effects.size}"
 
-@[noinline] private def rOnePaceBeforeStart (k : Nat) : String :=
+@[noinline] private def rOnePaceBeforeStart (k : Nat) : String × Bool :=
   let base : One.State Nat := One.initial { kind := .mainApp, gapWaitMillis := k + 50, channelLimit := k + 20, capMillis := k + 1000, refreshScalePerMille := 1000 }
   let p : One.Posted Nat := { input := .chatList (.wanted { folder := 0, index := ⟨k + 1, k + 2, k + 3⟩ }), tag := some (k + 9) }
   let hs := #[hold base, hold p]
   let st := base.pace p
-  if intact hs then s!"{st.state.glue.beforeStart.length}/{st.effects.size}" else "mutated"
+  (s!"{st.state.glue.beforeStart.length}/{st.effects.size}", intact hs)
 
 @[noinline] private def uOnePaceDropped (k : Nat) : String :=
   let base : One.State Nat := One.initial { kind := .mainApp, gapWaitMillis := k + 50, channelLimit := k + 20, capMillis := k + 1000, refreshScalePerMille := 1000 }
@@ -354,12 +358,12 @@ private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.t
   let st := base.pace p
   s!"{st.state.glue.paced.length}/{st.effects.size}"
 
-@[noinline] private def rOnePaceDropped (k : Nat) : String :=
+@[noinline] private def rOnePaceDropped (k : Nat) : String × Bool :=
   let base : One.State Nat := One.initial { kind := .mainApp, gapWaitMillis := k + 50, channelLimit := k + 20, capMillis := k + 1000, refreshScalePerMille := 1000 }
   let p : One.Posted Nat := { input := .channels (.pushed (.tooLong ⟨k + 1⟩ none true none) (k + 2)), tag := some (k + 9) }
   let hs := #[hold base, hold p]
   let st := base.pace p
-  if intact hs then s!"{st.state.glue.paced.length}/{st.effects.size}" else "mutated"
+  (s!"{st.state.glue.paced.length}/{st.effects.size}", intact hs)
 
 @[noinline] private def uOneRearm (k : Nat) : String :=
   let base : One.State Nat := One.initial { kind := .mainApp, gapWaitMillis := k + 50, channelLimit := k + 20, capMillis := k + 1000, refreshScalePerMille := 1000 }
@@ -369,14 +373,14 @@ private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.t
   let st := s.rearmByWall
   s!"{st.state.glue.timers.length}/{st.effects.size}"
 
-@[noinline] private def rOneRearm (k : Nat) : String :=
+@[noinline] private def rOneRearm (k : Nat) : String × Bool :=
   let base : One.State Nat := One.initial { kind := .mainApp, gapWaitMillis := k + 50, channelLimit := k + 20, capMillis := k + 1000, refreshScalePerMille := 1000 }
   let t1 : One.Timer := { domain := .refresh, token := ⟨k + 1⟩, kind := .up, due := k + 200, wallAt := some (k + 50), seq := 0 }
   let t2 : One.Timer := { domain := .refresh, token := ⟨k + 2⟩, kind := .up, due := k + 500, wallAt := some (k + 300), seq := 1 }
   let s : One.State Nat := { base with clock := { wall := k + 100, up := k + 150, connected := k + 100 }, glue := { base.glue with started := true, timers := [t1, t2] } }
   let hs := #[hold s] ++ holdList s.glue.timers
   let st := s.rearmByWall
-  if intact hs then s!"{st.state.glue.timers.length}/{st.effects.size}" else "mutated"
+  (s!"{st.state.glue.timers.length}/{st.effects.size}", intact hs)
 
 @[noinline] private def uOneFlush (k : Nat) : String :=
   let base : One.State Nat := One.initial { kind := .mainApp, gapWaitMillis := k + 50, channelLimit := k + 20, capMillis := k + 1000, refreshScalePerMille := 1000 }
@@ -387,7 +391,7 @@ private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.t
   let st := s.flush [sl1, sl2]
   s!"{st.state.glue.delayOf.length}/{st.effects.size}"
 
-@[noinline] private def rOneFlush (k : Nat) : String :=
+@[noinline] private def rOneFlush (k : Nat) : String × Bool :=
   let base : One.State Nat := One.initial { kind := .mainApp, gapWaitMillis := k + 50, channelLimit := k + 20, capMillis := k + 1000, refreshScalePerMille := 1000 }
   let sl1 : Outbox.Slot := { tag := .drafts, key := .peer (k + 1) }
   let sl2 : Outbox.Slot := { tag := .drafts, key := .peer (k + 2) }
@@ -395,12 +399,12 @@ private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.t
   let s : One.State Nat := { base with glue := { base.glue with started := true, timers := [t1], delayOf := [(sl1, ⟨k + 3⟩), (sl2, ⟨k + 99⟩)] } }
   let hs := #[hold s] ++ holdList s.glue.delayOf
   let st := s.flush [sl1, sl2]
-  if intact hs then s!"{st.state.glue.delayOf.length}/{st.effects.size}" else "mutated"
+  (s!"{st.state.glue.delayOf.length}/{st.effects.size}", intact hs)
 
-@[noinline] private def runPair (u r : Nat → String) (k : Nat) : String :=
+@[noinline] private def runPair (u : Nat → String) (r : Nat → String × Bool) (k : Nat) : String :=
   let su := u k
-  let sr := r k
-  if su == sr then "ok" else s!"mismatch:{su}!={sr}"
+  let (sr, unchanged) := r k
+  observations su sr unchanged
 
 private def dispatch (arg : String) : Option String := do
   match arg.splitOn ":" with

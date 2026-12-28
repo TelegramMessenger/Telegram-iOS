@@ -9,6 +9,10 @@ import SyncCore.Refresh.Step
 
 open SyncCore
 
+private def observations (u r : String) (unchanged : Bool) : String :=
+  let line (s : String) := ((s.replace "\\" "\\\\").replace "\n" "\\n").replace "\t" "\\t"
+  s!"{line u}\t{line r}\t{unchanged}"
+
 private structure Held where
   text : String
   again : Unit → String
@@ -23,10 +27,10 @@ private def holdList {α : Type} [Repr α] : List α → Array Held
 
 private def intact (hs : Array Held) : Bool := hs.all fun h => h.again () == h.text
 
-@[noinline] private def checkEq {α : Type} [Repr α] (u r : α) (hs : Array Held) : String :=
+@[noinline] private def observePair {α : Type} [Repr α] (u r : α) (hs : Array Held) : String :=
   let su := reprStr u
   let sr := reprStr r
-  if su == sr && intact hs then "ok" else s!"mismatch:{su}!={sr}"
+  observations su sr (intact hs)
 
 @[noinline] private def mkChatHole (k n : Nat) : ChatList.Hole :=
   { folder := k % 2, index := { timestamp := k + n * 10, messageId := k + n, peer := k + n + 100 } }
@@ -74,7 +78,7 @@ private def holdChatState (s : ChatList.State) : Array Held :=
   let hsRepr := holdChatState stRepr
   let rRepr := reprStr stRepr
   let hs := hsAT ++ holdChatState stStart ++ holdChatState stNH ++ holdChatState stUnw ++ holdChatState stWAT ++ hsRepr
-  checkEq (uAT, uStart, uNH, uUnw, uWAT, uRepr) (rAT, rStart, rNH, rUnw, rWAT, rRepr) hs
+  observePair (uAT, uStart, uNH, uUnw, uWAT, uRepr) (rAT, rStart, rNH, rUnw, rWAT, rRepr) hs
 
 @[noinline] private def mkRefKey (k n : Nat) : Refs.Key := { peer := k + n, kind := .reply }
 
@@ -128,7 +132,7 @@ private def holdRefState (s : Refs.State) : Array Held :=
   let hsRepr := holdRefState stRepr
   let rRepr := reprStr stRepr
   let hs := hsAT ++ hsM ++ holdRefState stAdv ++ holdRefState stStd ++ hsRepr
-  checkEq (uAT, uM1, uM2, uAdv, uStd, uRepr) (rAT, rM1, rM2, rAdv, rStd, rRepr) hs
+  observePair (uAT, uM1, uM2, uAdv, uStd, uRepr) (rAT, rM1, rM2, rAdv, rStd, rRepr) hs
 
 @[noinline] private def mkReadKey (k n : Nat) : ReadState.Key := { peer := k + n, thread := some (k + n + 1) }
 
@@ -181,7 +185,7 @@ private def holdReadState (s : ReadState.State) : Array Held :=
   let hsRepr := holdReadState stRepr
   let rRepr := reprStr stRepr
   let hs := hsAT ++ hsM ++ holdReadState stAdv ++ hsTP ++ hsRepr
-  checkEq (uAT, uM1, uM2, uAdv, uTP, uRepr) (rAT, rM1, rM2, rAdv, rTP, rRepr) hs
+  observePair (uAT, uM1, uM2, uAdv, uTP, uRepr) (rAT, rM1, rM2, rAdv, rTP, rRepr) hs
 
 @[noinline] private def mkHistEntry (k n : Nat) (around : Bool) : History.Entry :=
   { key := { peer := k + n, thread := none, space := 0 },
@@ -255,7 +259,7 @@ private def holdHistState (s : History.State Nat) : Array Held :=
   let rCP := History.confirmPlan (.around (k + 20)) closedCP candsCP 2
   let hs := hsAT ++ holdHistState stRep ++ holdHistState stPre ++ holdHistState stNxt ++ holdHistState stSO ++
     holdHistState stOW ++ holdHistState stOU ++ hsAR ++ hsCB ++ hsCP
-  checkEq (uAT, uRep, uPre, uNxt, uSO, uOW, uOU, uAR, uCB, uCP)
+  observePair (uAT, uRep, uPre, uNxt, uSO, uOW, uOU, uAR, uCB, uCP)
           (rAT, rRep, rPre, rNxt, rSO, rOW, rOU, rAR, rCB, rCP) hs
 
 @[noinline] private def mkTopicHole (k n : Nat) : TopicList.Hole :=
@@ -297,7 +301,7 @@ private def holdTopicState (s : TopicList.State Nat) : Array Held :=
   let stWAT := mkTopicState k
   let rWAT := stWAT.waitingAfterTimer ⟨k + 10⟩
   let hs := hsAT ++ holdTopicState stAdv ++ holdTopicState stWAT
-  checkEq (uAT, uAdv, uWAT) (rAT, rAdv, rWAT) hs
+  observePair (uAT, uAdv, uWAT) (rAT, rAdv, rWAT) hs
 
 @[noinline] private def mkOutEntry (k n : Nat) : Outbox.Entry :=
   { slot := { tag := .drafts, key := .peer (k + n) }, first := k + n, last := k + n + 5 }
@@ -334,7 +338,7 @@ private def holdOutState (s : Outbox.State) : Array Held :=
   let stStd := mkOutState k
   let rStd := stStd.started (mkOutEntry k 1)
   let hs := hsAT ++ holdOutState stAdv ++ holdOutState stStd
-  checkEq (uAT, uAdv, uStd) (rAT, rAdv, rStd) hs
+  observePair (uAT, uAdv, uStd) (rAT, rAdv, rStd) hs
 
 @[noinline] private def mkPrioState (k : Nat) (phase : Priority.Status) (held : Bool) : Priority.State :=
   { policy := { kind := .mainApp, capMillis := k + 1000 },
@@ -379,7 +383,7 @@ private def holdPrioState (s : Priority.State) : Array Held :=
   let rRepr := reprStr stRepr
   let hs := holdPrioState stSet1 ++ holdPrioState stSet2 ++ holdPrioState stCS1 ++ holdPrioState stCS2 ++
     holdPrioState stIdle ++ holdPrioState stTF ++ hsRepr
-  checkEq (uSet1, uSet2, uCS1, uCS2, uIdle, uTF, uRepr) (rSet1, rSet2, rCS1, rCS2, rIdle, rTF, rRepr) hs
+  observePair (uSet1, uSet2, uCS1, uCS2, uIdle, uTF, uRepr) (rSet1, rSet2, rCS1, rCS2, rIdle, rTF, rRepr) hs
 
 @[noinline] private def mkRefrState (k : Nat) : Refresh.State :=
   { entries := Refresh.Entry.all.map fun e => { entry := e, due := true, inFlight := none, failures := k % 2, timer := none, expired := false },
@@ -409,7 +413,7 @@ private def holdRefrState (s : Refresh.State) : Array Held :=
   let hsRepr := #[hold stRepr, hold stRepr.effects]
   let rRepr := reprStr stRepr
   let hs := hsAT ++ holdRefrState stSO ++ hsRepr
-  checkEq (uAT, uSO, uRepr) (rAT, rSO, rRepr) hs
+  observePair (uAT, uSO, uRepr) (rAT, rSO, rRepr) hs
 
 private def dispatch (arg : String) : Option String := do
   match arg.splitOn ":" with

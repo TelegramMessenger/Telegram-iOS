@@ -10,6 +10,19 @@ pub fn run(name: &str, inputs: &[&str]) -> Vec<String> {
         command
     } else if let Some(directory) = std::env::var_os("SYNC_CORE_PROBE_BIN") {
         Command::new(Path::new(&directory).join(name))
+    } else if name == "Host" {
+        static BINARY: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+        Command::new(BINARY.get_or_init(|| {
+            let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("host");
+            let status = Command::new("python3")
+                .arg("-B")
+                .arg(root.join("host.py"))
+                .arg(&directory)
+                .status()
+                .expect("Build the production SyncCore host");
+            assert!(status.success());
+            directory.join("Host")
+        }))
     } else {
         let mut command = Command::new("lean");
         command.current_dir(root.join("../TelegramCore/SyncCore"));
