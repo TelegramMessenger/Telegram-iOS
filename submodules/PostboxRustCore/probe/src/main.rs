@@ -1,9 +1,13 @@
 #![forbid(unsafe_code)]
 
+mod fixtures;
 mod keys;
 mod lists;
 mod ops;
+mod peer_checks;
+mod peers;
 mod queries;
+mod states;
 mod storage;
 mod stories;
 
@@ -11,7 +15,7 @@ use std::cell::RefCell;
 use std::io::{self, BufRead, Write};
 use std::rc::Rc;
 
-use postbox_core::host::Host;
+use postbox_core::host::{CachedPeerData, Host, Peer, Transliteration};
 use postbox_core::key::Key;
 use postbox_core::postbox::{Error, Postbox, Tables, ViewId};
 use postbox_core::preferences::{PreferencesSelection, PreferencesView};
@@ -38,6 +42,22 @@ struct Fixtures;
 impl Host for Fixtures {
     fn collection_item_index_keys(&self, item: &[u8]) -> Vec<Vec<u8>> {
         lists::item_index_keys(item)
+    }
+
+    fn tokens(&self, text: &str, transliteration: Transliteration) -> Vec<Key> {
+        fixtures::tokens(text, transliteration)
+    }
+
+    fn peer(&self, peer: &[u8]) -> Peer {
+        fixtures::peer(peer)
+    }
+
+    fn cached_peer_data(&self, data: &[u8]) -> CachedPeerData {
+        fixtures::cached_peer_data(data)
+    }
+
+    fn notification_reset_timestamp(&self, settings: &[u8]) -> Option<i32> {
+        fixtures::reset_timestamp(settings)
     }
 }
 
@@ -83,23 +103,27 @@ pub struct Probe {
     events: Samples,
     lists: Watch,
     ops: ops::Watches,
+    peers: Watch,
     stories: Watch,
+}
+
+fn main_options(create: bool) -> Options {
+    Options {
+        is_temporary: false,
+        is_read_only: false,
+        use_caches: true,
+        remove_on_error: create,
+        encryption: Some(Encryption {
+            force_if_not_set: true,
+            current: CipherKey { key: [1; 32], salt: [2; 16] },
+            previous: None,
+        }),
+    }
 }
 
 impl Probe {
     fn open(directory: &str, create: bool) -> Self {
-        let options = Options {
-            is_temporary: false,
-            is_read_only: false,
-            use_caches: true,
-            remove_on_error: create,
-            encryption: Some(Encryption {
-                force_if_not_set: true,
-                current: CipherKey { key: [1; 32], salt: [2; 16] },
-                previous: None,
-            }),
-        };
-        let postbox = Postbox::open(directory, options, Rc::new(Fixtures)).expect("open failed");
+        let postbox = Postbox::open(directory, main_options(create), Rc::new(Fixtures)).expect("open failed");
         Self {
             directory: directory.to_owned(),
             postbox,
@@ -107,6 +131,7 @@ impl Probe {
             events: Samples::default(),
             lists: Watch::default(),
             ops: ops::Watches::default(),
+            peers: Watch::default(),
             stories: Watch::default(),
         }
     }
@@ -202,6 +227,10 @@ impl Probe {
             "callbacks" => self.callbacks(),
             "lists" => self.lists(op),
             "ops" => self.ops(op),
+            "peers" => self.peers(op),
+            "peeraudit" => self.peer_audit(op),
+            "peergaps" => self.peer_gaps(op),
+            "states" => self.states(op),
             "stories" => self.stories(op),
             "storage" => Ok(storage::run(&self.directory, op)),
             "durability" => Ok(keys::durability(&self.directory, op)),

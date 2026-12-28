@@ -2,13 +2,16 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use crate::collections::{CollectionChanges, CollectionId, CollectionTables, Item};
+use crate::entry_table::EntryTable;
 use crate::host::{Host, Object};
 use crate::ids::PeerId;
 use crate::item_cache::{CacheEntryId, ItemCacheTable};
 use crate::key::Key;
 use crate::metadata::MetadataTable;
+use crate::notification_settings::NotificationTableIds;
 use crate::operation_log::{LogEntry, LogEntryUpdate, LogOperation, OperationLogTables};
 use crate::ordered_list::{OrderedEntry, OrderedListTable, OrderedOperations};
+use crate::peers::{PeerChanges, PeerTableIds, PeerTables};
 use crate::preferences::{PreferencesOperation, PreferencesTable};
 use crate::stories::{
     PeerStoryState, StoryChanges, StoryGroup, StoryId, StoryItem, StoryStateKey, StoryTableIds, StoryTables,
@@ -42,6 +45,10 @@ pub struct Tables {
     pub unordered_lists: UnorderedListTable,
     pub operation_log: OperationLogTables,
     pub stories: StoryTables,
+    pub peers: PeerTables,
+    pub chat_states: EntryTable,
+    pub notices: PreferencesTable,
+    pub keychain: EntryTable,
 }
 
 impl Tables {
@@ -49,7 +56,7 @@ impl Tables {
         let store = || value_box.clone();
         Self {
             metadata: MetadataTable::new(store(), 0),
-            collections: CollectionTables::new(store(), host, 21, 22, 36),
+            collections: CollectionTables::new(store(), host.clone(), 21, 22, 36),
             item_cache: ItemCacheTable::new(store(), 25),
             preferences: PreferencesTable::new(store(), TableSpec::binary(35)),
             ordered_lists: OrderedListTable::new(store(), 38, 37),
@@ -59,17 +66,38 @@ impl Tables {
                 store(),
                 StoryTableIds { states: 65, items: 69, stories: 70, groups: 78, peer_states: 79, top_items: 80 },
             ),
+            peers: PeerTables::new(
+                value_box,
+                host,
+                PeerTableIds {
+                    peers: 2,
+                    contacts: 16,
+                    cached_data: 18,
+                    presences: 20,
+                    name_tokens: 26,
+                    names: 27,
+                    associations: 40,
+                    notifications: NotificationTableIds { settings: 19, pending: 48, timestamps: 60, schedule: 61 },
+                },
+            ),
+            chat_states: EntryTable::new(store(), TableSpec::int64(13)),
+            notices: PreferencesTable::new(store(), TableSpec::compact(43)),
+            keychain: EntryTable::new(store(), TableSpec::binary(1)),
         }
     }
 
     fn clear_memory_caches(&self) {
         self.collections.clear_memory_cache();
         self.preferences.clear_memory_cache();
+        self.notices.clear_memory_cache();
+        self.peers.clear_memory_cache();
     }
 
     fn before_commit(&self) {
         self.collections.before_commit();
         self.preferences.before_commit();
+        self.notices.before_commit();
+        self.peers.before_commit();
     }
 }
 
@@ -81,6 +109,9 @@ pub struct Changes {
     pub collections: CollectionChanges,
     pub operation_log: Vec<LogOperation>,
     pub stories: StoryChanges,
+    pub peers: PeerChanges,
+    pub chat_states: BTreeSet<PeerId>,
+    pub notices: Vec<PreferencesOperation>,
 }
 
 impl Changes {
@@ -92,6 +123,9 @@ impl Changes {
             && self.collections.items.is_empty()
             && self.operation_log.is_empty()
             && self.stories.is_empty()
+            && self.peers.is_empty()
+            && self.chat_states.is_empty()
+            && self.notices.is_empty()
     }
 }
 
@@ -130,8 +164,8 @@ pub struct Postbox {
 }
 
 pub struct Transaction<'a> {
-    tables: &'a Tables,
-    changes: Changes,
+    pub(crate) tables: &'a Tables,
+    pub(crate) changes: Changes,
     after_commit: Vec<Callback>,
     external_commits: i64,
 }
@@ -356,5 +390,38 @@ impl Transaction<'_> {
 
     pub fn clear_inexact_top_story(&mut self, peer: PeerId) {
         self.tables.stories.clear_inexact_top_item(peer);
+    }
+
+    pub fn update_peer(&mut self, id: PeerId, update: impl FnOnce(Option<&[u8]>) -> Option<Object>) {
+        self.tables.peers.update_peer(id, update, &mut self.changes.peers);
+    }
+
+    pub fn update_cached_peer_data(&mut self, peer: PeerId, update: impl FnOnce(Option<&[u8]>) -> Option<Object>) {
+        self.tables.peers.update_cached_data(peer, update, &mut self.changes.peers);
+    }
+
+    pub fn set_presence(&mut self, peer: PeerId, presence: Object) {
+        self.tables.peers.set_presence(peer, presence, &mut self.changes.peers);
+    }
+
+    pub fn replace_contacts(&mut self, peers: BTreeSet<PeerId>) {
+        self.tables.peers.replace_contacts(peers, &mut self.changes.peers);
+    }
+
+    pub fn set_remote_contact_count(&mut self, count: i32) {
+        self.tables.metadata.set_remote_contact_count(count);
+        self.changes.peers.remote_contact_count = Some(count);
+    }
+
+    pub fn set_notification_settings(&mut self, peer: PeerId, settings: Object) {
+        self.tables.peers.notifications.set_current(peer, settings, &mut self.changes.peers.notifications);
+    }
+
+    pub fn set_pending_notification_settings(&mut self, peer: PeerId, settings: Option<Object>) {
+        self.tables.peers.notifications.set_pending(peer, settings, &mut self.changes.peers.notifications);
+    }
+
+    pub fn reset_notification_settings(&mut self, settings: &Object) {
+        self.tables.peers.notifications.reset_all(settings, &mut self.changes.peers.notifications);
     }
 }

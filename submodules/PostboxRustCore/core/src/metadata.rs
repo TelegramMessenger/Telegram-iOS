@@ -5,6 +5,7 @@ use crate::value_box::{TableSpec, ValueBox};
 
 const USER_VERSION: i64 = 1;
 const TRANSACTION_STATE_VERSION: i64 = 3;
+const REMOTE_CONTACT_COUNT: i64 = 6;
 
 pub struct MetadataTable {
     value_box: Rc<ValueBox>,
@@ -41,5 +42,13 @@ impl MetadataTable {
         let version = self.transaction_state_version() + 1;
         self.write(TRANSACTION_STATE_VERSION, &version.to_le_bytes());
         version
+    }
+
+    pub fn remote_contact_count(&self) -> i32 {
+        self.read(REMOTE_CONTACT_COUNT).map_or(0, i32::from_le_bytes)
+    }
+
+    pub fn set_remote_contact_count(&self, count: i32) {
+        self.write(REMOTE_CONTACT_COUNT, &count.to_le_bytes());
     }
 }

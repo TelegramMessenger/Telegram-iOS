@@ -1,10 +1,16 @@
 use std::collections::BTreeSet;
 
 use crate::collections::{CollectionId, CollectionIdsView, CollectionInfoView, CollectionInfosView, CollectionsView};
+use crate::entry_table::{ChatStateView, NoticeView};
 use crate::ids::PeerId;
 use crate::item_cache::{CacheEntryId, CachedItemView};
+use crate::key::Key;
 use crate::operation_log::MergedLogView;
 use crate::ordered_list::OrderedListView;
+use crate::peer_views::{
+    AssociatedPeersView, BasicPeerView, CachedPeerDataView, ContactsView, IsContactView, NotificationSettingsView,
+    NotificationTimestampView, PeerView, PendingNotificationSettingsView, PresencesView,
+};
 use crate::postbox::{Changes, Tables};
 use crate::preferences::PreferencesView;
 use crate::stories::{
@@ -47,6 +53,8 @@ views! {
     StoryView: |tables, changes| (&tables.stories, &changes.stories);
     StoryStatsView: |tables, changes| (&tables.stories, &changes.stories);
     StoryExpirationView: |tables, changes| (&tables.stories, &changes.stories);
+    ChatStateView: |tables, changes| (tables, changes);
+    NoticeView: |tables, changes| (tables, changes);
 }
 
 macro_rules! combined_views {
@@ -93,6 +101,27 @@ combined_views! {
     Story(id: StoryId) => StoryView |tables| StoryView::new(&tables.stories, id);
     StoryStats(peers: BTreeSet<PeerId>) => StoryStatsView |tables| StoryStatsView::new(&tables.stories, peers);
     StoryExpiration => StoryExpirationView |tables| StoryExpirationView::new(&tables.stories);
+    AssociatedPeers(peers: BTreeSet<PeerId>) => AssociatedPeersView |tables| AssociatedPeersView::new(tables, peers);
+    CachedPeerData(peer: PeerId) => CachedPeerDataView |tables| CachedPeerDataView::new(tables, peer);
+    BasicPeer(peer: PeerId) => BasicPeerView |tables| BasicPeerView::new(tables, peer);
+    Peer(peer: PeerId) => PeerView |tables| PeerView::new(tables, peer);
+    Contacts(selection: ContactSelection) => ContactsView
+        |tables| ContactsView::new(tables, selection.account, selection.includes_presences);
+    IsContact(peer: PeerId) => IsContactView |tables| IsContactView::new(tables, peer);
+    Presences(peers: BTreeSet<PeerId>) => PresencesView |tables| PresencesView::new(tables, peers);
+    NotificationSettings(peers: BTreeSet<PeerId>) => NotificationSettingsView
+        |tables| NotificationSettingsView::new(tables, peers);
+    PendingNotificationSettings => PendingNotificationSettingsView
+        |tables| PendingNotificationSettingsView::new(tables);
+    NotificationTimestamp => NotificationTimestampView |tables| NotificationTimestampView::new(tables);
+    ChatState(peer: PeerId) => ChatStateView |tables| ChatStateView::new(tables, peer);
+    Notice(key: Key) => NoticeView |tables| NoticeView::new(tables, key);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContactSelection {
+    pub account: Option<PeerId>,
+    pub includes_presences: bool,
 }
 
 pub struct CombinedView {
