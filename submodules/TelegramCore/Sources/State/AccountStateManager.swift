@@ -208,6 +208,7 @@ public final class AccountStateManager {
         /// a channel the machine excludes drops its own. In memory only: a kill before that commit loses the
         /// notification.
         let deferredCarriedTopNotifications = Atomic<[PeerId: MessageId]>(value: [:])
+        let pushedChannelPeers = Atomic<[PeerId: Peer]>(value: [:])
 
         /// The getDifference chain being logged (DifferenceChainLog.swift); nil between poll cycles.
         var differenceChainLog: DifferenceChainLog?

@@ -1,8 +1,12 @@
 # TelegramCore reference results
 
-## Unstored channel follow-up
+## Channel lookup fix
 
-[Three controlled schedules](concurrency.md#unstored-channel-lookup-before-account-replay) passed **30/30** repeated executions. The channel send consults Postbox before account replay can persist the usable peer from a push. With a missing or hashless peer, it returns unavailable without sending a request. Replay then stores the hash but no request follows by the second drain. A usable stored peer fetches the exact difference from PTS 1. This production ordering defect remains open. The original strict test failed twice in the [wider run](channel-lookup.csv), which passed **112/114** executions across 38 IDs. No other test failed. Discovery rose to 4,407 tests including 4,368 linked. The focused profiles remain separate from the full-run totals.
+The [offline comparison](concurrency.md#channel-lookup-fix) reproduced the two expected failures before the fix. Afterward the unchanged strict test, six controlled schedules over ten rounds and 66 related checks passed. All 60 channel executions passed in the [three eight-thread rounds](channel-lookup-fix.csv). The wider run passed **121/123**. Two story-list assertions still failed on a missing reaction. Historical coverage totals below have not been recomputed.
+
+## Unstored channel follow-up before the fix
+
+[Three controlled schedules](concurrency.md#unstored-channel-lookup-before-account-replay) passed **30/30** repeated executions. The channel send consults Postbox before account replay can persist the usable peer from a push. With a missing or hashless peer, it returns unavailable without sending a request. Replay then stores the hash but no request follows by the second drain. A usable stored peer fetches the exact difference from PTS 1. This reproduced the production ordering defect. The original strict test failed twice in the [wider run](channel-lookup.csv), which passed **112/114** executions across 38 IDs. No other test failed. Discovery rose to 4,407 tests including 4,368 linked. The focused profiles remain separate from the full-run totals.
 
 ## Focused concurrency follow-up
 

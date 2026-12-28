@@ -13,9 +13,11 @@ import NetworkPrimitives
 /// A getChannelDifference answer, which the channel's difference or too-long commit applies.
 final class SyncCoreChannelDifferenceBox {
     let difference: Api.updates.ChannelDifference
+    let pushedPeer: Peer?
 
-    init(difference: Api.updates.ChannelDifference) {
+    init(difference: Api.updates.ChannelDifference, pushedPeer: Peer? = nil) {
         self.difference = difference
+        self.pushedPeer = pushedPeer
     }
 }
 
@@ -50,21 +52,18 @@ private func syncCoreStoredChannelState(_ transaction: Transaction, _ peerId: Pe
     return (transaction.getPeerChatState(peerId) as? ChannelState).map(SyncCoreChannelState.init)
 }
 
-private func syncCoreSameChannelState(_ lhs: SyncCoreChannelState?, _ rhs: SyncCoreChannelState?) -> Bool {
-    switch (lhs, rhs) {
-    case (nil, nil):
-        return true
-    case let (lhs?, rhs?):
-        return lhs.pts == rhs.pts && lhs.invalidated == rhs.invalidated
-    default:
-        return false
-    }
+func syncCoreForgetStoredPushedChannelPeers(_ pushedPeers: Atomic<[PeerId: Peer]>, transaction: Transaction) {
+    let peers = pushedPeers.with { $0 }
+    guard !peers.isEmpty else { return }
+    let stored = peers.filter { transaction.getPeer($0.key).flatMap { apiInputChannel($0) } != nil }
+    guard !stored.isEmpty else { return }
+    let _ = pushedPeers.modify { current in current.filter { stored[$0.key] !== $0.value } }
 }
 
 /// getChannelDifference's answer as the channel machine takes it: its pts, `final` (flags.0) and timeout; a too-long
 /// answer's dialog pts and top. The messages and updates cross as the answer's content only.
-func syncCoreChannelAnswer(_ difference: Api.updates.ChannelDifference) -> SyncCoreChannelAnswer {
-    let content = SyncCoreChannelDifferenceBox(difference: difference)
+func syncCoreChannelAnswer(_ difference: Api.updates.ChannelDifference, pushedPeer: Peer?) -> SyncCoreChannelAnswer {
+    let content = SyncCoreChannelDifferenceBox(difference: difference, pushedPeer: pushedPeer)
     switch difference {
     case let .channelDifferenceEmpty(data):
         return .difference(pts: syncCoreField(data.pts), final: (data.flags & (1 << 0)) != 0,
@@ -184,7 +183,8 @@ extension AccountStateManager.Impl {
         let groups = source.groups
         var channelIds = Set<Int64>()
         var tooLongChannels = Set<PeerId>()
-        var pushedChats = Set<Int64>()
+        var pushedReachable = Set<Int64>()
+        var pushedPeers: [PeerId: Peer] = [:]
         for group in groups {
             if case let .updateChannelPts(channelId, _, _) = group {
                 channelIds.insert(channelId)
@@ -199,7 +199,10 @@ extension AccountStateManager.Impl {
             }
             for chat in group.chats {
                 if let peer = parseTelegramGroupOrChannel(chat: chat), apiInputChannel(peer) != nil {
-                    pushedChats.insert(peer.id.id._internalGetInt64Value())
+                    pushedReachable.insert(peer.id.id._internalGetInt64Value())
+                    if case .personal? = (peer as? TelegramChannel)?.accessHash ?? (peer as? TelegramCommunity)?.accessHash {
+                        pushedPeers[peer.id] = peer
+                    }
                 }
             }
         }
@@ -207,19 +210,26 @@ extension AccountStateManager.Impl {
             return
         }
         let queue = self.queue
+        let pushedChannelPeers = self.pushedChannelPeers
         host.beginChannelRead()
         let _ = (self.postbox.transaction { transaction -> ([Int64: SyncCoreChannelState], Set<Int64>) in
             // A pushed updateChannelTooLong: the channel's updates without a pts may be lost (as the old path's
             // interpretation does, `applyChannelTooLong`).
             forgetChannelMessageCountersOnTooLong(transaction: transaction, channels: tooLongChannels)
             var stored: [Int64: SyncCoreChannelState] = [:]
-            var reachable = pushedChats
+            var reachable = pushedReachable
+            var peersToCarry: [PeerId: Peer] = [:]
             for channelId in channelIds {
                 let peerId = syncCoreChannelPeerId(channelId)
                 stored[channelId] = syncCoreStoredChannelState(transaction, peerId)
                 if let peer = transaction.getPeer(peerId), apiInputChannel(peer) != nil {
                     reachable.insert(channelId)
+                } else if let pushedPeer = pushedPeers[peerId] {
+                    peersToCarry[peerId] = pushedPeer
                 }
+            }
+            if !peersToCarry.isEmpty {
+                let _ = pushedChannelPeers.modify { $0.merging(peersToCarry) { _, newer in newer } }
             }
             return (stored, reachable)
         }).start(next: { [weak host] stored, reachable in
@@ -278,8 +288,6 @@ extension AccountStateManager.Impl {
         }))
     }
 
-    /// `send`: getChannelDifference (`pollChannel`'s request, sent once) or getPeerDialogs (`resetChannels`'), from the
-    /// stored peer; a channel without an access hash cannot be asked, and answers as unavailable.
     func syncCoreChannelSend(_ host: any SyncCoreHosting, token: SyncCoreToken, request: SyncCoreChannelRequest) {
         let queue = self.queue
         let network = self.network
@@ -289,6 +297,8 @@ extension AccountStateManager.Impl {
             channelId = channel.apiChannelId
         }
         let peerId = syncCoreChannelPeerId(channelId)
+        let pushedPeers = self.pushedChannelPeers
+        let pushedPeer = host.kind == .mainApp ? pushedPeers.with { $0[peerId] } : nil
         // The channel's owed-reset records as the request goes out: an answer settles these only.
         let owedAtSend = Atomic<[AuthorizedAccountState.InvalidatedChannel]>(value: [])
         let signal = self.postbox.transaction { transaction -> Peer? in
@@ -301,12 +311,13 @@ extension AccountStateManager.Impl {
             switch request {
             case let .difference(_, pts, limit):
                 Logger.shared.log("State", "SyncCoreHost: channel \(peerId) getChannelDifference from pts \(syncCoreValue(pts))")
-                guard let peer, let inputChannel = apiInputChannel(peer) else {
+                let storedInput = peer.flatMap { apiInputChannel($0) }
+                guard let inputChannel = storedInput ?? pushedPeer.flatMap({ apiInputChannel($0) }) else {
                     Logger.shared.log("State", "SyncCoreHost: can't poll channel \(peerId): can't create inputChannel")
                     return .single(.unavailable)
                 }
                 return network.request(Api.functions.updates.getChannelDifference(flags: 0, channel: inputChannel, filter: .channelMessagesFilterEmpty, pts: max(syncCoreValue(pts), 1), limit: Int32(clamping: limit)))
-                |> map(syncCoreChannelAnswer)
+                |> map { syncCoreChannelAnswer($0, pushedPeer: storedInput == nil ? pushedPeer : nil) }
             case .dialog:
                 Logger.shared.log("State", "SyncCoreHost: channel \(peerId) reset (getPeerDialogs)")
                 guard let peer, let inputPeer = apiInputDialogPeer(peer) else {
@@ -339,6 +350,12 @@ extension AccountStateManager.Impl {
                 return
             }
             let _ = (postbox.transaction { transaction -> Void in
+                let _ = pushedPeers.modify { peers in
+                    guard case .difference = request, let pushedPeer, peers[peerId] === pushedPeer else { return peers }
+                    var peers = peers
+                    peers[peerId] = nil
+                    return peers
+                }
                 let _ = deferredCarriedTops.modify { current in
                     var current = current
                     current[peerId] = nil
@@ -400,18 +417,11 @@ extension AccountStateManager.Impl {
         let finalState: Signal<AccountFinalState?, NoError>
         switch origin {
         case .push:
-            var users: [Api.User] = []
-            var chats: [Api.Chat] = []
-            var pushes: [[Api.Update]] = []
-            for source in plan.sources {
-                if let box = source as? SyncCoreGroupsBox {
-                    for group in box.groups {
-                        users.append(contentsOf: group.users)
-                        chats.append(contentsOf: group.chats)
-                    }
-                    pushes.append(box.groups.flatMap { $0.updates })
-                }
-            }
+            let sources = plan.sources.compactMap { $0 as? SyncCoreGroupsBox }
+            let groups = sources.lazy.flatMap(\.groups)
+            let users = Array(groups.flatMap(\.users))
+            let chats = Array(groups.flatMap(\.chats))
+            let pushes = sources.map { $0.groups.flatMap(\.updates) }
             let channelUpdates = plan.updates.compactMap { ($0.content as? SyncCoreUpdateBox)?.update }
             let updates = channelUpdates + syncCoreReactionsOfEditedMessages(pushes, edits: channelUpdates)
             finalState = initialStateWithUpdateGroups(postbox: postbox, groups: [.withPts(updates: updates, users: users, chats: chats)])
@@ -429,7 +439,7 @@ extension AccountStateManager.Impl {
         case .difference, .tooLong, .reset:
             let content = plan.sources.first
             finalState = postbox.transaction { transaction -> (Peer, AccountMutableState)? in
-                return channelPollInitialState(transaction, peerId: peerId)
+                return channelPollInitialState(transaction, peerId: peerId, pushedPeer: (content as? SyncCoreChannelDifferenceBox)?.pushedPeer)
             }
             |> mapToSignal { snapshot -> Signal<AccountFinalState?, NoError> in
                 guard let snapshot else {
@@ -470,6 +480,7 @@ extension AccountStateManager.Impl {
 
         // A reset's answer carries the channel's owed-reset records as its request went out: the commit settles those.
         let resetOwedAtSend = (plan.sources.first as? SyncCorePeerDialogsBox)?.owedAtSend
+        let pushedPeers = self.pushedChannelPeers
         let signal = finalState
         |> deliverOn(queue)
         |> mapToSignal { [weak self] finalState -> Signal<(SyncCoreChannelCommitResult, AccountFinalStateEvents?), NoError> in
@@ -480,8 +491,9 @@ extension AccountStateManager.Impl {
             }
             let removePossiblyDeliveredMessagesUniqueIds = self?.removePossiblyDeliveredMessagesUniqueIds ?? Dictionary()
             return postbox.transaction { transaction -> (SyncCoreChannelCommitResult, AccountFinalStateEvents?) in
+                defer { syncCoreForgetStoredPushedChannelPeers(pushedPeers, transaction: transaction) }
                 let stored = syncCoreStoredChannelState(transaction, peerId)
-                if !syncCoreSameChannelState(stored, guardState) {
+                if stored?.pts != guardState?.pts || stored?.invalidated != guardState?.invalidated {
                     Logger.shared.log("State", "SyncCoreHost: channel \(peerId) planned on \(String(describing: guardState)), stored \(String(describing: stored))")
                     return (.rejected(found: stored), nil)
                 }

@@ -1,4 +1,57 @@
-# Concurrent reference checks at `6e7316a65a`
+# Concurrent reference checks
+
+## Channel lookup fix
+
+At base `49217956da`, the six corrected schedules on the pre-fix executable (`db692560d8a8041a80d172edb69e469414af65f797873ac9e580a74273c6543a`) passed four and failed two, exit 101. Both failures had a usable chat in the push. One stored peer was missing and the other lacked an access hash. Neither issued the required request. The [original wider failures](channel-lookup.csv) remain unchanged.
+
+The main app now keeps the matching pushed peer in memory when Postbox cannot supply a usable input channel. Only a personal access hash qualifies as a fallback. A usable stored peer still wins. The difference carries its fallback into the reply snapshot because that read can also precede account replay. The existing channel machine owns requests, retries, cancellation and PTS checks. Classification writes no peer or channel state. Account and channel replay drop fallbacks once Postbox has usable inputs, even if a guard rejected the attempted write. An unstored fallback stays available for a rejected commit’s next poll. The manager owns the cache and releases it on teardown. Extension requests never consume it. Exclusion removes only the matching pending peer.
+
+The original ungated test is byte-for-byte unchanged. The three original `channel_lookup_before_replay` schedules still inject the same chat in the same held push. The two previously broken expectations now require the same outcome as the usable-peer case. Three additional controls omit that chat.
+
+| Stored peer | Push includes channel with hash 1 | Push omits channel |
+|---|---|---|
+| Missing | Fetch from 1 | Remain missing, no request |
+| Hashless | Fetch from 1 | Remain hashless, no request |
+| Usable | Fetch from 1 | Fetch from 1 |
+
+Each fetch requires one exact channel difference from PTS 1, peer hash 1, PTS 8 and only the reply message `from-difference`. Each no-request case requires absent PTS and no messages. Rust checks the full initial snapshot, the held drain and the post-release drain, including the exact account request and zero peer-dialog requests throughout. A duplicate after release fails the same assertion.
+
+The four production rows in `files.csv` track the working sources on top of the base. The source archive check overlays these four files onto `git archive HEAD:submodules/TelegramCore` before verification, preserving the tracked package manifest. The `sources.json` digest for `SyncCoreExecutors.swift` changed because account replay now cleans up the fallback. The archive-recovery extract at lines 184–199 is byte-for-byte unchanged. All 26 archive cases passed twice. The historical gap inventories and their line numbers still refer to the pre-fix measurement.
+
+The instrumented macOS build used the existing local manifest patch and generated Lean sources. The first build stopped when Postbox changed during compilation. The following Postbox source digests identify the concurrent changes used for the comparison.
+
+| Postbox source | SHA-256 |
+|---|---|
+| ChatListViewState.swift | `1c91e4173d2892b19007595e5ca805d15eaeece05543ea238308b71ef97e38c5` |
+| InvalidatedMessageHistoryTagsSummaryTable.swift | `538e70b2ef8ba3135c17c877954761d9a727c97014f8d9a81f61e9462c96adbb` |
+| MessageHistoryTable.swift | `7e8ddb6778f0b7dcf721e9d2809c245dc0a6b3551cbc4b4cc363533ed559812e` |
+| SqliteValueBox.swift | `c9120cbc792619c66d0d8a812d7a577d9efc8ebf4a087f260a9b38b64edbd47e` |
+
+### Offline execution
+
+Cargo discovered 4,410 tests in six targets, including 4,371 linked. All 20 Python harness tests passed, the 1,593-file inventory and 104 extraction hashes matched, and the historical gap reconciliation passed against discovery. The first fixed build (`2e8c8af1706c8b91db94ff7bbc17e33946e412e8de7a5808e801237bdc1996b3`) passed the strict test and all six schedules together at seven threads. The final build (`3ed7497ac67e457029e90f4317e10a71107e565baae81cc75e731d78fa5bd281`) moves Postbox reads outside the cache lock and checks for stored peers on rejected writes too.
+
+Use the [offline build](verification.md) and the `stress` function below. Each invocation uses a fresh result directory. Capture every exit code, including any failing wider round.
+
+```bash
+stress strict core_chan::a_push_for_an_unstored_channel_asks_its_difference_from_pts_one --rounds 1 --threads 1
+stress pilot core_chan::channel_lookup_before_replay --rounds 1 --threads 6
+stress modules core_chan:: r5_review:: story_more_lists:: z4b_release:: --rounds 3 --threads 8
+stress focus core_chan::channel_lookup_before_replay --rounds 10 --threads 6
+stress related core_chan_batch:: core_exec:: core_host_account:: core_host_boundary:: sync_hosts:: z1_exec_chan_acct:: r2_release:: archive_recovery:: --rounds 1 --threads 8
+```
+
+[Per-test results and process exits](channel-lookup-fix.csv) preserve every attempt. Empty cells indicate tests outside the selection. The final strict run passed 1/1, the pilot 6/6, focused runs 60/60 and related checks 66/66. All 20 channel tests passed in each wider round. The four modules together passed **121/123** (41, 40, 40 with exits 0, 101, 101). No test was ignored or retried.
+
+The 60 focused raw profiles recorded 20 carries at `SyncCoreChannelExecutors.swift:228`, 40 requests at 319 and zero unavailable returns at 317. The strict profile recorded one carry and one request. Each wider round had 46 profiles, three carries, 15 requests and zero unavailable returns. These counters supplement the exact Rust request and state checks.
+
+### Story failures outside channel lookup
+
+In round 2, `story_more_lists::a_cached_profile_list_shows_pins_in_their_order_then_newest_first` failed at `story_more_lists.rs:257`. In round 3, `story_more_lists::a_reaction_during_a_cached_profile_refresh_restarts_only_the_in_flight_request` failed at line 289. In both server lists, story 8 had no reaction where Rust required 🔥. Both IDs passed all six historical eight-thread rounds in [concurrency.csv](concurrency.csv) and [channel-lookup.csv](channel-lookup.csv). The incremental build replaced the earlier executable, so this is a historical comparison.
+
+The last profiles in rounds 2 and 3 were written 19 and 59 seconds after the preceding profiles. Both hit `LinkedStoryMoreLists.swift:177` once and recorded zero hits in `SyncCoreChannelExecutors.swift`, `SyncCoreExecutors.swift`, `ChannelPolling.swift`, `ChatListViewState.swift` and the changed lines of `InvalidatedMessageHistoryTagsSummaryTable.swift:23`, `MessageHistoryTable.swift:1287` and `SqliteValueBox.swift:1837`. The empty cache initializer at `AccountStateManager.swift:211` ran once. Timing and injection counters support attribution but do not identify a test by name. There is no direct execution evidence implicating the channel logic. The cause remains open.
+
+## Historical baseline at `6e7316a65a`
 
 The original four-thread run recorded three observations that disagreed with assertions. None of the original traces identified which queues had drained at the assertion. The paired schedules below force the relevant ordering and compare exact results in Rust. They do not identify the order of events in any earlier process.
 
@@ -63,6 +116,8 @@ All eight snapshots recorded account state `[100, 5, 1700000001, 10]`, no invali
 Classification accepts a usable chat from the push itself at lines 200–202 and 217–223. Sending reads the peer from Postbox at lines 294–304. The observed failure is consistent with the channel send racing persistence of the pushed peer. These observations do not distinguish a missing peer from a missing access hash, or establish a live-account impact. Seeding a peer would remove the unstored-channel condition. A later serial pass, an online mock and delaying the answer do not resolve it.
 
 ## Unstored channel lookup before account replay
+
+This section preserves the original failure and its pre-fix test IDs. See the [corrected schedules](#channel-lookup-fix) for the current contract.
 
 The push carries channel 2000, access hash 1, and the text `u`. None of these cases has an initial channel PTS. The scripted channel difference contains `from-difference` so storing the push itself cannot satisfy the positive assertion. The original ungated test still uses `u` in both places and retains its separate expectation of one request from PTS 1.
 

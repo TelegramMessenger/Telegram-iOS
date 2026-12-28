@@ -4,12 +4,17 @@ Run from `submodules/TelegramCoreRust` in the mobile repository. Use the generat
 
 The first macOS bundle had SHA-256 `d3a98eae1a8bbb2425e192d01948d0deb2c92d75a119592245de86a1b766741d`. After test-only changes to the folder connection and shared network observers, the rebuilt bundle had SHA-256 `9f107aa170bff679357a57d2fc8a7ba3f3e4cf7ecf913f5602f701808f549350`. The simulator executable had SHA-256 `54584734cf350b339951e969c60c14b9babf185d2d9dd4a4aa0e8cf7c099fdf7`. These identify local test executables, which can vary by build path.
 
+The [channel lookup fix](concurrency.md#channel-lookup-fix) uses the same offline build with the four changed production files overlaid in the inventory archive. Historical gap counts below describe the original build.
+
 ## Inventory and builds
 
 ```sh
 r=$(mktemp -d "$PWD/.build/core.XXXXXX")
 mkdir "$r/archive"
 (cd ../.. && git archive HEAD:submodules/TelegramCore) | tar -xf - -C "$r/archive"
+for file in AccountStateManager.swift Core/SyncCoreChannelExecutors.swift Core/SyncCoreExecutors.swift Sync/ChannelPolling.swift; do
+  cp "../TelegramCore/Sources/State/$file" "$r/archive/Sources/State/$file"
+done
 python3 -B Roadmap/queue.py verify "$r/archive"
 python3 -B -m unittest test_runner test_coverage test_traps
 offline='(version 1)(allow default)(deny network*)'

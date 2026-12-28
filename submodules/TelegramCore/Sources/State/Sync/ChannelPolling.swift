@@ -8,29 +8,19 @@ import EncryptionProvider
 /// A channel poll's snapshot (`pollChannelOnce`, `standalonePollChannelOnce`, the core path's channel commits): the
 /// channel's peer and stored pts, and its notification settings when the chat list includes it; nil without an
 /// authorized state or the peer.
-func channelPollInitialState(_ transaction: Transaction, peerId: PeerId) -> (Peer, AccountMutableState)? {
-    guard let accountState = (transaction.getState() as? AuthorizedAccountState)?.state, let peer = transaction.getPeer(peerId) else {
+func channelPollInitialState(_ transaction: Transaction, peerId: PeerId, pushedPeer: Peer? = nil) -> (Peer, AccountMutableState)? {
+    let storedPeer = transaction.getPeer(peerId)
+    let peer = pushedPeer != nil && storedPeer.flatMap({ apiInputChannel($0) }) == nil ? pushedPeer : storedPeer
+    guard let accountState = (transaction.getState() as? AuthorizedAccountState)?.state, let peer else {
         return nil
     }
 
-    var channelStates: [PeerId: AccountStateChannelState] = [:]
-    if let channelState = transaction.getPeerChatState(peerId) as? ChannelState {
-        channelStates[peerId] = AccountStateChannelState(pts: channelState.pts)
-    }
+    let channelStates = (transaction.getPeerChatState(peerId) as? ChannelState).map { [peerId: AccountStateChannelState(pts: $0.pts)] } ?? [:]
     let initialPeers: [PeerId: Peer] = [peerId: peer]
     var peerChatInfos: [PeerId: PeerChatInfo] = [:]
-    let inclusion = transaction.getPeerChatListInclusion(peerId)
-    var hasValidInclusion = false
-    switch inclusion {
-    case .ifHasMessagesOrOneOf:
-        hasValidInclusion = true
-    case .notIncluded:
-        hasValidInclusion = false
-    }
-    if hasValidInclusion {
-        if let notificationSettings = transaction.getPeerNotificationSettings(id: peerId) as? TelegramPeerNotificationSettings {
-            peerChatInfos[peerId] = PeerChatInfo(notificationSettings: notificationSettings)
-        }
+    if case .ifHasMessagesOrOneOf = transaction.getPeerChatListInclusion(peerId),
+       let notificationSettings = transaction.getPeerNotificationSettings(id: peerId) as? TelegramPeerNotificationSettings {
+        peerChatInfos[peerId] = PeerChatInfo(notificationSettings: notificationSettings)
     }
     let initialState = AccountMutableState(initialState: AccountInitialState(state: accountState, peerIds: Set(), peerIdsRequiringLocalChatState: Set(), channelStates: channelStates, peerChatInfos: peerChatInfos, locallyGeneratedMessageTimestamps: [:], channelsToPollExplicitely: Set()), initialPeers: initialPeers, initialReferencedReplyMessageIds: ReferencedReplyMessageIds(), initialReferencedGeneralMessageIds: Set(), initialStoredMessages: Set(), initialStoredStories: [:], initialReadInboxMaxIds: [:], storedMessagesByPeerIdAndTimestamp: [:], initialSentScheduledMessageIds: Set())
     return (peer, initialState)

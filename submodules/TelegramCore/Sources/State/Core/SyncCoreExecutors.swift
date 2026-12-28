@@ -245,13 +245,8 @@ extension AccountStateManager.Impl {
         let queue = self.queue
         let replayer = self.replayer
 
-        var groups: [UpdateGroup] = []
-        for source in plan.sources {
-            if let box = source as? SyncCoreGroupsBox {
-                groups.append(contentsOf: box.groups)
-            }
-        }
-        let pushedGroups = groups
+        let pushedGroups = plan.sources.compactMap { $0 as? SyncCoreGroupsBox }.flatMap(\.groups)
+        let pushedPeers = self.pushedChannelPeers
         let guardState: AuthorizedAccountState.State?
         switch plan.`guard` {
         case let .state(s):
@@ -319,6 +314,7 @@ extension AccountStateManager.Impl {
                 }
                 let removePossiblyDeliveredMessagesUniqueIds = self?.removePossiblyDeliveredMessagesUniqueIds ?? Dictionary()
                 return postbox.transaction { transaction -> SyncCoreCommitResult in
+                    defer { syncCoreForgetStoredPushedChannelPeers(pushedPeers, transaction: transaction) }
                     if finalState.discard {
                         return .discarded
                     }
