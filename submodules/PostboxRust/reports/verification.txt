@@ -1,3 +1,71 @@
+Postbox production regression verification, December 28, 2026
+GitLab loom-macos-pin 49217956dafc80b046f9d465f1ab77bf2978c77c plus local changes
+macOS arm64 Debug, isolated synthetic stores, Swift probe only, CARGO_NET_OFFLINE=true.
+The original tests/regressions.rs is unchanged. The historical run below predates these fixes.
+
+resources/baseline.csv SHA-256 92911167bd8c1bd9ca7c929cb74bee3a4b954f0adfeb79f5f5eddc6382139af9
+resources/corpus.csv SHA-256 d80c7250f868dc6e6458e5d372044063bf024d1a2291f24729db429e669ee89d
+resources/api_evidence.csv SHA-256 3abec790530f28af98c856f70b4a99798ebad31c581fa255a8b862d620ef2ab3
+tests/regressions.rs SHA-256 2e2ea52fca5c7ce6e99f635de9cf0234b113e4bd7d1680af4b1a78040d2a86d1
+
+Reviewed source SHA-256 changes
+Sources/ChatListViewState.swift 3c6602b2ea044b99c9598ce7fa599f1e9650fbcbe568d5da8390c541533f3646 -> 1c91e4173d2892b19007595e5ca805d15eaeece05543ea238308b71ef97e38c5
+Sources/InvalidatedMessageHistoryTagsSummaryTable.swift d61dcd9cfbe6fb7a883e36451c7ce6ef408cb6adcad247ebcc312483d07d725e -> 538e70b2ef8ba3135c17c877954761d9a727c97014f8d9a81f61e9462c96adbb
+Sources/MessageHistoryTable.swift eb484d4064b861feeeaa33d0f44e62eef587dc83a9e1394cad469fbdab210157 -> 7e8ddb6778f0b7dcf721e9d2809c245dc0a6b3551cbc4b4cc363533ed559812e
+Sources/SqliteValueBox.swift b410100d01add316cafef226062ba0806af642a3f59dee1fe4b508c623f5e0f4 -> c9120cbc792619c66d0d8a812d7a577d9efc8ebf4a087f260a9b38b64edbd47e
+
+Reviewed trace SHA-256 changes (see docs/regressions.md for the expected observations)
+CURBUG-ALBUM 66f43f5664e050337cd83d852d39b8207596199aa576f2319094ab8ded24b9a7 -> 0dfcb823ad308e2d7e0ed7383c6ae8f7205de4bc63a33d2f3083cb9812bf2cff
+CURBUG-NAMESPACE 237487068bb9e95e490ddde9bc9a9350975946d56950bfb2e60b6b7d6f3474e1 -> 7e280dfa8b5678c475ecd556ba5ab78d4b1671471cbb5697292784fc979ad449
+D02-query-size a2b163c77107a20160d0015acc7a75f500debe7be13247fb8f16e79106ecb095 -> 4ad3a3666877e67d8262dcf906d2667a11ad8156d83177eb72f15e11c85e85d7
+HB06 e5b2c0906ee1f573d36317cbed129d3c605208606e2a46c91ba809fce57a31a5 -> d0414af59b9c942ba529bbc482f1de92ba75c09e8d692752166cd9f383b84e4b
+P1CTX-03 5a98585785a2ac2975c6dd4be44c4b3c4f5592eef6fe8844c4cf64778474ea00 -> 78bf124e31b910a5a5f639141da361c1416ece823e9bc7e315aec14c7ff557f2
+TG05 76996d7f87f8bc461f0a3e689f23474f932568136d7380f882cced1e385ed4ae -> d5628d9a5aaabc7e31756ce22313faf6e77afbac5067f17627804cbc87f27d53
+replay-pins 8f26a37dbb24edbf83ccf1f41ab846f00ab9b7c10f7298c148d898a5ed441e70 -> d6d8ea42f6da0e19cdb7cbb5114c9c46085a052e29255c089112d808bb671f50
+
+The other 6,621 traces match byte for byte. The corrected catalog has 6,628 traces, 30,696 steps and 6,685 fresh stores.
+The two partitions in scripts/parallel.py were checked against discovery and run with four timed and ten ordinary workers.
+All 6,629 tests are accounted for exactly once in the final run, including the comparator control. Guards ran separately.
+The final profile set includes only these conformance and guard runs. It excludes exploratory runs, repetitions and focused checks.
+
+reg.log
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.44s
+timed.log
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 6625 filtered out; finished in 301.41s
+ordinary.log
+test result: ok. 6625 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 212.97s
+verified-guards.log
+test result: ok. 212 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.19s
+nearby.log
+test result: ok. 62 passed; 0 failed; 0 ignored; 0 measured; 6567 filtered out; finished in 27.23s
+p1.log
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6628 filtered out; finished in 0.28s
+adjusted-test.log
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+The original archive regression checked 12 fresh processes. Twelve additional exact replay-pins runs each checked two stores.
+Six manual synthetic live probes used pins [12,11,12] and group sequences [1,0,1], [0,1,1], [1,1,0].
+After exclusion each had no row or stored index for peer 12. After re-inclusion each had one pin at position 0 in group 1.
+On a single int64 store, get, a one-row scan, count, blobRead and size each followed by vacuum returned
+aabbcc, [[9,aabbcc]], 1, 3 and 12288. A final get returned aabbcc.
+
+Exploratory failures are retained here separately. The first ordinary run failed the two stale CURBUG assertions,
+P1CTX-03, P2MB39 (SqliteValueBox.swift line 40), P2MB42 and P2A07 (timeouts). The overlapping second run
+still had the old P1CTX-03 expectation and hit the same assertion in P2MB39 and P2MB37. The latter media
+checks use temporary scan stores. Their cause is unconfirmed. No media source, limits or expectations changed.
+The final run used the corrected duplicate-pin count, with the same four-distinct-peer control and unchanged deadlines.
+SwiftPM warned about duplicate SSignalKit identity. Fresh stores logged missing t19 as in the prior run.
+Cargo formatting, Clippy with warnings denied, four adjusted-report tests and nine API verifier tests passed.
+All 652 reference mappings and strict migration and storage inventories passed. The individual target run hit 36/46.
+All 1,127 mapped declarations passed the per-case counter check. The existing five unverified API bodies still fail strict API verification. No candidate or release build was tested.
+9439 verified Swift process profiles
+Overall progress: 97.98%. 53695/54802 mapped Swift lines.
+Uncovered lines: 1107
+Uncovered functions: 266
+Uncovered regions: 812
+Unmeasured branches
+
+Historical verification before the production fixes
 PostboxRust verification, December 28, 2026
 GitLab checkout loom-macos-pin, 6e7316a65a86d12d545fa9186b83a8bedae25709
 arm64 macOS Debug, Swift 6.4.2, Cargo 1.96.1, synthetic stores

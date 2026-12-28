@@ -18,7 +18,7 @@ D08,Sources/ChatListIndexTable.swift,857,swift-debug,807,7,Rust conformance and 
 D08,Sources/ChatListIndexView.swift,54,swift-debug,37,0,Rust conformance suite
 D08,Sources/ChatListTable.swift,1038,swift-debug,946,8,Rust conformance and Swift guards
 D08,Sources/ChatListView.swift,1080,swift-debug,860,2,Rust conformance and Swift guards
-D08,Sources/ChatListViewState.swift,1829,swift-debug,1712,68,Rust conformance and Swift guards
+D08,Sources/ChatListViewState.swift,1812,swift-debug,1695,71,Rust conformance and Swift guards
 D08,Sources/ChatLocation.swift,37,swift-debug,20,0,Rust conformance suite
 D01,Sources/Coding.swift,2124,swift-debug,1891,89,Rust conformance and Swift guards
 D10,Sources/ContactPeerIdsView.swift,34,swift-debug,20,0,Rust conformance suite
@@ -61,7 +61,7 @@ D11,Sources/MediaBox.swift,2725,swift-debug,2325,40,Rust conformance suite
 D11,Sources/MediaBoxContent.swift,809,swift-debug,695,6,Rust conformance suite
 D11,Sources/MediaBoxEncryptionMigration.swift,596,swift-debug,531,13,Rust conformance suite
 D11,Sources/MediaBoxFile.swift,787,swift-debug,712,1,Rust conformance and Swift guards
-D11,Sources/MediaBoxFileCipher.swift,792,swift-debug,673,16,Rust conformance suite
+D11,Sources/MediaBoxFileCipher.swift,792,swift-debug,673,18,Rust conformance suite
 D11,Sources/MediaBoxFileContext.swift,20,review-no-counters,,,
 D11,Sources/MediaBoxFileContextV2Impl.swift,1198,swift-debug,996,7,Rust conformance and Swift guards
 D11,Sources/MediaBoxFileManager.swift,180,swift-debug,124,0,Rust conformance and Swift guards
@@ -96,7 +96,7 @@ D07,Sources/MessageHistoryReadStateTable.swift,597,swift-debug,552,18,Rust confo
 D14,Sources/MessageHistorySavedMessagesIndexView.swift,254,swift-debug,188,0,Rust conformance suite
 D14,Sources/MessageHistorySavedMessagesStatsView.swift,55,swift-debug,39,0,Rust conformance suite
 D07,Sources/MessageHistorySynchronizeReadStateTable.swift,114,swift-debug,95,0,Rust conformance suite
-D14,Sources/MessageHistoryTable.swift,3839,swift-debug,3650,74,Rust conformance and Swift guards
+D14,Sources/MessageHistoryTable.swift,3839,swift-debug,3650,72,Rust conformance and Swift guards
 D06,Sources/MessageHistoryTagSummaryView.swift,48,swift-debug,28,0,Rust conformance suite
 D06,Sources/MessageHistoryTagsSummaryTable.swift,295,swift-debug,241,5,Rust conformance suite
 D06,Sources/MessageHistoryTagsTable.swift,244,swift-debug,211,0,Rust conformance suite

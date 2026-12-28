@@ -11,15 +11,15 @@ The [raw report](progress.md) counts every mapped line. The adjusted rate divide
 | D05 | 2050 | 2055 | 99.76% | 5 | 2050 | 0 | 100.00% |
 | D06 | 3079 | 3145 | 97.90% | 66 | 3079 | 0 | 100.00% |
 | D07 | 1950 | 1978 | 98.58% | 28 | 1950 | 0 | 100.00% |
-| D08 | 4524 | 4611 | 98.11% | 87 | 4524 | 0 | 100.00% |
+| D08 | 4504 | 4594 | 98.04% | 86 | 4508 | 4 | 99.91% |
 | D09 | 1229 | 1231 | 99.84% | 2 | 1229 | 0 | 100.00% |
 | D10 | 3302 | 3334 | 99.04% | 32 | 3302 | 0 | 100.00% |
-| D11 | 8761 | 8874 | 98.73% | 91 | 8783 | 22 | 99.75% |
+| D11 | 8759 | 8874 | 98.70% | 91 | 8783 | 24 | 99.73% |
 | D12 | 821 | 823 | 99.76% | 2 | 821 | 0 | 100.00% |
 | D13 | 1581 | 1654 | 95.59% | 73 | 1581 | 0 | 100.00% |
-| D14 | 10510 | 10722 | 98.02% | 212 | 10510 | 0 | 100.00% |
+| D14 | 10512 | 10722 | 98.04% | 210 | 10512 | 0 | 100.00% |
 | D15 | 201 | 203 | 99.01% | 2 | 201 | 0 | 100.00% |
-| Overall | 53715 | 54819 | 97.99% | 1082 | 53737 | 22 | 99.96% |
+| Overall | 53695 | 54802 | 97.98% | 1079 | 53723 | 28 | 99.95% |
 
 ## Reviewed skips for the current Swift Debug build
 
@@ -35,16 +35,15 @@ Each [review entry](../resources/skips.tsv) records a source fingerprint and a r
 | D08 | [ChatListTable.swift](../../Postbox/Sources/ChatListTable.swift#L367) | 367-374 | No calls to private topGroupMessageIndex. |
 | D08 | [ChatListView.swift](../../Postbox/Sources/ChatListView.swift#L1035) | 1035 | sampledState is fileprivate and only assigned by ChatListViewState.sample, which converts every IntermediateMessageEntry to MessageEntry before appending to sampledState.entries. |
 | D08 | [ChatListView.swift](../../Postbox/Sources/ChatListView.swift#L1070) | 1070 | additionalItemEntries is fileprivate and populated only from chatListTable.getStandalone, which returns only message entries or nil, never holes, and renderEntry never produces HoleEntry. |
-| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L382) | 382 | Local mapEntry in the peers branch is called only at line 389 with chatListTable.getEntry(peerId:), which constructs a type=.message key so readEntry can never return .hole. |
-| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1076) | 1076-1082 | Debug mapEntry helper has no active caller. |
-| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1116) | 1116 | readdEntryFromTable obtains entry at line 1109 from chatListTable.getEntry(groupId:peerId:), which constructs a type=.message key so readEntry can never return .hole. |
-| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1280) | 1280-1293 1307-1320 | OrderedChatListViewEntries is private and all reachable callers of setLowerOrAtAnchorAtArrayIndex and setHigherThanAnchorAtArrayIndex (sample rendering and mutableScan updates) preserve entry index and messagePeerId; add traps at assertionFailure on equal entryIndex and update(index:) is dead code. |
-| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1373) | 1373-1381 | Private ordered entry lookup has no caller. |
-| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1387) | 1387-1389 | Private ordered first property is unused. |
-| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1408) | 1408-1423 | No calls to this ordered entry update method. |
-| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1804) | 1804 | sampledHoleIndices only records result.count immediately before appending a HoleEntry at 1743-1745, and the only mutation of result before line 1800 terminates at assert(false) on line 1775 in Debug. |
-| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1805) | 1805 | Immediately follows unconditional assertionFailure on duplicate insertion or an invalid sampled hole in Debug. |
-| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1825) | 1825 | A .peers space can never hold a HoleEntry (fillSpace calls getEntry which only returns messages, replay ignores InsertHole for .peers, and readdEntryFromTable runs only for .group), so sampledHole can never come from a .peers space. |
+| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1059) | 1059-1065 | Debug mapEntry helper has no active caller. |
+| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1099) | 1099 | readdEntryFromTable obtains entry at line 1092 from chatListTable.getEntry(groupId:peerId:), which constructs a type=.message key so readEntry can never return .hole. |
+| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1263) | 1263-1276 1290-1303 | OrderedChatListViewEntries is private and all reachable callers of setLowerOrAtAnchorAtArrayIndex and setHigherThanAnchorAtArrayIndex (sample rendering and mutableScan updates) preserve entry index and messagePeerId; add traps at assertionFailure on equal entryIndex and update(index:) is dead code. |
+| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1356) | 1356-1364 | Private ordered entry lookup has no caller. |
+| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1370) | 1370-1372 | Private ordered first property is unused. |
+| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1391) | 1391-1406 | No calls to this ordered entry update method. |
+| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1787) | 1787 | sampledHoleIndices only records result.count immediately before appending a HoleEntry at 1727-1729, and the only mutation of result before line 1783 terminates at assert(false) on line 1759 in Debug. |
+| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1788) | 1788 | Immediately follows unconditional assertionFailure on duplicate insertion or an invalid sampled hole in Debug. |
+| D08 | [ChatListViewState.swift](../../Postbox/Sources/ChatListViewState.swift#L1808) | 1808 | A .peers space can never hold a HoleEntry (fillSpace calls getEntry which only returns messages, replay ignores InsertHole for .peers, and readdEntryFromTable runs only for .group), so sampledHole can never come from a .peers space. |
 | D01 | [Coding.swift](../../Postbox/Sources/Coding.swift#L331) | 331 | The only caller is decodeObjectDataForKey, which handles .Object separately before converting any other tag. |
 | D01 | [Coding.swift](../../Postbox/Sources/Coding.swift#L434) | 434-436 | Swift String has a UTF-8 representation and encodeString asks Foundation to allow lossy conversion. |
 | D01 | [Coding.swift](../../Postbox/Sources/Coding.swift#L1032) | 1032-1078 1081-1114 | Private positionOnStringKey and Int16 positionOnKey overloads have no callers. |
@@ -100,7 +99,6 @@ Each [review entry](../resources/skips.tsv) records a source fingerprint and a r
 | D07 | [MessageHistoryReadStateTable.swift](../../Postbox/Sources/MessageHistoryReadStateTable.swift#L130) | 130-131 168-169 198-199 207-208 225-226 274-275 288-289 319-320 338-339 | The file sets private let traceReadStates to false. These print blocks require true. |
 | D14 | [MessageHistoryTable.swift](../../Postbox/Sources/MessageHistoryTable.swift#L28) | 28-29 34-35 | The outer optional binding already verified the same immutable message groupInfo before both nested checks. |
 | D14 | [MessageHistoryTable.swift](../../Postbox/Sources/MessageHistoryTable.swift#L166) | 166-179 | Unused private messagesGroupedByPeerId overload. |
-| D14 | [MessageHistoryTable.swift](../../Postbox/Sources/MessageHistoryTable.swift#L236) | 236-237 | maybeCombineGroupsInNamespace checks lower.groupInfo != upper.groupInfo and calls updateSameGroupInfosInNamespace(lowerBound: index, from: lower.groupInfo, to: upper.groupInfo), whose identical upward range query reads upper first and breaks because upper.groupInfo != lower.groupInfo, leaving updatedGroupInfos always empty. |
 | D14 | [MessageHistoryTable.swift](../../Postbox/Sources/MessageHistoryTable.swift#L410) | 410-411 448-449 466-467 2360-2365 | The sole justUpdate call to updateMovingGroupInfoInNamespace at 1888 passes updatedIndex twice. Both adjacency reads match and no group updates reach existing inserts or edits or timestamp rewrites. |
 | D14 | [MessageHistoryTable.swift](../../Postbox/Sources/MessageHistoryTable.swift#L1137) | 1137 1157 | The right predicate argument is always the central message. Its forward info or Failed flag has already passed initialPredicate. |
 | D14 | [MessageHistoryTable.swift](../../Postbox/Sources/MessageHistoryTable.swift#L1457) | 1457-1459 1468-1470 1497-1499 2211-2213 2222-2224 2582-2584 2593-2595 | The fallback requires failure to encode a valid Swift String as UTF-8. Every Swift Unicode scalar is representable. |

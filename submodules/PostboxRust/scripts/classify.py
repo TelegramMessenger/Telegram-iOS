@@ -5,7 +5,7 @@ reviews = {
 'BinarySearch.swift':[(27,27,'control flow','End of an infinite loop whose only exits return directly.'),(51,51,'control flow','End of an infinite loop whose only exits return directly.')],
 'Postbox.swift':[(2144,2153,'invalid version','Future schema version triggers a Debug assertion.'),(2168,2178,'no producer','Registered standalone 21 to 22 upgrade returns nil instead of a replacement path.'),(2182,2194,'invalid version','Missing upgrade triggers a Debug assertion.'),(2825,2829,'unused','Private takeNextViewId has no caller.')],
 'ChatListTable.swift':[(367,374,'unused','No calls to private topGroupMessageIndex.')],
-'ChatListViewState.swift':[(1076,1082,'unused','Debug mapEntry helper has no active caller.'),(1373,1381,'unused','Private ordered entry lookup has no caller.'),(1387,1389,'unused','Private ordered first property is unused.'),(1408,1423,'unused','No calls to this ordered entry update method.')],
+'ChatListViewState.swift':[(1059,1065,'unused','Debug mapEntry helper has no active caller.'),(1356,1364,'unused','Private ordered entry lookup has no caller.'),(1370,1372,'unused','Private ordered first property is unused.'),(1391,1406,'unused','No calls to this ordered entry update method.')],
 'MessageHistoryTable.swift':[(166,179,'unused','Unused private messagesGroupedByPeerId overload.'),(2642,2650,'unused','Unused private extractIntermediateEntryIsMessage.')],
 'ItemCacheMetaTable.swift':[(27,48,'unused','Private get and set have no active callers.'),(57,67,'no producer','Only the unused setter inserts an updated collection ID.')],
 'ItemCacheTable.swift':[(52,66,'unused','Private access index key helpers have no active caller.')],
@@ -26,8 +26,8 @@ for operation in ['Encoding','Decoding']:
 for start,end in [(71,80),(148,148),(167,167),(191,191),(359,569),(676,742),(763,987),(1029,1766)]:
     reviews['Postbox.swift'].append((start,end,'lifetime guard','These missed returns require a released Postbox during a live Transaction. The transaction closure retains it.'))
 reviews['ChatListViewState.swift'].extend([
-    (314,358,'duplicate repair','Both scans require duplicate keys or entities in a single space. Investigate separate from archive-move trap.'),
-    (1759,1777,'debug guard','Duplicate merged indices end with assert(false).')])
+    (314,358,'duplicate repair','Both scans require duplicate keys or entities in a single space.'),
+    (1742,1760,'debug guard','Duplicate merged indices end with assert(false).')])
 reviews['SqliteValueBox.swift']=[
     (28,39,'fault injection','Transaction failure with strict handling enabled terminates the child.'),
     (448,479,'debug guard','Failed writable open can delete the store and always ends in a precondition failure.'),

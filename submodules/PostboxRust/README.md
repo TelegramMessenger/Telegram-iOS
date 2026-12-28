@@ -44,7 +44,7 @@ Run `python3 -B scripts/mutations.py` to check whether selected Rust assertions 
 
 ## Write a test
 
-Add a Rust `#[test]` in [tests/domains](tests/domains) with the setup, operations and expected results. The [message tests](tests/domains/messages.rs) show how to check reads after edits and a restart. The shared `check` function runs each case in a fresh store and compares every reply. The [regression tests](tests/regressions.rs) assert the intended behavior for known bugs separately.
+Add a Rust `#[test]` in [tests/domains](tests/domains) with the setup, operations and expected results. The [message tests](tests/domains/messages.rs) show how to check reads after edits and a restart. The shared `check` function runs each case in a fresh store and compares every reply. The [regression tests](tests/regressions.rs) independently check the four corrected behaviors.
 
 The [portable failure contract](docs/contract.md#portable-failure-replies) describes the IDs for strict write contention and unsupported raw-object encoding and decoding. Rust maps only verified Swift terminations to those IDs. A candidate must return the error response and exit successfully. Trace export records each input sequence once, even when both backends and their handoffs run.
 
@@ -70,8 +70,8 @@ swift test --build-system native
 ```
 
 - `swift test --build-system native` or `./run.sh` runs the Rust conformance suite against Swift, checks the trace checksums and reports ordinary line coverage.
-- `./run.sh coverage` also exercises coding, migration, history, SQLite and collection failures in isolated Swift child processes. The diagnostics check exact trap sites. The archive move also accepts a complete sequence of nine valid replies when replay succeeds. The [coverage report](reports/progress.md) shows ordinary coverage separately from the combined total.
-- `./run.sh regressions` checks the intended outcomes for four known Swift defects. Those tests currently fail.
+- `./run.sh coverage` also exercises coding, migration, history, SQLite and collection failures in isolated Swift child processes. The diagnostics check exact trap sites. The archive move requires all nine replies, and the vacuum guard requires positive sizes before and after the operation. The [coverage report](reports/progress.md) shows ordinary coverage separately from the combined total.
+- `./run.sh regressions` checks four [corrected behaviors](docs/regressions.md) against the Swift probe. All four must pass.
 - `./run.sh strict` runs the combined coverage and regression checks. It fails on missing API evidence, incomplete migration, storage or Swift reference mappings, missed lines, functions or source regions, or when branch coverage is missing or incomplete.
 
 The [measurement details](reports/metrics.json) come from the instrumented Swift build. Lines are counted once per source line, even when multiple functions or specializations overlap. LLVM reports functions and source regions separately. The current Swift toolchain emits no branch counters for Postbox, so branch coverage is unknown.

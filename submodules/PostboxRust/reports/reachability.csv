@@ -34,7 +34,6 @@ D01,Sources/Coding.swift,control flow,3,1936-1937 1943,The custom dictionary ove
 D01,Sources/Coding.swift,open,1,2010,This SDK supplies a nonnil base address even for empty Foundation Data. The empty input reaches the length guard at 2012.
 D14,Sources/MessageHistoryTable.swift,guard invariant,4,28-29 34-35,The outer optional binding already verified the same immutable message groupInfo before both nested checks.
 D14,Sources/MessageHistoryTable.swift,unused,14,166-179,Unused private messagesGroupedByPeerId overload.
-D14,Sources/MessageHistoryTable.swift,group invariant,2,236-237,Combining distinct neighbors scans upward from the gap for the lower group ID. The first item is the upper neighbor whose group ID must differ so no updates are appended.
 D14,Sources/MessageHistoryTable.swift,caller invariant,12,410-411 448-449 466-467 2360-2365,The sole justUpdate call to updateMovingGroupInfoInNamespace at 1888 passes updatedIndex twice. Both adjacency reads match and no group updates reach existing inserts or edits or timestamp rewrites.
 D14,Sources/MessageHistoryTable.swift,caller invariant,2,1137 1157,The right predicate argument is always the central message. Its forward info or Failed flag has already passed initialPredicate.
 D14,Sources/MessageHistoryTable.swift,encoding invariant,21,1457-1459 1468-1470 1497-1499 2211-2213 2222-2224 2582-2584 2593-2595,The fallback requires failure to encode a valid Swift String as UTF-8. Every Swift Unicode scalar is representable.
@@ -43,14 +42,15 @@ D14,Sources/MessageHistoryTable.swift,unused,9,2642-2650,Unused private extractI
 D14,Sources/MessageHistoryTable.swift,explicit trap,3,3186 3213 3240,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
 D14,Sources/MessageHistoryTable.swift,after trap,3,3187 3214 3241,The preceding assertionFailure requires globalTagsIntermediateEntry to return nil but its sole return is a message.
 D14,Sources/MessageHistoryTable.swift,guard invariant,3,3691-3693,The untagged thread branch is the else of the same optional tag binding. No nonnil tag can enter the inner check.
-D08,Sources/ChatListViewState.swift,message keys,3,382 1116 1825,The peers space and readdEntryFromTable use getEntry which constructs only a message key. Hole insertion also skips peers spaces.
-D08,Sources/ChatListViewState.swift,unused,7,1076-1082,Debug mapEntry helper has no active caller.
-D08,Sources/ChatListViewState.swift,identity invariant,28,1280-1293 1307-1320,In-place render and metadata updates retain the message index and peer. Moving a row uses removal and insertion.
-D08,Sources/ChatListViewState.swift,unused,9,1373-1381,Private ordered entry lookup has no caller.
-D08,Sources/ChatListViewState.swift,unused,3,1387-1389,Private ordered first property is unused.
-D08,Sources/ChatListViewState.swift,unused,16,1408-1423,No calls to this ordered entry update method.
-D08,Sources/ChatListViewState.swift,explicit trap,1,1804,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
-D08,Sources/ChatListViewState.swift,after trap,1,1805,Immediately follows unconditional assertionFailure on duplicate insertion or an invalid sampled hole in Debug.
+D08,Sources/ChatListViewState.swift,unused,7,1059-1065,Debug mapEntry helper has no active caller.
+D08,Sources/ChatListViewState.swift,message keys,2,1099 1808,The peers space and readdEntryFromTable use getEntry which constructs only a message key. Hole insertion also skips peers spaces.
+D08,Sources/ChatListViewState.swift,duplicate guard,4,1237-1238 1246-1247,Appending an existing reverse index requires two message rows for one peer in one space. Fill deduplicates group entities and the table keeps a single top index per peer.
+D08,Sources/ChatListViewState.swift,identity invariant,28,1263-1276 1290-1303,In-place render and metadata updates retain the message index and peer. Moving a row uses removal and insertion.
+D08,Sources/ChatListViewState.swift,unused,9,1356-1364,Private ordered entry lookup has no caller.
+D08,Sources/ChatListViewState.swift,unused,3,1370-1372,Private ordered first property is unused.
+D08,Sources/ChatListViewState.swift,unused,16,1391-1406,No calls to this ordered entry update method.
+D08,Sources/ChatListViewState.swift,explicit trap,1,1787,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
+D08,Sources/ChatListViewState.swift,after trap,1,1788,Immediately follows unconditional assertionFailure on duplicate insertion or an invalid sampled hole in Debug.
 D06,Sources/GlobalMessageTagsView.swift,private comparison,3,54-56,Insertion compares the new entry with both boundaries at line 267. Sorting uses indices directly. Check which boundary variants can occur.
 D06,Sources/GlobalMessageTagsView.swift,control flow,6,250-255,The same later boundary must be both less than and greater than the new index.
 D06,Sources/GlobalMessageTagsView.swift,unused,34,441-474,The only reference to groupedIndices is in a block comment at line 414.
@@ -96,13 +96,13 @@ D11,Sources/TimeBasedCleanup.swift,open,1,311,The synthetic test directory uses 
 D11,Sources/TimeBasedCleanup.swift,platform availability,10,321-330,This fallback runs only before macOS 10.13. The current probe targets a newer system.
 D11,Sources/TimeBasedCleanup.swift,Foundation invariant,1,447,The URL-based FileManager enumerator produces URL entries. The defensive cast rejects a non-URL object that it does not supply.
 D11,Sources/TimeBasedCleanup.swift,open,1,593,The timer callback requires an already released owner. Teardown invalidates the timer on its own queue. There is no deterministic public fixture for this ordering.
-D07,Sources/MessageHistoryReadStateTable.swift,disabled trace,18,130-131 168-169 198-199 207-208 225-226 274-275 288-289 319-320 338-339,The file sets private let traceReadStates to false. These print blocks require true.
-D10,Sources/PeerNotificationSettingsTable.swift,unused,17,7-23,The private entry type declares Equatable but its setters compare the current and pending settings components directly. No call compares whole entries.
 D11,Sources/MediaBoxFileCipher.swift,format invariant,1,31,Both callers compare slices whose fixed lengths were checked before computing a 32-byte MAC.
 D11,Sources/MediaBoxFileCipher.swift,cryptor fault,8,91-92 122-125 567 753,Valid headers and keys create a supported CommonCrypto CTR context. These returns require creation or update failure with normal buffer sizes.
-D11,Sources/MediaBoxFileCipher.swift,I/O fault,4,285 308 321 326,These branches require an interrupted or failed I/O operation after the descriptor opens or a successful zero-byte write on nonempty input. Existing staging fixtures exercise open and rename errors.
+D11,Sources/MediaBoxFileCipher.swift,I/O fault,6,285 308 321 326 623-624,These branches require an interrupted or failed I/O operation after the descriptor opens or a successful zero-byte write on nonempty input. Existing staging fixtures exercise open and rename errors.
 D11,Sources/MediaBoxFileCipher.swift,descriptor fault,2,724-725,fstat is called immediately on a newly opened descriptor held locally. A failure needs descriptor or kernel fault injection.
 D11,Sources/MediaBoxFileCipher.swift,architecture guard,1,777,On the supported 64-bit targets Int and Int64 have the same maximum so the signed file size cannot exceed Int.max.
+D07,Sources/MessageHistoryReadStateTable.swift,disabled trace,18,130-131 168-169 198-199 207-208 225-226 274-275 288-289 319-320 338-339,The file sets private let traceReadStates to false. These print blocks require true.
+D10,Sources/PeerNotificationSettingsTable.swift,unused,17,7-23,The private entry type declares Equatable but its setters compare the current and pending settings components directly. No call compares whole entries.
 D13,Sources/ItemCacheTable.swift,unused,14,52-58 60-66,Private access index key helpers have no active caller.
 D11,Sources/MediaBoxEncryptionMigration.swift,filesystem race,2,262 281,Stat and rename inspect a fresh private probe file. Errors or changed inode require another operation between creation and validation.
 D11,Sources/MediaBoxEncryptionMigration.swift,filesystem dependent,9,268-274 286-287,The second probe attempt requires a filesystem whose first same-directory rename leaves ctime unchanged. The local APFS fixture normally exits on the first attempt.

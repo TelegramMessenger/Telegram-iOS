@@ -41,7 +41,15 @@ fn replay(id: &str, mode: &str, options: Value, batches: Value, observations: Ve
             &mut rows,
             id,
             json!(["holdback","groups",{"at":2},[]]),
-            json!([[["Initial", [[1, [1]], [3, [3]]]]]]),
+            json!([[["Initial", [[1, [1, 3]], [3, [1, 3]]]]]]),
+            json!([]),
+        );
+        push(&mut rows, id, json!(["restart"]), json!([]), json!([]));
+        push(
+            &mut rows,
+            id,
+            json!(["holdback","groups",{"at":2},[]]),
+            json!([[["Initial", [[1, [1, 3]], [3, [1, 3]]]]]]),
             json!([]),
         );
     }
@@ -161,7 +169,7 @@ fn pending_timestamps_cross_anchor_in_both_directions() {
 }
 
 #[test]
-fn live_album_group_info_stays_split_after_separator_deletion() {
+fn live_album_group_info_rejoins_after_separator_deletion() {
     let joined = json!([[1, [1, 3]], [3, [1, 3]]]);
     replay(
         "HB06",
@@ -172,11 +180,7 @@ fn live_album_group_info_stays_split_after_separator_deletion() {
             [["put",[2],{}]],
             [["delete",[2]]]
         ]),
-        vec![
-            joined,
-            json!([[1, [1]], [2, []], [3, [3]]]),
-            json!([[1, [1]], [3, [3]]]),
-        ],
+        vec![joined.clone(), json!([[1, [1]], [2, []], [3, [3]]]), joined],
     );
 }
 

@@ -172,12 +172,21 @@ fn folder_pin_survives_exclusion_and_reinsertion() {
                 json!([[[12, 1, 1], [11, 0, 1]]]),
             ),
             (
-                json!(["chats", "tx", ["message", 11, 2, 400, "new"]]),
+                json!([
+                    "chats",
+                    "tx",
+                    ["message", 11, 2, 400, "new"],
+                    ["include", 12, 1, null]
+                ]),
                 json!([]),
             ),
             (
                 json!(["replaychats", "drain"]),
                 json!([[[12, 1, 1], [11, 0, 2]]]),
+            ),
+            (
+                json!(["chats", "tx", ["index", 12]]),
+                json!([[1, 12, 1, 200, -1]]),
             ),
             (json!(["chats", "tx", ["exclude", 11]]), json!([])),
             (json!(["replaychats", "drain"]), json!([[[12, 1, 1]]])),
@@ -193,6 +202,50 @@ fn folder_pin_survives_exclusion_and_reinsertion() {
             (
                 json!(["replaychats", "stop"]),
                 json!([[[12, 1, 2], [11, 0, 2]]]),
+            ),
+        ],
+    );
+    replay_case(
+        "replay-pins",
+        vec![
+            basic(),
+            (
+                json!(["replaychats", "watch", "rows", [12, 11, 12], [13]]),
+                json!([[[11, 1, 1], [12, 0, 1]]]),
+            ),
+            (
+                json!([
+                    "chats",
+                    "tx",
+                    ["include", 12, 1, null],
+                    ["message", 11, 2, 400, "new"]
+                ]),
+                json!([]),
+            ),
+            (
+                json!(["replaychats", "drain"]),
+                json!([[[11, 1, 2], [12, 0, 1]]]),
+            ),
+            (
+                json!(["chats", "tx", ["index", 12]]),
+                json!([[1, 12, 1, 200, -1]]),
+            ),
+            (
+                json!([
+                    "chats",
+                    "tx",
+                    ["include", 12, 0, null],
+                    ["message", 11, 3, 600, "last"]
+                ]),
+                json!([]),
+            ),
+            (
+                json!(["replaychats", "stop"]),
+                json!([[[11, 1, 3], [12, 0, 1]]]),
+            ),
+            (
+                json!(["chats", "tx", ["index", 12]]),
+                json!([[0, 12, 1, 200, -1]]),
             ),
         ],
     );

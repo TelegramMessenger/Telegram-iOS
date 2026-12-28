@@ -282,12 +282,16 @@ fn value_box_database_size_tracks_growth_and_vacuum() {
             json!(["commit"]),
             json!(["size"]),
             json!(["size"]),
+            json!(["vacuum"]),
+            json!(["size"]),
+            json!(["count", "binary"]),
+            json!(["get", "binary", "02"]),
             json!(["begin"]),
             json!(["clear", "binary"]),
             json!(["commit"]),
             json!(["statsEnd"]),
         ],
-        json!([]),
+        json!([3, payload]),
     );
     query_step(
         &mut rows,
@@ -311,7 +315,7 @@ fn value_box_database_size_tracks_growth_and_vacuum() {
         let mut observations = replies[0]["reads"]
             .as_array_mut()
             .unwrap()
-            .drain(..3)
+            .drain(..4)
             .collect::<Vec<_>>();
         observations.push(replies[1]["reads"].as_array_mut().unwrap().remove(0));
         let sizes: Vec<_> = observations
@@ -323,7 +327,10 @@ fn value_box_database_size_tracks_growth_and_vacuum() {
         assert!(sizes[1] > sizes[0], "{executable}: {sizes:?}");
         assert_eq!(sizes[2], sizes[1], "{executable}: {sizes:?}");
         assert!(
-            sizes[3] < sizes[2] && sizes[3] >= sizes[0],
+            sizes[3] > sizes[0]
+                && sizes[4] < sizes[3]
+                && sizes[4] >= sizes[0]
+                && sizes[4] < sizes[2],
             "{executable}: {sizes:?}"
         );
     }

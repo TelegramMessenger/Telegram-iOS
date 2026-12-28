@@ -6,9 +6,9 @@ See [task definitions](../docs/tasks.md), [line ranges](misses.csv), [reachabili
 
 | Metric | Hit | Mapped | Coverage |
 |---|---:|---:|---:|
-| Lines from conformance tests alone | 53105 | 54819 | 96.87% |
-| Functions | 7450 | 7714 | 96.58% |
-| Source regions | 24005 | 24813 | 96.74% |
+| Lines from conformance tests alone | 53085 | 54802 | 96.87% |
+| Functions | 7448 | 7714 | 96.55% |
+| Source regions | 23997 | 24809 | 96.73% |
 | Branches | 0 | 0 | Unmeasured |
 
 212 isolated Swift guard checks contributed 610 additional lines. Function and region totals include those profiles. The Swift build emits no branch counters when the mapped branch count is zero.
@@ -22,20 +22,20 @@ See [task definitions](../docs/tasks.md), [line ranges](misses.csv), [reachabili
 | D05 | 2050 | 2055 | 5 | 99.76% |
 | D06 | 3079 | 3145 | 66 | 97.90% |
 | D07 | 1950 | 1978 | 28 | 98.58% |
-| D08 | 4524 | 4611 | 87 | 98.11% |
+| D08 | 4504 | 4594 | 90 | 98.04% |
 | D09 | 1229 | 1231 | 2 | 99.84% |
 | D10 | 3302 | 3334 | 32 | 99.04% |
-| D11 | 8761 | 8874 | 113 | 98.73% |
+| D11 | 8759 | 8874 | 115 | 98.70% |
 | D12 | 821 | 823 | 2 | 99.76% |
 | D13 | 1581 | 1654 | 73 | 95.59% |
-| D14 | 10510 | 10722 | 212 | 98.02% |
+| D14 | 10512 | 10722 | 210 | 98.04% |
 | D15 | 201 | 203 | 2 | 99.01% |
-| Overall | 53715 | 54819 | 1104 | 97.99% |
+| Overall | 53695 | 54802 | 1107 | 97.98% |
 
 12 of 244 files have no line counters. They receive no coverage credit.
 See the [source review](../resources/no-counters.csv) for each unmapped file.
 
-6628 traces contain 30685 steps across 6684 store sequences.
+6628 traces contain 30696 steps across 6685 store sequences.
 
 ## Missed lines by review status
 
@@ -55,5 +55,5 @@ The largest categories appear below. The [complete review](reachability.csv) rec
 | caller invariant | 19 |
 | disabled trace | 18 |
 | unused branch | 15 |
-| All other categories | 178 |
-| **Total missed** | **1104** |
+| All other categories | 181 |
+| **Total missed** | **1107** |

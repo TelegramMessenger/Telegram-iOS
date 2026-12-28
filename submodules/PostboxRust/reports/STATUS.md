@@ -4,11 +4,13 @@
 
 ## Verification on December 28, 2026
 
-**The rewrite is blocked.** The [run log](verification.txt) records the instrumented Swift Debug probe at `6e7316a65a86d12d545fa9186b83a8bedae25709` on arm64 macOS. The [baseline](../resources/baseline.csv) verified 244 Swift sources, the Postbox manifest and the synthetic peer fixture. No production code changed.
+**The rewrite remains blocked by coverage and compatibility gaps.** The [run log](verification.txt) identifies the Swift Debug probe built on arm64 macOS from GitLab base `49217956da` with the four local [production fixes](../docs/regressions.md). The [baseline](../resources/baseline.csv) pins 244 Swift sources, the Postbox manifest and the synthetic peer fixture.
 
-All 6,629 Rust conformance tests passed, including the comparator control. The [catalog](../resources/corpus.csv) has 6,628 distinct request sequences, 30,685 steps and 6,684 fresh store sequences. All 6,621 checksums from the preceding audit matched, including all 6,575 traces at the pinned revision. The 212 isolated Swift diagnostics passed separately. All four unchanged intended-outcome regressions failed.
+All four unchanged regression tests passed, including 12 archive replays. Twelve additional runs each checked both folder pin permutations. The [catalog](../resources/corpus.csv) captures successful same-handle vacuum, rejoined live and reopened albums, strict namespace ordering and a single row for repeated folder pins.
 
-The [raw run](progress.md) covered 53,105 lines from conformance cases and another 610 from diagnostics, for **53,715 of 54,819 mapped Swift lines (97.99%)**. The [adjusted view](adjusted.md) excludes 1,082 missed lines, leaving 22 missed out of 53,737 eligible lines (99.96%). Neither percentage measures behavior. Strict coverage fails with 1,104 missed lines, 264 missed functions and 808 missed regions. LLVM emitted no branch counters.
+The final run passed 6,629 conformance tests and 212 Swift guards. The 6,628 traces span 30,696 steps and 6,685 fresh stores. Seven reviewed trace hashes changed and 6,621 matched. Earlier overlapping runs hit media cleanup timeouts and SQLite assertions. The [log](verification.txt) records those failures separately. Their cause remains unconfirmed.
+
+The [raw run](progress.md) covered 53,085 lines from conformance and another 610 from guards, for **53,695 of 54,802 mapped Swift lines (97.98%)**. The [adjusted view](adjusted.md) excludes 1,079 reviewed lines, leaving 28 missed out of 53,723 eligible lines (99.95%). Strict coverage fails with 1,107 missed lines, 266 missed functions and 812 missed regions. LLVM emitted no branch counters.
 
 The [reference inventory](../resources/references.csv) links 652 Swift declarations from 81 files to 534 distinct Rust cases. Its 648 reviews and four benchmark workloads are source mappings. The Rust cases ran. XCTest execution and benchmark timings remain unmeasured. Some older adapters own fixture setup or compare two implementations internally, so a named mapping alone cannot certify independent assertions for every observation.
 
@@ -48,8 +50,8 @@ The WAL and four maintenance cases also passed ten consecutive focused runs each
 | [STORE-REVIEW-ROLLBACK and STORE-REVIEW-COPY](../tests/domains/storage_review.rs) | Uncommitted rename, writes and copies roll back together. A conflicting copy preserves the existing row and later copies still work. |
 | [STORE-REVIEW-INTERRUPT-INSERT and STORE-REVIEW-SCHEMA-DAMAGE](../tests/domains/storage_review.rs) | An interrupted new preference stays absent across a process boundary. A damaged schema page survives reader and migration attempts byte for byte. Restoring the original file permits another durable write. |
 | [D02-fts-duplicates](../tests/domains/queries.rs) | Duplicate search rows, ignored global tag filter, scoped tags, early stop, repeated removal and persistence. The probe sorts matches, so raw callback order remains unverified. |
-| [CURBUG-ALBUM and CURBUG-NAMESPACE](../tests/domains/current_bugs.rs) | Reopened album halves disagree with point lookup. Invalidation keys compare less in both directions across namespaces, with equality and peer-order controls. |
-| [CURBUG-VACUUM and CURBUG-ARCHIVE-PIN](../tests/guards/current_bugs.rs) | Successful standalone vacuum before the exact same-handle trap. The archive move must produce either nine correct replies or two correct replies followed by the exact step-three trap. Twelve focused runs yielded six of each. |
+| [CURBUG-ALBUM and CURBUG-NAMESPACE](../tests/domains/current_bugs.rs) | Reopened albums agree with point lookup. Namespace comparison is asymmetric, with equality and peer-order controls. |
+| [CURBUG-VACUUM and CURBUG-ARCHIVE-PIN](../tests/guards/current_bugs.rs) | Standalone vacuum and same-handle size, vacuum and size must succeed. The archive move requires nine complete replies. |
 | [P04](../tests/conformance.rs) | Two writers and a final reader observe an update and deletion across two restarts. In both mode, ordinary restart cases additionally alternate executables on the same store in both directions. Routing alone was checked with two wrappers around Swift. No replacement executable was supplied. |
 
 ## Rewrite checks
@@ -78,11 +80,11 @@ The Swift baseline binds the manifest, 244 sources and the synthetic peer fixtur
 
 ## Skip review and original targets
 
-The original report excluded all 1,108 misses. Removing eight entries returned 23 lines to the denominator. REV-media-contexts also reached StorageBox.swift lines 81–83 via the real logger, so the obsolete three-line exclusion was removed. The remaining 1,082 [exclusions](../resources/skips.tsv) still require platform and source review. A fingerprint match cannot prove unreachability.
+The original report excluded all 1,108 misses. Removing eight entries returned 23 lines to the denominator. REV-media-contexts also reached StorageBox.swift lines 81–83 via the real logger, so the obsolete three-line exclusion was removed. The fixes removed one peer-hole branch and reached the two group-update lines. The remaining 1,079 [exclusions](../resources/skips.tsv) still require platform and source review. A fingerprint match cannot prove unreachability.
 
 ### Eight reviewed groups
 
-D04-released-timer exercised one of the 23 lines in unmodified Postbox. The remaining 22 lines have separate experiments on a disposable copy. Run `python3 -B scripts/faults.py` from this package. The [runner](../scripts/faults.py) checks the baseline, copies the Swift sources, inserts test dependencies only in the copy and runs a distinct Cargo target. [Rust](../tests/faults.rs) requires exactly one expected fault marker for each injected process, none for controls and one complete reply per operation. All 14 cases passed. The copied profiles are grouped by injected condition and discarded with the workspace. They contribute zero lines to coverage and zero cases to the portable catalog.
+D04-released-timer exercised one of the 23 lines in unmodified Postbox. The prior audit ran separate experiments for the other 22 lines on a disposable copy. This run also missed four reverse-index append lines now guarded by pin deduplication and two MediaBoxFileCipher lines. All six remain in the adjusted denominator. Run `python3 -B scripts/faults.py` from this package. The [runner](../scripts/faults.py) checks the baseline, copies the Swift sources, inserts test dependencies only in the copy and runs a distinct Cargo target. [Rust](../tests/faults.rs) requires exactly one expected fault marker for each injected process, none for controls and one complete reply per operation. All 14 cases passed in that earlier audit. The copied profiles are grouped by injected condition and discarded with the workspace. They contribute zero lines to coverage and zero cases to the portable catalog.
 
 | Pinned locations | Observed behavior and remaining limitation |
 |---|---|
@@ -101,7 +103,7 @@ The [full run](target-results.csv) reached 41 of 46 original targets. The 15 [is
 
 Each percentage counts distinct Swift source lines with positive execution counts divided by distinct mapped lines in the instrumented macOS Debug build. Every source in the inventory must match the SwiftPM build list and the checkout. Files with no counters stay listed. Regression failures and incomplete process profiles receive no credit. The three portable failure cases require verified Swift diagnostics and complete continuous profiles. Queue timing, dictionary iteration, randomized index selection and logging can move the count slightly between runs. Each report uses the latest complete run. No union across runs is used. The [12 files without counters](../resources/no-counters.csv) contain declarations, imports or no code. The reporting script checks that list on each run.
 
-Rust sends each operation without its expectation. It compares complete JSON replies, including array order, nulls, missing keys, and empty event sequences. JSON object key order is immaterial. Some probes collect callbacks in reads. The adapter uses public and internal Postbox APIs and the checkout's synthetic peer fixture. It runs against temporary databases without account data. A passing case proves only the observations it checks. Most scenarios capture current behavior. The intended behavior of known defects needs a separate decision.
+Rust sends each operation without its expectation. It compares complete JSON replies, including array order, nulls, missing keys, and empty event sequences. JSON object key order is immaterial. Some probes collect callbacks in reads. The adapter uses public and internal Postbox APIs and the checkout's synthetic peer fixture. It runs against temporary databases without account data. A passing case proves only the observations it checks. Most scenarios capture current behavior. The [four corrected contracts](../docs/regressions.md) apply to every backend.
 
 Each row in the behavior register uses its fully qualified Rust test name as its unique ID. Short case labels are local to their traces. For example, RG01 through RG06 are used in both the range and index-rule modules. Identify a replay by its file, store sequence and step.
 
@@ -111,10 +113,6 @@ The Rust tests define the inputs and expectations. The runner exports temporary 
 
 | Reproducer | Evidence | Decision or next action |
 |---|---|---|
-| `album_should_rejoin_after_separator_is_deleted` | After deleting message 2, lookup returns the album [1,3]. The live and fresh views still show two groups. HB06 records the discrepancy. | Decide which grouping the replacement must show. The regression requires a single album. |
-| `vacuum_should_succeed_after_size_query` | Querying size and vacuuming on the same handle traps at SqliteValueBox.swift line 2667. | Investigate the lifetime of the page-count statement. Preserve the same-handle test alongside the passing reopen scenario. |
-| `pinned_folder_should_survive_archive_move` | The regression triggered the duplicate-index trap at ChatListViewState.swift line 1130. | Replay repeatedly after fixing the ordering issue. A single pass cannot clear this defect. |
-| `unequal_namespaces_must_not_each_precede_the_other` | Two invalidation keys for the same peer in namespaces 0 and 1 both compare less than the other. TG05 freezes both booleans. | Restore strict ordering in InvalidatedMessageHistoryTagsSummaryTable.swift line 23 before relying on sorted results. |
 | Upgrade 18 to 19 | Source inspection shows an eight-byte lower-bound key at line 36 of PostboxUpgrade_18to19.swift, aliased at line 51, with writes at offsets 8 and 12 at lines 107–108. | The populated-history guard `p1histmig_upgrade_18to19` verifies the Debug assertion at ValueBoxKey.swift line 56. Empty history upgrades normally. Successful populated migration remains blocked. |
 | Adapted single-value coding | AdaptedPostboxEncoder.swift line 93 and AdaptedPostboxDecoder.swift line 180 lead directly to precondition failures. The corresponding containers have unimplemented methods. | Define supported behavior or remove obsolete code before requiring normal execution through these paths. Keep all measured lines in the denominator. |
 
@@ -145,8 +143,8 @@ Fresh synthetic stores emit SQLite diagnostics about missing table t19. The suit
 ## Order of work
 
 1. Use the largest ranges in misses.csv to add valid inputs and exact state, ordered event, silence and reopen checks. Keep reachable gaps separate from inaccessible code. Review each file without counters against the compiled source.
-2. Resolve the regressions above with the Postbox owner. Keep compatibility fixtures and intended behavior distinct during each fix. Review the unverified API inventory and check that each source mapping has independently specified Rust observations. Include termination after commit before acknowledgment and interruption during page writes.
+2. Keep the four regression tests passing. Keep compatibility fixtures and intended behavior distinct during each fix. Review the unverified API inventory and check that each source mapping has independently specified Rust observations. Include termination after commit before acknowledgment and interruption during page writes.
 3. Publish portable command schemas and storage fixtures. Separate internal diagnostics from required external behavior. Exercise each portable contract against deliberately faulty implementations and reject surviving mutations.
 4. Run the same Rust expectations against an independently built replacement. Exchange databases in both directions, including upgrades, crash recovery and byte-level checks. Require zero unexplained differences and all [acceptance gates](../docs/acceptance.md).
 
-No production source was modified. The strict command checks line, function and region coverage, branch measurement, reference and public API evidence, migration and storage inventories, and intended regression outcomes. Release approval also requires the outstanding behavior audit and replacement rehearsal.
+The strict command checks line, function and region coverage, branch measurement, reference and public API evidence, migration and storage inventories, and intended regression outcomes. Release approval also requires the outstanding behavior audit and replacement rehearsal.

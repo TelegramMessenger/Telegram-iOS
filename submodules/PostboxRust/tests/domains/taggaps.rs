@@ -275,9 +275,20 @@ fn invalidated_tag_keys_distinguish_custom_tags_and_thread_versions() {
             json!(["get-including-custom", plain]),
             json!([
                 "sort-invalidations",
-                [peer18, root, root_custom, thread8, aa, plain, bb, regular4]
+                [
+                    peer18,
+                    namespace1,
+                    root,
+                    root_custom,
+                    thread8,
+                    aa,
+                    plain,
+                    bb,
+                    regular4
+                ]
             ]),
             json!(["compare-invalidations", root, namespace1]),
+            json!(["compare-invalidations", aa, aa]),
         ],
         json!([
             null,
@@ -291,9 +302,11 @@ fn invalidated_tag_keys_distinguish_custom_tags_and_thread_versions() {
                 full(&root_custom, 0),
                 full(&root, 0),
                 full(&regular4, 0),
+                full(&namespace1, 0),
                 full(&peer18, 0)
             ],
-            [true, true]
+            [true, false],
+            [false, false]
         ]),
     );
     check(rows);

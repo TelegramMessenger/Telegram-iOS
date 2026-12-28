@@ -29,18 +29,18 @@ Sources/ChatListView.swift,147 372 390-392 944-945 975,open,"Added chataudit_new
 Sources/ChatListView.swift,150,open,Needs same message version and differing associated story dictionaries in two otherwise equal row snapshots.
 Sources/ChatListView.swift,657-658,open,Two pinned and eight unpinned archive rows exceed the display cap. Added chataudit_archive_caps_pins_and_regular_rows_together.
 Sources/ChatListView.swift,797-822,open,Requires alteredInitialPeerCombinedReadStates without archive operations invalidating groups. Ordinary archive read resets rebuild the group before this incremental path.
-Sources/ChatListViewState.swift,1107,open,The caller checks the main peer only. A reverse-associated peer already in this space could pass through readdEntryFromTable.
-Sources/ChatListViewState.swift,111-112 487,open,Filtered scan and replay reject an included message before peer metadata arrives. Added chataudit_filtered_list_waits_for_peer_metadata.
-Sources/ChatListViewState.swift,1131-1132 1150-1151 1805,after trap,Immediately follows unconditional assertionFailure on duplicate insertion or an invalid sampled hole in Debug.
-Sources/ChatListViewState.swift,1186,open,"Requires comparing a hole and a message at exactly the same ChatListIndex including peer, namespace, id and timestamp."
-Sources/ChatListViewState.swift,1254-1255 1263-1264 1331-1332 1344-1345,duplicate guard,Appending an existing reverse index requires two message rows for one peer in one space. Fill deduplicates group entities and the table keeps a single top index per peer.
-Sources/ChatListViewState.swift,1280-1293 1307-1320,identity invariant,In-place render and metadata updates retain the message index and peer. Moving a row uses removal and insertion.
-Sources/ChatListViewState.swift,1624-1625,open,Missing peer or unresolved notification owner falls back to unmuted. Added an unfiltered snapshot before metadata arrives.
-Sources/ChatListViewState.swift,1785-1787,open,A lone hole above the lower anchor places the sampled boundary at zero. Added chataudit_tracks_a_single_hole_above_lower_anchor.
-Sources/ChatListViewState.swift,382 1116 1825,message keys,The peers space and readdEntryFromTable use getEntry which constructs only a message key. Hole insertion also skips peers spaces.
-Sources/ChatListViewState.swift,581-582 588-589 810-811 817-818,filter invariant,Both filtered rescans require a missing peer. The predicate and insertion path already discard missing peers and metadata updates do not delete peers.
-Sources/ChatListViewState.swift,714-715 946-947,open,An unfiltered row with missing peer data needs a notification change or a cache or counter update while still rendered.
-Sources/ChatListViewState.swift,729-731 739-740,open,The failed-send case hits the scan but history replay first removes the same row and reinserts an intermediate entry. A failure change independent of history would need a separate producer.
+Sources/ChatListViewState.swift,1090,open,The caller checks the main peer only. A reverse-associated peer already in this space could pass through readdEntryFromTable.
+Sources/ChatListViewState.swift,111-112 478,open,Filtered scan and replay reject an included message before peer metadata arrives. Added chataudit_filtered_list_waits_for_peer_metadata.
+Sources/ChatListViewState.swift,1114-1115 1133-1134 1788,after trap,Immediately follows unconditional assertionFailure on duplicate insertion or an invalid sampled hole in Debug.
+Sources/ChatListViewState.swift,1169,open,"Requires comparing a hole and a message at exactly the same ChatListIndex including peer, namespace, id and timestamp."
+Sources/ChatListViewState.swift,1237-1238 1246-1247 1314-1315 1327-1328,duplicate guard,Appending an existing reverse index requires two message rows for one peer in one space. Fill deduplicates group entities and the table keeps a single top index per peer.
+Sources/ChatListViewState.swift,1263-1276 1290-1303,identity invariant,In-place render and metadata updates retain the message index and peer. Moving a row uses removal and insertion.
+Sources/ChatListViewState.swift,1607-1608,open,Missing peer or unresolved notification owner falls back to unmuted. Added an unfiltered snapshot before metadata arrives.
+Sources/ChatListViewState.swift,1768-1770,open,A lone hole above the lower anchor places the sampled boundary at zero. Added chataudit_tracks_a_single_hole_above_lower_anchor.
+Sources/ChatListViewState.swift,1099 1808,message keys,The peers space and readdEntryFromTable use getEntry which constructs only a message key. Hole insertion also skips peers spaces.
+Sources/ChatListViewState.swift,564-565 571-572 793-794 800-801,filter invariant,Both filtered rescans require a missing peer. The predicate and insertion path already discard missing peers and metadata updates do not delete peers.
+Sources/ChatListViewState.swift,697-698 929-930,open,An unfiltered row with missing peer data needs a notification change or a cache or counter update while still rendered.
+Sources/ChatListViewState.swift,712-714 722-723,open,The failed-send case hits the scan but history replay first removes the same row and reinserts an intermediate entry. A failure change independent of history would need a separate producer.
 Sources/Coding.swift,1936-1937 1943,control flow,The custom dictionary overload starts with failed=false and both nonthrowing closures supply a value on every iteration so the failure branch cannot start.
 Sources/Coding.swift,2010,open,This SDK supplies a nonnil base address even for empty Foundation Data. The empty input reaches the length guard at 2012.
 Sources/Coding.swift,331,control flow,"The only caller is decodeObjectDataForKey, which handles .Object separately before converting any other tag."
@@ -174,7 +174,6 @@ Sources/MessageHistoryTable.swift,10-12 686 1310 2475-2476 3278-3279 3463 3518,o
 Sources/MessageHistoryTable.swift,1137 1157,caller invariant,The right predicate argument is always the central message. Its forward info or Failed flag has already passed initialPredicate.
 Sources/MessageHistoryTable.swift,1457-1459 1468-1470 1497-1499 2211-2213 2222-2224 2582-2584 2593-2595,encoding invariant,The fallback requires failure to encode a valid Swift String as UTF-8. Every Swift Unicode scalar is representable.
 Sources/MessageHistoryTable.swift,1577,caller invariant,The only continuousIndexIntervalsForRemoving call at 211 is inside the nonempty accumulatedRemoveIndices check.
-Sources/MessageHistoryTable.swift,236-237,group invariant,Combining distinct neighbors scans upward from the gap for the lower group ID. The first item is the upper neighbor whose group ID must differ so no updates are appended.
 Sources/MessageHistoryTable.swift,2408 2950 2993 3484 3539,open,The nil callbacks require a referenced media ID backed by a MessageReference row instead of a Direct row. A valid stale ownership sequence needs verification before constructing that mismatch.
 Sources/MessageHistoryTable.swift,28-29 34-35,guard invariant,The outer optional binding already verified the same immutable message groupInfo before both nested checks.
 Sources/MessageHistoryTable.swift,2908-2909,trap,Reading an unsupported history row discriminator unconditionally calls preconditionFailure.

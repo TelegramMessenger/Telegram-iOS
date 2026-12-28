@@ -34,7 +34,7 @@ fn chat_list_state_missing_peer_filter_replay() {
 fn chat_list_state_ordered_reverse_indices() {
     p1chattx_case(
         "P1CTX-03",
-        vec![(json!(["p1chattx", "reverse-indices"]), json!([4, true, 4]))],
+        vec![(json!(["p1chattx", "reverse-indices"]), json!([1, true, 4]))],
     );
 }
 

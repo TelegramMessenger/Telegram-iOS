@@ -3,73 +3,86 @@ use serde_json::{json, Value};
 
 #[test]
 #[ignore = "requires the Swift Debug probe"]
-fn vacuum_traps_after_size_on_the_same_handle() {
-    check_swift_diagnostic(
+fn vacuum_succeeds_after_size_on_the_same_handle() {
+    check_swift_steps(
         "CURBUG-VACUUM",
         &[
-            (json!(["queries", "source", ["vacuum"]]), Some(json!([]))),
-            (json!(["queries", "source", ["size"], ["vacuum"]]), None),
+            (json!(["queries", "source", ["vacuum"]]), Reads(json!([]))),
+            (
+                json!(["queries", "source", ["size"], ["vacuum"], ["size"]]),
+                Sizes,
+            ),
         ],
-        2,
-        "Postbox/SqliteValueBox.swift:2667: Precondition failed",
     );
 }
 
 #[test]
 #[ignore = "requires the Swift Debug probe"]
-fn pinned_folder_archive_move_completes_or_traps_on_the_duplicate_index() {
-    check_swift_diagnostic(
+fn pinned_folder_archive_move_completes_without_duplicates() {
+    check_swift_steps(
         "CURBUG-ARCHIVE-PIN",
         &[
             (
                 json!([
-                    "pages", "tx", ["seed", 11, 1, 100, 0],
-                    ["seed", 12, 1, 200, 0], ["seed", 13, 1, 300, 0]
+                    "pages",
+                    "tx",
+                    ["seed", 11, 1, 100, 0],
+                    ["seed", 12, 1, 200, 0],
+                    ["seed", 13, 1, 300, 0]
                 ]),
-                Some(json!([])),
+                Reads(json!([])),
             ),
             (
                 json!(["replaychats", "watch", "rows", [11, 12], [13]]),
-                Some(json!([[[12, 1, 1], [11, 0, 1]]])),
+                Reads(json!([[[12, 1, 1], [11, 0, 1]]])),
             ),
             (
                 json!([
-                    "chats", "tx", ["message", 11, 2, 400, "new"], ["include", 12, 1, null]
+                    "chats",
+                    "tx",
+                    ["message", 11, 2, 400, "new"],
+                    ["include", 12, 1, null]
                 ]),
-                Some(json!([])),
+                Reads(json!([])),
             ),
             (
                 json!(["replaychats", "drain"]),
-                Some(json!([[[12, 1, 1], [11, 0, 2]]])),
+                Reads(json!([[[12, 1, 1], [11, 0, 2]]])),
             ),
             (
                 json!(["chats", "tx", ["index", 12]]),
-                Some(json!([[1, 12, 1, 200, -1]])),
+                Reads(json!([[1, 12, 1, 200, -1]])),
             ),
-            (json!(["chats", "tx", ["exclude", 11]]), Some(json!([]))),
-            (json!(["replaychats", "drain"]), Some(json!([[[12, 1, 1]]]))),
+            (json!(["chats", "tx", ["exclude", 11]]), Reads(json!([]))),
+            (
+                json!(["replaychats", "drain"]),
+                Reads(json!([[[12, 1, 1]]])),
+            ),
             (
                 json!([
-                    "chats", "tx", ["include", 11, 0, null], ["message", 12, 2, 500, "other"]
+                    "chats",
+                    "tx",
+                    ["include", 11, 0, null],
+                    ["message", 12, 2, 500, "other"]
                 ]),
-                Some(json!([])),
+                Reads(json!([])),
             ),
             (
                 json!(["replaychats", "stop"]),
-                Some(json!([[[12, 1, 2], [11, 0, 2]]])),
+                Reads(json!([[[12, 1, 2], [11, 0, 2]]])),
             ),
         ],
-        3,
-        "Postbox/ChatListViewState.swift:1130: Fatal error: Inserting an existing index is not allowed",
     );
 }
 
-fn check_swift_diagnostic(
-    case: &str,
-    steps: &[(Value, Option<Value>)],
-    trap_step: usize,
-    diagnostic: &str,
-) {
+enum Outcome {
+    Reads(Value),
+    Sizes,
+    Trap(&'static str),
+}
+use Outcome::*;
+
+fn check_swift_steps(case: &str, steps: &[(Value, Outcome)]) {
     let root = tempfile::tempdir().unwrap();
     let db = root.path().join("db");
     fs::create_dir(&db).unwrap();
@@ -109,39 +122,46 @@ fn check_swift_diagnostic(
             panic!("{case}: Swift probe timed out");
         });
     let errors = fs::read_to_string(error).unwrap();
-    let (completed, marker) = if status.success() {
-        (
-            steps.len(),
-            "Postbox/ChatListViewState.swift: completed archive move",
-        )
-    } else {
-        assert!(
-            status.code().is_none(),
-            "{case}: unexpected exit {status}: {errors}"
-        );
-        assert!(
-            errors.lines().any(|line| line == diagnostic),
-            "{case}: expected {diagnostic}, received {errors}"
-        );
-        (trap_step - 1, diagnostic)
-    };
-    let wanted: Vec<_> = steps[..completed]
-        .iter()
-        .enumerate()
-        .map(|(index, (_, reads))| {
-            let step = index + 1;
-            let reads = reads
-                .as_ref()
-                .unwrap_or_else(|| panic!("{case}/{step}: expected {diagnostic}"));
-            json!({"version": 1, "case": case, "step": step, "status": "ok", "reads": reads, "events": []})
-        })
-        .collect();
     let observed: Vec<Value> = fs::read_to_string(output)
         .unwrap()
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    assert_eq!(wanted, observed, "{case}");
+    let (completed, marker) = match steps.last().unwrap().1 {
+        Trap(diagnostic) => {
+            assert!(
+                status.code().is_none(),
+                "{case}: unexpected exit {status}: {errors}"
+            );
+            assert!(
+                errors.lines().any(|line| line == diagnostic),
+                "{case}: expected {diagnostic}, received {errors}"
+            );
+            (steps.len() - 1, diagnostic)
+        }
+        _ => {
+            assert!(status.success(), "{case}: {status}: {errors}");
+            (steps.len(), "Postbox/Successful replay")
+        }
+    };
+    assert_eq!(observed.len(), completed, "{case}");
+    for (index, reply) in observed.iter().enumerate() {
+        let reads = match &steps[index].1 {
+            Reads(value) => value.clone(),
+            Sizes => {
+                let before = reply["reads"][0].as_u64().unwrap();
+                let after = reply["reads"][1].as_u64().unwrap();
+                assert!(before > 0 && after > 0);
+                json!([before, after])
+            }
+            Trap(_) => panic!("unexpected reply for trap"),
+        };
+        assert_eq!(
+            *reply,
+            json!({"version": 1, "case": case, "step": index+1, "status": "ok", "reads": reads, "events": []}),
+            "{case}"
+        );
+    }
     if let Some(folder) = profiles {
         fs::write(folder.join(format!("{}.completed", child.id())), marker).unwrap();
     }
@@ -150,21 +170,23 @@ fn check_swift_diagnostic(
 #[test]
 #[ignore = "requires the Swift Debug probe"]
 fn raw_object_standard_encoder_is_unsupported() {
-    check_swift_diagnostic(
+    check_swift_steps(
         "REV-RAW-ENC",
-        &[(json!(["misc", "rawCodable", true, "ff00", 17]), None)],
-        1,
-        "Postbox/AdaptedPostboxEncoder.swift:15: Fatal error",
+        &[(
+            json!(["misc", "rawCodable", true, "ff00", 17]),
+            Trap("Postbox/AdaptedPostboxEncoder.swift:15: Fatal error"),
+        )],
     );
 }
 
 #[test]
 #[ignore = "requires the Swift Debug probe"]
 fn raw_object_standard_decoder_is_unsupported() {
-    check_swift_diagnostic(
+    check_swift_steps(
         "REV-RAW-DEC",
-        &[(json!(["misc", "rawCodable", false, "7b7d", 17]), None)],
-        1,
-        "Postbox/AdaptedPostboxDecoder.swift:24: Fatal error",
+        &[(
+            json!(["misc", "rawCodable", false, "7b7d", 17]),
+            Trap("Postbox/AdaptedPostboxDecoder.swift:24: Fatal error"),
+        )],
     );
 }

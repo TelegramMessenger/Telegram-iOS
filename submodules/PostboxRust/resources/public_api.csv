@@ -314,8 +314,8 @@ D06,Sources/InvalidatedMessageHistoryTagsSummaryTable.swift,5,let,InvalidatedMes
 D06,Sources/InvalidatedMessageHistoryTagsSummaryTable.swift,6,let,InvalidatedMessageHistoryTagsSummaryKey.tagMask,type-only,
 D06,Sources/InvalidatedMessageHistoryTagsSummaryTable.swift,7,let,InvalidatedMessageHistoryTagsSummaryKey.threadId,type-only,
 D06,Sources/InvalidatedMessageHistoryTagsSummaryTable.swift,8,let,InvalidatedMessageHistoryTagsSummaryKey.customTag,type-only,
-D06,Sources/InvalidatedMessageHistoryTagsSummaryTable.swift,10,init,InvalidatedMessageHistoryTagsSummaryKey.init,mapped,tests/domains/current_bugs.rs::invalidation_namespace_comparison_goes_both_ways_only_after_peer_ties
-D06,Sources/InvalidatedMessageHistoryTagsSummaryTable.swift,18,func,InvalidatedMessageHistoryTagsSummaryKey.<,mapped,tests/domains/current_bugs.rs::invalidation_namespace_comparison_goes_both_ways_only_after_peer_ties
+D06,Sources/InvalidatedMessageHistoryTagsSummaryTable.swift,10,init,InvalidatedMessageHistoryTagsSummaryKey.init,mapped,tests/domains/current_bugs.rs::invalidation_namespace_order_breaks_peer_ties
+D06,Sources/InvalidatedMessageHistoryTagsSummaryTable.swift,18,func,InvalidatedMessageHistoryTagsSummaryKey.<,mapped,tests/domains/current_bugs.rs::invalidation_namespace_order_breaks_peer_ties
 D06,Sources/InvalidatedMessageHistoryTagsSummaryTable.swift,54,struct,InvalidatedMessageHistoryTagsSummaryEntry,type-only,
 D06,Sources/InvalidatedMessageHistoryTagsSummaryTable.swift,55,let,InvalidatedMessageHistoryTagsSummaryEntry.key,type-only,
 D06,Sources/InvalidatedMessageHistoryTagsSummaryTable.swift,56,let,InvalidatedMessageHistoryTagsSummaryEntry.version,type-only,
@@ -766,7 +766,7 @@ D14,Sources/Message.swift,636,var,MessageAttribute.automaticTimestampBasedAttrib
 D14,Sources/Message.swift,640,var,MessageAttribute.associatedStoryIds,mapped,tests/domains/phase3_public_api.rs::message_id_encode_to_data_tags_iterators_and_flags
 D14,Sources/Message.swift,645,struct,MessageGroupInfo,type-only,
 D14,Sources/Message.swift,646,let,MessageGroupInfo.stableId,type-only,
-D14,Sources/Message.swift,648,init,MessageGroupInfo.init,mapped,tests/domains/holdback.rs::live_album_group_info_stays_split_after_separator_deletion
+D14,Sources/Message.swift,648,init,MessageGroupInfo.init,mapped,tests/domains/holdback.rs::live_album_group_info_rejoins_after_separator_deletion
 D14,Sources/Message.swift,653,class,Message,type-only,
 D14,Sources/Message.swift,654,let,Message.newTopicThreadId,type-only,
 D14,Sources/Message.swift,656,class,Message.AssociatedThreadInfo,type-only,

@@ -1,6 +1,6 @@
 # Find a Postbox test
 
-Run commands from the PostboxRust directory. Listing reads the catalog without building Swift. The first test run builds the isolated Swift probe. A filter selects conformance tests. Run the four known defects separately with `./run.sh regressions`.
+Run commands from the PostboxRust directory. Listing reads the catalog without building Swift. The first test run builds the isolated Swift probe. A filter selects conformance tests. Run the four regression checks separately with `./run.sh regressions`.
 
 ```sh
 ./run.sh list message_matrix mutation=undo persistence=reopen
@@ -29,7 +29,7 @@ Each row links to the Rust model that predicts results and the set of inputs it 
 | [Ordered lists](domains/list_matrix.rs) | [540](domains/list_matrix.axes) | Promotion, replacement, eviction, payload lookup and observer snapshots | [List boundaries](domains/list_boundaries.rs) |
 | [Messages](domains/message_matrix.rs) | [576](domains/message_matrix.axes) | History order, revisions, removal, restoration, tags and timestamp lookups | [Message boundaries](domains/message_boundaries.rs) |
 
-The [behavior catalog](../resources/behaviors.csv) also covers migrations, media, caches, transactions and other areas outside these matrices. The [regressions](regressions.rs) describe the intended outcomes of known defects. The [coverage report](../reports/progress.md) measures execution of Swift source lines separately.
+The [behavior catalog](../resources/behaviors.csv) also covers migrations, media, caches, transactions and other areas outside these matrices. The [regressions](regressions.rs) check the [corrected Swift behaviors](../docs/regressions.md). The [coverage report](../reports/progress.md) measures execution of Swift source lines separately.
 
 ## Exercise rare paths
 
@@ -63,7 +63,7 @@ A rotation snapshot is a directory copy taken by a migration observer. The WAL c
 
 ### Swift implementation guards
 
-The [Swift guard tests](swift_guards.rs) are separate from the portable contract. Each [coding check](../TestSupport/adapter/CodingGuards.swift) runs before opening a database. The [migration, history, SQLite, peer, chat, read-state, story and collection checks](guards) each use a fresh process with a temporary store. The Rust parent checks abnormal termination and the exact Swift source file, line and fatal diagnostic. A timeout or unrelated crash fails the case. LLVM continuous profiling on macOS preserves counters when a guard traps. The runner accepts a profile only after the parent confirms the expected failure. These tests deliberately terminate child processes and can produce macOS crash reports.
+The [Swift guard tests](swift_guards.rs) are separate from the portable contract. Each [coding check](../TestSupport/adapter/CodingGuards.swift) runs before opening a database. The [migration, history, SQLite, peer, chat, read-state, story and collection checks](guards) each use a fresh process with a temporary store. For invalid-input traps, the Rust parent checks abnormal termination and the exact Swift source file, line and fatal diagnostic. The [archive and vacuum guards](guards/current_bugs.rs) instead require successful termination and complete ordered replies. A timeout or unrelated crash fails the case. LLVM continuous profiling on macOS preserves counters when a guard traps. The runner accepts a profile only after the parent confirms the required outcome. These tests deliberately terminate child processes and can produce macOS crash reports.
 
 Use `./run.sh coverage` for this diagnostic run. A replacement backend need not reproduce a Swift precondition failure. Review the pinned locations when updating Postbox.
 

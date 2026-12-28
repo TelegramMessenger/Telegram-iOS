@@ -20,7 +20,7 @@ public struct InvalidatedMessageHistoryTagsSummaryKey: Comparable, Hashable {
             return lhs.peerId < rhs.peerId
         }
         if lhs.namespace != rhs.namespace {
-            return lhs.namespace != rhs.namespace
+            return lhs.namespace < rhs.namespace
         }
         if lhs.tagMask != rhs.tagMask {
             return lhs.tagMask.rawValue < rhs.tagMask.rawValue

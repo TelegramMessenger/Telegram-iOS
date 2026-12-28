@@ -1834,7 +1834,7 @@ public final class SqliteValueBox: ValueBox {
             self.preparedPageCountStatement = preparedStatement
         }
         
-        preparedStatement.reset()
+        defer { preparedStatement.reset() }
         
         let _ = preparedStatement.step(handle: database.handle, pathToRemoveOnError: self.pathToRemoveOnError)
         let value = preparedStatement.int64At(0)

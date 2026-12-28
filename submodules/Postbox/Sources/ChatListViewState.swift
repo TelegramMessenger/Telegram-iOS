@@ -372,22 +372,12 @@ private final class ChatListViewSpaceState {
             let resolvedUnpinnedAnchorIndex = min(unpinnedUpperBound, max(self.anchorIndex, unpinnedLowerBound))
             
             if lowerOrAtAnchorMessages.count < self.halfLimit || higherThanAnchorMessages.count < self.halfLimit {
-                func mapEntry(_ entry: ChatListIntermediateEntry, pinningIndex: UInt16?) -> MutableChatListEntry {
-                    switch entry {
-                    case let .message(index, messageIndex):
-                        var updatedIndex = index
-                        updatedIndex = ChatListIndex(pinningIndex: pinningIndex, messageIndex: index.messageIndex)
-                        return .IntermediateMessageEntry(index: updatedIndex, messageIndex: messageIndex)
-                    case let .hole(hole):
-                        return .HoleEntry(hole)
-                    }
-                }
-                
                 var loadedMessages: [MutableChatListEntry] = []
-                for i in 0 ..< peerIds.count {
-                    let peerId = peerIds[i]
-                    if let entry = postbox.chatListTable.getEntry(peerId: peerId, messageHistoryTable: postbox.messageHistoryTable, peerChatInterfaceStateTable: postbox.peerChatInterfaceStateTable) {
-                        loadedMessages.append(mapEntry(entry, pinningIndex: asPinned ? UInt16(i) : nil))
+                var loadedPeerIds = Set<PeerId>()
+                for (peerIndex, peerId) in peerIds.enumerated() where loadedPeerIds.insert(peerId).inserted {
+                    if case let .message(index, messageIndex)? = postbox.chatListTable.getEntry(peerId: peerId, messageHistoryTable: postbox.messageHistoryTable, peerChatInterfaceStateTable: postbox.peerChatInterfaceStateTable) {
+                        let updatedIndex = ChatListIndex(pinningIndex: asPinned ? UInt16(peerIndex) : nil, messageIndex: index.messageIndex)
+                        loadedMessages.append(.IntermediateMessageEntry(index: updatedIndex, messageIndex: messageIndex))
                     }
                 }
                 loadedMessages.sort(by: { $0.entryIndex < $1.entryIndex })
@@ -443,6 +433,7 @@ private final class ChatListViewSpaceState {
         var hasUpdates = false
         var hadRemovals = false
         var globalNotificationSettings: PostboxGlobalNotificationSettings?
+        var deferredPeerEntries: [PeerId: MutableChatListEntry] = [:]
         for (groupId, operations) in transaction.chatListOperations {
             inner: for operation in operations {
                 switch operation {
@@ -494,19 +485,10 @@ private final class ChatListViewSpaceState {
                             hadRemovals = true
                         }
                     case let .peers(peerIds, asPinned):
-                        if let peerIndex = peerIds.firstIndex(of: index.messageIndex.id.peerId) {
-                            var updatedIndex = index
-                            if asPinned {
-                                updatedIndex = ChatListIndex(pinningIndex: UInt16(peerIndex), messageIndex: index.messageIndex)
-                            }
-                            if self.add(entry: .IntermediateMessageEntry(index: updatedIndex, messageIndex: messageIndex)) {
-                                hasUpdates = true
-                            } else {
-                                hasUpdates = true
-                                hadRemovals = true
-                            }
-                        } else {
-                            continue inner
+                        let peerId = index.messageIndex.id.peerId
+                        if let peerIndex = peerIds.firstIndex(of: peerId) {
+                            let updatedIndex = ChatListIndex(pinningIndex: asPinned ? UInt16(peerIndex) : nil, messageIndex: index.messageIndex)
+                            deferredPeerEntries[peerId] = .IntermediateMessageEntry(index: updatedIndex, messageIndex: messageIndex)
                         }
                     }
                 case let .InsertHole(hole):
@@ -534,15 +516,10 @@ private final class ChatListViewSpaceState {
                                 }
                             }
                         }
-                    case let .peers(peerIds, asPinned):
+                    case .peers:
                         for index in indices {
-                            if let peerIndex = peerIds.firstIndex(of: index.messageIndex.id.peerId) {
-                                var updatedIndex = index
-                                if asPinned {
-                                    updatedIndex = ChatListIndex(pinningIndex: UInt16(peerIndex), messageIndex: index.messageIndex)
-                                }
-                                
-                                if self.orderedEntries.remove(index: MutableChatListEntryIndex(index: updatedIndex, isMessage: true)) {
+                            for entryIndex in self.orderedEntries.indicesForPeerId(index.messageIndex.id.peerId) ?? [] {
+                                if self.orderedEntries.remove(index: entryIndex) {
                                     hasUpdates = true
                                     hadRemovals = true
                                 }
@@ -564,6 +541,12 @@ private final class ChatListViewSpaceState {
                         break
                     }
                 }
+            }
+        }
+        for entry in deferredPeerEntries.values {
+            hasUpdates = true
+            if !self.add(entry: entry) {
+                hadRemovals = true
             }
         }
         
