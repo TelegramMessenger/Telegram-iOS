@@ -1,11 +1,15 @@
 #![forbid(unsafe_code)]
 
 mod buffer;
+pub mod byte_ranges;
 pub mod collections;
 pub mod host;
 pub mod item_cache;
 pub mod key;
 pub mod key_probe;
+pub mod media_cipher;
+pub mod media_file;
+pub mod media_file_map;
 pub mod metadata;
 pub mod ordered_list;
 pub mod postbox;

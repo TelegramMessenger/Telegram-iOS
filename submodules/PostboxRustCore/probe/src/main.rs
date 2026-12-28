@@ -2,6 +2,7 @@
 
 mod keys;
 mod lists;
+mod media;
 mod queries;
 mod storage;
 
@@ -205,6 +206,12 @@ impl Probe {
             "databasechecks" => Ok(keys::checks(&self.directory, op)),
             "walnext" => Ok(keys::wal(&self.directory, op)),
             "snapshotnext" => Ok(keys::snapshot(&self.directory, op)),
+            "partial" => Ok(media::partial(&self.directory, op)),
+            "partialnext" => Ok(media::partial_next(&self.directory, op)),
+            "encryption" => Ok(media::encryption(&self.directory, op)),
+            "fetch" if op[1] == "reentry" => Ok(media::reentry(&self.directory, &bytes(&op[2]))),
+            "p2mediaa" => Ok(media::scenario(&self.directory, text(&op[1]))),
+            "p2mediab" => Ok(media::file_scenario(&self.directory, text(&op[1]))),
             name => unsupported(name),
         }
     }
