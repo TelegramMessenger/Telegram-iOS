@@ -4,13 +4,13 @@ The implementation under test is TelegramCore tree `a7449d315b1c19a110b715d5a279
 
 ## Rust-driven measurement
 
-The linked suite has 4,247 Rust tests in 611 modules. The tests hold the inputs, order and expected values. Thin Swift bindings only call the compiled module.
+The linked suite has 4,277 Rust tests in 625 modules. The tests hold the inputs, order and expected values. Thin Swift bindings only call the compiled module.
 
 | TelegramCore lines on the simulator | Lines | Share |
 |---|---:|---:|
 | Instrumented | 203,451 | 100% |
-| Hit by Rust tests | 200,887 | 98.74% |
-| Not hit, with a reason | 2,564 | 1.26% |
+| Hit by Rust tests | 201,332 | 98.96% |
+| Not hit, with a reason | 2,119 | 1.04% |
 | Not hit, without a reason | 0 | 0% |
 
 All 854 instrumented files have hits. Ten more files have no instrumented code. The total joins several runs of the same production sources. The [Rust-only inventory](rust-gaps.csv) excludes earlier Swift test profiles and standalone extracts.
@@ -19,19 +19,25 @@ All 854 instrumented files have hits. Ten more files have no instrumented code. 
 
 | Category | Lines | Meaning |
 |---|---:|---|
-| dead-code | 1,179 | No caller, or an earlier check always wins |
-| crash-guard | 669 | Stops the process in a debug build |
-| impossible-type | 427 | The types cannot hold the needed value |
+| dead-code | 1,233 | No caller, or an earlier check always wins |
+| impossible-type | 477 | The types cannot hold the needed value |
 | released-self | 182 | The owner is released and its work disposed first |
+| crash-guard | 106 | Follows a check that stops the process in a debug build |
+| race | 29 | Needs an ordering or a chance value that no test controls |
 | other-platform | 27 | Runs only on another system or version. The macOS run covers three of these |
-| race | 21 | Needs an ordering or a chance value that no test controls |
 | long-timer | 13 | A fixed 20-minute delay |
+| system-failure | 12 | Needs the system's random source to fail |
 | debug-only | 12 | Needs a launch argument, or runs only in release builds |
-| system-failure | 6 | Needs the system's random source to fail |
 
-These add up to 2,536 lines. Another 28 lines are hit, but the coverage report leaves them out because their counters overflow. The reasons come from reading the source. A second reader checked the dead-code, impossible-type, race and long-timer groups, and every line shown to be reachable got a test. Crash guards were only sampled. A line hit alone does not prove that every outcome is checked.
+These add up to 2,091 lines. Another 28 lines are hit, but the coverage report leaves them out because their counters overflow. The reasons come from reading the source. A second reader checked the dead-code, impossible-type, race and long-timer groups, and every line shown to be reachable got a test. The reasons written with the crash checks had no second reader.
 
-The complete suite last ran on the simulator with eight tests at a time. Of 4,308 finished tests, 4,306 passed. The two failures came from timing under that load. One had a cause in the test, which is fixed. The other, `a_push_for_an_unstored_channel_asks_its_difference_from_pts_one`, passes alone and its cause is not known. An earlier full run had one more failure of this kind, in `editing_a_cloud_message_with_a_secretly_pre_uploaded_document_sends_the_text_without_media`. Use at most four tests at a time.
+Suites whose name ends in `_traps` check the places where a debug build stops the process. Each input runs in its own process, and the test expects the file, line and message of the stop. The profile is written continuously, so the lines up to the stop count. The compiler also marks the lines after a stop as run. They are not counted here unless another test runs them.
+
+A line hit alone does not prove that every outcome is checked.
+
+The 14 modules with crash checks were added later and ran on the simulator separately: all 30 tests passed.
+
+The complete suite last ran on the simulator before that with eight tests at a time. Of 4,308 finished tests, 4,306 passed. The two failures came from timing under that load. One had a cause in the test, which is fixed. The other, `a_push_for_an_unstored_channel_asks_its_difference_from_pts_one`, passes alone and its cause is not known. An earlier full run had one more failure of this kind, in `editing_a_cloud_message_with_a_secretly_pre_uploaded_document_sends_the_text_without_media`. Use at most four tests at a time.
 
 Two transcription modules run only on macOS. [FINDINGS.md](FINDINGS.md) lists behavior that looks wrong. The tests record it as it is now.
 

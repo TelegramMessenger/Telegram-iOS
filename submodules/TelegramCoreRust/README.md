@@ -20,6 +20,8 @@ The linked target replays the supported ordinary records from 59 suites. Each su
 
 Suites whose name ends in `_wait` sit through real delays of up to two minutes in production code. Their timeout is 300 seconds instead of 120. The simulator runs standalone, without system services such as the file type database, so a test must not depend on them.
 
+Suites whose name ends in `_traps` send one input per process. The expected observation is `{"trap": [file, line, message]}`, taken from the stop of a debug build. A crash in API serialization has no file or line, so both are null. A candidate returns the same object without crashing.
+
 Some bindings observe the Swift code through reflection, replaced system methods or log lines. A candidate has to return the same observations for those suites in its own way.
 
 For a simulator build, add `--@build_bazel_rules_swift//swift:per_module_swiftcopt=@@//submodules/TelegramCoreRust:TelegramCoreRustTestsLib=-DRUST_REFERENCE` to the instrumented Bazel build. Use the resulting simulator bundle, set `TELEGRAM_CORE_SIMULATOR` to an existing simulator UDID and set `TELEGRAM_CORE_PROFILES` to a fresh empty worktree-local directory. Run the same Cargo command with `-- --test-threads=1`. Merge only the raw profiles from that directory using llvm-profdata, export LCOV from that bundle using llvm-cov and run the following commands.
@@ -66,7 +68,7 @@ The offline privacy and session tests use scripted transport replies and isolate
 ## Replay from this directory
 
 ```sh
-python3 -B -m unittest test_runner test_coverage
+python3 -B -m unittest test_runner test_coverage test_traps
 python3 -B run.py
 python3 -B run.py --release
 python3 -B run.py sequence batches currency reference

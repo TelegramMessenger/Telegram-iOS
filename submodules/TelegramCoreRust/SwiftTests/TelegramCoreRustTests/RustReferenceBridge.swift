@@ -33,6 +33,20 @@ final class RustReferenceBridge: OfflineAccountCase {
         }
         let observe: ([String: Any]) throws -> Any
         switch suite {
+        case "linked-x6_values_traps": observe = observeLinkedX6ValuesTraps
+        case "linked-x6_login_traps": observe = observeLinkedX6LoginTraps
+        case "linked-x6_flows": observe = { try observeLinkedX6Flows($0, host: self) }
+        case "linked-x6_account_traps": observe = { try observeLinkedX6AccountTraps($0, host: self) }
+        case "linked-x5_sync_traps": observe = { try observeLinkedX5SyncTraps($0, host: self) }
+        case "linked-x5_pure_traps": observe = observeLinkedX5PureTraps
+        case "linked-x5_exec_traps": observe = { try observeLinkedX5ExecTraps($0, host: self) }
+        case "linked-x4_state_traps": observe = { try observeLinkedX4StateTraps($0, host: self) }
+        case "linked-x3_state_traps": observe = { try observeLinkedX3StateTraps($0, host: self) }
+        case "linked-x3_secret_traps": observe = { try observeLinkedX3SecretTraps($0, host: self) }
+        case "linked-x3_holes_traps": observe = { try observeLinkedX3HolesTraps($0, host: self) }
+        case "linked-x2_stores_traps": observe = { try observeLinkedX2StoresTraps($0, host: self) }
+        case "linked-x2_codecs_traps": observe = observeLinkedX2CodecsTraps
+        case "linked-x1_data_traps": observe = { try observeLinkedX1DataTraps($0, host: self) }
         case "linked-r8_account": observe = { try observeLinkedR8Account($0, host: self) }
         case "linked-z9_transcription": observe = { try observeLinkedZ9Transcription($0, host: self) }
         case "linked-z8d_secureid_text": observe = { try observeLinkedZ8dSecureidText($0, host: self) }

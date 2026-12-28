@@ -1,12 +1,23 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 
 
+TRAP = re.compile(r"((?:TelegramCore|Postbox)/[\w+]+\.swift):(\d+): (?:Fatal error|Assertion failed|Precondition failed)(?:: ([^\n]*))?")
+SERIALIZATION_TRAP = re.compile(r"^TelegramApi: [^\n]* has its flag bit set but no value$", re.M)
+
+
 def exchange(suite, inputs):
+    if suite.endswith("_traps"):
+        return [run(suite, [item], traps=True) for item in inputs]
+    return run(suite, inputs)
+
+
+def run(suite, inputs, traps=False):
     bundle = Path(os.environ["TELEGRAM_CORE_LINKED_BUNDLE"]).resolve(strict=True)
     developer = Path(os.environ.get("DEVELOPER_DIR", "/Applications/Xcode.app/Contents/Developer"))
     simulator = os.environ.get("TELEGRAM_CORE_SIMULATOR")
@@ -25,7 +36,7 @@ def exchange(suite, inputs):
         if profiles:
             output = Path(profiles).resolve()
             output.mkdir(parents=True, exist_ok=True)
-            child["LLVM_PROFILE_FILE"] = str(output / (home.name + "-%p.profraw"))
+            child["LLVM_PROFILE_FILE"] = str(output / (home.name + ("-%c%p.profraw" if traps else "-%p.profraw")))
         if simulator:
             env.update({"SIMCTL_CHILD_" + key: value for key, value in child.items()})
             command = [developer / "usr/bin/simctl", "spawn", "-s", simulator,
@@ -40,6 +51,15 @@ def exchange(suite, inputs):
         result = subprocess.run(command, cwd=home, env=env, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300 if suite.endswith("_wait") else 120)
         response = home / "outputs.json"
+        if traps:
+            text = result.stdout.decode(errors="replace")
+            found = TRAP.search(text)
+            if result.returncode and found and not response.is_file():
+                return {"trap": [found[1], int(found[2]), found[3] or ""]}
+            serialization = SERIALIZATION_TRAP.search(text)
+            if result.returncode and serialization and not response.is_file():
+                return {"trap": [None, None, serialization[0]]}
+            raise RuntimeError("no trap: " + text)
         if result.returncode or not response.is_file():
             raise RuntimeError(result.stdout.decode(errors="replace"))
         return json.loads(response.read_text(encoding="utf-8"))

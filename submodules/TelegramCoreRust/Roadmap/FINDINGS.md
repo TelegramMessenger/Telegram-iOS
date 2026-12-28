@@ -240,3 +240,9 @@ These come from writing the tests. Each needs a check before anyone acts on it. 
 - TelegramEngine/Calls/GroupCalls.swift ~4853: the server's live chat limits never parse, because JSON numbers arrive as Double
 - TelegramEngine/Peers/ChatListFiltering.swift:1910-1917: a new folder order is never stored when the server answers, because the handler runs after completion
 - TelegramEngine/Stickers/SearchStickers.swift ~190-214: only the first recent sticker with a display text is considered, even when it does not match the emoji (read)
+
+### Found by the crash tests
+
+- SyncCore/SyncCore_TelegramMediaFile.swift:100-101: StickerPackReference.tonGifts is stored as 6, but 6 is read back as iconChannelStatusEmoji (7 is tonGifts), and storing that value again stops the process. The Codable encoder stops the process on tonGifts directly (127-128). Not checked whether the app stores such a value through these encoders (read)
+- State/PendingMessageManager.swift ~1406: pending forwards are grouped by destination, not by source chat, so two queued forwards from different chats to one chat share a batch. A debug build stops there (pinned by a test); a release build would fail the whole batch (read). Not checked how often the app queues such a pair
+- State/CallSessionManager.swift 1137,1269,1313: after a discarded call loses its last subscriber, its context is removed but contextIdByStableId keeps the id, so a late update for that call stops a debug build; release ignores it (pinned by a test). Not checked whether the server sends such updates

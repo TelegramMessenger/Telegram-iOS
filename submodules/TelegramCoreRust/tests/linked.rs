@@ -1057,6 +1057,34 @@ mod wallet_tonconnect;
 mod web_previews;
 #[path = "linked/web_views.rs"]
 mod web_views;
+#[path = "linked/x1_data_traps.rs"]
+mod x1_data_traps;
+#[path = "linked/x2_codecs_traps.rs"]
+mod x2_codecs_traps;
+#[path = "linked/x2_stores_traps.rs"]
+mod x2_stores_traps;
+#[path = "linked/x3_holes_traps.rs"]
+mod x3_holes_traps;
+#[path = "linked/x3_secret_traps.rs"]
+mod x3_secret_traps;
+#[path = "linked/x3_state_traps.rs"]
+mod x3_state_traps;
+#[path = "linked/x4_state_traps.rs"]
+mod x4_state_traps;
+#[path = "linked/x5_exec_traps.rs"]
+mod x5_exec_traps;
+#[path = "linked/x5_pure_traps.rs"]
+mod x5_pure_traps;
+#[path = "linked/x5_sync_traps.rs"]
+mod x5_sync_traps;
+#[path = "linked/x6_account_traps.rs"]
+mod x6_account_traps;
+#[path = "linked/x6_flows.rs"]
+mod x6_flows;
+#[path = "linked/x6_login_traps.rs"]
+mod x6_login_traps;
+#[path = "linked/x6_values_traps.rs"]
+mod x6_values_traps;
 #[path = "linked/z1_exec_chan_acct.rs"]
 mod z1_exec_chan_acct;
 #[path = "linked/z1_exec_history.rs"]
