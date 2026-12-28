@@ -140,6 +140,7 @@ final class ProfileEditCardView: UIView {
                 isOneLineWhenUnfocused: false,
                 characterLimit: blocksAtLimit ? characterLimit : nil,
                 formatMenuAvailability: formatMenu,
+                convertsTypedMarkdown: formatMenu != .none,
                 lockedFormatAction: {},
                 present: { _ in },
                 paste: { _ in }

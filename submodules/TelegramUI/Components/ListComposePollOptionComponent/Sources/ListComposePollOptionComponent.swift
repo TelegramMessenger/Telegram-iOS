@@ -126,6 +126,7 @@ public final class ListComposePollOptionComponent: Component {
     public let canAdd: Bool
     public let attachment: Attachment?
     public let formattingAvailable: Bool
+    public let convertsTypedMarkdown: Bool
     public let emptyLineHandling: TextFieldComponent.EmptyLineHandling
     public let returnKeyType: UIReturnKeyType
     public let returnKeyAction: (() -> Void)?
@@ -156,6 +157,7 @@ public final class ListComposePollOptionComponent: Component {
         canAdd: Bool = false,
         attachment: Attachment? = nil,
         formattingAvailable: Bool = false,
+        convertsTypedMarkdown: Bool = false,
         emptyLineHandling: TextFieldComponent.EmptyLineHandling,
         returnKeyType: UIReturnKeyType = .next,
         returnKeyAction: (() -> Void)? = nil,
@@ -185,6 +187,7 @@ public final class ListComposePollOptionComponent: Component {
         self.canAdd = canAdd
         self.attachment = attachment
         self.formattingAvailable = formattingAvailable
+        self.convertsTypedMarkdown = convertsTypedMarkdown
         self.emptyLineHandling = emptyLineHandling
         self.returnKeyType = returnKeyType
         self.returnKeyAction = returnKeyAction
@@ -244,6 +247,9 @@ public final class ListComposePollOptionComponent: Component {
             return false
         }
         if lhs.formattingAvailable != rhs.formattingAvailable {
+            return false
+        }
+        if lhs.convertsTypedMarkdown != rhs.convertsTypedMarkdown {
             return false
         }
         if lhs.emptyLineHandling != rhs.emptyLineHandling {
@@ -653,6 +659,7 @@ public final class ListComposePollOptionComponent: Component {
                     emptyLineHandling: component.emptyLineHandling,
                     externalHandlingForMultilinePaste: true,
                     formatMenuAvailability: component.formattingAvailable ? .available([.bold, .italic, .strikethrough, .underline, .monospace, .spoiler, .link]) : .none,
+                    convertsTypedMarkdown: component.convertsTypedMarkdown,
                     returnKeyType: component.returnKeyType,
                     lockedFormatAction: {
                     },
