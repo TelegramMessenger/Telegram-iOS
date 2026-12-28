@@ -16,22 +16,22 @@ func observeLinkedNetmoreManager(_ input: [String: Any], host: OfflineAccountCas
         let engine = LinkedNetmoreEngine()
         let network = Network.makeForTesting(engine: engine, basePath: account.basePath, encryptionProvider: SessionContractEncryptionProvider())
         let log = LinkedNetmoreLog()
+        let acquisitions = LinkedNetmoreLog()
         var manager: MultiplexedRequestManager? = network.multiplexedRequestManager
         var disposables: [String: Disposable] = [:]
         defer {
-            for disposable in disposables.values {
-                disposable.dispose()
-            }
+            for disposable in disposables.values { disposable.dispose() }
         }
         for a in input["actions"] as! [[Any]] {
             switch a[0] as! String {
             case "ownManager":
                 if a[1] as! Bool {
                     let worker = try host.first(network.download(datacenterId: 2, isMedia: true, tag: nil))
-                    manager = MultiplexedRequestManager(takeWorker: { _, _, _ in worker })
-                } else {
-                    manager = MultiplexedRequestManager(takeWorker: { _, _, _ in nil })
-                }
+                    manager = MultiplexedRequestManager(takeWorker: { target, _, _ in
+                        acquisitions.add(target.description)
+                        return worker
+                    })
+                } else { manager = MultiplexedRequestManager(takeWorker: { _, _, _ in nil }) }
             case "release":
                 manager = nil
             case "request":
@@ -52,17 +52,11 @@ func observeLinkedNetmoreManager(_ input: [String: Any], host: OfflineAccountCas
             case "description":
                 trace.append(linkedNetmoreTarget(a[1]).description)
             case "await":
-                if !engine.wait("upload.saveFilePart", count: a[1] as! Int) {
-                    trace.append("timeout waiting for \(a[1]) requests")
-                }
+                if !engine.wait("upload.saveFilePart", count: a[1] as! Int) { trace.append("timeout waiting for \(a[1]) requests") }
             case "awaitEvents":
-                if !log.wait(a[1] as! Int) {
-                    trace.append("timeout waiting for events \(a[1])")
-                }
+                if !log.wait(a[1] as! Int) { trace.append("timeout waiting for events \(a[1])") }
             case "awaitDisposed":
-                if !engine.waitDisposed("upload.saveFilePart", index: a[1] as! Int) {
-                    trace.append("timeout waiting for disposal \(a[1])")
-                }
+                if !engine.waitDisposed("upload.saveFilePart", index: a[1] as! Int) { trace.append("timeout waiting for disposal \(a[1])") }
             case "reply":
                 if !engine.succeed("upload.saveFilePart", a[1] as! Int, linkedNetmoreBytes(a[2])) {
                     trace.append("no usable request \(a[1])")
@@ -71,6 +65,10 @@ func observeLinkedNetmoreManager(_ input: [String: Any], host: OfflineAccountCas
                 if !engine.fail("upload.saveFilePart", a[1] as! Int, code: a[2] as! Int, text: a[3] as! String) {
                     trace.append("no request \(a[1])")
                 }
+            case "acquisitions":
+                trace.append(acquisitions.take())
+            case "waitSeconds":
+                Thread.sleep(forTimeInterval: a[1] as! Double)
             case "settle":
                 Thread.sleep(forTimeInterval: 0.3)
             case "sent":

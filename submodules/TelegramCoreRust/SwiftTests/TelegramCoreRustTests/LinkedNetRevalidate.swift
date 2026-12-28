@@ -4,7 +4,7 @@ import Postbox
 import SwiftSignalKit
 @testable import TelegramCore
 
-private final class LinkedRevalidateBox {
+final class LinkedRevalidateBox {
     private let lock = NSLock()
     private var values: [String: Any] = [:]
     private var signals: [String: DispatchSemaphore] = [:]
@@ -12,9 +12,7 @@ private final class LinkedRevalidateBox {
     func signal(_ name: String) -> DispatchSemaphore {
         lock.lock()
         defer { lock.unlock() }
-        if let value = signals[name] {
-            return value
-        }
+        if let value = signals[name] { return value }
         let value = DispatchSemaphore(value: 0)
         signals[name] = value
         return value
@@ -34,9 +32,7 @@ private final class LinkedRevalidateBox {
     }
 }
 
-private func linkedRevalidateLong(_ value: Any?) -> Int64 {
-    return (value as! NSNumber).int64Value
-}
+private func linkedRevalidateLong(_ value: Any?) -> Int64 { return (value as! NSNumber).int64Value }
 
 private func linkedRevalidatePeer(_ value: Any) -> PeerReference {
     let spec = value as! [Any]
@@ -49,9 +45,7 @@ private func linkedRevalidatePeer(_ value: Any) -> PeerReference {
 
 private func linkedRevalidatePack(_ value: Any) -> StickerPackReference {
     let spec = value as! [Any]
-    if spec[0] as! String == "id" {
-        return .id(id: linkedRevalidateLong(spec[1]), accessHash: linkedRevalidateLong(spec[2]))
-    }
+    if spec[0] as! String == "id" { return .id(id: linkedRevalidateLong(spec[1]), accessHash: linkedRevalidateLong(spec[2])) }
     return .name(spec[1] as! String)
 }
 
@@ -103,9 +97,7 @@ private func linkedRevalidateMessageId(_ value: [String: Any]) -> MessageId {
 
 private func linkedRevalidateMessage(_ value: Any) -> MessageReference {
     let spec = value as! [String: Any]
-    if spec["none"] != nil {
-        return MessageReference(content: .none)
-    }
+    if spec["none"] != nil { return MessageReference(content: .none) }
     return MessageReference(content: .message(peer: linkedRevalidatePeer(spec["peer"]!), author: nil, id: linkedRevalidateMessageId(spec), timestamp: 100, incoming: true, secret: spec["secret"] as? Bool ?? false, threadId: (spec["thread"] as? NSNumber)?.int64Value))
 }
 
@@ -146,9 +138,7 @@ private func linkedRevalidateDescribe(_ result: RevalidatedMediaResource) -> [An
     var updated: Any = NSNull()
     if case let .avatar(peer, resource) = result.updatedReference {
         updated = ["avatar", peer.id.id._internalGetInt64Value(), resource.id.stringRepresentation] as [Any]
-    } else if result.updatedReference != nil {
-        updated = "other"
-    }
+    } else if result.updatedReference != nil { updated = "other" }
     let reference = (result.updatedResource as? TelegramCloudMediaResourceWithFileReference)?.fileReference
     return ["ok", result.updatedResource.id.stringRepresentation, reference.map { Array($0) as Any } ?? NSNull(), updated]
 }
@@ -167,12 +157,8 @@ private func linkedRevalidateStored(_ value: [String: Any]) -> Peer {
 }
 
 private func linkedRevalidateReply(_ value: Any) -> ScriptedEngine.Reply {
-    if let text = value as? String {
-        return .error(text)
-    }
-    if let bytes = value as? [UInt8] {
-        return .value(Data(bytes))
-    }
+    if let text = value as? String { return .error(text) }
+    if let bytes = value as? [UInt8] { return .value(Data(bytes)) }
     let value = value as! [String: Any]
     let group = DispatchGroup()
     return .after(group, delay: .milliseconds(value["delay"] as! Int), Data(value["bytes"] as! [UInt8]))
@@ -210,13 +196,9 @@ func observeLinkedNetRevalidate(_ input: [String: Any], host: OfflineAccountCase
                 let id = linkedRevalidateMessageId(a[1] as! [String: Any])
                 trace.append(try host.first(account.postbox.transaction { transaction -> [Any] in
                     return (transaction.getMessage(id)?.media ?? []).map { media -> Any in
-                        guard let file = media as? TelegramMediaFile else {
-                            return "other"
-                        }
+                        guard let file = media as? TelegramMediaFile else { return "other" }
                         let validated = file.attributes.filter { attribute in
-                            if case .hintIsValidated = attribute {
-                                return true
-                            }
+                            if case .hintIsValidated = attribute { return true }
                             return false
                         }.count
                         let reference = (file.resource as? CloudDocumentMediaResource)?.fileReference
@@ -237,9 +219,7 @@ func observeLinkedNetRevalidate(_ input: [String: Any], host: OfflineAccountCase
                 let name = a[1] as! String
                 if box.signal(name).wait(timeout: .now() + 20) == .timedOut {
                     trace.append("timeout")
-                } else {
-                    trace.append(box.get(name))
-                }
+                } else { trace.append(box.get(name)) }
             case "peek":
                 try settle(0.3)
                 trace.append(box.get(a[1] as! String))

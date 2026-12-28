@@ -118,6 +118,7 @@ fn audio_validation_and_server_errors_match_the_shared_records() {
 mod stream {
     use super::*;
     use serde_json::Value;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn event(source: &str, id: i64, text: &str, pending: bool) -> Value {
         json!({"source":source,"id":id,"text":text,"pending":pending})
@@ -128,6 +129,42 @@ mod stream {
             invoke("transcription-stream", json!({"actions":actions})),
             expected
         );
+    }
+
+    fn disposal(
+        actions: &[Value],
+        cancel_after_values: u32,
+        on_request_dispose: &[Value],
+        after_dispose: &[Value],
+    ) -> Value {
+        json!({
+            "probe": "disposal",
+            "actions": actions,
+            "cancelAfterValues": cancel_after_values,
+            "onRequestDispose": on_request_dispose,
+            "afterDispose": after_dispose
+        })
+    }
+
+    fn file_request(upload_reply: Value, rpc_reply: &str, initial_cooldown: i32) -> Value {
+        json!({
+            "kind": "transcribe",
+            "header": "OggS",
+            "padding": 12,
+            "duration": 5,
+            "initialCooldown": initial_cooldown,
+            "replies": {
+                "upload.saveFilePart": [upload_reply],
+                "messages.transcribeAudioFile": [rpc_reply]
+            }
+        })
+    }
+
+    fn unix_seconds() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
     }
 
     #[test]
@@ -195,5 +232,162 @@ mod stream {
             ],
             json!([[5, "working", true], ["error", "failed"]]),
         );
+    }
+
+    #[test]
+    fn request_completion_after_a_pending_value_leaves_matching_updates_active() {
+        check(
+            &[
+                event("request", 72, "draft", true),
+                json!({"complete": "request"}),
+                event("update", 73, "other final", false),
+                event("update", 72, "accepted final", false),
+            ],
+            json!([
+                [72, "draft", true],
+                [72, "accepted final", false],
+                ["completed"]
+            ]),
+        );
+    }
+
+    #[test]
+    fn cancelling_before_a_reply_disposes_both_sources_without_a_terminal_event() {
+        let late = [
+            event("request", 51, "late acknowledgment", true),
+            event("update", 51, "late final", false),
+        ];
+        assert_eq!(
+            invoke("transcription-stream", disposal(&[], 0, &[], &late)),
+            json!([["disposed", "request"], ["disposed", "update"]])
+        );
+    }
+
+    #[test]
+    fn cancelling_from_a_pending_callback_ignores_reentrant_replies_and_updates() {
+        let id = -400;
+        let input = disposal(
+            &[event("request", id, "pending", true)],
+            1,
+            &[
+                event("request", id, "reentrant acknowledgment", true),
+                event("update", id, "reentrant final", false),
+                json!({"error": "TRANSCRIPTION_FAILED"}),
+            ],
+            &[event("update", id, "late final", false)],
+        );
+        assert_eq!(
+            invoke("transcription-stream", input),
+            json!([
+                [id, "pending", true],
+                ["disposed", "request"],
+                ["disposed", "update"]
+            ])
+        );
+    }
+
+    #[test]
+    fn language_rpc_failure_completes_before_the_unanswered_request_deadline() {
+        let observations = batch(
+            "transcription-stream",
+            &[
+                json!({"probe": "languages", "errors": ["LANGUAGE_UNAVAILABLE"]}),
+                json!({"probe": "languages", "errors": []}),
+            ],
+        );
+        for observation in &observations {
+            assert_eq!(observation["rpcCalls"], json!(1));
+            assert_eq!(observation["trace"], json!([["next", []], ["completed"]]));
+        }
+        let error_ms = observations[0]["elapsedMilliseconds"].as_u64().unwrap();
+        let timeout_ms = observations[1]["elapsedMilliseconds"].as_u64().unwrap();
+        assert!(
+            error_ms < 1_900,
+            "RPC failure completed after {error_ms} ms"
+        );
+        assert!(
+            (1_900..10_000).contains(&timeout_ms),
+            "unanswered request completed after {timeout_ms} ms"
+        );
+    }
+
+    #[test]
+    fn file_upload_and_non_flood_rpc_errors_preserve_the_existing_trial_state() {
+        let initial_cooldown = 1_900_000_000;
+        let uploaded = json!([0xb5, 0x75, 0x72, 0x99]);
+        let cases = [
+            (
+                json!("AUDIO_FILE_TOO_BIG"),
+                "TRANSCRIPTION_FAILED",
+                "generic",
+                0,
+            ),
+            (
+                uploaded.clone(),
+                "INPUT_FILE_INVALID",
+                "inputFileInvalid",
+                1,
+            ),
+            (
+                uploaded.clone(),
+                "PREMIUM_ACCOUNT_REQUIRED",
+                "premiumRequired",
+                1,
+            ),
+            (uploaded, "FLOOD_WAIT_2147483648", "generic", 1),
+        ];
+        let inputs: Vec<_> = cases
+            .iter()
+            .map(|(upload, rpc, _, _)| file_request(upload.clone(), rpc, initial_cooldown))
+            .collect();
+        let outputs = batch("linked-z9_transcription", &inputs);
+        for ((_, stimulus, error, rpc_calls), output) in cases.into_iter().zip(outputs) {
+            assert_eq!(
+                output,
+                json!({
+                    "values": [],
+                    "error": error,
+                    "remainingCount": 0,
+                    "hasCooldown": true,
+                    "cooldownUntilTime": initial_cooldown,
+                    "uploadParts": 1,
+                    "rpcCalls": rpc_calls
+                }),
+                "{stimulus}"
+            );
+        }
+    }
+
+    #[test]
+    fn file_flood_wait_starts_at_the_wall_clock_and_clamps_at_int32_max() {
+        let uploaded = json!([0xb5, 0x75, 0x72, 0x99]);
+        let before = unix_seconds();
+        let outputs = batch(
+            "linked-z9_transcription",
+            &[
+                file_request(uploaded.clone(), "FLOOD_WAIT_0", 10),
+                file_request(uploaded, "FLOOD_WAIT_2147483647", 10),
+            ],
+        );
+        let after = unix_seconds();
+        let zero_wait = outputs[0]["cooldownUntilTime"].as_u64().unwrap();
+        assert!((before..=after).contains(&zero_wait), "{zero_wait}");
+        for (output, error, cooldown) in [
+            (&outputs[0], "limitExceeded(0)", zero_wait),
+            (&outputs[1], "limitExceeded(2147483647)", i32::MAX as u64),
+        ] {
+            assert_eq!(
+                output,
+                &json!({
+                    "values": [],
+                    "error": error,
+                    "remainingCount": 0,
+                    "hasCooldown": true,
+                    "cooldownUntilTime": cooldown,
+                    "uploadParts": 1,
+                    "rpcCalls": 1
+                })
+            );
+        }
     }
 }

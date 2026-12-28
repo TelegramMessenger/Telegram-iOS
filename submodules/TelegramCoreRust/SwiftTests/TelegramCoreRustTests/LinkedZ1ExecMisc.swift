@@ -17,9 +17,7 @@ private func z1PeerId(_ value: Any?) -> PeerId {
 }
 
 private func z1Reply(_ value: [String: Any]) -> ScriptedEngine.Reply {
-    if let error = value["error"] as? [Any] {
-        return .rpcError((error[0] as! NSNumber).int32Value, error[1] as! String)
-    }
+    if let error = value["error"] as? [Any] { return .rpcError((error[0] as! NSNumber).int32Value, error[1] as! String) }
     return .value(Data((value["ok"] as! [NSNumber]).map { $0.uint8Value }))
 }
 
@@ -44,9 +42,7 @@ private func observeRecorderWithQts() -> Any {
 private func observeRefreshDefaultClosures(_ input: [String: Any], host: OfflineAccountCase) throws -> Any {
     var result: [String: Any] = [:]
     try host.withAccount { account, engine in
-        for (method, replies) in input["replies"] as? [String: [[String: Any]]] ?? [:] {
-            engine.enqueue(method, replies.map(z1Reply))
-        }
+        for (method, replies) in input["replies"] as? [String: [[String: Any]]] ?? [:] { engine.enqueue(method, replies.map(z1Reply)) }
         let env = SyncCoreRefreshEnvironment(appConfigurationConfirmed: nil, transcriptionModelsEnabled: false)
         let schedule = TranscriptionModelsSchedule()
         var outcomes: [String] = []
@@ -76,9 +72,7 @@ private func observeOutboxHelpers() -> Any {
     let d1 = attempt.send(Signal<Int, MTRpcError>.fail(e1), logTag: "Test", describe: { "first" }).start()
     let d2 = attempt.send(Signal<Int, MTRpcError>.fail(e2), logTag: "Test", describe: { "second" }).start()
     var received: [String] = []
-    attempt.onTransient { err in
-        received.append("\(err.errorCode):\(err.errorDescription ?? "")")
-    }
+    attempt.onTransient { err in received.append("\(err.errorCode):\(err.errorDescription ?? "")") }
     d1.dispose()
     d2.dispose()
 
@@ -137,9 +131,40 @@ private func observeOutboxExecutorPaths(_ input: [String: Any], host: OfflineAcc
         let slot = SyncCoreOutboxLogSlot(tag: .savedGifs, peerId: peer, threadId: nil)
         let entry = SyncCoreOutboxEntry(slot: slot.lean, first: UInt64(indices.first ?? 0), last: UInt64(indices.last ?? 0))
 
-        queue.sync {
-            impl!.syncCoreOutboxSend(core!, token: SyncCoreToken(n: 9001), entry: entry, runner: nil)
+        if let release = input["releaseBeforeDelivery"] as? Bool {
+            let completed = DispatchSemaphore(value: 0)
+            let trace = LinkedNetmoreLog()
+            let runner = SyncCoreOutboxRunner(pick: .all, threadId: { ($0 as? SynchronizeChatInputStateOperation)?.threadId }, run: { _, picked, _, _ in
+                Signal { subscriber in
+                    trace.add(picked.map(\.tagLocalIndex))
+                    subscriber.putCompletion()
+                    completed.signal()
+                    return EmptyDisposable
+                }
+            })
+            weak var owner = impl
+            weak var recipient = core
+            let notifications = impl!.eventHub.notificationMessages.start(next: { trace.add(["notifications", $0.count] as [Any]) })
+            let reactions = impl!.eventHub.reactionNotifications.start(next: { trace.add(["reactions", $0.count] as [Any]) })
+            defer { notifications.dispose(); reactions.dispose() }
+            queue.sync {
+                impl!.syncCoreDispatch(core!, token: SyncCoreToken(n: 9004), events: AccountFinalStateEvents())
+                impl!.syncCoreOutboxSend(core!, token: SyncCoreToken(n: 9005), entry: entry, runner: runner)
+                result["answered"] = completed.wait(timeout: .now() + 10) == .success
+                if release {
+                    core = nil
+                    impl = nil
+                }
+            }
+            queue.sync {
+                result["ownerAlive"] = owner != nil
+                result["hostAlive"] = recipient != nil
+                result["trace"] = trace.take()
+            }
+            return
         }
+
+        queue.sync { impl!.syncCoreOutboxSend(core!, token: SyncCoreToken(n: 9001), entry: entry, runner: nil) }
 
         let seenIndices = Atomic<[Int32]>(value: [])
         let doneCompleteFirst = DispatchSemaphore(value: 0)
@@ -156,9 +181,7 @@ private func observeOutboxExecutorPaths(_ input: [String: Any], host: OfflineAcc
                 return .complete()
             }
         )
-        queue.sync {
-            impl!.syncCoreOutboxSend(core!, token: SyncCoreToken(n: 9002), entry: entry, runner: runnerCompleteFirst)
-        }
+        queue.sync { impl!.syncCoreOutboxSend(core!, token: SyncCoreToken(n: 9002), entry: entry, runner: runnerCompleteFirst) }
         let _ = doneCompleteFirst.wait(timeout: .now() + 10.0)
 
         let doneTransientFirst = DispatchSemaphore(value: 0)
@@ -175,15 +198,11 @@ private func observeOutboxExecutorPaths(_ input: [String: Any], host: OfflineAcc
                 }
             }
         )
-        queue.sync {
-            impl!.syncCoreOutboxSend(core!, token: SyncCoreToken(n: 9003), entry: entry, runner: runnerTransientFirst)
-        }
+        queue.sync { impl!.syncCoreOutboxSend(core!, token: SyncCoreToken(n: 9003), entry: entry, runner: runnerTransientFirst) }
         let _ = doneTransientFirst.wait(timeout: .now() + 10.0)
 
         let settled = DispatchSemaphore(value: 0)
-        queue.async {
-            settled.signal()
-        }
+        queue.async { settled.signal() }
         let _ = settled.wait(timeout: .now() + 10.0)
 
         result["indices"] = indices.map { Int($0) }
@@ -238,21 +257,15 @@ private func observeReadStatePaths(_ input: [String: Any], host: OfflineAccountC
         }
 
         let indexSlot = SyncCoreReadStateSlot(peerId: indexBasedPeer, threadId: nil)
-        queue.sync {
-            impl!.syncCoreReadStateSend(core!, token: SyncCoreToken(n: 8001), slot: indexSlot, request: .push(mark: 1000))
-        }
+        queue.sync { impl!.syncCoreReadStateSend(core!, token: SyncCoreToken(n: 8001), slot: indexSlot, request: .push(mark: 1000)) }
         let serverStateForIndex: PeerReadState = .idBased(maxIncomingReadId: 15, maxOutgoingReadId: 3, maxKnownId: 15, count: 0, markedUnread: false)
         let indexPlan = SyncCoreReadStatePlan.validated(key: indexSlot.key, mark: 1000, content: SyncCoreReadStateAnswerBox(.server(state: serverStateForIndex, resetEpoch: 0)))
-        queue.sync {
-            impl!.syncCoreReadStateCommit(core!, token: SyncCoreToken(n: 8002), plan: indexPlan)
-        }
+        queue.sync { impl!.syncCoreReadStateCommit(core!, token: SyncCoreToken(n: 8002), plan: indexPlan) }
 
         let keepSlot = SyncCoreReadStateSlot(peerId: keepLocalPeer, threadId: nil)
         let serverStateBehind: PeerReadState = .idBased(maxIncomingReadId: 10, maxOutgoingReadId: 8, maxKnownId: 25, count: 2, markedUnread: false)
         let keepPlan = SyncCoreReadStatePlan.validated(key: keepSlot.key, mark: 20, content: SyncCoreReadStateAnswerBox(.server(state: serverStateBehind, resetEpoch: 0)))
-        queue.sync {
-            impl!.syncCoreReadStateCommit(core!, token: SyncCoreToken(n: 8003), plan: keepPlan)
-        }
+        queue.sync { impl!.syncCoreReadStateCommit(core!, token: SyncCoreToken(n: 8003), plan: keepPlan) }
 
         let waitPostbox = DispatchSemaphore(value: 0)
         queue.sync {
@@ -269,9 +282,7 @@ private func observeReadStatePaths(_ input: [String: Any], host: OfflineAccountC
         }
         let _ = waitPostbox.wait(timeout: .now() + 10.0)
         let drainQueue = DispatchSemaphore(value: 0)
-        queue.async {
-            drainQueue.signal()
-        }
+        queue.async { drainQueue.signal() }
         let _ = drainQueue.wait(timeout: .now() + 10.0)
 
         let finalStates = try host.first(account.postbox.transaction { transaction -> [String: Any] in

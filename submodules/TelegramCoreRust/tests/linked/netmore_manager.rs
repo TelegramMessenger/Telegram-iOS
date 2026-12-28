@@ -197,3 +197,43 @@ fn nothing_is_sent_while_no_worker_can_be_had() {
     ]);
     assert_eq!(trace, vec![json!([]), json!([])]);
 }
+
+#[test]
+fn idle_worker_expires_while_a_busy_target_retains_its_worker() {
+    super::require_linked_backend();
+    let actions = vec![
+        json!(["ownManager", true]),
+        request("idle", main_dc(2), None, 1),
+        wait(1),
+        request("active", main_dc(3), None, 2),
+        wait(2),
+        reply(0),
+        json!(["awaitEvents", 1]),
+        request("warm", main_dc(2), None, 3),
+        wait(3),
+        json!(["acquisitions"]),
+        json!(["fail", 2, 400, "FILE_PART_INVALID"]),
+        json!(["awaitEvents", 2]),
+        json!(["waitSeconds", 1220.0]),
+        request("reuse", main_dc(3), None, 4),
+        wait(4),
+        request("cold", main_dc(2), None, 5),
+        wait(5),
+        json!(["acquisitions"]),
+        sent(),
+        json!(["events"]),
+    ];
+    let actual = crate::common::invoke("linked-netmore_idle_wait", json!({"actions": actions}));
+    assert_eq!(
+        actual,
+        json!([
+            ["dc2", "dc3"],
+            ["dc2"],
+            [1, 2, 3, 4, 5],
+            [
+                ["value", "idle", true],
+                ["error", "warm", 400, "FILE_PART_INVALID"]
+            ]
+        ])
+    );
+}

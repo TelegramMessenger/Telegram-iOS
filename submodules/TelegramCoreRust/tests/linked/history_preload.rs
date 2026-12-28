@@ -365,3 +365,20 @@ fn a_thread_item_fills_the_threads_own_history() {
     assert!(line.contains(", hasUnread: true, isMuted: false, isPriority: false, hole: "));
     assert!(line.ends_with("), isUpdated: true"));
 }
+
+#[test]
+fn releasing_the_manager_before_delayed_items_arrive_prevents_fetches() {
+    let actual = run(json!({
+        "users": [41, 42],
+        "steps": [
+            {"network": "online", "items": [unread(41, 100)], "settle": 100},
+            {"releaseManager": true, "items": [unread(42, 200)], "settle": 1600, "observe": true}
+        ]
+    }));
+    assert_eq!(actual["released"], true);
+    assert_eq!(
+        actual["observations"],
+        json!([{"requests": [], "media": []}])
+    );
+    assert_eq!(actual["logged"], json!([]));
+}

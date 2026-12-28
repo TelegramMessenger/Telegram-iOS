@@ -2,20 +2,29 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
-import TelegramApi
 @testable import TelegramCore
 
 func observeLinkedCoreChan(_ input: [String: Any], host: OfflineAccountCase) throws -> Any {
     let previousCap = SyncCoreHost.priorityCapMillis
     defer { SyncCoreHost.priorityCapMillis = previousCap }
-    if let cap = input["cap"] as? Int {
-        SyncCoreHost.priorityCapMillis = UInt64(cap)
-    }
+    SyncCoreHost.priorityCapMillis = (input["cap"] as? Int).map { UInt64($0) } ?? previousCap
     return try runLinkedCoreExec(input, host: host, extra: coreChanAction)
 }
 
 func coreChanAction(_ driver: CoreExecDriver, _ action: [Any]) throws -> Bool {
     switch action[0] as! String {
+    case "holdAccount":
+        let gate = ValuePromise(false)
+        _ = try driver.host.first(driver.manager!.addCustomOperation(gate.get() |> take(2)))
+        defer { gate.set(true) }
+        for step in action[1] as! [[Any]] { try driver.perform(step) }
+    case "drainChannel":
+        _ = try driver.host.first(driver.manager!.channelWorkSettled())
+    case "channelPeer":
+        driver.observations.append(try driver.transaction { transaction -> [Any] in
+            let peer = transaction.getPeer(coreExecPeerId(action[1])) as? TelegramChannel
+            return [peer != nil, peer?.accessHash.map { $0.value as Any } ?? NSNull()]
+        })
     case "online":
         driver.network.mockConnectionStatus = .online(proxyAddress: nil)
     case "reactions":
@@ -24,10 +33,7 @@ func coreChanAction(_ driver: CoreExecDriver, _ action: [Any]) throws -> Bool {
         driver.observations.append(try driver.transaction { transaction -> [Any] in
             let attribute = transaction.getMessage(messageId)?.attributes.compactMap { $0 as? ReactionsMessageAttribute }.first
             return (attribute?.reactions ?? []).map { reaction -> Any in
-                var emoji = ""
-                if case let .builtin(value) = reaction.value {
-                    emoji = value
-                }
+                let emoji = if case let .builtin(value) = reaction.value { value } else { "" }
                 return [emoji, Int(reaction.count), reaction.chosenOrder.map { $0 as Any } ?? NSNull()] as [Any]
             }
         })
@@ -35,6 +41,13 @@ func coreChanAction(_ driver: CoreExecDriver, _ action: [Any]) throws -> Bool {
         let resource = CloudPhotoSizeMediaResource(datacenterId: Int32(action[1] as! Int), photoId: Int64(action[2] as! Int), accessHash: Int64(action[3] as! Int), sizeSpec: action[4] as! String, size: nil, fileReference: Data())
         let data = driver.account.postbox.mediaBox.completedResourcePath(resource).flatMap { try? Data(contentsOf: URL(fileURLWithPath: $0)) }
         driver.observations.append(data.map { $0.map { Int($0) } as Any } ?? NSNull())
+    case "withMediaQueueHeld":
+        let queue = driver.account.postbox.mediaBox.dataQueue.queue
+        queue.suspend()
+        defer { queue.resume() }
+        for step in action[1] as! [[Any]] { try driver.perform(step) }
+    case "drainMediaQueue":
+        driver.account.postbox.mediaBox.dataQueue.sync {}
     case "channelChatState":
         let peerId = coreExecPeerId(action[1])
         driver.observations.append(try driver.transaction { transaction -> Any in
@@ -50,13 +63,10 @@ func coreChanAction(_ driver: CoreExecDriver, _ action: [Any]) throws -> Bool {
     case "waitText":
         let messageId = MessageId(peerId: coreExecPeerId(action[1]), namespace: Namespaces.Message.Cloud, id: Int32(action[2] as! Int))
         let text = action[3] as! String
-        try driver.wait("message text \(text)") {
-            (try? driver.transaction { $0.getMessage(messageId)?.text }) == text
-        }
+        try driver.wait("message text \(text)") { (try? driver.transaction { $0.getMessage(messageId)?.text }) == text }
     case "polledSoFar":
         driver.observations.append(driver.channelPollLogs[action[1] as! Int].with { $0 })
-    default:
-        return false
+    default: return false
     }
     return true
 }

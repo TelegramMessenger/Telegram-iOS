@@ -8,9 +8,7 @@ import XCTest
 
 private func r7fWait(_ condition: @escaping () -> Bool) {
     let deadline = Date(timeIntervalSinceNow: 25)
-    while !condition() && Date() < deadline {
-        RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
-    }
+    while !condition() && Date() < deadline { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
     XCTAssertTrue(condition())
 }
 
@@ -44,6 +42,7 @@ func observeLinkedR7Folders(_ input: [String: Any], host: OfflineAccountCase) th
             })
             engine.enqueue("updates.getDifference", [.value(Data(try XCTUnwrap(input["difference"] as? [UInt8])))])
             let started = AccountStateManager(accountPeerId: account.peerId, accountManager: manager, postbox: account.postbox, network: account.network, callSessionManager: nil, shouldKeepOnlinePresence: .single(false), peerInputActivityManager: nil, auxiliaryMethods: account.auxiliaryMethods, ignoresShortSentMessages: false, useLeanSyncCore: true)
+            account.network.mockConnectionStatus = .online(proxyAddress: nil)
             started.reset()
             stateManager = started
         }
@@ -62,9 +61,7 @@ func observeLinkedR7Folders(_ input: [String: Any], host: OfflineAccountCase) th
         ] as [String: Any]
         subscription.dispose()
         stateManager = nil
-        if let accountManager = accountManager {
-            host.drainManager(accountManager)
-        }
+        if let accountManager = accountManager { host.drainManager(accountManager) }
     }
     return out
 }

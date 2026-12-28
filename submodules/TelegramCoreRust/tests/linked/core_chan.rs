@@ -698,25 +698,156 @@ fn an_answer_for_a_channel_state_that_moved_meanwhile_is_refused_and_asked_again
     );
 }
 
+fn photo_difference(actions: Vec<Value>) -> Vec<Value> {
+    let mut schedule = vec![
+        json!(["push", too_long_push()]),
+        json!(["wait", CHANNEL_DIFF, 1]),
+    ];
+    schedule.extend(actions);
+    schedule.push(json!(["requests", [CHANNEL_DIFF]]));
+    let answer = page(
+        12,
+        45,
+        &[photo_post(5, C, 77, &[1, 2, 3])],
+        &[channel_chat(C)],
+        &[],
+    );
+    launched(
+        json!([channel_seed(10)]),
+        json!({CHANNEL_DIFF: [gated(answer, "photo")]}),
+        json!(schedule),
+    )
+}
+
 #[test]
 fn a_photo_post_in_a_channel_difference_keeps_its_inline_thumbnail() {
     assert_eq!(
-        launched(
-            json!([channel_seed(10)]),
-            json!({CHANNEL_DIFF: [ok(page(
-                12,
-                45,
-                &[photo_post(5, C, 77, &[1, 2, 3])],
-                &[channel_chat(C)],
-                &[]
-            ))]}),
+        photo_difference(vec![
+            json!(["release", "photo"]),
+            json!(["waitChannelState", ch(), 12]),
+            json!(["drainMediaQueue"]),
+            json!(["resource", 2, 77, 0, "s"]),
+            json!(["messages", ch()]),
+        ]),
+        vec![
+            json!([1, 2, 3]),
+            json!([[5, "", T + 5, 68, 257]]),
+            json!({CHANNEL_DIFF: [channel_request(C, 10)]}),
+        ]
+    );
+}
+
+#[test]
+fn a_channel_photo_post_commits_while_its_inline_thumbnail_write_is_held() {
+    assert_eq!(
+        photo_difference(vec![
             json!([
-                ["push", too_long_push()],
-                ["waitChannelState", ch(), 12],
-                ["resource", 2, 77, 0, "s"],
-                ["messages", ch()]
-            ])
-        ),
-        vec![json!([1, 2, 3]), json!([[5, "", T + 5, 68, 257]])]
+                "withMediaQueueHeld",
+                [
+                    ["release", "photo"],
+                    ["waitChannelState", ch(), 12],
+                    ["channelChatState", ch()],
+                    ["messages", ch()],
+                    ["resource", 2, 77, 0, "s"],
+                ]
+            ]),
+            json!(["drainMediaQueue"]),
+            json!(["resource", 2, 77, 0, "s"]),
+        ]),
+        vec![
+            json!([12, null]),
+            json!([[5, "", T + 5, 68, 257]]),
+            Value::Null,
+            json!([1, 2, 3]),
+            json!({CHANNEL_DIFF: [channel_request(C, 10)]}),
+        ]
+    );
+}
+
+fn channel_lookup_before_account_replay(seed: Value, initial: Value, usable: bool) {
+    let other = 2000;
+    let peer = json!([2, other]);
+    let pushed = updates(
+        &[update_new(post(1, other, "u"), 5)],
+        &[],
+        &[channel_chat(other)],
+    );
+    let reply = page(
+        8,
+        30,
+        &[post(1, other, "from-difference")],
+        &[channel_chat(other)],
+        &[],
+    );
+    let actual = launched(
+        seed,
+        json!({CHANNEL_DIFF: [ok(reply)]}),
+        json!([
+            ["channelPeer", peer],
+            ["channelChatState", peer],
+            [
+                "holdAccount",
+                [
+                    ["push", pushed],
+                    ["drainChannel"],
+                    ["channelPeer", peer],
+                    ["channelChatState", peer],
+                    ["messages", peer],
+                    ["requests", [CHANNEL_DIFF, PEER_DIALOGS]]
+                ]
+            ],
+            ["settle"],
+            ["channelPeer", peer],
+            ["channelChatState", peer],
+            ["messages", peer],
+            ["requests", [DIFF, CHANNEL_DIFF, PEER_DIALOGS]]
+        ]),
+    );
+    let (state, messages, calls) = if usable {
+        (
+            json!([8, null]),
+            json!([message(1, "from-difference")]),
+            json!([channel_request(other, 1)]),
+        )
+    } else {
+        (Value::Null, json!([]), json!([]))
+    };
+    assert_eq!(
+        actual,
+        vec![
+            initial.clone(),
+            Value::Null,
+            initial,
+            state.clone(),
+            messages.clone(),
+            json!({CHANNEL_DIFF: calls, PEER_DIALOGS: []}),
+            json!([true, 1]),
+            state,
+            messages,
+            json!({CHANNEL_DIFF: calls, PEER_DIALOGS: [], DIFF: [difference_request(100, T)]}),
+        ]
+    );
+}
+
+#[test]
+fn channel_lookup_before_replay_missing_peer_sends_nothing() {
+    channel_lookup_before_account_replay(json!([]), json!([false, null]), false);
+}
+
+#[test]
+fn channel_lookup_before_replay_hashless_peer_sends_nothing() {
+    channel_lookup_before_account_replay(
+        json!([["channel", [2, 2000], {"noHash": true, "unlisted": true}]]),
+        json!([true, null]),
+        false,
+    );
+}
+
+#[test]
+fn channel_lookup_before_replay_usable_peer_fetches_from_one() {
+    channel_lookup_before_account_replay(
+        json!([["channel", [2, 2000], {"unlisted": true}]]),
+        json!([true, 1]),
+        true,
     );
 }

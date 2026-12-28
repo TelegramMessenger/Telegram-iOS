@@ -8,7 +8,7 @@ Write each new scenario in Rust, including its setup, ordered actions, expected 
 
 Track the current macOS SwiftPM run through [rust-gaps.csv](rust-gaps.csv) and Lean through [coverage.csv](../../LeanSyncCoreRust/coverage.csv). Use the [measured Rust results](RESULTS.md) for progress updates. Keep historical Swift profiles out of both measurements. A line hit alone cannot close a packet. The historical simulator baseline is in [gaps.csv](gaps.csv). Keep [unreachable branches](../BLOCKERS.md) in the raw totals pending review.
 
-**Status** — Inventory created at parent revision `b46c9710736a395bc97f3624475cfdfddbde6b32`. The reference is `submodules/telegram-ios` at `6493349cc16897e8e7dbd1287448898c7cd6be46`, subtree `submodules/TelegramCore` at tree `faaffc5de61b912e874dcf7095f407a725a71514`. Rust parity is unmeasured. The fixture corpus is under review.
+**Status** — Inventory created at parent revision `b46c9710736a395bc97f3624475cfdfddbde6b32`. The reference is `submodules/telegram-ios` at `6e7316a65a86d12d545fa9186b83a8bedae25709`, subtree `submodules/TelegramCore` at tree `faaffc5de61b912e874dcf7095f407a725a71514`. Rust parity is unmeasured. The fixture corpus is under review.
 
 ## Overall progress
 
@@ -21,7 +21,7 @@ This metric mixes instrumented Swift source lines and generated C lines from Lea
 ## Start here
 
 1. Read [the pilot](PILOT.md). Dispatch PIN and FORMAT independently. Use [the coordinator guide](OPERATIONS.md) for every handoff.
-2. [files.csv](files.csv) assigns one primary packet per tracked file, with content digest and line count. [tasks.csv](tasks.csv) gives each task its prerequisites, model and deliverable. Join M0202, T0202 and V0202 to packet 0202. Preserve leading zeros. To verify a clean snapshot from the repository root, extract `git archive 6493349cc1:submodules/TelegramCore` into an empty directory and pass that directory to `python3 -B submodules/TelegramCoreRust/Roadmap/queue.py verify`.
+2. [files.csv](files.csv) assigns one primary packet per tracked file, with content digest and line count. [tasks.csv](tasks.csv) gives each task its prerequisites, model and deliverable. Join M0202, T0202 and V0202 to packet 0202. Preserve leading zeros. To verify a clean snapshot from the repository root, extract `git archive 6e7316a65a:submodules/TelegramCore` into an empty directory and pass that directory to `python3 -B submodules/TelegramCoreRust/Roadmap/queue.py verify`.
 3. Run `python3 -B queue.py` here for status and the first 12 eligible tasks. The queue is a local planning tool. A coordinator dispatches workers and records evidence. No background runner is installed.
 
 ## What 100% means

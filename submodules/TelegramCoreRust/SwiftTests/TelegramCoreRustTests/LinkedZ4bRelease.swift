@@ -15,22 +15,13 @@ func observeLinkedZ4bRelease(_ input: [String: Any], host: OfflineAccountCase) t
         try host.seedUsers([41], in: account)
         let replies = (input["replies"] as! [String: [[UInt8]]]).mapValues { $0.map { Data($0) } }
         switch input["op"] as! String {
-        case "subscriptions":
-            try z4bReleaseSubscriptions(replies: replies, account: account, network: network, host: host, into: &result)
-        case "folders":
-            try z4bReleaseFolders(titles: input["titles"] as! [String], replies: replies, account: account, network: network, host: host, into: &result)
-        case "botPreview":
-            try z4bReleaseBotPreview(language: input["language"] as! String, account: account, network: network, host: host, into: &result)
-        case "reaction":
-            try z4bReleaseReaction(input: input, replies: replies, account: account, network: network, host: host, into: &result)
-        default:
-            throw CocoaError(.featureUnsupported)
+        case "subscriptions": try z4bReleaseSubscriptions(input, replies: replies, account: account, network: network, host: host, into: &result)
+        case "folders": try z4bReleaseFolders(titles: input["titles"] as! [String], replies: replies, account: account, network: network, host: host, into: &result)
+        case "botPreview": try z4bReleaseBotPreview(language: input["language"] as! String, account: account, network: network, host: host, into: &result)
+        case "reaction": try z4bReleaseReaction(input: input, replies: replies, account: account, network: network, host: host, into: &result)
+        default: throw CocoaError(.featureUnsupported)
         }
-        var rpc: [String: [[UInt8]]] = [:]
-        for method in input["rpc"] as! [String] {
-            rpc[method] = network.payloads(method).map { Array($0) }
-        }
-        result["rpc"] = rpc
+        result["rpc"] = Dictionary(uniqueKeysWithValues: (input["rpc"] as! [String]).map { ($0, network.payloads($0).map(Array.init)) })
     }
     return result
 }
@@ -38,45 +29,55 @@ func observeLinkedZ4bRelease(_ input: [String: Any], host: OfflineAccountCase) t
 private func z4bReleaseWait(_ name: String, _ condition: () throws -> Bool) throws {
     let deadline = Date().addingTimeInterval(20)
     while try !condition() {
-        if Date() > deadline {
-            throw NSError(domain: "wait timed out: \(name)", code: 1)
-        }
+        if Date() > deadline { throw NSError(domain: "wait timed out: \(name)", code: 1) }
         RunLoop.current.run(until: Date().addingTimeInterval(0.01))
     }
 }
 
-private func z4bReleaseMainHop(_ host: OfflineAccountCase) throws {
-    _ = try host.first(Signal<Bool, NoError> { subscriber in
-        DispatchQueue.main.async {
-            subscriber.putNext(true)
-            subscriber.putCompletion()
-        }
-        return EmptyDisposable
-    })
+private func z4bReleaseMainHop() throws {
+    let done = Atomic(value: false)
+    DispatchQueue.main.async { _ = done.swap(true) }
+    try z4bReleaseWait("main queue") { done.with { $0 } }
 }
 
-private func z4bReleaseSubscriptions(replies: [String: [Data]], account: Account, network: ScriptedEngine, host: OfflineAccountCase, into result: inout [String: Any]) throws {
-    for (method, values) in replies {
-        network.enqueue(method, values.map { .value($0) })
-    }
-    let context = Atomic<StorySubscriptionsContext?>(value: nil)
-    let released = Atomic<String?>(value: nil)
+private func z4bReleaseSubscriptions(_ input: [String: Any], replies: [String: [Data]], account: Account, network: ScriptedEngine, host: OfflineAccountCase, into result: inout [String: Any]) throws {
+    let method = "stories.getAllStories"
+    let pages = try XCTUnwrap(replies[method])
+    let reply = DispatchGroup(), completion = DispatchGroup()
+    reply.enter()
+    network.enqueue(method, [.after(reply, delay: .nanoseconds(0), pages[0])] + pages.dropFirst().map(ScriptedEngine.Reply.value))
+    let context = Atomic<StorySubscriptionsContext?>(value: StorySubscriptionsContext(accountPeerId: account.peerId, postbox: account.postbox, network: account.network, isHidden: false))
+    weak let owner = context.with { $0 }
+    let queue = try XCTUnwrap(Mirror(reflecting: owner!).descendant("queue") as? Queue)
+    let release = input["release"] as? Bool ?? true
     let key = PostboxViewKey.storiesState(key: .subscriptions(.filtered))
+    let observed = Atomic<[String]>(value: [])
+    completion.enter()
     let view = account.postbox.combinedView(keys: [key]).start(next: { combined in
-        guard let state = (combined.views[key] as? StoryStatesView)?.value?.get(Stories.SubscriptionsState.self) else {
-            return
+        guard let state = (combined.views[key] as? StoryStatesView)?.value?.get(Stories.SubscriptionsState.self) else { return }
+        if observed.with({ $0.isEmpty }) {
+            queue.justDispatch { completion.wait() }
+            if release { _ = context.swap(nil) }
         }
-        _ = context.swap(nil)
-        _ = released.swap(state.opaqueState)
+        _ = observed.modify { $0 + [state.opaqueState] }
     })
     defer { view.dispose() }
-    _ = context.swap(StorySubscriptionsContext(accountPeerId: account.peerId, postbox: account.postbox, network: account.network, isHidden: false))
-    try z4bReleaseWait("subscriptions state saved") { released.with { $0 } != nil }
-    let saved = try host.first(account.postbox.transaction { transaction -> String in
-        transaction.getAllStorySubscriptions(key: .filtered).0?.get(Stories.SubscriptionsState.self)?.opaqueState ?? ""
-    })
-    result["saved"] = saved
-    result["retained"] = context.with { $0 != nil }
+    if input["page"] as? Bool == true { owner?.loadMore() }
+    reply.leave()
+    func saved() throws -> String {
+        try host.first(account.postbox.transaction { $0.getAllStorySubscriptions(key: .filtered).0?.get(Stories.SubscriptionsState.self)?.opaqueState ?? "" })
+    }
+    do {
+        defer { completion.leave() }
+        try z4bReleaseWait("subscriptions state saved") { observed.with { !$0.isEmpty } }
+        result["saved"] = try saved()
+    }
+    queue.sync {}
+    if !release { try z4bReleaseWait("subscriptions page saved") { observed.with { $0.count >= 2 } } }
+    result["retained"] = owner != nil
+    result["states"] = observed.with { $0 }
+    result["final"] = try saved()
+    withExtendedLifetime(context) {}
 }
 
 private func z4bReleaseFolders(titles: [String], replies: [String: [Data]], account: Account, network: ScriptedEngine, host: OfflineAccountCase, into result: inout [String: Any]) throws {
@@ -105,7 +106,7 @@ private func z4bReleaseFolders(titles: [String], replies: [String: [Data]], acco
     result["released"] = weakContext == nil
     gate.leave()
     try z4bReleaseWait("album cached") { try !folders().isEmpty }
-    try z4bReleaseMainHop(host)
+    try z4bReleaseMainHop()
     result["releasedCalls"] = releasedCalls.with { $0 }
     result["releasedFolders"] = try folders()
     let retainedCalls = Atomic<[Int64]>(value: [])
@@ -127,7 +128,7 @@ private func z4bReleaseBotPreview(language: String, account: Account, network: S
     result["released"] = weakContext == nil && context == nil
     let retained = BotPreviewStoryListContext(account: account, engine: engine, peerId: PeerId(41), language: language, assumeEmpty: false)
     try z4bReleaseWait("preview request") { !network.payloads(method).isEmpty }
-    try z4bReleaseMainHop(host)
+    try z4bReleaseMainHop()
     result["requests"] = network.payloads(method).count
     withExtendedLifetime(retained) {}
 }

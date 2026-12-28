@@ -352,3 +352,22 @@ fn revoking_covers_uncached_channels_users_and_unknown_peers() {
     .concat();
     assert_eq!(result["requests"][EDIT], json!([edit]));
 }
+
+#[test]
+fn an_absent_peer_or_admin_finishes_the_first_invitation_page_without_an_rpc() {
+    for (peers, admin) in [
+        (json!([[0, 1000]]), Value::Null),
+        (json!([[0, 1000], [1, 81]]), json!([0, 7])),
+    ] {
+        let result = run(
+            json!({}),
+            json!([
+                ["peers", peers],
+                ["exported", [1, 81], admin, false],
+                ["exportedLoaded"]
+            ]),
+        );
+        assert_eq!(result["trace"], json!([[[], 0, true, false, false]]));
+        assert_eq!(result["requests"][LIST], json!([]));
+    }
+}

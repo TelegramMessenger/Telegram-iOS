@@ -41,7 +41,8 @@ def run(suite, inputs, traps=False):
             env.update({"SIMCTL_CHILD_" + key: value for key, value in child.items()})
             command = [developer / "usr/bin/simctl", "spawn", "-s", simulator,
                        developer / "Platforms/iPhoneSimulator.platform/Developer/Library/Xcode/Agents/xctest"]
-            module = "submodules_TelegramCoreRust_TelegramCoreRustTestsLib"
+            module = ("TelegramCoreRustTests" if bundle.name == "TelegramCoreRustPackageTests.xctest"
+                      else "submodules_TelegramCoreRust_TelegramCoreRustTestsLib")
         else:
             env.update(child)
             command = [developer / "usr/bin/xctest"]
@@ -49,7 +50,7 @@ def run(suite, inputs, traps=False):
         env.pop("XCTestConfigurationFilePath", None)
         command.extend(["-XCTest", module + ".RustReferenceBridge/testExchange", bundle])
         result = subprocess.run(command, cwd=home, env=env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300 if suite.endswith("_wait") else 120)
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1320 if suite == "linked-netmore_idle_wait" else 300 if suite.endswith("_wait") else 120)
         response = home / "outputs.json"
         if traps:
             text = result.stdout.decode(errors="replace")

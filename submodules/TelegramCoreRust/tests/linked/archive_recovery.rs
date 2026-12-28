@@ -559,10 +559,16 @@ fn a_reset_records_the_left_out_archive_and_a_later_reset_clears_it() {
 
 #[test]
 fn the_first_launch_batch_commits_the_root_on_an_archive_error_and_recovers_on_core() {
+    for variant in ["core", "oneMachine"] {
+        check_first_launch(variant);
+    }
+}
+
+fn check_first_launch(variant: &str) {
     for code in [400, 500, -500] {
         let retry = code != 400;
         let trace = run(
-            &[STATE, DIALOGS, FILTERS],
+            &[STATE, DIALOGS, FILTERS, DIFFERENCE, PINNED],
             vec![
                 json!({"op": "authorize", "state": null}),
                 reply(
@@ -578,7 +584,7 @@ fn the_first_launch_batch_commits_the_root_on_an_archive_error_and_recovers_on_c
                 ),
                 reply(FILTERS, vec![json!(words(&[0x2ad93719, 0, 0x1cb5c415, 0]))]),
                 reply(DIFFERENCE, vec![json!(words(&[0x5d75a138, 7205, 20]))]),
-                json!({"op": "launch", "variant": "core"}),
+                json!({"op": "launch", "variant": variant}),
                 json!({"op": "wait", "updating": false, "message": [200, 10]}),
                 snapshot(),
                 reply(DIALOGS, vec![error(500), archive(), archive()]),
@@ -587,7 +593,7 @@ fn the_first_launch_batch_commits_the_root_on_an_archive_error_and_recovers_on_c
                 if retry {
                     wait_for_archive()
                 } else {
-                    json!({"op": "wait", "requests": 5, "timeout": 0.25})
+                    json!({"op": "wait", "requests": 6, "timeout": 0.25})
                 },
                 stop(),
                 snapshot(),
@@ -596,7 +602,14 @@ fn the_first_launch_batch_commits_the_root_on_an_archive_error_and_recovers_on_c
         assert_eq!(trace[5], true, "enabled Lean core");
         assert_eq!(trace[6], true, "first launch, archive error {code}");
         let launched = &trace[7];
-        assert_eq!(launched["state"][0], 300);
+        assert_eq!(launched["state"], json!([300, 5, 7205, 20]), "{variant}");
+        assert_eq!(launched["key"], 61);
+        assert_eq!(launched["chats"], json!([[200], [HOLE_PEER_ID]]));
+        assert_eq!(requests(launched, PINNED), Vec::<Value>::new());
+        assert_eq!(
+            requests(launched, DIFFERENCE),
+            [json!([words(&[0x19c2f763, 1, 300, 10000, 7200, 5]), true])]
+        );
         assert_eq!(launched["messages"], json!(["root", null]));
         assert_eq!(launched["holes"], top_holes());
         assert_eq!(launched["note"], retry, "archive error {code}");
@@ -611,12 +624,24 @@ fn the_first_launch_batch_commits_the_root_on_an_archive_error_and_recovers_on_c
         let batch_pages = [main_page(true), referenced_folder(1)];
         assert_eq!(requests(launched, DIALOGS), batch_pages);
         assert_eq!(trace[11], retry, "recovery, archive error {code}");
+        let after = &trace[13];
+        assert_eq!(after["state"], launched["state"]);
+        for method in [STATE, FILTERS, DIFFERENCE] {
+            assert_eq!(requests(after, method), requests(launched, method));
+        }
         if retry {
+            assert_eq!(
+                requests(after, PINNED),
+                [json!([words(&[0xd6b94df2, 1]), true])]
+            );
             assert_recovered(&trace[13]);
             let mut expected = batch_pages.to_vec();
             expected.extend([archive_probe(), archive_probe(), archive_fill(false)]);
             assert_eq!(requests(&trace[13], DIALOGS), expected);
         } else {
+            assert_eq!(requests(after, PINNED), Vec::<Value>::new());
+            assert_eq!(after["chats"], launched["chats"]);
+            assert_eq!(after["holes"], launched["holes"]);
             assert_eq!(trace[13]["note"], false);
             assert_eq!(trace[13]["messages"], json!(["root", null]));
             assert_eq!(requests(&trace[13], DIALOGS), batch_pages);

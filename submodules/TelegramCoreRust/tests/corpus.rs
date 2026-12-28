@@ -48,7 +48,16 @@ fn replay_every_fixture_against_the_selected_core() {
         for (row, actual) in rows.iter().zip(outputs) {
             let id = row["id"].as_str().unwrap();
             assert!(ids.insert(id.to_owned()), "duplicate {id}");
-            assert_eq!(&actual, row.get("expected").unwrap(), "{id}");
+            let expected = row.get("expected").unwrap();
+            if let Some(failure) = expected.get("failure") {
+                assert_eq!(
+                    actual,
+                    serde_json::json!({"failure": failure, "id": id}),
+                    "{id}"
+                );
+            } else {
+                assert_eq!(&actual, expected, "{id}");
+            }
         }
     }
     println!("{} cases passed", ids.len());

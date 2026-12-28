@@ -1,6 +1,80 @@
 # TelegramCore reference results
 
-## Current production tree
+## Unstored channel follow-up
+
+[Three controlled schedules](concurrency.md#unstored-channel-lookup-before-account-replay) passed **30/30** repeated executions. The channel send consults Postbox before account replay can persist the usable peer from a push. With a missing or hashless peer, it returns unavailable without sending a request. Replay then stores the hash but no request follows by the second drain. A usable stored peer fetches the exact difference from PTS 1. This production ordering defect remains open. The original strict test failed twice in the [wider run](channel-lookup.csv), which passed **112/114** executions across 38 IDs. No other test failed. Discovery rose to 4,407 tests including 4,368 linked. The focused profiles remain separate from the full-run totals.
+
+## Focused concurrency follow-up
+
+[Controlled schedules and commands](concurrency.md) explain the original thumbnail, progress and pinned-list discrepancies. The seven focused tests passed 70/70 executions across ten concurrent rounds. The paired story subscription test also reached the weak-owner return at `StoryListContext.swift:532` in isolation. The wider four-module run passed **102/105** executions. In every round, `core_chan::a_push_for_an_unstored_channel_asks_its_difference_from_pts_one` timed out. A separate serial pass does not resolve this failure. The original test remains strict. Diagnostics reached a production input-channel lookup failure before any channel request.
+
+Cargo discovered 4,404 tests across six targets, including 4,365 in the updated linked target, three more than in the full run below. The follow-up executed 35 distinct tests under load. The earlier full-run counts and [raw gaps](rust-gaps.csv) remain a separate measurement. No follow-up hits were folded into that profile.
+
+## Full verification on December 28, 2026
+
+The source pin is `6e7316a65a86d12d545fa9186b83a8bedae25709` with TelegramCore tree `faaffc5de61b912e874dcf7095f407a725a71514`. All 1,593 clean archive entries matched the 521 packets. The checkout's local TelegramCore package warning override was preserved. The SwiftPM runs used Xcode 27.2 on arm64, a macOS 12 build target and a 27.2 simulator. See the [offline commands](verification.md).
+
+**Behavioral readiness remains unquantified.** The source catalog has no complete decision and outcome inventory. A line can cover a guard without exercising both results. The checked-in gaps retain every instrumented line. Neither the simulator, standalone extracts nor any previous run contributes hits to the macOS measurement. No candidate implementation ran.
+
+**All 4,401 discovered macOS Rust contracts passed across attempts.** Five first-run failures are detailed below. No macOS tests were ignored. All 856 instrumented production files had hits. Nine additional files had no counters.
+
+| Current macOS SwiftPM profiles | Hits | Lines | Misses | Line coverage |
+|---|---:|---:|---:|---:|
+| Ordinary contracts and retries | 200,985 | 203,597 | 2,612 | 98.7171% |
+| Including isolated Debug traps | 201,534 | 203,597 | 2,063 | 98.9867% |
+
+The [raw inventory](rust-gaps.csv) gained 23 line hits and lost one compared with the previous union. In this full run the new miss at `TelegramEngine/Messages/StoryListContext.swift:532` was a weak-owner return after subscription delivery. Its earlier hit is evidence against treating that timing as impossible. Of the 2,063 misses, 1,967 match historical dispositions and 96 match the [additional review](review.csv), including this new miss. Neither list excludes any line. The historical matches include 1,231 labeled dead code, 477 impossible type, 181 released owner, 29 race, 18 other platform, 12 Debug, 12 system failure, six crash guard and one long timer. The remaining one in the timer range is a weak-owner return. The labels do not prove unreachability.
+
+Two additional cases recovered four lines missing in an intermediate run. `engine_invite_edges::an_absent_peer_or_admin_finishes_the_first_invitation_page_without_an_rpc` checks both lookup failures and an empty loaded page with no request. `input_cache_eviction::fresh_group_media_does_not_block_expiration_of_its_old_story` checks that the story expires while fresh media and the current story stay in storage and on disk. All eight invitation edge tests and four cache tests passed. The focused disk-read failures and a 24-test serial selection also passed.
+
+### Disposition of the previous 2,085 misses
+
+[Reconciliation](reconcile.py) verifies every Swift source digest and packet and checks range counts against the raw 203,597-line denominator. On the original macOS inventory, 1,979 misses match the historical [catalog](unreachable.csv). Another 114 catalog lines were outside the original miss set. Its descriptions remain hypotheses. In particular, the long timer was testable and a released owner can be observed between queues. The [additional review](review.csv) maps all remaining 106 misses to current call sites and Rust test identifiers. A linked test listed next to an unhit branch exercises its surrounding behavior.
+
+| Original misses | Evidence |
+|---:|---|
+| 92 | The [statistics](stats-audit.md) and [telemetry](telemetry-audit.md) contracts check suppression on macOS and positive effects on the simulator. All 92 locations had positive simulator counters. They comprise 49 statistics, 24 reporter, seven recording policy, one network initialization, five split test and six app log lines. |
+| 3 | `history_preload::releasing_the_manager_before_delayed_items_arrive_prevents_fetches` and `z1_exec_misc::teardown_between_outbox_completion_and_queue_delivery_drops_deferred_notifications` reached the delayed list, dispatch and outbox guards. The latter compares release against a surviving owner and records order, chosen log indices and lifetimes. |
+| 6 | `x6_values_traps::crashes_on_impossible_values` checks the uninitialized logger assertion at line 120. Debug abort credit after that line cannot prove fallback behavior. The separate optimized Rust extract `unregistered_reads_create_distinct_silent_redacting_loggers` tests the fallback. |
+| 5 | Two post-error removal lines in the multiplexed manager, one missing pending-message context, one file-system fast path and one encrypted result from the unencrypted transcription uploader. See [review.csv](review.csv) for preconditions and [transcription tests](transcription-audit.md) for the observable RPC errors. |
+
+The simulator ran two disjoint selections of 13 and 29 tests. All 42 passed, including a SwiftPM CloudData availability check. CloudData is absent from this graph, so its constructor remains untested. The two selections hit 8,878 of 203,522 simulator lines. The network statistics file had 75/75 hits and the reporter 153/157. The first scheduled report ran after a real minute. The 15-minute recurrence, simultaneous reporting by multiple accounts, a released Postbox during flush and an interrupted regular-file write remain open.
+
+### Files with no macOS counters
+
+| Source | Inspection and related evidence |
+|---|---|
+| `ApiUtils/EncryptedMediaResource.swift` | Only a decryption protocol. `secureid_files::a_secure_file_resource_describes_its_location_and_decrypts_with_the_access_context` exercises a conformer. |
+| `MacOS/GroupReturnAndLeft.swift`, `TelegramEngine/Messages/FeedHistory.swift` | Empty. |
+| `State/Sync/DifferenceOutcome.swift` | Six enum cases without executable bodies. Related consumers include `core_exec::slices_are_continued_and_channels_too_long_are_recorded_as_owed_and_reset` and `z3a_state_mgr::fetch_difference_handles_consecutive_too_long_auth_key_duplicated_and_slice_race`. Consumer branch completeness is open. |
+| `SyncCore/SyncCore_TelegramMediaResource.swift`, `TelegramEngine/Peers/OpaqueChatState.swift` | Protocol declarations. Conformer serialization and equality need separate evidence. |
+| `TelegramEngine/Stickers/InlineStickers.swift`, `Utils/StringFormat.swift` | Imports only. |
+| `TelegramEngine/Utils/TempBox.swift` | Aliases for Postbox types. `enginemore_storage::buffered_fetch_delivers_one_temporary_file` checks one consumer. |
+
+### Discovery and skips
+
+The historical [XCTest matrix](matrix.csv) has 2,365 IDs. The default, LeanSyncCore, OneMachine and SwiftIndex columns record 258, 30, 26 and 273 skips respectively. Six IDs had only supplemental passes, comprising three ProvedHistoryWrites benchmarks and the long server-model, session and world-seed runs. A source scan of `func test…` declarations by enclosing class or extension found all matrix IDs and 17 additional names. Seven belong to AudioFileTranscriptionTests, seven to LeftOutArchiveTests, two to ChatListHoleFillTests and one to FirstLaunchBatchTests. This scan of 2,382 declarations is neither XCTest discovery nor a rerun. The corresponding Rust evidence includes `transcription::stream`, `z9_transcription` and `archive_recovery`. The first-launch archive test now checks both `core` and `oneMachine` for 400, 500 and −500, including exact state tuples, dialog and pinned page requests, difference and filter bytes, transport policy, stored messages, holes and recovery.
+
+Cargo now identifies the three simulator skips explicitly via `--ignored --list`. They are `acct_sync::a_pushed_transcription_is_published_on_the_desktop`, `z3e_transcription_wait::only_an_unanswered_transcription_times_out_and_a_pending_one_without_updates_stays_open` and `z9_transcription::macos_audio_file_transcription_updates_upload_rpc_and_languages`. The separate transcription target is macOS only. No simulator early return counts as a desktop pass. Candidate failure observations now use stable case IDs, while reference tests still check exact Swift locations, diagnostics and process termination.
+
+
+### Execution evidence
+
+The six targets discovered 4,401 macOS contracts. The linked target contributed 4,362, composer four, reply_record five, secret_state ten, suggested_post four and transcription 16. The four-thread ordinary run passed 4,363 of 4,368. One restored statistics contract, two new missing-input and cache contracts, the idle timer and 29 serial crash contracts ran separately. Each distinct ID counts once across retries.
+
+| First-run failure | Observation and follow-up |
+|---|---|
+| `core_chan::a_photo_post_in_a_channel_difference_keeps_its_inline_thumbnail` | Missing thumbnail bytes under concurrency. The same assertion passed in two serial runs. |
+| `r5_review::editing_a_cloud_message_with_a_secretly_pre_uploaded_document_sends_the_text_without_media` | An extra progress 100 event preceded completion. The unchanged contract passed serially. |
+| `story_more_lists::a_cached_profile_list_shows_pins_in_their_order_then_newest_first` | Observed three pinned-list requests instead of two. The serial rerun passed. See the later controlled schedules above. |
+| `resources_engine::http_data_returns_only_successful_bodies_and_encodes_the_url_unless_preserved` | The sandbox denied binding the local server. The same test passed with loopback access. |
+| `r7_folders::foreign_entry_in_the_folder_log_is_dropped_before_the_pull` | The pull timed out both under load and serially. The fixture now supplies the online status for its mock connection. Three consecutive runs passed without changing the assertion. |
+
+After the bridge rebuild, all 177 selected linked tests and 16 transcription tests passed. The real `netmore_manager::idle_worker_expires_while_a_busy_target_retains_its_worker` run took 1,223.82 seconds. It checked reuse before expiry, reacquisition after expiry and retention on another busy target. Twelve of the 13 lines previously labeled long-timer ran. Line 404 would require the manager to disappear before its weak callback. The full run also reached request removal on lines 372–373. Which subscriber disposal wins is still timing dependent.
+
+All 104 standalone source fingerprints matched. The 73 replay suites ran every input twice. Debug passed 1,678 cases and covered 7,255 of 7,801 sampled lines across 100 files. Release passed 1,673 and covered 7,302 of 7,801. The separate Cargo runs passed 302 Debug and 304 Release tests. All 20 Python harness tests passed. Counts across these workflows overlap.
+
+## Earlier measurement at `6493349cc1`
 
 The reference at `6493349cc16897e8e7dbd1287448898c7cd6be46` has TelegramCore tree `faaffc5de61b912e874dcf7095f407a725a71514`. The clean archive matched 1,593 files in 521 packets, including 865 Swift sources. Compared with `32c67f0439`, 13 production files and four upstream test files changed. Cargo discovered 4,349 tests in the linked target, including nine in `archive_recovery`. The six Cargo targets passed all 4,382 distinct tests across the initial run and serial reruns. The initial ordinary run passed 4,345 of 4,353. Five archive assertions needed to distinguish the Postbox hole sentinel and the note-only fixture. The chat-list fixture now expects the failed-message mark on the first load as well as subsequent loads. The loopback HTTP test required local socket access. The channel-difference test timed out under concurrency and passed serially. Four trap tests exposed shifted assertion locations. After verifying each site, all 29 trap tests passed serially. The 19 Python harness tests also passed.
 
@@ -9,7 +83,7 @@ The reference at `6493349cc16897e8e7dbd1287448898c7cd6be46` has TelegramCore tre
 | Ordinary Rust contracts | 200,963 | 203,597 | 98.7063% |
 | Ordinary and debug trap contracts | 201,512 | 203,597 | 98.9759% |
 
-All 856 instrumented Swift sources had hits. Nine more have no counters. Of the 2,085 missed lines in [rust-gaps.csv](rust-gaps.csv), 1,979 overlap the [source dispositions](unreachable.csv) and 106 fall outside them. The largest remaining groups outside that catalog are NetworkStatsContext (49) and NetworkTelemetryReporter (24). The catalog also contains 114 lines outside the current miss set, including platform differences and lines credited by abort profiles. Never subtract its counts from the raw denominator.
+All 856 instrumented Swift sources had hits. Nine more have no counters. Of the 2,085 missed lines in that run, 1,979 overlap the [source dispositions](unreachable.csv) and 106 fall outside them. The largest remaining groups outside that catalog are NetworkStatsContext (49) and NetworkTelemetryReporter (24). The catalog also contains 114 lines outside the current miss set, including platform differences and lines credited by abort profiles. Never subtract its counts from the raw denominator.
 
 The totals combine compatible LCOV exports for the same production sources, including the initial attempts and corrected reruns. After routing the transcription contracts through public engine entry points and adding preload media equality assertions, the two affected modules passed all nine tests and added 11 lines to the union. The weighted figure from `progress.py` is 397,582 / 431,524 (92.13%). It includes the existing Lean generated C measurement of 196,070 / 227,927 (86.02%), which was not rerun.
 

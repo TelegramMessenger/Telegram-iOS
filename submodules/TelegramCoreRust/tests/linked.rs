@@ -1400,3 +1400,27 @@ fn replacing_across_a_collapsed_quote_keeps_the_original_utf16_caret() {
         ])
     );
 }
+
+fn trap_item(input: &Value) -> String {
+    let item = input["item"].as_str().unwrap();
+    if input["single"] == true {
+        format!("{item}.oneMachine")
+    } else if item == "rekey" && input.get("session").is_some() {
+        format!(
+            "{item}.{}.{}.{}",
+            input["session"].as_str().unwrap(),
+            input["action"].as_str().unwrap(),
+            input["id"]
+        )
+    } else {
+        item.to_owned()
+    }
+}
+
+fn expected_trap(suite: &str, case: &str, swift: Value) -> Value {
+    if std::env::var_os("TELEGRAM_CORE_CANDIDATE").is_some() {
+        serde_json::json!({"failure": format!("{suite}.{case}")})
+    } else {
+        swift
+    }
+}

@@ -5,7 +5,13 @@ fn check(cases: &[(Value, &str, u32, &str)]) {
     let mut wrong = Vec::new();
     for (input, file, line, message) in cases {
         let actual = invoke("linked-x5_sync_traps", input.clone());
-        if actual != json!({"trap": [file, line, message]}) {
+        if actual
+            != super::expected_trap(
+                "x5_sync_traps",
+                input["item"].as_str().unwrap(),
+                json!({"trap": [file, line, message]}),
+            )
+        {
             wrong.push(format!("{input} -> {actual}"));
         }
     }
@@ -83,8 +89,12 @@ fn thread_reply_crashes_in_api_serialization() {
     for item in ["standalone_text", "standalone_media"] {
         let out = invoke("linked-x5_sync_traps", json!({"item": item}));
         assert_eq!(
-            out["trap"][2],
-            "TelegramApi: inputReplyToMessage.pollOption has its flag bit set but no value"
+            out,
+            super::expected_trap(
+                "x5_sync_traps",
+                item,
+                json!({"trap": [null, null, "TelegramApi: inputReplyToMessage.pollOption has its flag bit set but no value"]})
+            )
         );
     }
 }

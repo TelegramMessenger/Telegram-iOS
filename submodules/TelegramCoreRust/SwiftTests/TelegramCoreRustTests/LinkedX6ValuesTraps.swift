@@ -62,6 +62,8 @@ private func x6ValuesGenericTheme() -> ChatTheme {
 func observeLinkedX6ValuesTraps(_ input: [String: Any]) throws -> Any {
     let item = try XCTUnwrap(input["case"] as? String)
     switch item {
+    case "uninitialized_logger":
+        _ = TelegramCore.Logger.shared
     case "ad_decode":
         _ = AdMessageAttribute(decoder: PostboxDecoder(buffer: MemoryBuffer()))
     case "ad_encode":

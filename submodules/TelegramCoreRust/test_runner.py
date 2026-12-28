@@ -45,6 +45,22 @@ class ComparatorTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, row["id"]):
                 check(*args)
 
+    def test_candidate_failure_identity_and_reference_location(self):
+        row = {"id": "example.debug.invalid", "input": {}, "expected": {
+            "failure": "assertion", "source": "Example.swift", "line": 8}}
+        def check(candidate, code, output, diagnostic):
+            process = subprocess.CompletedProcess([], code, output, diagnostic)
+            with patch("run.subprocess.run", return_value=process):
+                verify_failure([], fixtures, row, candidate, [("Example.swift", 8)])
+        expected = {"id": row["id"], "failure": "assertion"}
+        check(True, 0, canonical(expected), "")
+        for wrong in [dict(expected, id="other"), dict(expected, failure="precondition"), row["expected"]]:
+            with self.assertRaises(ValueError):
+                check(True, 0, canonical(wrong), "")
+        check(False, -signal.SIGTRAP, "", "main.swift:1: Assertion failed")
+        with self.assertRaises(ValueError):
+            check(False, -signal.SIGTRAP, "", "main.swift:2: Assertion failed")
+
     def test_protocol(self):
         rows = [{"id": "a", "expected": {"x": 1, "y": None}}]
         valid = '{"y":null,"x":1}'

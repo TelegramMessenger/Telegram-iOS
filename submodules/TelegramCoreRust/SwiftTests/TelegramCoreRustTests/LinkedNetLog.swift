@@ -9,7 +9,7 @@ import SwiftSignalKit
 
 private var linkedLogKept: [Logger] = []
 
-private final class LinkedLogRecords {
+final class LinkedNetworkRecords {
     private let lock = NSLock()
     private var values: [Any] = []
 
@@ -27,9 +27,7 @@ private final class LinkedLogRecords {
 }
 
 private func linkedLogText(_ value: Any) -> String {
-    if let text = value as? String {
-        return text
-    }
+    if let text = value as? String { return text }
     let spec = value as! [String: Any]
     return String(repeating: spec["repeat"] as! String, count: spec["count"] as! Int)
 }
@@ -64,7 +62,7 @@ func observeLinkedNetLog(_ input: [String: Any], host: OfflineAccountCase) throw
 
     var trace: [Any] = []
     var loggers: [String: Logger] = [:]
-    let tapped = LinkedLogRecords()
+    let tapped = LinkedNetworkRecords()
     var evaluations = 0
     func evaluated(_ text: String) -> String {
         evaluations += 1
@@ -72,9 +70,7 @@ func observeLinkedNetLog(_ input: [String: Any], host: OfflineAccountCase) throw
     }
     func logger(_ value: Any) -> Logger {
         let name = value as! String
-        if let current = loggers[name] {
-            return current
-        }
+        if let current = loggers[name] { return current }
         let result = Logger(rootPath: root, basePath: root + name)
         result.logToConsole = false
         loggers[name] = result
@@ -90,9 +86,7 @@ func observeLinkedNetLog(_ input: [String: Any], host: OfflineAccountCase) throw
             semaphore.signal()
         })
         defer { disposable.dispose() }
-        guard semaphore.wait(timeout: .now() + 20) == .success, let value = result else {
-            throw CocoaError(.featureUnsupported)
-        }
+        guard semaphore.wait(timeout: .now() + 20) == .success, let value = result else { throw CocoaError(.featureUnsupported) }
         return value
     }
     func named(_ rows: [(String, String)]) -> [Any] {
@@ -122,9 +116,7 @@ func observeLinkedNetLog(_ input: [String: Any], host: OfflineAccountCase) throw
         case "tap":
             let target = logger(a[1])
             target.tapTags = Set(a[2] as! [String])
-            target.tap = { tag, text in
-                tapped.add([tag, text])
-            }
+            target.tap = { tag, text in tapped.add([tag, text]) }
         case "tapped":
             trace.append(tapped.all)
         case "evaluations":
@@ -146,9 +138,7 @@ func observeLinkedNetLog(_ input: [String: Any], host: OfflineAccountCase) throw
             let data: Data
             if let count = a[3] as? Int {
                 data = Data(repeating: 0x61, count: count)
-            } else {
-                data = Data(a[3] as! [UInt8])
-            }
+            } else { data = Data(a[3] as! [UInt8]) }
             try data.write(to: URL(fileURLWithPath: directory + "/" + (a[2] as! String)))
             Thread.sleep(forTimeInterval: 0.01)
         case "pause":
@@ -181,13 +171,9 @@ func observeLinkedNetLog(_ input: [String: Any], host: OfflineAccountCase) throw
             let output = linkedLogCaptured {
                 do {
                     try run(step)
-                } catch {
-                    failure = error
-                }
+                } catch { failure = error }
             }
-            if let failure = failure {
-                throw failure
-            }
+            if let failure = failure { throw failure }
             trace.append(output)
         case "trace2":
             trace2(a[1] as! String)
@@ -198,9 +184,7 @@ func observeLinkedNetLog(_ input: [String: Any], host: OfflineAccountCase) throw
             throw CocoaError(.featureUnsupported)
         }
     }
-    for a in input["actions"] as! [[Any]] {
-        try run(a)
-    }
+    for a in input["actions"] as! [[Any]] { try run(a) }
     return trace
 }
 #endif

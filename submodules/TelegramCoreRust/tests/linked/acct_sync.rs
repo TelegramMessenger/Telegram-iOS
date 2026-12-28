@@ -662,11 +662,10 @@ fn a_second_watcher_of_a_web_preview_shares_the_first_subscription() {
 }
 
 #[cfg(target_os = "macos")]
+#[cfg_attr(telegram_core_simulator, ignore = "macOS transcription API")]
 #[test]
 fn a_pushed_transcription_is_published_on_the_desktop() {
-    if super::reference_platform() != "macos" {
-        return;
-    }
+    assert_eq!(super::reference_platform(), "macos");
     let update = [word(0xc989bb31), word(0), long(88), string("words")].concat();
     let mut steps = launch(&["transcription"]);
     steps.push(pushed(&[update]));

@@ -100,6 +100,7 @@
   "Sources/TelegramEngine/Wallet/WalletPendingTransferMessages.swift": "ac34eea5541c09731646fa5b2881d2936e9c8672715c90e8682508923c616b76",
   "Sources/Utils/ImageRepresentationsUtils.swift": "8911211d5bd7809518a1db092421cdec5b27bd3508e282567e165dcca8d58a79",
   "Sources/Utils/JSON.swift": "00d67f10a2f3c0ac8cb316f0e4891e1fc80174850336db5c8eeee4545653d11d",
+  "Sources/Utils/Log.swift": "9bfcf1bf7709ed5e03ba565c61758662990a121612a90148a184fd2402962b74",
   "Sources/Utils/PeerUtils.swift": "530798fd22be70f818124e7c61fd4970860646eb51d6efade1914591cd98e3db",
   "Sources/Utils/RichReplyQuote.swift": "d8d2e714450d56bb3939a4e34fe11e0f173782526bb4bac32e30467fd46ddcc2"
 }

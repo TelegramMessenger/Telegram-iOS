@@ -1,0 +1,155 @@
+# Concurrent reference checks at `6e7316a65a`
+
+The original four-thread run recorded three observations that disagreed with assertions. None of the original traces identified which queues had drained at the assertion. The paired schedules below force the relevant ordering and compare exact results in Rust. They do not identify the order of events in any earlier process.
+
+## Results on December 28, 2026
+
+Cargo discovered 4,404 tests across six targets, including 4,365 in the linked target. The [per-round results](concurrency.csv) list all 35 distinct IDs exercised. Empty cells indicate tests outside the focused selection. The production tree remained `faaffc5de61b912e874dcf7095f407a725a71514`. The final macOS SwiftPM Debug executable had SHA-256 `2e94d130a4638ef9d7ec220632c0bf29240dcce87150c6ffedc2a31ed463b488`. Only the test bridge, Rust contracts and verification artifacts changed.
+
+| Stage | Threads | Executions | Outcome |
+|---|---:|---:|---|
+| Initial pilot | 7 | 7 | Six passed. The adapter inspected an optional wrapper instead of the upload manager, failing before the edit assertion. |
+| Corrected pilot | 7 | 7 | All passed after unwrapping the manager. |
+| Focused schedules | 7 | 10 × 7 | 70 passed, zero ignored, zero failed. |
+| Four complete modules | 8 | 3 × 35 | 34 passed and one failed per round. All three processes exited 101. |
+| Subscription pair alone | 1 | 1 | Passed. Three completion callbacks, one released owner and two live completions. |
+| Unstored channel alone | 1 | 1 | Passed. This does not supersede the three failures. |
+
+The first Swift build stopped when the subscription adapter changed during compilation. The subsequent build completed. The corrected pilot and both repeated runs used the same rebuilt executable. All 20 Python harness tests passed. The full source-gap reconciliation passed against six-target discovery. The 80 focused raw profiles alone hit 11,826 of 203,597 production lines. Every round independently recorded four callbacks at line 531, two returns at 532, two live completions at 535, one active-load cancellation at 1832 and one restart at 1846. The union recorded 20 visits each to the channel resource submission at 478, the preupload progress replay at 114 and the upload combination at 1512. These counters corroborate the schedules. They do not measure behavioral completeness.
+
+## Channel thumbnail
+
+At `State/Core/SyncCoreChannelExecutors.swift:478`, the executor submits a resource write before it starts the Postbox transaction. The default at `Postbox/Sources/MediaBox.swift:639–654` queues the write asynchronously. The original fixture waited for channel PTS 12 and opened a file directly. That PTS only establishes the database commit.
+
+- `core_chan::a_channel_photo_post_commits_while_its_inline_thumbnail_write_is_held` suspends the MediaBox data queue before opening the scripted response gate. It checks channel state, stored message fields and the absent file before resuming the queue. A queue barrier precedes the second file read.
+- `core_chan::a_photo_post_in_a_channel_difference_keeps_its_inline_thumbnail` opens the same response, waits for PTS and drains the data queue before checking bytes. Both require `[1, 2, 3]` and one exact channel difference RPC from PTS 10.
+
+## Editing with an encrypted preupload
+
+`r5_review::editing_a_cloud_message_with_a_secretly_pre_uploaded_document_sends_the_text_without_media` uses two accounts with the same completed encrypted byte upload. The initial progress is 0.027 at `PendingMessages/RequestEditMessage.swift:83`. The manager at `State/MessageMediaPreuploadManager.swift:113–116` replays 1.0 followed immediately by the cached result. `PendingMessages/PendingMessageUploadedContent.swift:1512` combines that upload with the transformed file and resource status. SwiftSignalKit's `Signal_Combine.swift` subscribes in order and publishes only once every input has a value.
+
+- Starting on the manager queue allows synchronous replay to replace 1.0 with the result before all inputs have subscribed. The expected trace in rounded percent is `progress 3, done false`.
+- Holding the manager queue through subscription lets the remaining inputs subscribe first. Rust checks the intermediate trace and then `progress 3, progress 100, done false`.
+
+Both require exactly one saved part, zero media uploads, the same text-only edit payload and successful signal completion. The queue and replay checkpoints are test controls. The visible progress sequence depends on scheduling.
+
+## Cached profile refresh
+
+`story_more_lists::a_cached_profile_list_shows_pins_in_their_order_then_newest_first` records the second pinned request and completes the refresh before injecting a reaction. The test checks the cached pin order, folder metadata, equality results, both updated lists and two exact RPC payloads. The original fixture read the count after the server list changed, while the cached list could still be processing the update.
+
+`story_more_lists::a_reaction_during_a_cached_profile_refresh_restarts_only_the_in_flight_request` holds that second response during the update. At `TelegramEngine/Messages/StoryListContext.swift:1826–1848`, an update cancels an active load and schedules its replacement. This test checks the third request and the loading state before releasing two separate gates. Distinct old and replacement pages make the final list observable. The scripted transport does not acknowledge cancellation or guarantee which release callback runs first.
+
+## Subscription owner lifetime
+
+`z4b_release::subscriptions_released_while_saving_still_keep_the_saved_state` checks persistence. `z4b_release::releasing_during_the_feed_commit_cancels_only_the_queued_page` schedules another page while the first reply is gated. The Postbox state view places a barrier on the subscription queue when it sees the first cursor. One schedule releases the context at that point. Both read the cursor in a subsequent transaction before opening the barrier.
+
+At `StoryListContext.swift:430–438`, the network request is held by the owner. Its nested transaction captures the implementation and starts independently. At lines 530–532, the completion only holds a weak reference. QueueLocalObject schedules destruction on the same serial queue. The barrier allows the transaction to finish before completion is delivered. The retained control must request the exact next page and persist its cursor. The released case must leave the first cursor intact and send no page request. Reflection reads only the queue. Input gates, weak-owner observations and the actual stored cursor remain separate from expected values.
+
+## Separate failure under load
+
+In all three module rounds, `core_chan::a_push_for_an_unstored_channel_asks_its_difference_from_pts_one` timed out waiting for message text `u` at `LinkedCoreExec.swift:239`. Its original expectation of channel PTS 8, one message, one exact channel request from PTS 1 and zero dialog requests remains unchanged. No other module test failed.
+
+An isolated diagnostic exported the same Rust input from the test helper and ran eight instances at a time through the real bridge. The following are observations, separate from the contract pass counts.
+
+| Input or observation change | Observed channel request | No channel request or timeout |
+|---|---:|---:|
+| Unchanged actions | 4 | 4 message timeouts |
+| Insert `["online"]` before the push | 6 | 2 message timeouts |
+| Gate the channel difference reply and wait for the first request before releasing it | 3 | 5 request timeouts |
+| Replace the text wait with `["settle"]`, `["state"]`, `["updating"]` and include the account difference in the request snapshot | 5 | 3 empty channel snapshots |
+
+All eight snapshots recorded account state `[100, 5, 1700000001, 10]`, no invalidated channels and updating `[true, false]`. The three empty snapshots had no channel state, message, channel difference or peer dialog request. The other five had PTS 8 and message 1. Across only these 32 profiles, `State/Core/SyncCoreChannelExecutors.swift:304` ran 32 times. The missing-peer or unusable-access-hash branch at 305–306 ran 14 times, and the request at 308 ran 18 times.
+
+Classification accepts a usable chat from the push itself at lines 200–202 and 217–223. Sending reads the peer from Postbox at lines 294–304. The observed failure is consistent with the channel send racing persistence of the pushed peer. These observations do not distinguish a missing peer from a missing access hash, or establish a live-account impact. Seeding a peer would remove the unstored-channel condition. A later serial pass, an online mock and delaying the answer do not resolve it.
+
+## Unstored channel lookup before account replay
+
+The push carries channel 2000, access hash 1, and the text `u`. None of these cases has an initial channel PTS. The scripted channel difference contains `from-difference` so storing the push itself cannot satisfy the positive assertion. The original ungated test still uses `u` in both places and retains its separate expectation of one request from PTS 1.
+
+The bridge starts a real account custom operation. The first value acknowledges that the operation has begun. The second ends it on scope exit. While the account queue can still process events, its next account operation cannot start. The fixture injects the same serialized push in each test, waits for `channelWorkSettled()`, and reads Postbox and transport observations before releasing the operation. It then drains account and channel work and reads both again. These are completion observations, with no sleep or retry. They bound the observation to work already submitted, excluding future timers, new pushes and later channel opens.
+
+| Rust test in `core_chan` | Before and during the hold | Channel result at drain and after release |
+|---|---|---|
+| `channel_lookup_before_replay_missing_peer_sends_nothing` | No channel peer | No channel RPC, state or message |
+| `channel_lookup_before_replay_hashless_peer_sends_nothing` | Channel peer without a hash | No channel RPC, state or message |
+| `channel_lookup_before_replay_usable_peer_fetches_from_one` | Channel peer with hash 1 | One exact difference from PTS 1, PTS 8, one message from the reply |
+
+The production ordering is visible in these sources under `TelegramCore/Sources/State/Core`, at the pinned revision.
+
+1. `SyncCoreHost.swift:474–481` feeds the account event and starts channel classification without waiting for account replay. The custom operation delays that replay through `runCustom` at 2408–2420. The channel drain at 1892–1912 checks reads, held effects, in-flight work and the inbox.
+2. `SyncCoreChannelExecutors.swift:200–202,217–230` accepts a usable channel from the push itself. The request path at 294–308 looks up the peer again using only Postbox. Both an absent peer and one lacking a hash fail the input-channel guard. The resulting `.unavailable` is treated as a definite exclusion at 323–331.
+3. `SyncCoreExecutors.swift:268–306,321–343` keeps the chats in the account batch and merges them on replay. It treats channels without stored state as already polled by the channel machine and subtracts them from explicit follow-up polls. The send can therefore fail before the chat becomes usable, even when the push supplied a valid hash.
+
+After release, **all three cases stored the channel with hash 1**. Neither negative case issued a channel request by the second drain. All three recorded the exact initial account difference and zero peer dialog requests. The positive case already had the expected PTS and reply while the account operation was held. This reproduces a production ordering defect in the offline reference. The peer was usable in the push but its availability at the independent Postbox lookup mattered. Seeding the original test would hide the defect. No live-account impact, permanent loss or eventual recovery is established.
+
+### Verification on December 28, 2026
+
+The first build stopped because the adapter changed during compilation. A subsequent offline instrumented build completed with executable SHA-256 `9e604d1562157c56cb604acc23f707aaf1349dc11c380232ff2dbbf57dd62596`. The production tree stayed at `faaffc5de61b912e874dcf7095f407a725a71514`. Cargo discovered 4,407 tests across six targets including 4,368 linked. The gap reconciliation passed against that discovery and all 20 Python harness tests passed. This was a focused execution of 38 distinct Rust IDs.
+
+The pilot passed 3/3 at three threads. The [repeated results](channel-lookup.csv) preserve ten three-thread rounds with 30/30 passes and three eight-thread module rounds with **112/114 passes**. No tests were ignored. The unchanged `core_chan::a_push_for_an_unstored_channel_asks_its_difference_from_pts_one` passed in round 1 and timed out waiting for message text `u` at `LinkedCoreExec.swift:239` in rounds 2 and 3. Process exits were 0, 101 and 101. The three isolated profile checks each passed once.
+
+| Profile set | Raw profiles | Guard (304) | Unavailable (306) | Request (308) | Exclusion (331) |
+|---|---:|---:|---:|---:|---:|
+| Missing alone | 1 | 1 | 1 | 0 | 1 |
+| Hashless alone | 1 | 1 | 1 | 0 | 1 |
+| Usable alone | 1 | 1 | 0 | 1 | 0 |
+| Ten controlled rounds | 30 | 30 | 20 | 10 | 20 |
+| Module round 1 | 43 | 14 | 2 | 12 | 5 |
+| Module round 2 | 43 | 14 | 3 | 11 | 6 |
+| Module round 3 | 43 | 14 | 3 | 11 | 6 |
+
+Counts refer to `SyncCoreChannelExecutors.swift`. Line 202 accepted the pushed peer in each isolated check and 30 times in the focused run. Each failing round's last profile, written at the timeout over five seconds after the preceding profile, recorded one pushed peer, one unavailable return and no request. This timing corroborates the failures but does not independently identify a Rust test by name. The controlled tests distinguish the two guard inputs directly.
+
+Use the reproduction setup below with fresh output directories. Run the profile exports even when the module command fails.
+
+```bash
+stress pilot core_chan::channel_lookup_before_replay --rounds 1 --threads 3
+stress focus core_chan::channel_lookup_before_replay --rounds 10 --threads 3
+stress modules core_chan:: r5_review:: story_more_lists:: z4b_release:: --rounds 3 --threads 8
+for kind in missing hashless usable; do
+  stress "$kind" "core_chan::channel_lookup_before_replay_${kind}_peer" --rounds 1 --threads 1
+done
+for name in focus missing hashless usable modules/profiles-{1,2,3}; do
+  find "$r/$name" -name '*.profraw' >"$r/$name.list"
+  xcrun llvm-profdata merge -sparse --num-threads=4 --failure-mode=any --input-files="$r/$name.list" -o "$r/$name.profdata"
+  xcrun llvm-cov export -format=lcov -skip-expansions -instr-profile="$r/$name.profdata" "$binary" "$PWD/../TelegramCore/Sources/State/Core/SyncCoreChannelExecutors.swift" >"$r/$name.lcov"
+  grep -E '^DA:(202|304|306|308|331),' "$r/$name.lcov"
+done
+```
+
+## Reproduction
+
+Use the [offline macOS build](verification.md) from a clean scratch directory with all adapter sources in place. Use its `r`, `offline`, `binary`, `CARGO_TARGET_DIR` and `TELEGRAM_CORE_LINKED_BUNDLE` variables. Capture both output streams for Cargo discovery. The following commands assume Bash.
+
+```bash
+sandbox-exec -p "$offline" cargo test --locked --offline --features linked --test linked -- --list >"$r/list.log" 2>&1
+runner=("$r"/cargo/debug/deps/linked-????????????????)
+focused=(
+  core_chan::a_photo_post_in_a_channel_difference_keeps_its_inline_thumbnail
+  core_chan::a_channel_photo_post_commits_while_its_inline_thumbnail_write_is_held
+  r5_review::editing_a_cloud_message_with_a_secretly_pre_uploaded_document_sends_the_text_without_media
+  story_more_lists::a_cached_profile_list_shows_pins_in_their_order_then_newest_first
+  story_more_lists::a_reaction_during_a_cached_profile_refresh_restarts_only_the_in_flight_request
+  z4b_release::releasing_during_the_feed_commit_cancels_only_the_queued_page
+  z4b_release::subscriptions_released_while_saving_still_keep_the_saved_state
+)
+stress() {
+  local output=$1
+  shift
+  sandbox-exec -p "$offline" python3 -B Roadmap/stress.py "${runner[0]}" "$r/$output" "$@"
+}
+stress focused "${focused[@]}" --rounds 10 --threads 7
+stress owner z4b_release::releasing_during_the_feed_commit_cancels_only_the_queued_page --rounds 1 --threads 1
+stress modules core_chan:: r5_review:: story_more_lists:: z4b_release:: --rounds 3 --threads 8
+```
+
+The broader command returned nonzero. Inspect the failures and export the focused profiles independently.
+
+```bash
+find "$r/focused" -name '*.profraw' >"$r/controlled.list"
+xcrun llvm-profdata merge -sparse --num-threads=4 --failure-mode=any --input-files="$r/controlled.list" -o "$r/controlled.profdata"
+xcrun llvm-cov export -format=lcov -skip-expansions -instr-profile="$r/controlled.profdata" "$binary" >"$r/controlled.lcov"
+python3 -B coverage_report.py --output "$r/controlled.json" "$r/controlled.lcov"
+```
+
+[The runner](stress.py) takes a new output path, queries the executable with the same filters, and writes one log and a separate profile directory per round. The `attempts.csv` file retains each result. Any missing test, unexpected ID, ignored test, failure or nonzero process exit makes the run fail. Set the number of rounds before running. Do not replace a failed round with a later pass.

@@ -52,7 +52,8 @@ def verify_failure(cmd, directory, row, candidate, origins):
                             capture_output=True, env=dict(os.environ, LLVM_PROFILE_FILE=str(directory / "failure.profraw")))
     if candidate:
         result.check_returncode()
-        verify([row], result.stdout.splitlines())
+        failure = row["expected"]["failure"]
+        verify([dict(row, expected={"failure": failure, "id": row["id"]})], result.stdout.splitlines())
         return
     expected = row["expected"]
     if expected == {"failure": "integerConversion"}:

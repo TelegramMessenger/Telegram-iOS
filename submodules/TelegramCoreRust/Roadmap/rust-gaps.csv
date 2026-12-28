@@ -95,7 +95,7 @@ packet,source,status,lines,rust_hits,remaining,missing_ranges
 0120,Network/LaunchRequestCountingNetworkEngine.swift,all lines,53,53,0,
 0121,Network/MultipartFetch.swift,partial,966,934,32,123 130-131 210 218 232-234 261-262 420 447 728-741 743 745-747 964 984
 0122,Network/MultipartUpload.swift,partial,464,462,2,373-374
-0122,Network/MultiplexedRequestManager.swift,partial,393,378,15,372-373 403-415
+0122,Network/MultiplexedRequestManager.swift,partial,393,392,1,404
 0123,Network/Network.swift,partial,1202,1196,6,441-444 554 607
 0124,Network/NetworkContext.swift,all lines,309,309,0,
 0124,Network/NetworkEngine.swift,all lines,102,102,0,
@@ -175,7 +175,7 @@ packet,source,status,lines,rust_hits,remaining,missing_ranges
 0151,State/CallSessionManager.swift,partial,1512,1494,18,446 467 474 577-580 623 742 780-781 908 969-970 1348 1353 1433-1434
 0152,State/ChannelBoost.swift,partial,433,415,18,149-150 213 322 353-366
 0152,State/ChannelResetCoordinator.swift,partial,180,172,8,150 153-154 159-160 190 239-240
-0153,State/ChatHistoryPreloadManager.swift,partial,474,468,6,90-92 384 526 545
+0153,State/ChatHistoryPreloadManager.swift,partial,474,469,5,90-92 526 545
 0153,State/CloudChatRemoveMessagesOperation.swift,partial,47,45,2,36-37
 0153,State/ConferenceCallE2EContext.swift,partial,426,418,8,202-203 231 237 268 281 339 429
 0154,State/ContactSyncManager.swift,partial,352,346,6,68 149-150 174-175 179
@@ -306,12 +306,12 @@ packet,source,status,lines,rust_hits,remaining,missing_ranges
 0187,State/Core/SyncCoreChatListExecutors.swift,partial,166,164,2,137-138
 0187,State/Core/SyncCoreContent.swift,all lines,178,178,0,
 0188,State/Core/SyncCoreCounterExecutors.swift,all lines,201,201,0,
-0188,State/Core/SyncCoreExecutors.swift,partial,678,677,1,608
+0188,State/Core/SyncCoreExecutors.swift,all lines,678,678,0,
 0189,State/Core/SyncCoreHistoryExecutors.swift,partial,391,388,3,495-497
 0190,State/Core/SyncCoreHost.swift,partial,2159,2151,8,1297 1599 2063 2250-2254
 0191,State/Core/SyncCoreHost2.swift,partial,2015,1955,60,1241-1242 1282-1283 1438 1569-1570 1668 1670 1672 1674 1676 1680 1682 1736-1737 1844 1876 1962 2015-2016 2035-2036 2052-2053 2066-2067 2102-2103 2105-2109 2124-2125 2141-2142 2144-2145 2389-2394 2400 2407 2414 2421 2428 2431-2436 2442 2449 2456
 0192,State/Core/SyncCoreHosting.swift,all lines,21,21,0,
-0192,State/Core/SyncCoreOutboxExecutors.swift,partial,342,341,1,449
+0192,State/Core/SyncCoreOutboxExecutors.swift,all lines,342,342,0,
 0192,State/Core/SyncCoreReadStateExecutors.swift,partial,386,385,1,265
 0193,State/Core/SyncCoreRecorder.swift,all lines,208,208,0,
 0193,State/Core/SyncCoreRefresh.swift,partial,200,197,3,112 121-122
@@ -677,7 +677,7 @@ packet,source,status,lines,rust_hits,remaining,missing_ranges
 0294,TelegramEngine/Messages/SparseMessageListLayout.swift,all lines,303,303,0,
 0294,TelegramEngine/Messages/SponsoredMessageEntry.swift,all lines,355,355,0,
 0295,TelegramEngine/Messages/Stories.swift,partial,3306,3302,4,1102 2730 2928 3446
-0296,TelegramEngine/Messages/StoryListContext.swift,partial,3532,3512,20,349 352 371 374 433 541 1520 2817 2819 2887 2890 2893 2963 3037 3044 3420 3675 3738 3797 3922
+0296,TelegramEngine/Messages/StoryListContext.swift,partial,3532,3511,21,349 352 371 374 433 532 541 1520 2817 2819 2887 2890 2893 2963 3037 3044 3420 3675 3738 3797 3922
 0297,TelegramEngine/Messages/Summarize.swift,partial,70,69,1,77
 0298,TelegramEngine/Messages/TelegramEngineMessages.swift,partial,2089,2055,34,322 587 740-741 758 812-813 1391 1439 1442 1453-1454 1581 1598 1601 1658 1668 1757 1760 1783 1789 1792 2088 2103 2117 2257-2265
 0299,TelegramEngine/Messages/TimeZones.swift,partial,86,85,1,63
@@ -852,7 +852,7 @@ packet,source,status,lines,rust_hits,remaining,missing_ranges
 0353,Utils/InstantPageCustomEmoji.swift,all lines,105,105,0,
 0353,Utils/InstantPageReferencedUsers.swift,all lines,108,108,0,
 0353,Utils/JSON.swift,partial,292,284,8,50 193 310-312 319-321
-0354,Utils/Log.swift,partial,474,462,12,52-53 61-62 120-125 403-404
+0354,Utils/Log.swift,partial,474,468,6,52-53 61-62 403-404
 0354,Utils/MD5.swift,all lines,3,3,0,
 0354,Utils/MediaResourceNetworkStatsTag.swift,all lines,18,18,0,
 0354,Utils/MemoryBufferExtensions.swift,all lines,13,13,0,

@@ -8,7 +8,11 @@ fn crash(cases: &[(&str, &str, u32)]) {
     for (result, case) in results.iter().zip(cases) {
         assert_eq!(
             result,
-            &json!({"trap": [format!("TelegramCore/{}", case.1), case.2, ""]}),
+            &super::expected_trap(
+                "x1_data_traps",
+                case.0,
+                json!({"trap": [format!("TelegramCore/{}", case.1), case.2, ""]})
+            ),
             "{}",
             case.0
         );

@@ -179,49 +179,122 @@ fn page() -> Bytes {
     )
 }
 
+fn reopen_profile(refresh: Bytes) -> Vec<Value> {
+    vec![
+        json!(["users", [41]]),
+        json!(["enqueue", PINNED, [page()]]),
+        json!(["route", ALBUMS, albums(&[album(3, "Trips")])]),
+        json!(["list", "server", 41, null]),
+        json!(["loadMore", "server", "wait"]),
+        json!(["wait", "server", "loading", false]),
+        json!(["loadMore", "server"]),
+        json!(["gate", PINNED, refresh]),
+        json!(["list", "cache", 41, null]),
+        json!(["wait", "cache", "total", 5]),
+        json!(["sent", PINNED, 2]),
+    ]
+}
+
+fn pinned_head_requests(count: usize) -> Value {
+    let request = [
+        words(&[0x5821a5dc, 0xdde8a54c]),
+        long(41),
+        long(1041),
+        words(&[0, 100]),
+    ]
+    .concat();
+    json!(vec![request; count])
+}
+
+fn reaction_update() -> Value {
+    json!(["inject", [["reaction", 41, 8, "🔥"]]])
+}
+
+fn reacted_items() -> Value {
+    json!([
+        [8, null, null, "🔥", null, 200],
+        listed(10, 100),
+        listed(7, 400),
+        listed(9, 350)
+    ])
+}
+
 #[test]
 fn a_cached_profile_list_shows_pins_in_their_order_then_newest_first() {
-    let output = run(json!([
-        ["users", [41]],
-        ["route", PINNED, page()],
-        ["route", ALBUMS, albums(&[album(3, "Trips")])],
-        ["list", "server", 41, null],
-        ["loadMore", "server", "wait"],
-        ["wait", "server", "loading", false],
-        ["loadMore", "server"],
-        ["gate", PINNED, page()],
-        ["list", "cache", 41, null],
-        ["wait", "cache", "total", 5],
-        ["compare", "server", "cache"],
-        ["keep", "server", "before"],
-        ["inject", [["reaction", 41, 8, "🔥"]]],
-        [
-            "wait",
-            "server",
-            "items",
-            [
-                [8, null, null, "🔥", null, 200],
-                [10, null, null, null, null, 100],
-                [7, null, null, null, null, 400],
-                [9, null, null, null, null, 350]
-            ]
-        ],
-        ["compare", "server", "before"],
-        ["sent", PINNED, 2],
-    ]));
-    assert_eq!(output[0], json!(true));
-    assert_eq!(ids(&output[1]), vec![8, 10, 7, 9]);
-    assert_eq!(output[1]["items"][3], listed(9, 350));
-    assert_eq!(output[1]["more"], json!(false));
-    assert_eq!(output[1]["pinned"], json!([8, 10]));
-    assert_eq!(output[1]["folders"], json!([[3, "Trips"]]));
-    assert_eq!(ids(&output[2]), vec![8, 10, 7, 9]);
-    assert_eq!(output[2]["cached"], json!(true));
-    assert_eq!(output[2]["folders"], json!([[3, "Trips"]]));
-    assert_eq!(output[3], json!([true, true, true, true]));
-    assert_eq!(output[4], json!([false, false, true]));
-    assert_eq!(output[6], json!([false, true, true, true]));
-    assert_eq!(output[8].as_array().unwrap().len(), 2);
+    let mut actions = reopen_profile(page());
+    actions.extend([
+        json!(["compare", "server", "cache"]),
+        json!(["open", PINNED]),
+        json!(["wait", "cache", "cached", false]),
+        json!(["keep", "server", "before"]),
+        reaction_update(),
+        json!(["wait", "server", "items", reacted_items()]),
+        json!(["wait", "cache", "items", reacted_items()]),
+        json!(["compare", "server", "before"]),
+        json!(["sent", PINNED, 0]),
+    ]);
+    let output = run(json!(actions));
+    let [completed, server, cache, initial_requests, same_items, peer_equality, refreshed, reacted_server, reacted_cache, changed_items, _, final_requests] =
+        output.as_slice()
+    else {
+        panic!("unexpected profile trace: {output:?}");
+    };
+    assert_eq!(*completed, json!(true));
+    assert_eq!(ids(server), vec![8, 10, 7, 9]);
+    assert_eq!(server["items"][3], listed(9, 350));
+    assert_eq!(server["more"], json!(false));
+    assert_eq!(server["pinned"], json!([8, 10]));
+    assert_eq!(server["folders"], json!([[3, "Trips"]]));
+    assert_eq!(ids(cache), vec![8, 10, 7, 9]);
+    assert_eq!(cache["cached"], json!(true));
+    assert_eq!(cache["folders"], json!([[3, "Trips"]]));
+    assert_eq!(*initial_requests, pinned_head_requests(2));
+    assert_eq!(*same_items, json!([true, true, true, true]));
+    assert_eq!(*peer_equality, json!([false, false, true]));
+    assert_eq!(refreshed["cached"], json!(false));
+    assert_eq!(refreshed["loading"], json!(false));
+    assert_eq!(refreshed["more"], json!(false));
+    assert_eq!(reacted_server["items"], reacted_items());
+    assert_eq!(reacted_cache["items"], reacted_items());
+    assert_eq!(*changed_items, json!([false, true, true, true]));
+    assert_eq!(*final_requests, pinned_head_requests(2));
+}
+
+#[test]
+fn a_reaction_during_a_cached_profile_refresh_restarts_only_the_in_flight_request() {
+    let mut actions = reopen_profile(stories(&[story(67, 900)], &[]));
+    actions.extend([
+        json!(["gate", PINNED, page(), "replacement"]),
+        reaction_update(),
+        json!(["wait", "server", "items", reacted_items()]),
+        json!(["wait", "cache", "items", reacted_items()]),
+        json!(["sent", PINNED, 3]),
+        json!(["wait", "cache", "loading", true]),
+        json!(["open", PINNED]),
+        json!(["open", "replacement"]),
+        json!(["wait", "cache", "cached", false]),
+        json!(["wait", "server", "items", reacted_items()]),
+        json!(["sent", PINNED, 0]),
+    ]);
+    let output = run(json!(actions));
+    let [completed, server, cache, initial_requests, reacted_server, reacted_cache, restarted_requests, refreshing, refreshed, final_server, final_requests] =
+        output.as_slice()
+    else {
+        panic!("unexpected profile refresh trace: {output:?}");
+    };
+    assert_eq!(*completed, json!(true));
+    assert_eq!(cache["items"], server["items"]);
+    assert_eq!(cache["cached"], json!(true));
+    assert_eq!(*initial_requests, pinned_head_requests(2));
+    assert_eq!(reacted_server["items"], reacted_items());
+    assert_eq!(reacted_cache["items"], reacted_items());
+    assert_eq!(*restarted_requests, pinned_head_requests(3));
+    assert_eq!(refreshing["cached"], json!(true));
+    assert_eq!(refreshing["loading"], json!(true));
+    assert_eq!(refreshing["items"], reacted_items());
+    assert_eq!(*refreshed, *server);
+    assert_eq!(*final_server, *reacted_server);
+    assert_eq!(*final_requests, pinned_head_requests(3));
 }
 
 #[test]

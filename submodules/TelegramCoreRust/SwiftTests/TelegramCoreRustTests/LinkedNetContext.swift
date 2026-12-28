@@ -16,9 +16,7 @@ private final class LinkedContextEvents {
 
     func wait(for expected: Int) {
         let deadline = Date(timeIntervalSinceNow: 20.0)
-        while count < expected && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.01)
-        }
+        while count < expected && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
     }
 
     private var count: Int {
@@ -54,21 +52,15 @@ private func linkedContextDescribe(_ set: MTDatacenterAddressSet) -> [Any] {
 }
 
 private func linkedContextStored(_ object: Any) -> Any {
-    if let number = object as? NSNumber {
-        return number
-    }
+    if let number = object as? NSNumber { return number }
     if let sets = object as? [Int: MTDatacenterAddressSet] {
         return sets.keys.sorted().map { [$0, linkedContextDescribe(sets[$0]!)] as [Any] }
     }
-    if let infos = object as? [Int64: MTDatacenterAuthInfo] {
-        return infos.keys.sorted().map { [$0, infos[$0]!.authKeyId] as [Any] }
-    }
+    if let infos = object as? [Int64: MTDatacenterAuthInfo] { return infos.keys.sorted().map { [$0, infos[$0]!.authKeyId] as [Any] } }
     if let publicKeys = object as? [Int: [[AnyHashable: Any]]] {
         return publicKeys.keys.sorted().map { [$0, publicKeys[$0]!.compactMap { $0["key"] as? String }] as [Any] }
     }
-    if let tokens = object as? [Int: Any] {
-        return tokens.keys.sorted().map { [$0, tokens[$0] as? String ?? ""] as [Any] }
-    }
+    if let tokens = object as? [Int: Any] { return tokens.keys.sorted().map { [$0, tokens[$0] as? String ?? ""] as [Any] } }
     return "?"
 }
 
@@ -76,9 +68,7 @@ private final class LinkedContextKeychain: NSObject, MTKeychain {
     var values: [String: Any] = [:]
     let events: LinkedContextEvents
 
-    init(events: LinkedContextEvents) {
-        self.events = events
-    }
+    init(events: LinkedContextEvents) { self.events = events }
 
     func setObject(_ object: Any!, forKey aKey: String!, group: String!) {
         values[group + ":" + aKey] = object
@@ -89,21 +79,15 @@ private final class LinkedContextKeychain: NSObject, MTKeychain {
         return (values[group + ":" + aKey] as? NSDictionary) as? [AnyHashable: Any]
     }
 
-    func number(forKey aKey: String!, group: String!) -> NSNumber? {
-        return values[group + ":" + aKey] as? NSNumber
-    }
+    func number(forKey aKey: String!, group: String!) -> NSNumber? { return values[group + ":" + aKey] as? NSNumber }
 
-    func removeObject(forKey aKey: String!, group: String!) {
-        values.removeValue(forKey: group + ":" + aKey)
-    }
+    func removeObject(forKey aKey: String!, group: String!) { values.removeValue(forKey: group + ":" + aKey) }
 }
 
 private final class LinkedContextObserver: NSObject, MTContextChangeListener {
     let events: LinkedContextEvents
 
-    init(events: LinkedContextEvents) {
-        self.events = events
-    }
+    init(events: LinkedContextEvents) { self.events = events }
 
     func contextDatacenterAuthInfoUpdated(_ context: MTContext, datacenterId: Int, authInfo: MTDatacenterAuthInfo?, selector: MTDatacenterAuthInfoSelector) {
         events.add(["auth", datacenterId, authInfo.map { $0.authKeyId as Any } ?? NSNull(), selector.rawValue])
@@ -117,9 +101,7 @@ private final class LinkedContextObserver: NSObject, MTContextChangeListener {
         events.add(["authFailed", datacenterId, selector.rawValue])
     }
 
-    func contextDatacenterAuthTokenTransferFailed(_ context: MTContext, datacenterId: Int) {
-        events.add(["transferFailed", datacenterId])
-    }
+    func contextDatacenterAuthTokenTransferFailed(_ context: MTContext, datacenterId: Int) { events.add(["transferFailed", datacenterId]) }
 
     func contextDatacenterTransportSchemesUpdated(_ context: MTContext, datacenterId: Int, shouldReset: Bool) {
         events.add(["schemes", datacenterId, shouldReset])
@@ -129,9 +111,7 @@ private final class LinkedContextObserver: NSObject, MTContextChangeListener {
         events.add(["environment", apiEnvironment.langPackCode ?? ""])
     }
 
-    func contextLoggedOut(_ context: MTContext) {
-        events.add(["loggedOut"])
-    }
+    func contextLoggedOut(_ context: MTContext) { events.add(["loggedOut"]) }
 
     func contextDatacenterPermanentKeyUnknown(_ context: MTContext, datacenterId: Int, authKeyId: Int64) {
         events.add(["permanentKeyUnknown", datacenterId, authKeyId])
@@ -191,16 +171,10 @@ func observeLinkedNetContext(_ input: [String: Any]) throws -> Any {
     var keySubscribers: [Int: Subscriber<NSArray, NoError>] = [:]
 
     func drain() {
-        for _ in 0 ..< 4 {
-            MTContext.contextQueue().nativeQueue().sync {}
-        }
+        for _ in 0 ..< 4 { MTContext.contextQueue().nativeQueue().sync {} }
     }
-    func value(_ result: Any) {
-        events.add(["=", result])
-    }
-    func selector(_ raw: Any) -> MTDatacenterAuthInfoSelector {
-        return MTDatacenterAuthInfoSelector(rawValue: Int64(raw as! Int))!
-    }
+    func value(_ result: Any) { events.add(["=", result]) }
+    func selector(_ raw: Any) -> MTDatacenterAuthInfoSelector { return MTDatacenterAuthInfoSelector(rawValue: Int64(raw as! Int))! }
 
     var trace: [Any] = []
     for a in input["actions"] as! [[Any]] {
@@ -218,23 +192,17 @@ func observeLinkedNetContext(_ input: [String: Any]) throws -> Any {
                 }
                 if let rows = spec["addresses"] as? [[Any]] {
                     var sets: [Int: MTDatacenterAddressSet] = [:]
-                    for row in rows {
-                        sets[row[0] as! Int] = linkedContextAddressSet(row[1])
-                    }
+                    for row in rows { sets[row[0] as! Int] = linkedContextAddressSet(row[1]) }
                     keychain.values["persistent:datacenterAddressSetById"] = sets as NSDictionary
                 }
                 if let rows = spec["tokens"] as? [[Any]] {
                     var tokens: [Int: Any] = [:]
-                    for row in rows {
-                        tokens[row[0] as! Int] = row[1]
-                    }
+                    for row in rows { tokens[row[0] as! Int] = row[1] }
                     keychain.values["persistent:authTokenById"] = tokens as NSDictionary
                 }
                 if let rows = spec["publicKeys"] as? [[Any]] {
                     var publicKeys: [Int: [[AnyHashable: Any]]] = [:]
-                    for row in rows {
-                        publicKeys[row[0] as! Int] = (row[1] as! [String]).map { ["key": $0] }
-                    }
+                    for row in rows { publicKeys[row[0] as! Int] = (row[1] as! [String]).map { ["key": $0] } }
                     keychain.values["ephemeral:datacenterPublicKeysById"] = publicKeys as NSDictionary
                 }
                 if let rows = spec["auth"] as? [[Any]] {
@@ -269,9 +237,7 @@ func observeLinkedNetContext(_ input: [String: Any]) throws -> Any {
                         }
                         return updated
                     }
-                } else {
-                    context!.updateApiEnvironment { _ in nil }
-                }
+                } else { context!.updateApiEnvironment { _ in nil } }
                 drain()
                 value(context!.apiEnvironment.langPackCode ?? "")
             case "schemes":
@@ -289,9 +255,7 @@ func observeLinkedNetContext(_ input: [String: Any]) throws -> Any {
             case "difference":
                 if let text = a[1] as? String {
                     context!.setGlobalTimeDifference(text == "nan" ? Double.nan : Double.infinity)
-                } else {
-                    context!.setGlobalTimeDifference(a[1] as! Double)
-                }
+                } else { context!.setGlobalTimeDifference(a[1] as! Double) }
             case "time":
                 let difference = context!.globalTimeDifference()
                 value([difference, abs(context!.globalTime() - Date().timeIntervalSince1970 - difference) < 5.0] as [Any])
@@ -339,9 +303,7 @@ func observeLinkedNetContext(_ input: [String: Any]) throws -> Any {
                 }
                 if a[2] as! Bool {
                     action.complete()
-                } else {
-                    action.fail()
-                }
+                } else { action.fail() }
             case "finishKey":
                 let key = MTDatacenterAuthKey(authKey: Data([9, 8]), authKeyId: Int64(a[2] as! Int), validUntilTimestamp: Int32(a[3] as! Int), notBound: false)!
                 actions[a[1] as! Int].complete(with: key, timestamp: Int64(a[4] as! Int), serverSalt: Int64(a[5] as! Int))
@@ -350,17 +312,13 @@ func observeLinkedNetContext(_ input: [String: Any]) throws -> Any {
                     return Signal { subscriber in
                         events.add(["requestKeys", id])
                         keySubscribers[id] = subscriber
-                        return ActionDisposable {
-                            events.add(["requestKeysDisposed", id])
-                        }
+                        return ActionDisposable { events.add(["requestKeysDisposed", id]) }
                     }
                 }
             case "keys":
                 let subscriber = keySubscribers[a[1] as! Int]!
                 let list = NSMutableArray()
-                for key in a[2] as! [String] {
-                    list.add(["key": key])
-                }
+                for key in a[2] as! [String] { list.add(["key": key]) }
                 MTContext.contextQueue().nativeQueue().sync {
                     subscriber.putNext(list)
                     subscriber.putCompletion()
@@ -381,9 +339,7 @@ func observeLinkedNetContext(_ input: [String: Any]) throws -> Any {
             case "transferDone":
                 if a[2] as! Bool {
                     transfers[a[1] as! Int].complete()
-                } else {
-                    transfers[a[1] as! Int].fail()
-                }
+                } else { transfers[a[1] as! Int].fail() }
             case "checkTimeout":
                 context!.loggedOutCheckTimeout = a[1] as! Double
             case "check":
@@ -391,9 +347,7 @@ func observeLinkedNetContext(_ input: [String: Any]) throws -> Any {
             case "discoverer":
                 context!.discover = {
                     events.add(["discover"])
-                    return ActionDisposable {
-                        events.add(["discoverDisposed"])
-                    }
+                    return ActionDisposable { events.add(["discoverDisposed"]) }
                 }
             case "discover":
                 context!.beginExplicitBackupAddressDiscovery()

@@ -36,7 +36,10 @@ fn engine_short_log_lines_reach_the_critical_log_newest_first() {
 
 #[test]
 fn the_cloud_backup_context_exists_where_cloud_data_is_built_in() {
-    let context = if on_ios() {
+    let swift_package = std::env::var_os("TELEGRAM_CORE_LINKED_BUNDLE").is_some_and(|bundle| {
+        std::path::Path::new(&bundle).ends_with("TelegramCoreRustPackageTests.xctest")
+    });
+    let context = if on_ios() && !swift_package {
         json!("CloudDataContextImpl")
     } else {
         json!(null)

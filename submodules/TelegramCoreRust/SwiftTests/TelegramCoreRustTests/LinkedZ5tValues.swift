@@ -58,7 +58,7 @@ private func z5tShortLines() throws -> [String: Any] {
 }
 
 private func z5tCloudContext() -> [String: Any] {
-#if os(iOS)
+#if canImport(CloudData)
     let context = makeCloudDataContext(encryptionProvider: SessionContractEncryptionProvider())
     return ["context": z5tOrNull(context.map { String(describing: type(of: $0)) })]
 #else

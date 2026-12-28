@@ -43,9 +43,7 @@ private func summary(_ state: StoryListContextState) -> [String: Any] {
 private func spin(_ condition: () -> Bool) -> Bool {
     let deadline = Date().addingTimeInterval(20.0)
     while !condition() {
-        if Date() >= deadline {
-            return false
-        }
+        guard Date() < deadline else { return false }
         RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
     }
     return true
@@ -101,7 +99,8 @@ func observeLinkedStoryMoreLists(_ input: [String: Any], host: OfflineAccountCas
             case "gate":
                 let group = DispatchGroup()
                 group.enter()
-                groups[name] = group
+                let gateName = action.count > 3 ? action[3] as! String : name
+                groups[gateName] = group
                 network.enqueue(name, [.after(group, delay: .milliseconds(0), Data(action[2] as! [UInt8]))])
             case "open":
                 groups.removeValue(forKey: name)!.leave()

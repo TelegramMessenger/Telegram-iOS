@@ -55,11 +55,10 @@ fn run(inputs: &[Value]) -> Vec<Value> {
     crate::common::batch("linked-z9_transcription", inputs)
 }
 
+#[cfg_attr(telegram_core_simulator, ignore = "macOS transcription API")]
 #[test]
 fn macos_audio_file_transcription_updates_upload_rpc_and_languages() {
-    if super::reference_platform() != "macos" {
-        return;
-    }
+    assert_eq!(super::reference_platform(), "macos");
     let yes = words(&[BOOL_TRUE]);
     let inputs = vec![
         json!({

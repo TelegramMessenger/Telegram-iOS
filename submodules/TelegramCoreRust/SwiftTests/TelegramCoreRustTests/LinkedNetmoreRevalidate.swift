@@ -4,39 +4,7 @@ import Postbox
 import SwiftSignalKit
 @testable import TelegramCore
 
-private final class LinkedNetmoreRevalidateBox {
-    private let lock = NSLock()
-    private var values: [String: Any] = [:]
-    private var signals: [String: DispatchSemaphore] = [:]
-
-    func signal(_ name: String) -> DispatchSemaphore {
-        lock.lock()
-        defer { lock.unlock() }
-        if let value = signals[name] {
-            return value
-        }
-        let value = DispatchSemaphore(value: 0)
-        signals[name] = value
-        return value
-    }
-
-    func set(_ name: String, _ value: Any) {
-        lock.lock()
-        values[name] = value
-        lock.unlock()
-        signal(name).signal()
-    }
-
-    func get(_ name: String) -> Any {
-        lock.lock()
-        defer { lock.unlock() }
-        return values[name] ?? "pending"
-    }
-}
-
-private func netmoreRevalidateLong(_ value: Any?) -> Int64 {
-    return (value as! NSNumber).int64Value
-}
+private func netmoreRevalidateLong(_ value: Any?) -> Int64 { return (value as! NSNumber).int64Value }
 
 private func netmoreRevalidatePeer(_ value: Any) -> PeerReference {
     let spec = value as! [Any]
@@ -96,9 +64,7 @@ private func netmoreRevalidateDescribe(_ result: RevalidatedMediaResource) -> [A
     var updated: Any = NSNull()
     if case let .avatar(peer, resource) = result.updatedReference {
         updated = ["avatar", peer.id.id._internalGetInt64Value(), resource.id.stringRepresentation] as [Any]
-    } else if result.updatedReference != nil {
-        updated = "other"
-    }
+    } else if result.updatedReference != nil { updated = "other" }
     let reference = (result.updatedResource as? TelegramCloudMediaResourceWithFileReference)?.fileReference
     return ["ok", result.updatedResource.id.stringRepresentation, reference.map { Array($0) as Any } ?? NSNull(), updated]
 }
@@ -108,9 +74,7 @@ private func netmoreRevalidateListItem(_ value: [Any]) -> OrderedItemListEntry? 
     let entry: CodableEntry?
     if value[0] as! String == "media" {
         entry = CodableEntry(RecentMediaItem(file))
-    } else {
-        entry = CodableEntry(SavedStickerItem(file: file, stringRepresentations: []))
-    }
+    } else { entry = CodableEntry(SavedStickerItem(file: file, stringRepresentations: [])) }
     return entry.map { OrderedItemListEntry(id: RecentMediaItemId(file.fileId).rawValue, contents: $0) }
 }
 
@@ -125,7 +89,7 @@ private func netmoreRevalidateCollection(_ name: String) -> Int32 {
 func observeLinkedNetmoreRevalidate(_ input: [String: Any], host: OfflineAccountCase) throws -> Any {
     var trace: [Any] = []
     try host.withAccount { account, engine in
-        let box = LinkedNetmoreRevalidateBox()
+        let box = LinkedRevalidateBox()
         let context = MediaReferenceRevalidationContext()
         var disposables: [String: Disposable] = [:]
         defer { disposables.values.forEach { $0.dispose() } }
@@ -163,13 +127,9 @@ func observeLinkedNetmoreRevalidate(_ input: [String: Any], host: OfflineAccount
                 let id = netmoreRevalidateMessageId(a[1] as! [String: Any])
                 trace.append(try host.first(account.postbox.transaction { transaction -> [Any] in
                     return (transaction.getMessage(id)?.media ?? []).map { media -> Any in
-                        guard let file = media as? TelegramMediaFile else {
-                            return "other"
-                        }
+                        guard let file = media as? TelegramMediaFile else { return "other" }
                         let validated = file.attributes.filter { attribute in
-                            if case .hintIsValidated = attribute {
-                                return true
-                            }
+                            if case .hintIsValidated = attribute { return true }
                             return false
                         }.count
                         let reference = (file.resource as? CloudDocumentMediaResource)?.fileReference
@@ -189,9 +149,7 @@ func observeLinkedNetmoreRevalidate(_ input: [String: Any], host: OfflineAccount
                 let name = a[1] as! String
                 if box.signal(name).wait(timeout: .now() + 20) == .timedOut {
                     trace.append("timeout")
-                } else {
-                    trace.append(box.get(name))
-                }
+                } else { trace.append(box.get(name)) }
             case "requests":
                 trace.append(engine.payloads(a[1] as! String).map { Array($0) })
             default:

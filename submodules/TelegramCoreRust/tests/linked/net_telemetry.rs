@@ -805,3 +805,175 @@ fn a_record_that_cannot_be_written_whole_leaves_the_file_as_it_was() {
     assert_eq!(text.matches("FULL").count(), 0);
     assert_eq!(out[3][2], json!(2));
 }
+
+#[test]
+fn recording_policy_prioritizes_platform_and_overrides_before_account_eligibility() {
+    let cases = [
+        (Some(true), true, true, false, true),
+        (Some(false), false, false, true, false),
+        (None, true, false, true, false),
+        (None, false, true, true, false),
+        (None, true, true, true, false),
+        (None, false, false, true, true),
+    ];
+    let inputs: Vec<_> = cases
+        .iter()
+        .map(
+            |(override_recording, supplementary, extension, enabled, _)| {
+                json!([override_recording, supplementary, extension, enabled])
+            },
+        )
+        .collect();
+    let allows_legacy = super::reference_platform() == "ios";
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|(_, _, _, _, records)| allows_legacy && *records)
+        .collect();
+    assert_eq!(
+        run(vec![json!(["recordingPolicy", inputs])]),
+        vec![json!(expected)]
+    );
+}
+
+#[test]
+fn reporter_starts_enqueue_before_commit_and_preserves_failures_recorded_during_enqueue() {
+    let mut actions = vec![
+        json!(["wall", 7210]),
+        json!(["open", {"variant": "arm"}]),
+        begin("late", "help.getConfig", "main"),
+    ];
+    for sequence in 1..=11 {
+        let id = format!("request-{sequence}");
+        actions.push(begin(&id, "help.getConfig", "main"));
+        actions.push(json!(["fail", id, 400, "BAD", 0]));
+    }
+    actions.extend([
+        json!(["wall", 10810]),
+        json!([
+            "reporterLifecycle",
+            [true, "arm", 3600],
+            false,
+            ["late", 400, "LATE", 0]
+        ]),
+        json!(["write"]),
+        json!(["close"]),
+        json!(["open", {"variant": "arm"}]),
+        json!(["failures", ["sequence", "hour", "error"]]),
+        json!(["wall", 14410]),
+        json!(["reporterLifecycle", [true, "arm", 3600], true, null]),
+        json!(["close"]),
+        json!(["open", {"variant": "arm"}]),
+        json!(["failures"]),
+    ]);
+    let trace = run(actions);
+    assert_eq!(trace.len(), 4);
+    let empty_histogram = [0; 14];
+    for (lifecycle, from, to, sequences, pending, completed, error, chunks) in [
+        (
+            &trace[0],
+            7210,
+            10810,
+            (1..=11).collect::<Vec<i64>>(),
+            vec![12],
+            0,
+            "BAD",
+            2,
+        ),
+        (&trace[2], 10810, 14410, vec![12], vec![], 1, "LATE", 1),
+    ] {
+        let events = lifecycle["batches"][0].as_array().unwrap();
+        let report_id = events[0][1]["report_id"].as_str().unwrap();
+        let parsed_id = u64::from_str_radix(report_id, 16).unwrap();
+        assert_eq!(report_id, format!("{parsed_id:x}"));
+        let total = sequences.len();
+        let hour = from / 3600 * 3600;
+        let mut expected = vec![json!(["network_telemetry_summary", {
+            "schema": 1, "from_hour": hour, "to_hour": to / 3600 * 3600,
+            "variant": "arm", "app": "1.0", "system": "macos-1.0.0", "layer": 214, "requests": total,
+            "methods": [{"engine": "rust", "role": "main", "method": "help.getConfig", "count": total,
+                "retries": 0, "failures": {"client": total}, "latency": empty_histogram}],
+            "connection": {"seconds": {}, "transitions": 0, "disconnects": 0, "time_to_online": empty_histogram, "session_resets": 0},
+            "dropped_failures": 0, "report_id": report_id, "part": 0, "parts": 1, "failure_count": total
+        }])];
+        for (part, chunk) in sequences.chunks(10).enumerate() {
+            let records: Vec<_> = chunk
+                .iter()
+                .map(|&sequence| {
+                    record(sequence, json!({
+                        "hour": hour, "variant": "arm", "error": error,
+                        "spanned_suspension": ["bool", false], "cellular": ["bool", false], "via_proxy": ["bool", false]
+                    }))
+                })
+                .collect();
+            expected.push(json!(["network_telemetry_failures", {
+                "schema": 1, "report_id": report_id, "offset": part * 10, "records": records
+            }]));
+        }
+        assert_eq!(events.len(), 1 + chunks);
+        assert_eq!(
+            lifecycle,
+            &json!({
+                "before": sequences, "period_before_start": from, "batches_before_start": 0,
+                "batches": [expected], "pending_at_start": [sequences], "pending_after_start": pending,
+                "period_after_start": to, "completions_after_start": 0,
+                "completions_after_acknowledgment": completed, "completions_after_dispose": completed,
+                "disposals": 1
+            })
+        );
+    }
+    assert_eq!(
+        trace[1],
+        json!([{"sequence": 12, "hour": 10800, "error": "LATE"}])
+    );
+    assert_eq!(trace[3], json!([]));
+}
+
+#[test]
+fn enqueue_stores_each_event_in_order_even_when_the_subscription_is_disposed() {
+    let first = json!(["telemetry.probeA", {"part": 3, "seconds": 0.25}]);
+    let second = json!(["telemetry.probeB", {"samples": [1, 2], "label": "trial"}]);
+    let trace = run(vec![json!(["enqueue", [[], [first, second], [], [first]]])]);
+    let snapshots = trace[0].as_array().unwrap();
+    assert_eq!(snapshots.len(), 4);
+    if super::reference_platform() == "macos" {
+        assert_eq!(snapshots, &vec![json!([]); 4]);
+        return;
+    }
+    assert_eq!(snapshots[0], json!([]));
+    assert_eq!(snapshots[1], snapshots[2]);
+    let rows = snapshots[3].as_array().unwrap();
+    assert_eq!(snapshots[1], json!(rows[..2]));
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0][2], rows[1][2]);
+    for (actual, input) in rows.iter().zip([&first, &second, &first]) {
+        let time = actual[2].as_f64().unwrap();
+        assert!(time.is_finite() && time > 0.0);
+        assert_eq!(actual, &json!([input[0], input[1], actual[2], 0, null]));
+    }
+}
+
+#[test]
+fn managed_reporting_uses_live_preferences_to_label_an_existing_recorder() {
+    let configuration = |enabled, variant| {
+        json!({
+            "network_telemetry_enabled": enabled,
+            "network_telemetry_variant": variant,
+            "network_telemetry_report_interval": 3600
+        })
+    };
+    let trace = run(vec![json!([
+        "managedPreferences",
+        configuration(true, "launch"),
+        [
+            configuration(false, "paused"),
+            configuration(true, "busy arm"),
+            configuration(false, "stopped")
+        ]
+    ])]);
+    let expected = if super::reference_platform() == "macos" {
+        json!({"has_recorder": false, "startup_variant": null, "variants": [null, null, null], "events": []})
+    } else {
+        json!({"has_recorder": true, "startup_variant": "launch", "variants": ["paused", "busy_arm", "stopped"], "events": []})
+    };
+    assert_eq!(trace, vec![expected]);
+}

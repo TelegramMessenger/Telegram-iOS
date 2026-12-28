@@ -116,3 +116,20 @@ fn categories_missing_from_stored_settings_fall_back_to_defaults() {
     let kept = json!(["story-1", "user"]);
     assert_eq!(results[0], json!({"index":kept.clone(),"disk":kept}));
 }
+
+#[test]
+fn fresh_group_media_does_not_block_expiration_of_its_old_story() {
+    let group = peer(1, 4);
+    let actual = batch(vec![json!({
+        "settings":{"groups": 7 * DAY, "stories": DAY},
+        "channels":[],
+        "resources":[
+            resource("fresh", group, DAY),
+            story("expired", group, 2 * DAY),
+            story("current", group, 0)
+        ],
+        "removed":["expired"]
+    })]);
+    let kept = json!(["current", "fresh"]);
+    assert_eq!(actual, vec![json!({"index": kept, "disk": kept})]);
+}

@@ -21,11 +21,10 @@ fn pending_transcription(id: i64, body: &str) -> Vec<u8> {
     data
 }
 
+#[cfg_attr(telegram_core_simulator, ignore = "macOS transcription API")]
 #[test]
 fn only_an_unanswered_transcription_times_out_and_a_pending_one_without_updates_stays_open() {
-    if super::reference_platform() != "macos" {
-        return;
-    }
+    assert_eq!(super::reference_platform(), "macos");
     super::require_linked_backend();
     let uploaded = words(&[0x9972_75b5]);
     let input = json!({

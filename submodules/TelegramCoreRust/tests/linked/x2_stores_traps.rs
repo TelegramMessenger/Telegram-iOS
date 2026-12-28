@@ -6,7 +6,13 @@ fn check(cases: Vec<(Value, &str, u32)>) {
     let results = super::common::batch("linked-x2_stores_traps", &inputs);
     let expected: Vec<Value> = cases
         .iter()
-        .map(|(_, file, line)| json!({"trap": [format!("TelegramCore/{file}.swift"), line, ""]}))
+        .map(|(input, file, line)| {
+            super::expected_trap(
+                "x2_stores_traps",
+                &super::trap_item(input),
+                json!({"trap": [format!("TelegramCore/{file}.swift"), line, ""]}),
+            )
+        })
         .collect();
     assert_eq!(results, expected);
 }

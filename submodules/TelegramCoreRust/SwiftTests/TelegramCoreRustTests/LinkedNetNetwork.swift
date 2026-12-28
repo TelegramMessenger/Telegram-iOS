@@ -30,9 +30,7 @@ private final class LinkedNetEvents {
         }
     }
 
-    func wait(until condition: () -> Bool) {
-        pump(until: Date(timeIntervalSinceNow: 20.0), while: { !condition() })
-    }
+    func wait(until condition: () -> Bool) { pump(until: Date(timeIntervalSinceNow: 20.0), while: { !condition() }) }
 
     func take(_ expected: Int) -> [Any] {
         pump(until: Date(timeIntervalSinceNow: 20.0), while: { count < expected })
@@ -48,17 +46,13 @@ private final class LinkedNetEvents {
 private final class LinkedNetNumber: NSObject, MTBignum {
     let data: Data
 
-    init(_ data: Data) {
-        self.data = data
-    }
+    init(_ data: Data) { self.data = data }
 }
 
 private final class LinkedNetPublicKey: NSObject, MTRsaPublicKey {
     let modulus: Data
 
-    init(_ modulus: Data) {
-        self.modulus = modulus
-    }
+    init(_ modulus: Data) { self.modulus = modulus }
 }
 
 private final class LinkedNetArithmetic: NSObject, MTBignumContext {
@@ -101,9 +95,7 @@ private final class LinkedNetCrypto: NSObject, EncryptionProvider {
 private let linkedNetCategories: [MediaResourceStatsCategory] = [.generic, .image, .video, .audio, .file, .call, .stickers, .voiceMessages]
 
 private func linkedNetSpeedEvent(_ value: Any) -> NetworkSpeedLimitedEvent {
-    if value as! String == "upload" {
-        return .upload
-    }
+    if value as! String == "upload" { return .upload }
     return .download(.message(MessageId(peerId: PeerId(1), namespace: 0, id: 1)))
 }
 
@@ -116,13 +108,9 @@ private func linkedNetSpeedName(_ event: NetworkSpeedLimitedEvent) -> String {
     }
 }
 
-private func linkedNetBytes(_ data: Data) -> [Int] {
-    return data.map { Int($0) }
-}
+private func linkedNetBytes(_ data: Data) -> [Int] { return data.map { Int($0) } }
 
-private func linkedNetData(_ value: Any) -> Data {
-    return Data((value as! [Int]).map { UInt8($0) })
-}
+private func linkedNetData(_ value: Any) -> Data { return Data((value as! [Int]).map { UInt8($0) }) }
 
 private func linkedNetSerialized(_ body: (Buffer) -> Void) -> [Int] {
     let buffer = Buffer()
@@ -160,9 +148,7 @@ private final class LinkedNetEngine: NetworkEngineFactory, NetworkEngine {
     var refuses = false
     var context: MTContext?
 
-    init(events: LinkedNetEvents) {
-        self.events = events
-    }
+    init(events: LinkedNetEvents) { self.events = events }
 
     var requests: [NetworkEngineRequest] {
         lock.lock()
@@ -170,9 +156,7 @@ private final class LinkedNetEngine: NetworkEngineFactory, NetworkEngine {
         return stored
     }
 
-    var delegate: NetworkEngineSessionDelegate? {
-        return delegates.first
-    }
+    var delegate: NetworkEngineSessionDelegate? { return delegates.first }
 
     func makeEngine(context: MTContext) -> NetworkEngine {
         self.context = context
@@ -185,9 +169,7 @@ private final class LinkedNetEngine: NetworkEngineFactory, NetworkEngine {
         lock.lock()
         sessionCount += 1
         let number = sessionCount
-        if let delegate = delegate {
-            delegates.append(delegate)
-        }
+        if let delegate = delegate { delegates.append(delegate) }
         lock.unlock()
         let roleValue: Any
         switch role {
@@ -207,47 +189,34 @@ private final class LinkedNetEngine: NetworkEngineFactory, NetworkEngine {
         stored.append(request)
         lock.unlock()
         events.add(["request", index, session, request.shortMetadata.functionName ?? "", linkedNetBytes(request.payload), request.options.isLaunchLead, Int(request.options.expectedResponseSize), request.options.needsTimeoutTimer])
-        if refuses {
-            return EmptyDisposable
-        }
-        return ActionDisposable { [events] in
-            events.add(["cancelled", index])
-        }
+        if refuses { return EmptyDisposable }
+        return ActionDisposable { [events] in events.add(["cancelled", index]) }
     }
 }
 
 private final class LinkedNetAuthAction: MTDatacenterAuthAction {
-    override func execute(_ context: MTContext!, datacenterId: Int) {
-    }
+    override func execute(_ context: MTContext!, datacenterId: Int) {}
 }
 
 private struct LinkedNetTag: NetworkRequestDependencyTag {
     let name: String
     let after: String
 
-    func shouldDependOn(other: NetworkRequestDependencyTag) -> Bool {
-        return (other as? LinkedNetTag)?.name == after
-    }
+    func shouldDependOn(other: NetworkRequestDependencyTag) -> Bool { return (other as? LinkedNetTag)?.name == after }
 }
 
 private func linkedNetProxy(_ value: Any?) -> ProxySettings? {
-    guard let spec = value as? [String: Any] else {
-        return nil
-    }
+    guard let spec = value as? [String: Any] else { return nil }
     let connection: ProxyServerConnection
     if let secret = spec["secret"] {
         connection = .mtp(secret: linkedNetData(secret))
-    } else {
-        connection = .socks5(username: spec["user"] as? String, password: spec["password"] as? String)
-    }
+    } else { connection = .socks5(username: spec["user"] as? String, password: spec["password"] as? String) }
     let server = ProxyServerSettings(host: spec["host"] as! String, port: Int32(spec["port"] as! Int), connection: connection)
     return ProxySettings(enabled: spec["enabled"] as? Bool ?? true, servers: [server], activeServer: server, useForCalls: false)
 }
 
 private func linkedNetSocks(_ settings: MTSocksProxySettings?) -> Any {
-    guard let settings = settings else {
-        return NSNull()
-    }
+    guard let settings = settings else { return NSNull() }
     return [settings.ip, Int(settings.port), settings.username.map { $0 as Any } ?? NSNull(), settings.password.map { $0 as Any } ?? NSNull(), settings.secret.map { linkedNetBytes($0) as Any } ?? NSNull()] as [Any]
 }
 
@@ -277,9 +246,7 @@ private func linkedNetUsage(_ entry: NetworkUsageStatsConnectionsEntry) -> [Int6
     return [entry.cellular.incoming, entry.cellular.outgoing, entry.wifi.incoming, entry.wifi.outgoing]
 }
 
-private func linkedNetError(_ error: MTRpcError) -> [Any] {
-    return [Int(error.errorCode), error.errorDescription ?? ""]
-}
+private func linkedNetError(_ error: MTRpcError) -> [Any] { return [Int(error.errorCode), error.errorDescription ?? ""] }
 
 func observeLinkedNetNetwork(_ input: [String: Any]) throws -> Any {
     let root = NSTemporaryDirectory() + "linked-net-network-\(UUID().uuidString)"
@@ -315,20 +282,12 @@ func observeLinkedNetNetwork(_ input: [String: Any]) throws -> Any {
     })
 
     func drain() {
-        for _ in 0 ..< 3 {
-            MTContext.contextQueue().nativeQueue().sync {}
-        }
+        for _ in 0 ..< 3 { MTContext.contextQueue().nativeQueue().sync {} }
     }
     func watchNetwork(_ value: Network) {
-        value.loggedOut = {
-            events.add(["loggedOut"])
-        }
-        value.permanentKeyUnknown = { datacenterId, authKeyId in
-            events.add(["permanentKeyUnknown", datacenterId, authKeyId])
-        }
-        value.didReceiveSoftAuthResetError = {
-            events.add(["softAuthReset"])
-        }
+        value.loggedOut = { events.add(["loggedOut"]) }
+        value.permanentKeyUnknown = { datacenterId, authKeyId in events.add(["permanentKeyUnknown", datacenterId, authKeyId]) }
+        value.didReceiveSoftAuthResetError = { events.add(["softAuthReset"]) }
     }
     func first<T>(_ signal: Signal<T, NoError>) throws -> T {
         let semaphore = DispatchSemaphore(value: 0)
@@ -338,9 +297,7 @@ func observeLinkedNetNetwork(_ input: [String: Any]) throws -> Any {
             semaphore.signal()
         })
         defer { disposable.dispose() }
-        guard semaphore.wait(timeout: .now() + 20) == .success, let value = result else {
-            throw CocoaError(.featureUnsupported)
-        }
+        guard semaphore.wait(timeout: .now() + 20) == .success, let value = result else { throw CocoaError(.featureUnsupported) }
         return value
     }
     func observe<T>(_ name: String, _ signal: Signal<T, MTRpcError>, _ describe: @escaping (T) -> Any) {
@@ -353,9 +310,7 @@ func observeLinkedNetNetwork(_ input: [String: Any]) throws -> Any {
         })
     }
     func tag(_ value: Any?) -> NetworkRequestDependencyTag? {
-        guard let spec = value as? [String] else {
-            return nil
-        }
+        guard let spec = value as? [String] else { return nil }
         return LinkedNetTag(name: spec[0], after: spec[1])
     }
     func requestResult<T>(_ name: String, _ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), _ options: [String: Any], _ describe: @escaping (T) -> Any) {
@@ -407,21 +362,15 @@ func observeLinkedNetNetwork(_ input: [String: Any]) throws -> Any {
                 let verification = spec["verification"] as? [String: String] ?? [:]
                 if let text = spec["appData"] as? String {
                     appData.set(.single(Data(text.utf8)))
-                } else {
-                    appData.set(.single(nil))
-                }
+                } else { appData.set(.single(nil)) }
                 let arguments = NetworkInitializationArguments(apiId: Int32(spec["apiId"] as? Int ?? 7), apiHash: "hash", languagesCategory: "cat", appVersion: "9.9", voipMaxLayer: 0, voipVersions: [], appData: appData.get(), externalRequestVerificationStream: .single(verification), externalRecaptchaRequestVerification: { method, siteKey in .single("solved:\(method):\(siteKey)") }, autolockDeadine: .single(nil), encryptionProvider: LinkedNetCrypto(), deviceModelName: nil, useBetaFeatures: spec["beta"] as? Bool ?? false, isICloudEnabled: false, networkEngineFactory: engine)
-                if spec["countRequests"] as? Bool ?? false {
-                    setenv("TG_LAUNCH_SYNC_REQUESTS", "1", 1)
-                }
+                if spec["countRequests"] as? Bool ?? false { setenv("TG_LAUNCH_SYNC_REQUESTS", "1", 1) }
                 var networkSettings: NetworkSettings?
                 if let value = spec["settings"] as? [String: Any] {
                     networkSettings = NetworkSettings(reducedBackupDiscoveryTimeout: value["reduced"] as? Bool ?? false, applicationUpdateUrlPrefix: nil, backupHostOverride: value["backupHost"] as? String, useExperimentalDownload: value["experimental"] as? Bool)
                 }
                 var appConfiguration = AppConfiguration.defaultValue
-                if let text = spec["appConfig"] as? String {
-                    appConfiguration.data = JSON(data: Data(text.utf8))
-                }
+                if let text = spec["appConfig"] as? String { appConfiguration.data = JSON(data: Data(text.utf8)) }
                 let value = try first(initializedNetwork(accountId: AccountRecordId(rawValue: Int64(spec["account"] as? Int ?? 1)), arguments: arguments, supplementary: spec["supplementary"] as? Bool ?? true, datacenterId: spec["dc"] as? Int ?? 2, keychain: keychain, basePath: root, testingEnvironment: spec["testing"] as? Bool ?? false, languageCode: spec["language"] as? String, proxySettings: linkedNetProxy(spec["proxy"]), networkSettings: networkSettings, phoneNumber: nil, useRequestTimeoutTimers: spec["timers"] as? Bool ?? false, appConfiguration: appConfiguration, awaitsLaunchLead: spec["lead"] as? Bool ?? false))
                 network = value
                 watchNetwork(value)
@@ -467,9 +416,7 @@ func observeLinkedNetNetwork(_ input: [String: Any]) throws -> Any {
             case "mockStatus":
                 if a[1] is NSNull {
                     network!.mockConnectionStatus = nil
-                } else {
-                    network!.mockConnectionStatus = .updating(proxyAddress: a[1] as? String)
-                }
+                } else { network!.mockConnectionStatus = .updating(proxyAddress: a[1] as? String) }
             case "authorizationRequired":
                 engine.delegate!.networkSessionAuthorizationRequired()
             case "softReset":
@@ -503,9 +450,7 @@ func observeLinkedNetNetwork(_ input: [String: Any]) throws -> Any {
                 let responseInfo = NetworkEngineResponseInfo(timestamp: info["timestamp"] as? Double ?? 100, networkType: Int32(info["networkType"] as? Int ?? 0), duration: info["duration"] as? Double ?? 0, transmissions: info["sends"] as? Int ?? 1, answeredMessageId: Int64(info["id"] as? Int ?? 0), chainedToMessageId: Int64(info["chained"] as? Int ?? 0))
                 if let result = request.parse(linkedNetData(a[2])) {
                     request.completed(.success(NetworkEngineResponse(result: result, info: responseInfo)))
-                } else {
-                    events.add(["unparsed", a[1] as! Int])
-                }
+                } else { events.add(["unparsed", a[1] as! Int]) }
             case "mismatch":
                 let request = engine.requests[a[1] as! Int]
                 request.completed(.success(NetworkEngineResponse(result: BoxedMessage("other"), info: NetworkEngineResponseInfo(timestamp: 55, networkType: 0, duration: 0))))

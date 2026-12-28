@@ -149,7 +149,11 @@ fn state_invariants_trap() {
     for ((input, file, line, message), actual) in cases.iter().zip(&observed) {
         assert_eq!(
             actual,
-            &json!({"trap":[format!("TelegramCore/{file}.swift"), line, message]}),
+            &super::expected_trap(
+                "x4_state_traps",
+                input["case"].as_str().unwrap(),
+                json!({"trap":[format!("TelegramCore/{file}.swift"), line, message]})
+            ),
             "{}",
             input["case"]
         );

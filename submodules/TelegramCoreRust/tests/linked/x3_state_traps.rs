@@ -5,7 +5,8 @@ fn check(cases: &[(&str, &str, u32)]) {
     let mut wrong = Vec::new();
     for (item, file, line) in cases {
         let actual = invoke("linked-x3_state_traps", json!({"item": item}));
-        let expected: Value = json!({"trap": [file, line, ""]});
+        let expected: Value =
+            super::expected_trap("x3_state_traps", item, json!({"trap": [file, line, ""]}));
         if actual != expected {
             wrong.push(format!("{item} -> {actual}"));
         }

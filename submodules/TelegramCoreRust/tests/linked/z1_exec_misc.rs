@@ -114,3 +114,22 @@ fn read_state_executors_handle_non_cloud_local_index_based_keeping_local_mark_an
         })
     );
 }
+
+#[test]
+fn teardown_between_outbox_completion_and_queue_delivery_drops_deferred_notifications() {
+    for release in [true, false] {
+        let mut trace = vec![json!(["reactions", 0]), json!([1])];
+        if !release {
+            trace.push(json!(["notifications", 0]));
+        }
+        assert_eq!(
+            run(json!({"kind": "outboxExec", "releaseBeforeDelivery": release})),
+            json!({
+                "answered": true,
+                "ownerAlive": !release,
+                "hostAlive": !release,
+                "trace": trace
+            })
+        );
+    }
+}

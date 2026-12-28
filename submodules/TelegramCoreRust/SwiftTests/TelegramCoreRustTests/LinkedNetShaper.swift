@@ -5,40 +5,8 @@ import Reachability
 import SwiftSignalKit
 @testable import TelegramCore
 
-private final class LinkedShaperEvents {
-    private let lock = NSLock()
-    private var values: [Any] = []
-
-    func add(_ value: [Any]) {
-        lock.lock()
-        values.append(value)
-        lock.unlock()
-    }
-
-    private var count: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return values.count
-    }
-
-    func take(_ expected: Int) -> [Any] {
-        let deadline = Date(timeIntervalSinceNow: 20.0)
-        while count < expected && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.002)
-        }
-        Thread.sleep(forTimeInterval: 0.35)
-        lock.lock()
-        defer { lock.unlock() }
-        let result = values
-        values = []
-        return result
-    }
-}
-
 private func linkedShaperProfile(_ value: DebugNetworkShaper.Profile?) -> Any {
-    guard let value = value else {
-        return NSNull()
-    }
+    guard let value = value else { return NSNull() }
     return [value.name, value.steps.map { [$0.start, $0.bitsPerSecond] }, value.roundTrip] as [Any]
 }
 
@@ -76,11 +44,9 @@ private func linkedShaperReachabilityName(_ value: Reachability.NetworkType) -> 
 
 func observeLinkedNetShaper(_ input: [String: Any]) throws -> Any {
     _ = contractLogger
-    let events = LinkedShaperEvents()
+    let events = LinkedTimedNetworkEvents(settle: 0.35)
     Logger.shared.tapTags = ["DebugNetworkShaper"]
-    Logger.shared.tap = { tag, text in
-        events.add(["log", tag, text])
-    }
+    Logger.shared.tap = { tag, text in events.add(["log", tag, text]) }
     var shaper: DebugNetworkShaper?
     var disposables: [String: Disposable] = [:]
     var subscribers: [String: Subscriber<Int, String>] = [:]
@@ -104,9 +70,7 @@ func observeLinkedNetShaper(_ input: [String: Any]) throws -> Any {
             let name = a[1] as! String
             let source = Signal<Int, String> { subscriber in
                 subscribers[name] = subscriber
-                return ActionDisposable {
-                    events.add(["disposed", name])
-                }
+                return ActionDisposable { events.add(["disposed", name]) }
             }
             disposables[name] = shaper!.shapedResponse(source, responseBytes: { value in
                 events.add(["measured", name, value])

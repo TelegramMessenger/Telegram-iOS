@@ -23,9 +23,9 @@ fn empty_vector() -> Bytes {
     words(&[VECTOR, 0])
 }
 
-fn all_stories(state: &str) -> Bytes {
+fn all_stories(state: &str, more: bool) -> Bytes {
     [
-        words(&[0x6efc5e81, 0, 0]),
+        words(&[0x6efc5e81, u32::from(more), 0]),
         text(state),
         empty_vector(),
         empty_vector(),
@@ -59,7 +59,7 @@ fn run(input: Value) -> Value {
 fn subscriptions_released_while_saving_still_keep_the_saved_state() {
     let out = run(json!({
         "op": "subscriptions",
-        "replies": {"stories.getAllStories": [all_stories("s1")]},
+        "replies": {"stories.getAllStories": [all_stories("s1", false)]},
         "rpc": ["stories.getAllStories"]
     }));
     assert_eq!(out["saved"], json!("s1"));
@@ -68,6 +68,35 @@ fn subscriptions_released_while_saving_still_keep_the_saved_state() {
         out["rpc"],
         json!({"stories.getAllStories": [words(&[0xeeb0d625, 0])]})
     );
+}
+
+#[test]
+fn releasing_during_the_feed_commit_cancels_only_the_queued_page() {
+    let rpc = "stories.getAllStories";
+    for release in [false, true] {
+        let out = run(json!({
+            "op":"subscriptions", "release":release, "page":true,
+            "replies":{(rpc):[all_stories("first", true), all_stories("next", false)]},
+            "rpc":[rpc]
+        }));
+        let mut requests = vec![words(&[0xeeb0d625, 0])];
+        if !release {
+            requests.push([words(&[0xeeb0d625, 3]), text("first")].concat());
+        }
+        let states = if release {
+            vec!["first"]
+        } else {
+            vec!["first", "next"]
+        };
+        assert_eq!(
+            out,
+            json!({
+                "rpc":{(rpc):requests}, "retained":!release, "saved":"first",
+                "states":states, "final":states.last().unwrap()
+            }),
+            "release={release}"
+        );
+    }
 }
 
 #[test]

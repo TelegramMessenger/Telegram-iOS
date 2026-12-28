@@ -1,0 +1,1 @@
+{"id":"logger.output-switches","input":{"shared":false,"changes":[[true,false],[false,false],[false,false],[true,true],[false,true]]},"expected":{"flags":[[true,true,true],[false,true,true],[false,false,true],[false,false,true],[true,false,true],[true,true,true]],"toggles":[false,true]}}

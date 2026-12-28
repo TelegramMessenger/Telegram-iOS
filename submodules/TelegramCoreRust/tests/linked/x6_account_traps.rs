@@ -49,7 +49,14 @@ fn crashes_on_inconsistent_account_data() {
                 "resale" => "getResaleStarGifts has no descending sort",
                 _ => "",
             };
-            json!([x.0, {"trap": [format!("TelegramCore/{}", x.1), x.2, message]}])
+            json!([
+                x.0,
+                super::expected_trap(
+                    "x6_account_traps",
+                    x.0,
+                    json!({"trap": [format!("TelegramCore/{}", x.1), x.2, message]})
+                )
+            ])
         })
         .collect();
     assert_eq!(actual, expected);
@@ -61,10 +68,14 @@ fn theme_address_update_aborts_in_serialization() {
     let actual = crate::common::batch("linked-x6_account_traps", &[json!({"case": "address"})]);
     assert_eq!(
         actual,
-        [json!({"trap": [
-            null,
-            null,
-            "TelegramApi: account.updateTheme.slug has its flag bit set but no value"
-        ]})]
+        [super::expected_trap(
+            "x6_account_traps",
+            "address",
+            json!({"trap": [
+                null,
+                null,
+                "TelegramApi: account.updateTheme.slug has its flag bit set but no value"
+            ]})
+        )]
     );
 }

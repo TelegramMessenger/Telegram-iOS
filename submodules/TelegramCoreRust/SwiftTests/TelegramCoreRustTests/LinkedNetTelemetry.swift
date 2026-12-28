@@ -43,6 +43,106 @@ private func linkedTelemetryReport(_ report: NetworkTelemetryReport) throws -> A
     return ["summaries": try report.summaries.map { try linkedTelemetryJSON($0) }, "failures": try report.failures.map { try linkedTelemetryJSON($0) }] as [String: Any]
 }
 
+private func linkedTelemetryEvents(_ events: [NetworkTelemetryEvent]) -> [[Any]] {
+    return events.map { [$0.type, linkedTelemetryObject($0.data)] }
+}
+
+private func linkedTelemetryReporterLifecycle(telemetry: NetworkTelemetry, clock: LinkedTelemetryClock, configuration: NetworkTelemetryConfiguration, acknowledge: Bool, onStart: @escaping () -> Void) -> [String: Any] {
+    var batches: [[[Any]]] = []
+    var pendingAtStart: [[Int64]] = []
+    var acknowledgeEnqueue: (() -> Void)?
+    var disposals = 0
+    let reporter = NetworkTelemetryReporter(telemetry: telemetry, wallClock: { clock.wall }, enqueue: { events in
+        Signal { subscriber in
+            batches.append(linkedTelemetryEvents(events))
+            pendingAtStart.append(telemetry.pendingFailures.map(\.sequence))
+            onStart()
+            acknowledgeEnqueue = { subscriber.putCompletion() }
+            return ActionDisposable { disposals += 1 }
+        }
+    })
+    let signal = reporter.reportIfDue(configuration: configuration)
+    let before = telemetry.pendingFailures.map(\.sequence)
+    let periodBeforeStart = telemetry.periodStart
+    let batchesBeforeStart = batches.count
+    var completions = 0
+    let subscription = signal.start(completed: { completions += 1 })
+    let completionsAfterStart = completions
+    let pendingAfterStart = telemetry.pendingFailures.map(\.sequence)
+    if acknowledge { acknowledgeEnqueue?() }
+    let completionsAfterAcknowledgment = completions
+    subscription.dispose()
+    if !acknowledge { acknowledgeEnqueue?() }
+    return [
+        "before": before, "period_before_start": periodBeforeStart, "batches_before_start": batchesBeforeStart,
+        "batches": batches, "pending_at_start": pendingAtStart, "pending_after_start": pendingAfterStart,
+        "period_after_start": telemetry.periodStart, "completions_after_start": completionsAfterStart,
+        "completions_after_acknowledgment": completionsAfterAcknowledgment, "completions_after_dispose": completions,
+        "disposals": disposals
+    ]
+}
+
+private func linkedTelemetryLog(postbox: Postbox, host: OfflineAccountCase) throws -> [[Any]] {
+    return try host.first(postbox.transaction { transaction -> [[Any]] in
+        var rows: [[Any]] = []
+        transaction.operationLogEnumerateEntries(peerId: PeerId(0), tag: OperationLogTags.SynchronizeAppLogEvents) { entry in
+            if let operation = entry.contents as? SynchronizeAppLogEventsOperation, case let .add(time, type, peerId, data) = operation.content {
+                rows.append([type, linkedTelemetryObject(data), time, peerId?.toInt64() as Any, operation.collectionId as Any])
+            }
+            return true
+        }
+        return rows
+    })
+}
+
+private func linkedTelemetryEnqueue(_ input: [[[Any]]], postbox: Postbox, host: OfflineAccountCase) throws -> [[[Any]]] {
+    return try input.map { batch in
+        let events = batch.map { NetworkTelemetryEvent(type: $0[0] as! String, data: linkedTelemetryValue($0[1])) }
+        let disposable = _internal_enqueueNetworkTelemetryEvents(postbox: postbox, events: events).start()
+        disposable.dispose()
+        return try linkedTelemetryLog(postbox: postbox, host: host)
+    }
+}
+
+private func linkedTelemetryManagedPreferences(startup: [String: Any], preferences: [[String: Any]], directory: URL, account: Account, host: OfflineAccountCase) throws -> [String: Any] {
+    let keys = Atomic<[String: Data]>(value: [:])
+    let keychain = Keychain(get: { key in keys.with { $0[key] } }, set: { key, data in
+        _ = keys.modify { values in
+            var values = values
+            values[key] = data
+            return values
+        }
+    }, remove: { key in
+        _ = keys.modify { values in
+            var values = values
+            values.removeValue(forKey: key)
+            return values
+        }
+    })
+    let network = try host.first(initializedNetwork(accountId: account.id, arguments: account.networkArguments, supplementary: false, datacenterId: 2, keychain: keychain, basePath: directory.path, testingEnvironment: true, languageCode: nil, proxySettings: nil, networkSettings: nil, phoneNumber: nil, useRequestTimeoutTimers: false, appConfiguration: AppConfiguration(data: linkedTelemetryValue(startup), hash: 0), awaitsLaunchLead: false))
+    func setPreferences(_ values: [String: Any]) throws {
+        let configuration = AppConfiguration(data: linkedTelemetryValue(values), hash: 0)
+        _ = try host.first(account.postbox.transaction { transaction -> Bool in
+            updateAppConfiguration(transaction: transaction, { _ in configuration })
+            return true
+        })
+    }
+    func variant() -> Any { return network.telemetry?.makeReport(maxFailures: 0).summaries.last?.variant as Any }
+    let startupVariant = variant()
+    try setPreferences(preferences[0])
+    let subscription = managedNetworkTelemetryReports(postbox: account.postbox, network: network).start()
+    defer {
+        subscription.dispose()
+        network.telemetry?.waitForStore()
+    }
+    var variants: [Any] = []
+    for (index, values) in preferences.enumerated() {
+        if index != 0 { try setPreferences(values) }
+        variants.append(try host.first(account.postbox.transaction { _ in variant() }))
+    }
+    return ["has_recorder": network.telemetry != nil, "startup_variant": startupVariant, "variants": variants, "events": try linkedTelemetryLog(postbox: account.postbox, host: host)]
+}
+
 private func linkedTelemetryRequest(_ method: String, payload: Int, expected: Int32, retry: @escaping () -> Bool) -> NetworkEngineRequest {
     let description = FunctionDescription(name: method, parameters: [])
     return NetworkEngineRequest(
@@ -244,6 +344,13 @@ func observeLinkedNetTelemetry(_ input: [String: Any], host: OfflineAccountCase)
             let forced = networkTelemetryShouldRecord(supplementary: false, isAppExtension: false, configuration: .init(isEnabled: true, variant: nil, reportInterval: 1))
             networkTelemetryOverrides.recording = nil
             trace.append([forced, networkTelemetryShouldRecord(supplementary: false, isAppExtension: false, configuration: .init(isEnabled: true, variant: nil, reportInterval: 1))])
+        case "recordingPolicy":
+            let saved = networkTelemetryOverrides.recording
+            defer { networkTelemetryOverrides.recording = saved }
+            trace.append((a[1] as! [[Any]]).map { row in
+                networkTelemetryOverrides.recording = row[0] as? Bool
+                return networkTelemetryShouldRecord(supplementary: row[1] as! Bool, isAppExtension: row[2] as! Bool, configuration: .init(isEnabled: row[3] as! Bool, variant: nil, reportInterval: 3600))
+            })
         case "system":
             let version = ProcessInfo.processInfo.operatingSystemVersion
             trace.append([networkTelemetrySystemVersion(), "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"])
@@ -253,9 +360,7 @@ func observeLinkedNetTelemetry(_ input: [String: Any], host: OfflineAccountCase)
             })
         case "events":
             let events = networkTelemetryEvents(report: report, reportId: a[1] as! Int64, failuresPerEvent: a[2] as! Int)
-            trace.append(try events.map { event -> Any in
-                [event.type, linkedTelemetryObject(event.data)] as [Any]
-            })
+            trace.append(linkedTelemetryEvents(events))
         case "reporter":
             var queued: [[NetworkTelemetryEvent]] = []
             let completes = a[3] as! Bool
@@ -271,6 +376,22 @@ func observeLinkedNetTelemetry(_ input: [String: Any], host: OfflineAccountCase)
                 return nil
             })
             trace.append([completed, queued.map { $0.map(\.type) }, ids.count, telemetry.pendingFailureCount] as [Any])
+        case "reporterLifecycle":
+            let config = a[1] as! [Any]
+            let configuration = NetworkTelemetryConfiguration(isEnabled: config[0] as! Bool, variant: config[1] as? String, reportInterval: config[2] as! Double)
+            trace.append(linkedTelemetryReporterLifecycle(telemetry: telemetry, clock: clock, configuration: configuration, acknowledge: a[2] as! Bool, onStart: {
+                if let event = a[3] as? [Any] {
+                    requests[event[0] as! String]!.completed(.failure(.init(error: MTRpcError(errorCode: event[1] as! Int32, errorDescription: event[2] as? String), info: linkedTelemetryResponse(event[3] as! Int32))))
+                }
+            }))
+        case "enqueue":
+            try host.withAccount { account, _ in
+                trace.append(try linkedTelemetryEnqueue(a[1] as! [[[Any]]], postbox: account.postbox, host: host))
+            }
+        case "managedPreferences":
+            try host.withAccount { account, _ in
+                trace.append(try linkedTelemetryManagedPreferences(startup: a[1] as! [String: Any], preferences: a[2] as! [[String: Any]], directory: directory, account: account, host: host))
+            }
         case "managed":
             try host.withAccount { account, _ in
                 trace.append(try host.terminal(managedNetworkTelemetryReports(postbox: account.postbox, network: account.network)))

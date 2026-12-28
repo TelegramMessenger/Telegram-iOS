@@ -59,19 +59,11 @@ func observeLinkedNetMisc(_ input: [String: Any], host: OfflineAccountCase) thro
                 }
                 stats.add(downloadEvents: events)
             case "logged":
-                let count = a[1] as! Int
-                let deadline = Date().addingTimeInterval(30)
-                var events = try linkedMiscEvents(host, account.postbox)
-                while events.count < count {
-                    guard Date() < deadline else { throw CocoaError(.userCancelled) }
-                    Thread.sleep(forTimeInterval: 0.02)
-                    events = try linkedMiscEvents(host, account.postbox)
+                guard let queue = Mirror(reflecting: stats).descendant("queue") as? Queue else {
+                    throw NSError(domain: "LinkedNetMisc.NetworkStatsQueue", code: 1)
                 }
-                if a[2] as! Double > 0 {
-                    Thread.sleep(forTimeInterval: a[2] as! Double)
-                    events = try linkedMiscEvents(host, account.postbox)
-                }
-                trace.append(events)
+                queue.sync {}
+                trace.append(try linkedMiscEvents(host, account.postbox))
             case "http":
                 let events = Atomic<[String]>(value: [])
                 let subscription = fetchHttpResource(url: a[1] as! String, preserveExactUrl: a[2] as! Bool).start(next: { _ in

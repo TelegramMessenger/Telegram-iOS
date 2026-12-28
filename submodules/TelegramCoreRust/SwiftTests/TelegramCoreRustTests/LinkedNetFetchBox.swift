@@ -4,26 +4,7 @@ import Postbox
 import SwiftSignalKit
 @testable import TelegramCore
 
-private final class LinkedFetchBoxLog {
-    private let lock = NSLock()
-    private var values: [Any] = []
-
-    func add(_ value: Any) {
-        lock.lock()
-        values.append(value)
-        lock.unlock()
-    }
-
-    var all: [Any] {
-        lock.lock()
-        defer { lock.unlock() }
-        return values
-    }
-}
-
-private func linkedFetchBoxLong(_ value: Any?) -> Int64 {
-    return (value as! NSNumber).int64Value
-}
+private func linkedFetchBoxLong(_ value: Any?) -> Int64 { return (value as! NSNumber).int64Value }
 
 private func linkedFetchBoxDocument(_ id: Int64) -> CloudDocumentMediaResource {
     return CloudDocumentMediaResource(datacenterId: 2, fileId: id, accessHash: 5, size: nil, fileReference: Data([1]), fileName: nil)
@@ -58,9 +39,7 @@ private func linkedFetchBoxMedia(_ value: Any) -> Media {
     case "web":
         let page = (spec["page"] as? [String: Any]).map { row -> InstantPage in
             var media: [MediaId: Media] = [:]
-            if let file = optionalFile(row) {
-                media[file.fileId] = file
-            }
+            if let file = optionalFile(row) { media[file.fileId] = file }
             return InstantPage(blocks: [], rawMedia: media, isComplete: true, rtl: false, url: "u", views: nil)
         }
         return TelegramMediaWebpage(webpageId: MediaId(namespace: Namespaces.Media.CloudWebpage, id: 900), content: .Loaded(TelegramMediaWebpageLoadedContent(url: "u", displayUrl: "d", hash: 0, type: nil, websiteName: nil, title: nil, text: nil, embedUrl: nil, embedType: nil, embedSize: nil, duration: nil, author: nil, isMediaLargeByDefault: nil, imageIsVideoCover: false, image: optionalImage(spec), file: optionalFile(spec), story: nil, attributes: [], instantPage: page)))
@@ -111,7 +90,7 @@ func observeLinkedNetFetchBox(_ input: [String: Any], host: OfflineAccountCase) 
     var trace: [Any] = []
     try host.withAccount { account, engine in
         setupAccount(account)
-        let log = LinkedFetchBoxLog()
+        let log = LinkedNetworkRecords()
         var disposables: [Disposable] = []
         defer { disposables.forEach { $0.dispose() } }
         for a in input["actions"] as! [[Any]] {
@@ -141,9 +120,7 @@ func observeLinkedNetFetchBox(_ input: [String: Any], host: OfflineAccountCase) 
                     log.add("completed")
                     done.signal()
                 }))
-                if done.wait(timeout: .now() + 20) == .timedOut {
-                    log.add("timeout")
-                }
+                if done.wait(timeout: .now() + 20) == .timedOut { log.add("timeout") }
                 trace.append(log.all)
             case "data":
                 let resource = linkedFetchBoxDocument(linkedFetchBoxLong(a[1]))
@@ -155,9 +132,7 @@ func observeLinkedNetFetchBox(_ input: [String: Any], host: OfflineAccountCase) 
                 let spec = a[1] as! [String: Any]
                 if let location = MediaResourceStorageLocation(userLocation: linkedFetchBoxLocation(spec["location"]), reference: linkedFetchBoxReference(spec)) {
                     trace.append([location.peerId.id._internalGetInt64Value(), location.messageId.map { $0.id as Any } ?? NSNull()] as [Any])
-                } else {
-                    trace.append(NSNull())
-                }
+                } else { trace.append(NSNull()) }
             case "find":
                 let found = findMediaResourceById(media: linkedFetchBoxMedia(a[1]), resourceId: linkedFetchBoxDocument(linkedFetchBoxLong(a[2])).id)
                 trace.append(found.map { $0.id.stringRepresentation as Any } ?? NSNull())
@@ -174,9 +149,7 @@ func observeLinkedNetFetchBox(_ input: [String: Any], host: OfflineAccountCase) 
                 let file = linkedFetchBoxFile(1, sticker: a[1] as? Bool)
                 switch stickerPackFileReference(file) {
                 case let .stickerPack(stickerPack, _):
-                    if case let .id(id, _) = stickerPack {
-                        trace.append(["pack", id] as [Any])
-                    }
+                    if case let .id(id, _) = stickerPack { trace.append(["pack", id] as [Any]) }
                 case .standalone:
                     trace.append("standalone")
                 default:

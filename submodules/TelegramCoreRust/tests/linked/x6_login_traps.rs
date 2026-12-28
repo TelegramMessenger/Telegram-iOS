@@ -63,7 +63,16 @@ fn crashes_on_unexpected_login_states() {
         .collect();
     let expected: Vec<Value> = CASES
         .iter()
-        .map(|x| json!([x.0, {"trap": [format!("TelegramCore/{}", x.1), x.2, x.3]}]))
+        .map(|x| {
+            json!([
+                x.0,
+                super::expected_trap(
+                    "x6_login_traps",
+                    x.0,
+                    json!({"trap": [format!("TelegramCore/{}", x.1), x.2, x.3]})
+                )
+            ])
+        })
         .collect();
     assert_eq!(actual, expected);
 }

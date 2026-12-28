@@ -1,0 +1,1 @@
+{"id":"logger.unregistered","input":{"shared":true,"changes":[[false,true]]},"expected":{"flags":[[false,false,true],[false,true,true]],"same":false,"next":[false,false,true],"toggles":[false,true,false]}}

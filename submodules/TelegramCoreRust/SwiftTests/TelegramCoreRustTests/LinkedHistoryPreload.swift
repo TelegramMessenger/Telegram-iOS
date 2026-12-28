@@ -11,13 +11,9 @@ private func linkedPreloadRequire<T>(_ value: T?) throws -> T {
     return value
 }
 
-private func linkedPreloadNumber(_ value: Any) throws -> Int64 {
-    try linkedPreloadRequire(value as? NSNumber).int64Value
-}
+private func linkedPreloadNumber(_ value: Any) throws -> Int64 { try linkedPreloadRequire(value as? NSNumber).int64Value }
 
-private func linkedPreloadOptional<T>(_ value: T?) -> Any {
-    value.map { $0 as Any } ?? NSNull()
-}
+private func linkedPreloadOptional<T>(_ value: T?) -> Any { value.map { $0 as Any } ?? NSNull() }
 
 private func linkedPreloadChatIndex(peer: Int64, timestamp: Int32) -> ChatListIndex {
     ChatListIndex(pinningIndex: nil, messageIndex: MessageIndex(
@@ -26,9 +22,7 @@ private func linkedPreloadChatIndex(peer: Int64, timestamp: Int32) -> ChatListIn
 
 private func linkedPreloadIndex(_ fields: LinkedPreloadFields) throws -> HistoryPreloadIndex {
     var chat: ChatListIndex?
-    if let raw = fields["chat"] as? [NSNumber] {
-        chat = linkedPreloadChatIndex(peer: raw[0].int64Value, timestamp: raw[1].int32Value)
-    }
+    if let raw = fields["chat"] as? [NSNumber] { chat = linkedPreloadChatIndex(peer: raw[0].int64Value, timestamp: raw[1].int32Value) }
     return HistoryPreloadIndex(index: chat, threadId: (fields["thread"] as? NSNumber)?.int64Value,
         hasUnread: fields["unread"] as? Bool ?? false, isMuted: fields["muted"] as? Bool ?? false,
         isPriority: fields["priority"] as? Bool ?? false)
@@ -52,9 +46,7 @@ private func linkedPreloadNetworkState(_ name: String) throws -> AccountNetworkS
 
 private func linkedPreloadPump(seconds: Double) {
     let deadline = Date().addingTimeInterval(seconds)
-    while Date() < deadline {
-        RunLoop.current.run(until: Date().addingTimeInterval(0.01))
-    }
+    while Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
 }
 
 private func linkedPreloadWait(_ condition: String, _ ready: () -> Bool) throws {
@@ -120,9 +112,7 @@ func observeLinkedHistoryPreload(_ input: [String: Any], host: OfflineAccountCas
             group.enter()
             held[peer] = group
         }
-        defer {
-            held.values.forEach { $0.leave() }
-        }
+        defer { held.values.forEach { $0.leave() } }
         let gates = held
         let page = Data(try linkedPreloadRequire(input["page"] as? [UInt8] ?? []))
         let methods = ["messages.getHistory", "messages.getReplies"]
@@ -154,9 +144,7 @@ func observeLinkedHistoryPreload(_ input: [String: Any], host: OfflineAccountCas
         let previousTags = Logger.shared.tapTags
         let previousTap = Logger.shared.tap
         Logger.shared.tapTags = ["HistoryPreload"]
-        Logger.shared.tap = { _, line in
-            _ = logged.modify { $0 + [line] }
-        }
+        Logger.shared.tap = { _, line in _ = logged.modify { $0 + [line] } }
         defer {
             Logger.shared.tapTags = previousTags
             Logger.shared.tap = previousTap
@@ -186,12 +174,13 @@ func observeLinkedHistoryPreload(_ input: [String: Any], host: OfflineAccountCas
         var seen: [String: Int] = [:]
         var observations: [LinkedPreloadFields] = []
         for step in steps {
-            if let raw = step["network"] as? String {
-                network.set(try linkedPreloadNetworkState(raw))
+            if step["releaseManager"] as? Bool == true {
+                weak var owner = manager
+                manager = nil
+                output["released"] = owner == nil
             }
-            if let raw = step["items"] as? [[Any]] {
-                items.set(try raw.map(linkedPreloadItem))
-            }
+            if let raw = step["network"] as? String { network.set(try linkedPreloadNetworkState(raw)) }
+            if let raw = step["items"] as? [[Any]] { items.set(try raw.map(linkedPreloadItem)) }
             if let fields = step["delete"] as? [NSNumber] {
                 _ = try host.first(account.postbox.transaction { transaction -> Bool in
                     _internal_deleteMessages(transaction: transaction, mediaBox: account.postbox.mediaBox, ids: [MessageId(
@@ -203,12 +192,8 @@ func observeLinkedHistoryPreload(_ input: [String: Any], host: OfflineAccountCas
                 handles[try linkedPreloadRequire(fields[0] as? String)] = try linkedPreloadRequire(manager)
                     .addAdditionalPeerId(peerId: PeerId(try linkedPreloadNumber(fields[1])))
             }
-            if let name = step["release"] as? String {
-                handles.removeValue(forKey: name)?.dispose()
-            }
-            if let peer = step["answer"] {
-                held.removeValue(forKey: try linkedPreloadNumber(peer))?.leave()
-            }
+            if let name = step["release"] as? String { handles.removeValue(forKey: name)?.dispose() }
+            if let peer = step["answer"] { held.removeValue(forKey: try linkedPreloadNumber(peer))?.leave() }
             if let count = step["holes"] as? Int {
                 try linkedPreloadWait("\(count) hole updates", { logged.with { $0.filter { $0.hasPrefix("update from ") }.count } >= count })
             }
@@ -220,9 +205,7 @@ func observeLinkedHistoryPreload(_ input: [String: Any], host: OfflineAccountCas
                     media.with { $0 }.map { [$0.media.index.id.peerId.toInt64(), Int64($0.media.index.id.id)] } == expected.map { $0.map(\.int64Value) }
                 })
             }
-            if let milliseconds = step["settle"] as? Int {
-                linkedPreloadPump(seconds: Double(milliseconds) / 1000.0)
-            }
+            if let milliseconds = step["settle"] as? Int { linkedPreloadPump(seconds: Double(milliseconds) / 1000.0) }
             if let pairs = step["compareMedia"] as? [[Int]] {
                 let items = media.with { $0 }
                 output["equalMedia"] = try pairs.map { pair -> Bool in
@@ -234,9 +217,7 @@ func observeLinkedHistoryPreload(_ input: [String: Any], host: OfflineAccountCas
                 var requests: [[Any]] = []
                 for method in methods {
                     let payloads = engine.payloads(method)
-                    for payload in payloads.dropFirst(seen[method] ?? 0) {
-                        requests.append([method, Array(payload)])
-                    }
+                    for payload in payloads.dropFirst(seen[method] ?? 0) { requests.append([method, Array(payload)]) }
                     seen[method] = payloads.count
                 }
                 observations.append(["requests": requests, "media": media.with { $0 }.map { item -> [Any] in

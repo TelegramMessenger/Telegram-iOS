@@ -4,7 +4,10 @@ import NetworkPrimitives
 import SwiftSignalKit
 @testable import TelegramCore
 
-private final class LinkedProxyEvents {
+final class LinkedTimedNetworkEvents {
+    private let settle: TimeInterval
+
+    init(settle: TimeInterval) { self.settle = settle }
     private let lock = NSLock()
     private var values: [Any] = []
 
@@ -22,10 +25,8 @@ private final class LinkedProxyEvents {
 
     func take(_ expected: Int) -> [Any] {
         let deadline = Date(timeIntervalSinceNow: 20.0)
-        while count < expected && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.002)
-        }
-        Thread.sleep(forTimeInterval: 0.08)
+        while count < expected && Date() < deadline { Thread.sleep(forTimeInterval: 0.002) }
+        Thread.sleep(forTimeInterval: settle)
         lock.lock()
         defer { lock.unlock() }
         let result = values
@@ -77,9 +78,7 @@ private func linkedProxyStatus(_ value: ProxyServerStatus) -> Any {
 }
 
 private func linkedProxyValue(_ value: Any) -> ProxyServerStatus {
-    if let text = value as? String {
-        return text == "checking" ? .checking : .notAvailable
-    }
+    if let text = value as? String { return text == "checking" ? .checking : .notAvailable }
     return .available(value as! Double)
 }
 
@@ -102,7 +101,7 @@ func observeLinkedNetProxy(_ input: [String: Any]) throws -> Any {
 
     let engine = ScriptedEngine()
     let network = Network.makeForTesting(engine: engine, basePath: root, encryptionProvider: SessionContractEncryptionProvider(), datacenterId: input["dc"] as? Int ?? 2)
-    let events = LinkedProxyEvents()
+    let events = LinkedTimedNetworkEvents(settle: 0.08)
     let probes = LinkedProxyProbes()
     let servers = ValuePromise<[ProxyServerSettings]>()
     var statuses: ProxyServersStatuses?
@@ -124,9 +123,7 @@ func observeLinkedNetProxy(_ input: [String: Any]) throws -> Any {
                         return Signal { subscriber in
                             probes.set(host, subscriber)
                             events.add(["probe", datacenterId, host, Int(settings.port), settings.username.map { $0 as Any } ?? NSNull(), settings.password.map { $0 as Any } ?? NSNull(), settings.secret.map { $0.map { Int($0) } as Any } ?? NSNull()])
-                            return ActionDisposable {
-                                events.add(["disposed", host])
-                            }
+                            return ActionDisposable { events.add(["disposed", host]) }
                         }
                     }
                 }

@@ -195,7 +195,7 @@ final class RustReferenceBridge: OfflineAccountCase {
         case "linked-pay_password": observe = { try observeLinkedPayPassword($0, host: self) }
         case "linked-netmore_upload": observe = { try observeLinkedNetmoreUpload($0, host: self) }
         case "linked-netmore_revalidate": observe = { try observeLinkedNetmoreRevalidate($0, host: self) }
-        case "linked-netmore_manager": observe = { try observeLinkedNetmoreManager($0, host: self) }
+        case "linked-netmore_manager", "linked-netmore_idle_wait": observe = { try observeLinkedNetmoreManager($0, host: self) }
         case "linked-netmore_legacy": observe = { try observeLinkedNetmoreLegacy($0, host: self) }
         case "linked-netmore_fetch": observe = { try observeLinkedNetmoreFetch($0, host: self) }
         case "linked-net_misc": observe = { try observeLinkedNetMisc($0, host: self) }

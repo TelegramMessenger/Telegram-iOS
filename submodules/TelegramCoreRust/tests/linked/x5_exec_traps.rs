@@ -5,7 +5,13 @@ fn check(cases: &[(Value, &str, u32, &str)]) {
     let mut wrong = Vec::new();
     for (input, file, line, message) in cases {
         let actual = invoke("linked-x5_exec_traps", input.clone());
-        if actual != json!({"trap": [file, line, message]}) {
+        if actual
+            != super::expected_trap(
+                "x5_exec_traps",
+                &super::trap_item(input),
+                json!({"trap": [file, line, message]}),
+            )
+        {
             wrong.push(format!("{input} -> {actual}"));
         }
     }

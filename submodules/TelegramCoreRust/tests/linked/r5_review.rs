@@ -36,7 +36,10 @@ fn an_encrypted_pre_upload_of_the_same_file_fails_the_cloud_upload_of_image_and_
 
 #[test]
 fn editing_a_cloud_message_with_a_secretly_pre_uploaded_document_sends_the_text_without_media() {
-    let output = run(&[json!({"op":"edit"})]);
+    let output = run(&[
+        json!({"op":"edit","schedule":"inline"}),
+        json!({"op":"edit","schedule":"queued"}),
+    ]);
     let edit = [
         words(&[0x56a3_cbbd, 1 << 11, 0xdde8_a54c]),
         long(42),
@@ -47,12 +50,26 @@ fn editing_a_cloud_message_with_a_secretly_pre_uploaded_document_sends_the_text_
     .concat();
     assert_eq!(
         output,
-        [json!({
-            "success": true,
-            "values": ["progress 3", "done false"],
-            "uploads": 0,
-            "edits": [edit],
-        })]
+        [
+            json!({
+                "success": true,
+                "values": ["progress 3", "done false"],
+                "startedOnUploadQueue": true,
+                "beforeReplay": null,
+                "parts": 1,
+                "uploads": 0,
+                "edits": [edit],
+            }),
+            json!({
+                "success": true,
+                "values": ["progress 3", "progress 100", "done false"],
+                "startedOnUploadQueue": false,
+                "beforeReplay": ["progress 3"],
+                "parts": 1,
+                "uploads": 0,
+                "edits": [edit],
+            }),
+        ]
     );
 }
 

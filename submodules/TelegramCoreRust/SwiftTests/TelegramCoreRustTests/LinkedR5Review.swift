@@ -26,27 +26,26 @@ private func r5Spin(_ condition: () -> Bool) -> Bool {
     return true
 }
 
-private func r5Preupload(account: Account, encrypt: Bool, host: OfflineAccountCase) throws -> Disposable {
-    let path = NSTemporaryDirectory() + "r5-preupload-\(UUID().uuidString)"
+private func r5PrepareUpload(account: Account, encrypt: Bool, engine: ScriptedEngine, host: OfflineAccountCase) throws -> Disposable {
+    try host.seedUsers([42], in: account)
+    engine.route("upload.saveFilePart") { _ in .value(wireWords(0x997275b5)) }
+    let path = account.basePath + "/r5-preupload"
     let content = Data([1, 2, 3, 4])
     try content.write(to: URL(fileURLWithPath: path))
     account.postbox.mediaBox.storeResourceData(r5Resource.id, data: content, synchronous: true)
     let completed = DispatchSemaphore(value: 0)
-    let disposable = TelegramEngine(account: account).resources.preUpload(id: 501, encrypt: encrypt, tag: nil, source: .single(EngineMediaResource.ResourceData(path: path, availableSize: Int64(content.count), isComplete: true)), onComplete: {
-        completed.signal()
-    })
+    let source = EngineMediaResource.ResourceData(path: path, availableSize: Int64(content.count), isComplete: true)
+    let disposable = TelegramEngine(account: account).resources.preUpload(id: 501, encrypt: encrypt, tag: nil, source: .single(source), onComplete: { completed.signal() })
     guard completed.wait(timeout: .now() + 20) == .success else {
+        disposable.dispose()
         throw CocoaError(.userCancelled)
     }
-    try? FileManager.default.removeItem(atPath: path)
     return disposable
 }
 
 private func r5Upload(_ input: [String: Any], account: Account, engine: ScriptedEngine, host: OfflineAccountCase) throws -> Any {
-    try host.seedUsers([42], in: account)
-    engine.route("upload.saveFilePart") { _ in .value(wireWords(0x997275b5)) }
     engine.route("messages.uploadMedia") { _ in .error("R5_UPLOAD_REFUSED") }
-    let preupload = try r5Preupload(account: account, encrypt: input["encrypt"] as! Bool, host: host)
+    let preupload = try r5PrepareUpload(account: account, encrypt: input["encrypt"] as! Bool, engine: engine, host: host)
     defer { preupload.dispose() }
     let media: Media = input["media"] as! String == "image" ? r5Image() : r5File()
     let success = try host.terminal(uploadMediaToCloud(network: account.network, postbox: account.postbox, messageMediaPreuploadManager: account.messageMediaPreuploadManager, peerId: PeerId(42), media: media))
@@ -57,19 +56,21 @@ private func r5Upload(_ input: [String: Any], account: Account, engine: Scripted
     ] as [String: Any]
 }
 
-private func r5Edit(account: Account, engine: ScriptedEngine, host: OfflineAccountCase) throws -> Any {
-    try host.seedUsers([42], in: account)
-    engine.route("upload.saveFilePart") { _ in .value(wireWords(0x997275b5)) }
-    engine.route("messages.editMessage") { _ in return .error("MESSAGE_NOT_MODIFIED") }
-    let preupload = try r5Preupload(account: account, encrypt: true, host: host)
+private func r5Edit(_ input: [String: Any], account: Account, engine: ScriptedEngine, host: OfflineAccountCase) throws -> [String: Any] {
+    engine.route("messages.editMessage") { _ in .error("MESSAGE_NOT_MODIFIED") }
+    let preupload = try r5PrepareUpload(account: account, encrypt: true, engine: engine, host: host)
     defer { preupload.dispose() }
     let messageId = MessageId(peerId: PeerId(42), namespace: Namespaces.Message.Cloud, id: 20)
     _ = try host.first(account.postbox.transaction { transaction -> Void in
         _ = transaction.addMessages([StoreMessage(id: messageId, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: 1000, flags: [], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: account.peerId, text: "old", attributes: [], media: [])], location: .Random)
     })
+    guard let schedule = input["schedule"] as? String, ["inline", "queued"].contains(schedule),
+          let manager = account.messageMediaPreuploadManager, let queue = Mirror(reflecting: manager).descendant("impl", "queue") as? Queue else { throw CocoaError(.featureUnsupported) }
+    let startedOnUploadQueue = Atomic(value: false)
     let values = Atomic<[String]>(value: [])
     let signal = requestEditMessage(accountPeerId: account.peerId, postbox: account.postbox, network: account.network, stateManager: account.stateManager, transformOutgoingMessageMedia: nil, messageMediaPreuploadManager: account.messageMediaPreuploadManager, mediaReferenceRevalidationContext: account.mediaReferenceRevalidationContext, messageId: messageId, text: "new", media: .update(.standalone(media: r5File())), entities: nil, richText: nil, inlineStickers: [:], webpagePreviewAttribute: nil, disableUrlPreview: false, scheduleInfoAttribute: nil, invertMediaAttribute: nil)
-    let answer = try host.first(signal |> beforeNext { value in
+    let observed = signal |> beforeStarted { _ = startedOnUploadQueue.swap(queue.isCurrent()) }
+    |> beforeNext { value in
         switch value {
         case let .progress(progress):
             _ = values.modify { $0 + ["progress \(Int((progress * 100).rounded()))"] }
@@ -77,22 +78,21 @@ private func r5Edit(account: Account, engine: ScriptedEngine, host: OfflineAccou
             _ = values.modify { $0 + ["done \(applied)"] }
         }
     }
-    |> filter { value in
-        if case .done = value {
-            return true
-        }
-        return false
+    let beforeReplay = Atomic<[String]?>(value: nil)
+    let queued = Signal<RequestEditMessageResult, RequestEditMessageError> { subscriber in
+        queue.queue.suspend()
+        defer { queue.queue.resume() }
+        let disposable = observed.start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
+        _ = beforeReplay.swap(values.with { $0 })
+        return disposable
     }
-    |> map(Optional.init)
-    |> `catch` { _ -> Signal<RequestEditMessageResult?, NoError> in
-        return .single(nil)
-    })
+    let success = try host.terminal(schedule == "inline" ? (observed |> runOn(queue)) : queued)
     return [
-        "success": answer != nil,
-        "values": values.with { $0 },
-        "uploads": engine.payloads("messages.uploadMedia").count,
+        "success": success, "values": values.with { $0 }, "startedOnUploadQueue": startedOnUploadQueue.with { $0 },
+        "beforeReplay": beforeReplay.with { $0.map { $0 as Any } ?? NSNull() },
+        "parts": engine.payloads("upload.saveFilePart").count, "uploads": engine.payloads("messages.uploadMedia").count,
         "edits": engine.payloads("messages.editMessage").map { Array($0) }
-    ] as [String: Any]
+    ]
 }
 
 private func r5Autoremove(_ input: [String: Any], account: Account, engine: ScriptedEngine, host: OfflineAccountCase) throws -> Any {
@@ -289,7 +289,7 @@ func observeLinkedR5Review(_ input: [String: Any], host: OfflineAccountCase) thr
         case "upload":
             output = try r5Upload(input, account: account, engine: engine, host: host)
         case "edit":
-            output = try r5Edit(account: account, engine: engine, host: host)
+            output = try r5Edit(input, account: account, engine: engine, host: host)
         case "autoremove":
             output = try r5Autoremove(input, account: account, engine: engine, host: host)
         case "additional":
