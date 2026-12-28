@@ -117,6 +117,8 @@ private func storyGapTables(_ op: [Any]) -> [Any] {
                 let result: [Any] = [hex(k.getData(0, length: k.length)), hex(db.get(stateSpec, key: k)!.makeData()),
                     hex(stored.entry.data), stored.maxSeenId, events.count]
                 reads.append(result)
+            case "membership":
+                reads.append((action[1] as! [Int64]).map { subs.contains(subscriptionsKey: .filtered, peerId: PeerId($0)) })
             case "shortKey":
                 db.set(subSpec, key: key("000001"), value: MemoryBuffer(data: bytes("ff")))
             case "replace":

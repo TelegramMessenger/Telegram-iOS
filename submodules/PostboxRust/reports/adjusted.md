@@ -7,19 +7,19 @@ The [raw report](progress.md) counts every mapped line. The adjusted rate divide
 | D01 | 2592 | 2683 | 96.61% | 91 | 2592 | 0 | 100.00% |
 | D02 | 3755 | 3806 | 98.66% | 51 | 3755 | 0 | 100.00% |
 | D03 | 1577 | 1792 | 88.00% | 215 | 1577 | 0 | 100.00% |
-| D04 | 7782 | 7908 | 98.41% | 126 | 7782 | 0 | 100.00% |
+| D04 | 7783 | 7908 | 98.42% | 125 | 7783 | 0 | 100.00% |
 | D05 | 2050 | 2055 | 99.76% | 5 | 2050 | 0 | 100.00% |
 | D06 | 3079 | 3145 | 97.90% | 66 | 3079 | 0 | 100.00% |
 | D07 | 1950 | 1978 | 98.58% | 28 | 1950 | 0 | 100.00% |
 | D08 | 4524 | 4611 | 98.11% | 87 | 4524 | 0 | 100.00% |
 | D09 | 1229 | 1231 | 99.84% | 2 | 1229 | 0 | 100.00% |
 | D10 | 3302 | 3334 | 99.04% | 32 | 3302 | 0 | 100.00% |
-| D11 | 8758 | 8874 | 98.69% | 116 | 8758 | 0 | 100.00% |
+| D11 | 8761 | 8874 | 98.73% | 91 | 8783 | 22 | 99.75% |
 | D12 | 821 | 823 | 99.76% | 2 | 821 | 0 | 100.00% |
 | D13 | 1581 | 1654 | 95.59% | 73 | 1581 | 0 | 100.00% |
 | D14 | 10510 | 10722 | 98.02% | 212 | 10510 | 0 | 100.00% |
 | D15 | 201 | 203 | 99.01% | 2 | 201 | 0 | 100.00% |
-| Overall | 53711 | 54819 | 97.98% | 1108 | 53711 | 0 | 100.00% |
+| Overall | 53715 | 54819 | 97.99% | 1082 | 53737 | 22 | 99.96% |
 
 ## Reviewed skips for the current Swift Debug build
 
@@ -76,17 +76,13 @@ Each [review entry](../resources/skips.tsv) records a source fingerprint and a r
 | D11 | [MediaBox.swift](../../Postbox/Sources/MediaBox.swift#L2423) | 2423-2425 | pathsToDelete is a constant empty array and its population loop is commented out. |
 | D11 | [MediaBox.swift](../../Postbox/Sources/MediaBox.swift#L2619) | 2619 2622 | Directory entries dot and dot-dot already failed the DT_REG check. |
 | D11 | [MediaBoxContent.swift](../../Postbox/Sources/MediaBoxContent.swift#L99) | 99 | On 64-bit macOS Int.max equals Int64.max so a non-negative Int64 slice length can never exceed Int64(Int.max). |
-| D11 | [MediaBoxContent.swift](../../Postbox/Sources/MediaBoxContent.swift#L166) | 166-167 | destination is a freshly created local UUID temporary regular file opened with O_CREAT and O_EXCL; closing a valid local APFS descriptor after writes succeed does not return non-zero without hardware I/O error. |
 | D11 | [MediaBoxContent.swift](../../Postbox/Sources/MediaBoxContent.swift#L758) | 758-759 | fd was just returned by Darwin.open and stat is a valid 64-bit stack buffer, so fstat cannot fail with EBADF, EFAULT or EOVERFLOW on macOS. |
 | D11 | [MediaBoxContent.swift](../../Postbox/Sources/MediaBoxContent.swift#L798) | 798 | self.keystream comes from MediaBoxFileCipher with a 32-byte HMAC-derived AES key and 16-byte IV, offset is non-negative and data is non-empty, so AES-CTR keystream.apply always returns true. |
 | D11 | [MediaBoxEncryptionMigration.swift](../../Postbox/Sources/MediaBoxEncryptionMigration.swift#L262) | 262 | paths[0] is a freshly created file with a random PID and arc4random name opened with O_EXCL on line 255 and no callback runs before lstat on line 261. |
-| D11 | [MediaBoxEncryptionMigration.swift](../../Postbox/Sources/MediaBoxEncryptionMigration.swift#L268) | 268-274 281 286-287 | APFS records nanosecond st_ctimespec resolution so rename on attempt 0 strictly advances ctime and returns true at line 284; attempt 1, the fallback return false, and inode-swap check before afterWait cannot run on APFS. |
-| D11 | [MediaBoxEncryptionMigration.swift](../../Postbox/Sources/MediaBoxEncryptionMigration.swift#L566) | 566-567 | fsync runs only after ftruncate succeeded on destination, which requires a local regular file or devfs null/zero descriptor where Darwin fsync returns 0 absent hardware I/O failure. |
 | D11 | [MediaBoxFile.swift](../../Postbox/Sources/MediaBoxFile.swift#L84) | 84 | MediaBoxFileManager.open always returns an Item and defers actual open until access. |
 | D11 | [MediaBoxFileCipher.swift](../../Postbox/Sources/MediaBoxFileCipher.swift#L31) | 31 | Both callers compare slices whose fixed lengths were checked before computing a 32-byte MAC. |
 | D11 | [MediaBoxFileCipher.swift](../../Postbox/Sources/MediaBoxFileCipher.swift#L91) | 91-92 | skip is in 1...15 into a 16-byte stack buffer on a freshly created AES-CTR no-padding CCCryptorRef, so CCCryptorUpdate always returns kCCSuccess with moved equal to skip. |
 | D11 | [MediaBoxFileCipher.swift](../../Postbox/Sources/MediaBoxFileCipher.swift#L122) | 122-125 | CCCryptorUpdate operates in-place on a non-optional buffer with equal input and output counts on a validated AES-CTR no-padding cryptor and always returns kCCSuccess with moved equal to count. |
-| D11 | [MediaBoxFileCipher.swift](../../Postbox/Sources/MediaBoxFileCipher.swift#L285) | 285 321 | pread and pwrite reject non-seekable descriptors with ESPIPE and perform uninterruptible kernel I/O on local APFS and devfs files, so Darwin does not return EINTR. |
 | D11 | [MediaBoxFileCipher.swift](../../Postbox/Sources/MediaBoxFileCipher.swift#L308) | 308 326 | The loop guard total < count guarantees a positive transfer length; Darwin write and pwrite with nbyte > 0 return a positive byte count or -1 and never 0. |
 | D11 | [MediaBoxFileCipher.swift](../../Postbox/Sources/MediaBoxFileCipher.swift#L567) | 567 | cipher.makeHeader produces a valid 32-byte AES key and 16-byte IV and applies at offset 0 on a valid Data buffer, so keystream.apply always returns true. |
 | D11 | [MediaBoxFileCipher.swift](../../Postbox/Sources/MediaBoxFileCipher.swift#L724) | 724-725 | fd was just returned by Darwin.open and value is a valid 64-bit stack stat buffer, so fstat cannot fail with EBADF, EFAULT or EOVERFLOW on macOS. |
@@ -94,7 +90,6 @@ Each [review entry](../resources/skips.tsv) records a source fingerprint and a r
 | D11 | [MediaBoxFileCipher.swift](../../Postbox/Sources/MediaBoxFileCipher.swift#L777) | 777 | On 64-bit macOS Int.max equals Int64.max so an Int64 contentSize can never exceed Int64(Int.max). |
 | D11 | [MediaBoxFileContextV2Impl.swift](../../Postbox/Sources/MediaBoxFileContextV2Impl.swift#L282) | 282 895-896 | updateStatusRequest always returns false even when it reports Local. |
 | D11 | [MediaBoxFileContextV2Impl.swift](../../Postbox/Sources/MediaBoxFileContextV2Impl.swift#L592) | 592-593 | PartialState assigns destinationFile from MediaBoxFileManager.open which always constructs an Item. |
-| D11 | [MediaBoxFileContextV2Impl.swift](../../Postbox/Sources/MediaBoxFileContextV2Impl.swift#L796) | 796-797 | rotateEncryptedPartial is only called when overlap is non-empty so mediaBoxPWriteFully must succeed on destination first, requiring a seekable local regular file or devfs null/zero descriptor where Darwin fsync returns 0 absent hardware I/O error. |
 | D11 | [MediaBoxFileMap.swift](../../Postbox/Sources/MediaBoxFileMap.swift#L39) | 39 206-207 | MediaBoxFileManager.open constructs a nonnil Item without touching the filesystem. Its later accessor can throw but these optional-open error branches cannot run. |
 | D11 | [MediaBoxFileMap.swift](../../Postbox/Sources/MediaBoxFileMap.swift#L199) | 199 | Each successful format branch assigns result before leaving the accessor. Error exits throw before reaching the final optional check. |
 | D14 | [Message.swift](../../Postbox/Sources/Message.swift#L122) | 122 | On macOS Foundation, Data.withUnsafeBytes always supplies a non-nil baseAddress across empty, inline, slice, and large representations, so the nil baseAddress guard branch cannot run. |
@@ -159,7 +154,6 @@ Each [review entry](../resources/skips.tsv) records a source fingerprint and a r
 | D04 | [Postbox.swift](../../Postbox/Sources/Postbox.swift#L2980) | 2980 3056 3059 | The per-namespace array is populated only by concrete .Id messages and consumed only for a populated dictionary entry. |
 | D04 | [Postbox.swift](../../Postbox/Sources/Postbox.swift#L3007) | 3007 | The only mayJoinASpace caller already matches .Id in the anchored-store prepass. |
 | D04 | [Postbox.swift](../../Postbox/Sources/Postbox.swift#L3186) | 3186 | The enclosing unconditional search loop can leave only through an explicit return. |
-| D04 | [Postbox.swift](../../Postbox/Sources/Postbox.swift#L4141) | 4141 | nextTypingDraftExpirationTimer is private, scheduled on Postbox.sharedQueue with a 20s timeout, and unconditionally invalidated and released in PostboxImpl.deinit; executing the closure with weak self == nil requires an unproducible cross-thread race inside Timer's handler. |
 | D04 | [Postbox.swift](../../Postbox/Sources/Postbox.swift#L4977) | 4977-4978 | Only becomeMasterClient sets currentUpdatedMasterClientId, within a normal transaction. The supplied transactionSignal closure has no setter for it. |
 | D04 | [Postbox.swift](../../Postbox/Sources/Postbox.swift#L5039) | 5039-5040 | These returns, branch terminators and breaks follow a Debug assertion without an intervening recoverable path. |
 | D04 | [PostboxTransaction.swift](../../Postbox/Sources/PostboxTransaction.swift#L128) | 128 | The condition is identical to line 124 and no mutation occurs between the checks. |
@@ -200,14 +194,11 @@ Each [review entry](../resources/skips.tsv) records a source fingerprint and a r
 | D02 | [SqliteValueBoxReencryption.swift](../../Postbox/Sources/SqliteValueBoxReencryption.swift#L627) | 627-628 | sqlcipher_codec_ctx_integrity_check (sqlcipher/Sources/sqlite3.c:112970-113065) emits every result row via OP_String8 with a non-null diagnostic string, so sqlite3_column_text never returns nil. |
 | D02 | [SqliteValueBoxReencryption.swift](../../Postbox/Sources/SqliteValueBoxReencryption.swift#L642) | 642-643 | sqlite3Pragma (sqlcipher/Sources/sqlite3.c:151861) allocates a non-null Vdbe via sqlite3GetVdbe before authorization or codec pragma dispatch, so sqlite3_prepare_v2 on PRAGMA cipher_integrity_check never returns SQLITE_OK with a nil statement. |
 | D02 | [SqliteValueBoxReencryption.swift](../../Postbox/Sources/SqliteValueBoxReencryption.swift#L819) | 819 | The probe can return previous only after adding an actual previous credential to its candidate list. The immutable parameters are the same when unwrapped later. |
-| D11 | [StorageBox/StorageBox.swift](../../Postbox/Sources/StorageBox/StorageBox.swift#L81) | 81-83 | StorageBox retains the Logger but its implementation uses postboxLog directly. Source search found no calls to this helper. |
 | D11 | [StorageBox/StorageBox.swift](../../Postbox/Sources/StorageBox/StorageBox.swift#L190) | 190-193 | When isMainProcess is true, StorageBox passes isReadOnly=false, removeDatabaseOnError=true and encryptionParameters=nil to SqliteValueBox; every open failure in that configuration either recovers or traps via preconditionFailure/assert and never returns nil. |
 | D12 | [StoryStatesView.swift](../../Postbox/Sources/StoryStatesView.swift#L30) | 30 | The outer switch already selected local or subscriptions. The immutable key cannot match peer in the nested switch. |
 | D12 | [StoryStatesView.swift](../../Postbox/Sources/StoryStatesView.swift#L31) | 31 | MutableStoryStatesView.replay enters this nested switch only for local and subscriptions. Its immutable key cannot become a peer key. |
 | D11 | [TimeBasedCleanup.swift](../../Postbox/Sources/TimeBasedCleanup.swift#L28) | 28 | On Darwin fcntl(fd, F_GETFD, 0) performs an in-kernel descriptor flag lookup whose only possible error is EBADF. |
 | D11 | [TimeBasedCleanup.swift](../../Postbox/Sources/TimeBasedCleanup.swift#L67) | 67 407-410 | TempScanDatabase opens SqliteValueBox with inMemory=true, isReadOnly=false and encryptionParameters=nil; opening a fresh :memory: database either succeeds or traps and never returns nil. |
-| D11 | [TimeBasedCleanup.swift](../../Postbox/Sources/TimeBasedCleanup.swift#L223) | 223-225 | APFS, HFS+, tmpfs and devfs on macOS always populate dirent.d_type and never return DT_UNKNOWN. |
-| D11 | [TimeBasedCleanup.swift](../../Postbox/Sources/TimeBasedCleanup.swift#L311) | 311 | dirstat_np with flag 1 (DIRSTAT_FAST_ONLY) returns ENOTSUP unless APFS fast directory sizing is enabled via APFSIOC_MAINTAIN_DIR_STATS, which fails with EPERM without root or private entitlements. |
 | D11 | [TimeBasedCleanup.swift](../../Postbox/Sources/TimeBasedCleanup.swift#L321) | 321-330 | Fallback branch of #available(macOS 10.13, *) cannot execute on macOS 12+ test hosts. |
 | D11 | [TimeBasedCleanup.swift](../../Postbox/Sources/TimeBasedCleanup.swift#L447) | 447 | FileManager.enumerator(at: URL, ...) only yields URL instances so the conditional cast as? URL never fails. |
 | D11 | [TimeBasedCleanup.swift](../../Postbox/Sources/TimeBasedCleanup.swift#L593) | 593 | scheduledTouchesTimer fires on self.queue and TimeBasedCleanupImpl.deinit runs on the same serial queue and invalidates the timer, so the event handler never runs after self deallocates. |

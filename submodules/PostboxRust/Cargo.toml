@@ -11,3 +11,11 @@ wait-timeout = "0.2"
 [[example]]
 name = "adjusted"
 path = "scripts/adjusted.rs"
+
+[features]
+fault-injection = []
+
+[[test]]
+name = "faults"
+path = "tests/faults.rs"
+required-features = ["fault-injection"]

@@ -59,10 +59,55 @@ private func probeFileMap(_ actions: ArraySlice<Any>) -> [Any] {
     return output
 }
 
+private func probeMediaStoreTimes(_ media: MediaBox, _ op: [Any]) -> [Any] {
+    let files = (op[5] as! [[Any]]).map { row -> (path: String, age: TimeInterval) in
+        let id = row[0] as! String
+        let variant = row[1] as! String
+        let duration: CachedMediaRepresentationKeepDuration = (row[2] as! Bool) ? .shortLived : .general
+        let payload = bytes(row[4] as! String)
+        let path = first(Signal<String, NoError> { subscriber in
+            media.storeCachedResourceRepresentation(id, representationId: variant, keepDuration: duration, data: payload) {
+                subscriber.putNext($0)
+                subscriber.putCompletion()
+            }
+            return EmptyDisposable
+        })
+        return (path, (row[3] as! NSNumber).doubleValue)
+    }
+    let manager = FileManager.default
+    let now = Date()
+    for (path, age) in files {
+        try! manager.setAttributes([.modificationDate: now.addingTimeInterval(-age)], ofItemAtPath: path)
+    }
+    let pathIds = files.map { Data($0.path.utf8) }
+    func snapshot() -> [[Any]] {
+        let indexed = Set(first(media.cacheStorageBox.get(ids: pathIds)).map(\.id))
+        return zip(files, pathIds).map { file, id in
+            let content = manager.fileExists(atPath: file.path)
+                ? hex(try! Data(contentsOf: URL(fileURLWithPath: file.path))) as Any
+                : NSNull()
+            return [content, indexed.contains(id)]
+        }
+    }
+
+    let before = snapshot()
+    let size = first(media.cacheStorageBox.totalSize())
+    let changed = DispatchSemaphore(value: 0)
+    let subscription = (media.cacheStorageBox.totalSize() |> filter { $0 != size } |> take(1)).start(next: { _ in
+        changed.signal()
+    })
+    defer { subscription.dispose() }
+    TempBox.initializeShared(basePath: directory + "/media-retention-temp", processType: "probe", launchSpecificId: 1)
+    media.setMaxStoreTimes(general: op[2] as! Int32, shortLived: op[3] as! Int32, gigabytesLimit: op[4] as! Int32)
+    precondition(changed.wait(timeout: .now() + 25) == .success)
+    return [before, snapshot()]
+}
+
 func mediaProbe(_ op: [Any]) -> [Any] {
     let action = op[1] as! String
     if action == "map" { return probeFileMap(op.dropFirst(2)) }
     let media = box.mediaBox
+    if action == "setMaxStoreTimes" { return probeMediaStoreTimes(media, op) }
     let name = hex(Data((op[2] as! String).utf8))
     let id = MediaResourceId(name)
     func number(_ i: Int) -> Int64 { (op[i] as! NSNumber).int64Value }
@@ -74,6 +119,18 @@ func mediaProbe(_ op: [Any]) -> [Any] {
         media.storeResourceData(id, data: bytes(op[3] as! String), synchronous: true)
     case "read":
         return observe(first(media.resourceData(id: id, attemptSynchronously: true)))
+    case "contextIds":
+        var logged: [String] = []
+        let logger = StorageBox.Logger { logged.append($0) }
+        func snapshot() -> [String] { first(media.allFileContextResourceIds()).map(\.stringRepresentation).sorted() }
+        let before = snapshot()
+        let active = (op[3] as! [String]).map { media.resourceRangesStatus(ProbeMediaResource($0)).start() }
+        let opened = snapshot()
+        opened.forEach { logger.log($0) }
+        active[0].dispose()
+        let retained = snapshot()
+        active.dropFirst().forEach { $0.dispose() }
+        return [before, opened, retained, snapshot(), logged]
     case "part":
         let data = bytes(op[4] as! String)
         let lower = number(3)

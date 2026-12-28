@@ -70,13 +70,20 @@ fi
 python3 scripts/measure.py "$profiles" "$work/swift/debug"
 python3 scripts/classify.py
 cargo run --locked --quiet --example adjusted
+result=0
+if [[ "${1:-}" == strict ]]; then
+  python3 -B scripts/check_api_profiles.py "$profiles" "$POSTBOX_SWIFT" > "$profiles/api-profiles.csv" || result=1
+fi
 if [[ "${POSTBOX_KEEP_RAW:-0}" != 1 ]]; then
   find "$profiles" -type f \( -name '*.profraw' -o -name '*.completed' -o -name 'profiles.txt' \) -delete
 fi
 printf 'Profile directory %s\n' "$profiles"
 if [[ "${1:-}" == strict ]]; then
-  result=0
   python3 -B scripts/verify_references.py --strict || result=1
+  python3 -B scripts/test_verify_public_api.py || result=1
+  python3 -B scripts/verify_public_api.py --strict || result=1
+  python3 -B scripts/verify_migrations.py --strict || result=1
+  python3 -B scripts/verify_storage_format.py --strict || result=1
   python3 scripts/progress.py --strict || result=1
   cargo test --locked --test regressions || result=1
   exit "$result"

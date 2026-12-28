@@ -44,6 +44,26 @@ The [trace register](../resources/corpus.csv) lists the implemented operations. 
 - On failure report the first divergent step, expected and actual field, preceding requests, seed, build and replay command. Save only synthetic data. Reproduce with a reduced trace. Separate harness errors, implementation differences and deliberate product changes.
 - Freeze approved fixtures with version, provenance, reviewer and digest. Never regenerate them automatically from the current implementation. For suspected bugs keep a characterization case, an intended outcome and a decision record. Review any change to expectations separately.
 
+## Storage and maintenance observations
+
+The [checkpoint case](../tests/domains/portable_wal.rs) writes an initial binary value and updates it with a second writer while automatic WAL checkpointing is disabled. Keep that connection open. Return the value from a copy of the main file alone, the value from the live store and the value from a second main-file-only copy taken after the passive checkpoint.
+
+The [retention cases](../tests/domains/portable_media.rs) invoke the public setter and await a cache-index change. Return the ordered file bytes and index membership for each fixture before and after the scheduled scan. The unlimited size setting disables the short-lived age policy even when a finite age is supplied.
+
+The [maintenance cases](../tests/domains/portable_hooks.rs) sample cache usage on the owning queues. The release operations return three arrays of nonnegative byte counts followed by the actual contents before and after release. The arrays are measured after the first read, after release and after rereading. The primary store, media index and cached representation index appear in that order for the Postbox operation. Each narrower operation samples one connection. Rust checks that each counter falls and then rises and verifies both content snapshots. The trace stores these relations as Boolean arrays because exact byte counts vary by implementation. Swift uses test-only reflection to get the existing database handles and queries SQLITE_DBSTATUS_CACHE_USED. Layout changes can break this observation. Open-file snapshots contain only logged fixture names, sorted independently of descriptor allocation.
+
+## Portable failure replies
+
+Each [portable error case](../tests/domains/portable_errors.rs) runs alone against an isolated store. A candidate returns one JSON line with the request version, case and step, status `error`, the listed `error` identifier, and empty `reads` and `events` arrays. It exits successfully. An abnormal candidate exit always fails.
+
+| Operation | Required error | What the Swift probe executes |
+|---|---|---|
+| `["storeaudit","strictBusy"]` | `transaction.begin.busy` | Set strict handling before opening, hold a competing immediate transaction, then request a write transaction on the locked database. The valid strict write control is D02-audit-strict. |
+| `["misc","rawCodable",true,"01fe",-9]` | `raw_object.encode.unsupported` | Pass raw bytes and signed type hash to the raw object initializer and invoke the standard JSON encoder. |
+| `["misc","rawCodable",false,"5b5d",0]` | `raw_object.decode.unsupported` | Invoke the standard JSON decoder on the valid empty array. The final argument is unused for decoding. |
+
+Swift Debug terminates at the failing operation. Rust requires a signal, no reply and a single exact recognized diagnostic before translating that diagnostic to an identifier. The diagnostic mapping is independent of the expected identifier in the Rust case. The separate Swift guards retain the original trap locations and additional inputs. These cases specify failure categories for a replacement. They do not require a replacement to reproduce Swift process termination.
+
 ## Prove the tests can fail
 
 | Perturbation in a fake response or isolated copy | Required diagnosis |

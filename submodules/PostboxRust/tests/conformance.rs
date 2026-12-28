@@ -35,7 +35,18 @@ fn compare(expected: &[Value], observed: &[Value]) -> Result<(), String> {
     Ok(())
 }
 
-fn run_batch(exe: &str, root: &Path, rows: &[Value]) -> Vec<Value> {
+fn swift_failure_id(stderr: &str) -> Option<&'static str> {
+    let mut found = stderr.lines().filter_map(|line| match line {
+        "Postbox/SqliteValueBox.swift:37: Fatal error: SqliteValueBox: BEGIN IMMEDIATE failed: database is locked" => Some("transaction.begin.busy"),
+        "Postbox/AdaptedPostboxEncoder.swift:15: Fatal error" => Some("raw_object.encode.unsupported"),
+        "Postbox/AdaptedPostboxDecoder.swift:24: Fatal error" => Some("raw_object.decode.unsupported"),
+        _ => None,
+    });
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+fn export_rows(rows: &[Value]) {
     if let Some(folder) = env::var_os("POSTBOX_EXPORT") {
         let name = std::thread::current().name().unwrap().replace("::", ".");
         let file = std::path::PathBuf::from(folder).join(format!("{name}.jsonl"));
@@ -49,6 +60,9 @@ fn run_batch(exe: &str, root: &Path, rows: &[Value]) -> Vec<Value> {
             writeln!(out, "{row}").unwrap();
         }
     }
+}
+
+fn run_batch(exe: &str, root: &Path, rows: &[Value]) -> Vec<Value> {
     let input = root.join("requests");
     let output = root.join("replies");
     let mut requests = String::new();
@@ -63,14 +77,33 @@ fn run_batch(exe: &str, root: &Path, rows: &[Value]) -> Vec<Value> {
     if rows[0]["op"][0] == "mediaaudit" && rows[0]["op"][1] == "copy" {
         command.env("TMPDIR", root);
     }
-    if rows[0]["op"] == json!(["storeaudit", "strict"]) {
+    let busy = rows[0]["op"] == json!(["storeaudit", "strictBusy"]);
+    let failure = rows.len() == 1
+        && (busy || (rows[0]["op"][0] == "misc" && rows[0]["op"][1] == "rawCodable"));
+    let swift_failure = failure
+        && env::var("POSTBOX_BACKEND").as_deref() != Ok("candidate")
+        && backend_paths()[0] == exe;
+    let errors = root.join("diagnostic");
+    if swift_failure {
+        command
+            .stderr(fs::File::create(&errors).unwrap())
+            .env("SWIFT_BACKTRACE", "enable=no");
+    }
+    if busy || rows[0]["op"] == json!(["storeaudit", "strict"]) {
         command.env("POSTBOX_PROBE_STRICT_TRANSACTIONS", "1");
     } else {
         command.env_remove("POSTBOX_PROBE_STRICT_TRANSACTIONS");
     }
     let profiles = env::var_os("POSTBOX_PROFILES").map(std::path::PathBuf::from);
     if let Some(folder) = &profiles {
-        command.env("LLVM_PROFILE_FILE", folder.join("%p-%m.profraw"));
+        command.env(
+            "LLVM_PROFILE_FILE",
+            folder.join(if swift_failure {
+                "%p-%m%c.profraw"
+            } else {
+                "%p-%m.profraw"
+            }),
+        );
     }
     let mut child = command
         .arg(root.join("db"))
@@ -94,16 +127,36 @@ fn run_batch(exe: &str, root: &Path, rows: &[Value]) -> Vec<Value> {
         let _ = child.wait();
         panic!("{exe} timeout at batch starting {}", rows[0]);
     };
+    let normalized = if swift_failure {
+        let diagnostic = fs::read_to_string(errors).unwrap();
+        assert!(
+            status.code().is_none(),
+            "Swift failure expected, got {status}: {diagnostic}"
+        );
+        assert_eq!(
+            fs::metadata(&output).unwrap().len(),
+            0,
+            "reply before termination"
+        );
+        let error = swift_failure_id(&diagnostic)
+            .unwrap_or_else(|| panic!("unexpected Swift failure: {diagnostic}"));
+        Some(
+            json!({"version":rows[0]["version"],"case":rows[0]["case"],"step":rows[0]["step"],
+            "status":"error","error":error,"reads":[],"events":[]}),
+        )
+    } else {
+        None
+    };
     if rows.last().unwrap()["op"][0] == "interrupt" {
         assert_eq!(status.code(), Some(77));
-    } else {
+    } else if !swift_failure {
         assert!(
             status.success(),
             "{exe} {status} at batch starting {}",
             rows[0]
         );
     }
-    if status.success() {
+    if status.success() || swift_failure {
         if let Some(folder) = profiles {
             fs::write(
                 folder.join(format!("{}.completed", child.id())),
@@ -111,6 +164,9 @@ fn run_batch(exe: &str, root: &Path, rows: &[Value]) -> Vec<Value> {
             )
             .unwrap();
         }
+    }
+    if let Some(reply) = normalized {
+        return vec![reply];
     }
     assert!(fs::metadata(&output).unwrap().len() <= 8_388_608);
     fs::read_to_string(output)
@@ -138,19 +194,36 @@ fn expected(rows: &[Value]) -> Vec<Value> {
 
 fn check(rows: Vec<Value>) {
     assert!(!rows.is_empty());
+    export_rows(&rows);
     let want = expected(&rows);
-    for exe in backend_paths() {
+    let paths = backend_paths();
+    let replay = |first: &str, second: &str| {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join("db")).unwrap();
-        let mut actual = Vec::new();
-        for batch in rows.split_inclusive(|r| r["op"][0] == "restart") {
-            let replies = run_batch(&exe, dir.path(), batch);
-            let start = actual.len();
+        let mut start = 0;
+        for (index, batch) in rows
+            .split_inclusive(|r| r["op"][0] == "restart")
+            .enumerate()
+        {
+            let exe = if index % 2 == 0 { first } else { second };
+            let replies = run_batch(exe, dir.path(), batch);
             compare(&want[start..start + batch.len()], &replies)
                 .unwrap_or_else(|e| panic!("{exe}: {e}"));
-            actual.extend(replies);
+            start += batch.len();
         }
-        assert_eq!(actual.len(), want.len());
+        assert_eq!(start, want.len());
+    };
+    for exe in &paths {
+        replay(exe, exe);
+    }
+    if let [swift, candidate] = paths.as_slice() {
+        if rows[..rows.len() - 1]
+            .iter()
+            .any(|r| r["op"][0] == "restart")
+        {
+            replay(swift, candidate);
+            replay(candidate, swift);
+        }
     }
 }
 
@@ -163,7 +236,47 @@ fn preferences_commit_events_and_reopen() {
 }
 
 #[test]
+fn preferences_round_trip_between_writers() {
+    let mut rows = Vec::new();
+    for (op, reads) in [
+        (
+            json!(["tx", ["put", "10", "00ff"], ["put", "1000", "aa"]]),
+            json!([]),
+        ),
+        (json!(["restart"]), json!([])),
+        (
+            json!([
+                "tx",
+                ["get", "10"],
+                ["get", "1000"],
+                ["delete", "10"],
+                ["put", "1000", "bb"]
+            ]),
+            json!(["00ff", "aa"]),
+        ),
+        (json!(["restart"]), json!([])),
+        (
+            json!(["tx", ["get", "10"], ["get", "1000"]]),
+            json!([null, "bb"]),
+        ),
+    ] {
+        push(&mut rows, "P04", op, reads, json!([]));
+    }
+    check(rows);
+}
+
+#[test]
 fn detects_broken_observations() {
+    let diagnostic = "Postbox/AdaptedPostboxDecoder.swift:24: Fatal error";
+    assert_eq!(swift_failure_id(&format!("{diagnostic} extra")), None);
+    assert_eq!(
+        swift_failure_id(&format!("{diagnostic}\n{diagnostic}")),
+        None
+    );
+    assert_eq!(
+        swift_failure_id("Postbox/SqliteValueBox.swift:40: Assertion failed"),
+        None
+    );
     let good = expected(&preferences::commit_and_reopen());
     for (i, field, value) in [
         (4, "events", json!([])),
@@ -343,6 +456,7 @@ fn interruption_before_commit_preserves_previous_value() {
         json!(["aa"]),
         json!([]),
     );
+    export_rows(&rows);
     for exe in backend_paths() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join("db")).unwrap();
@@ -788,3 +902,39 @@ mod phase3_migrations;
 
 #[path = "domains/phase3_storage_format.rs"]
 mod phase3_storage_format;
+
+#[path = "domains/ordering_review.rs"]
+mod ordering_review;
+
+#[path = "domains/storage_review.rs"]
+mod storage_review;
+
+#[path = "domains/current_bugs.rs"]
+mod current_bugs;
+
+#[path = "domains/api_values.rs"]
+mod api_values;
+
+#[path = "domains/api_history.rs"]
+mod api_history;
+
+#[path = "domains/api_media.rs"]
+mod api_media;
+
+#[path = "domains/api_tx.rs"]
+mod api_tx;
+
+#[path = "domains/portable_errors.rs"]
+mod portable_errors;
+
+#[path = "domains/portable_media.rs"]
+mod portable_media;
+
+#[path = "domains/portable_wal.rs"]
+mod portable_wal;
+
+#[path = "domains/portable_hooks.rs"]
+mod portable_hooks;
+
+#[path = "domains/noop_invariants.rs"]
+mod noop_invariants;

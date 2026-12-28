@@ -1,5 +1,6 @@
 import Foundation
 @testable import Postbox
+import sqlcipher
 import SwiftSignalKit
 
 private func maintenancePeer(_ value: Any) -> PeerId {
@@ -308,6 +309,191 @@ private func maintenanceMessageHooks(_ op: [Any]) -> [Any] {
     return snapshots
 }
 
+private func maintenancePagerCacheBytes(_ store: SqliteValueBox) -> Int32 {
+    guard let database = Mirror(reflecting: store).descendant("database", "some") as? Database,
+          let handle = database.handle else {
+        fatalError("missing live ValueBox connection")
+    }
+    var current: Int32 = 0
+    var highWater: Int32 = 0
+    precondition(sqlite3_db_status(handle, SQLITE_DBSTATUS_CACHE_USED, &current, &highWater, 0) == SQLITE_OK)
+    return current
+}
+
+private protocol MaintenanceStorageObservation {
+    func pagerCacheBytes() -> Int32
+}
+
+extension QueueLocalObject: MaintenanceStorageObservation {
+    fileprivate func pagerCacheBytes() -> Int32 {
+        self.syncWith { implementation in
+            let valueBox = Mirror(reflecting: implementation).descendant("valueBox") as! SqliteValueBox
+            return maintenancePagerCacheBytes(valueBox)
+        }
+    }
+}
+
+private func maintenancePagerCacheBytes(_ store: StorageBox) -> Int32 {
+    let observation = Mirror(reflecting: store).descendant("impl") as! MaintenanceStorageObservation
+    return observation.pagerCacheBytes()
+}
+
+private func maintenanceObserveRelease(
+    sample: () -> [Int32], release: () -> Void, read: () -> Any
+) -> [Any] {
+    let before = read()
+    let warm = sample()
+    release()
+    let cold = sample()
+    let contents = read()
+    let reloaded = sample()
+    return [warm, cold, reloaded, before, contents]
+}
+
+private func maintenanceValueBoxRelease(_ rawKey: String, _ payload: String) -> [Any] {
+    let root = directory + "/maintenance-valuebox-release"
+    try! FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+    let queue = Queue(name: "PostboxConformance.MaintenanceRelease")
+    var reads: [Any] = []
+    queue.sync {
+        let store = SqliteValueBox(basePath: root, queue: queue, isTemporary: false, isReadOnly: false,
+            useCaches: true, removeDatabaseOnError: false, encryptionParameters: nil, upgradeProgress: { _ in })!
+        let table = ValueBoxTable(id: 1, keyType: .binary, compactValuesOnCreation: true)
+        store.begin()
+        store.set(table, key: key(rawKey), value: MemoryBuffer(data: bytes(payload)))
+        store.commit()
+        reads = maintenanceObserveRelease(sample: { [maintenancePagerCacheBytes(store)] }, release: store.releaseMemory) {
+            maintenanceOptional(store.get(table, key: key(rawKey)).map { hex($0.makeData()) })
+        }
+    }
+    return reads
+}
+
+private func maintenanceStorageFixture(_ store: StorageBox, _ rows: [[Any]]) -> () -> [[Any]] {
+    let items = rows.map { row in
+        (reference: StorageBox.Reference(peerId: row[1] as! Int64, messageNamespace: row[2] as! UInt8,
+             messageId: row[3] as! Int32), id: Data((row[0] as! String).utf8),
+         contentType: row[4] as! UInt8, size: row[5] as! Int64)
+    }
+    store.batchAdd(items: items)
+    return {
+        let entries = first(store.get(ids: items.map { $0.id }))
+        return entries.map { entry in
+            [String(decoding: entry.id, as: UTF8.self), entry.references.map { [$0.peerId, Int64($0.messageNamespace), Int64($0.messageId)] }]
+        }
+    }
+}
+
+private func maintenanceStorageRelease(_ rows: [[Any]]) -> [Any] {
+    let store = box.mediaBox.storageBox
+    let read = maintenanceStorageFixture(store, rows)
+    return maintenanceObserveRelease(sample: { [maintenancePagerCacheBytes(store)] }, release: store.releaseMemory, read: read)
+}
+
+private func maintenancePostboxRelease(_ op: [Any]) -> [Any] {
+    let store = first(box.transaction { transaction in
+        transaction.setPreferencesEntry(key: key(op[2] as! String), value: PreferencesEntry(data: bytes(op[3] as! String)))
+        return transaction.postboxImpl!.valueBox
+    })
+    let media = box.mediaBox.storageBox
+    let cache = box.mediaBox.cacheStorageBox
+    let readMedia = maintenanceStorageFixture(media, op[4] as! [[Any]])
+    let readCache = maintenanceStorageFixture(cache, op[5] as! [[Any]])
+    func sample() -> [Int32] {
+        var primary: Int32 = 0
+        box.queue.sync { primary = maintenancePagerCacheBytes(store) }
+        return [primary, maintenancePagerCacheBytes(media), maintenancePagerCacheBytes(cache)]
+    }
+    return maintenanceObserveRelease(sample: sample, release: box.releaseMemory) {
+        let preferences = first(box.transaction { transaction in
+            var entries: [String] = []
+            transaction.enumeratePreferencesEntries { entry in
+                entries.append(hex(entry.data))
+                return true
+            }
+            return entries
+        })
+        return [preferences, readMedia(), readCache()] as [Any]
+    }
+}
+
+private func maintenanceOpenFiles(_ actions: [[String]]) -> [[String]] {
+    let root = URL(fileURLWithPath: directory).resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+    try! FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let parent = root.lastPathComponent
+    let paths = Atomic<Set<String>>(value: [])
+    setPostboxLogger({ message in
+        guard message.hasPrefix("f: /") else { return }
+        let path = URL(fileURLWithPath: String(message.dropFirst(3)))
+        if path.deletingLastPathComponent().lastPathComponent == parent {
+            _ = paths.modify { $0.union([path.lastPathComponent]) }
+        }
+    }, sync: {})
+    var handles: [String: FileHandle] = [:]
+    defer {
+        setPostboxLogger({ _ in }, sync: {})
+        for handle in handles.values { handle.closeFile() }
+    }
+    var snapshots: [[String]] = []
+    for action in actions {
+        switch action[0] {
+        case "open":
+            let name = action[1]
+            let url = root.appendingPathComponent(name)
+            try! Data().write(to: url)
+            handles[name] = try! FileHandle(forReadingFrom: url)
+        case "close":
+            handles.removeValue(forKey: action[1])!.closeFile()
+        case "snapshot":
+            printOpenFiles()
+            snapshots.append(paths.swap([]).sorted())
+        default:
+            fatalError("unknown open files action")
+        }
+    }
+    return snapshots
+}
+
+private func maintenanceReleasedOwner(_ op: [Any], path: String) -> [Any] {
+    let peer = PeerId((op[2] as! NSNumber).int64Value)
+    let draftId = (op[3] as! NSNumber).int64Value
+    let timestamp = (op[4] as! NSNumber).int32Value
+    let text = op[5] as! String
+    let location = PeerAndThreadId(peerId: peer, threadId: nil)
+    let queue = Queue(name: "postbox.fault.typing-draft")
+    var owner: PostboxImpl?
+    var draftText: String?
+    queue.sync {
+        let store = SqliteValueBox(basePath: path, queue: queue, isTemporary: true, isReadOnly: false,
+            useCaches: false, removeDatabaseOnError: false, encryptionParameters: nil, upgradeProgress: { _ in }, inMemory: true)!
+        owner = PostboxImpl(queue: queue, basePath: path, seedConfiguration: seed, valueBox: store,
+            timestampForAbsoluteTimeBasedOperations: 0, isMainProcess: false, isTemporary: true, tempDir: nil,
+            useCaches: false, isInTransaction: Atomic(value: false))
+        _ = owner!.transaction { transaction in
+            transaction.combineTypingDrafts(locations: [location]) { _, _ in
+                (draftId, 0, nil, peer, timestamp, text, [], false)
+            }
+            draftText = transaction.getCurrentTypingDraft(location: location)?.text
+        }.startStandalone()
+    }
+
+    var observations: [Any] = []
+    queue.sync {
+        guard let timer = Mirror(reflecting: owner!).descendant("nextTypingDraftExpirationTimer", "some") as? SwiftSignalKit.Timer,
+              let completion = Mirror(reflecting: timer).descendant("completion") as? (SwiftSignalKit.Timer) -> Void else {
+            fatalError("Typing draft timer completion was not captured")
+        }
+        weak var weakOwner = owner
+        observations.append(draftText.map { $0 as Any } ?? NSNull())
+        observations.append(weakOwner != nil)
+        owner = nil
+        observations.append(weakOwner != nil)
+        completion(timer)
+        observations.append(weakOwner != nil)
+    }
+    return observations
+}
+
 func maintenanceProbe(_ op: [Any]) -> [Any] {
     _ = registerMaintenanceRecord
     switch op[1] as! String {
@@ -332,6 +518,25 @@ func maintenanceProbe(_ op: [Any]) -> [Any] {
         box.releaseMemory()
         barrier()
         return []
+    case "released-owner":
+        return maintenanceReleasedOwner(op, path: directory + "/draft-owner")
+    case "mapping-sync":
+        let file = MappedFile(path: directory + "/mapped-sync")
+        return op.dropFirst(2).map { value -> [Any] in
+            file.size = value as! Int
+            errno = 0
+            file.synchronize()
+            let result = errno
+            return [file.size, result == EINVAL ? "EINVAL" : String(result)]
+        }
+    case "valuebox-release":
+        return maintenanceValueBoxRelease(op[2] as! String, op[3] as! String)
+    case "storage-release":
+        return maintenanceStorageRelease(op[2] as! [[Any]])
+    case "postbox-release":
+        return maintenancePostboxRelease(op)
+    case "open-files":
+        return maintenanceOpenFiles(op[2] as! [[String]])
     case "vacuum":
         maintenanceWait { box.optimizeStorage().start(completed: $0) }
         return []

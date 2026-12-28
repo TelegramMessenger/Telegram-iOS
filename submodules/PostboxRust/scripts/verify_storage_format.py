@@ -130,13 +130,12 @@ def render_report(tests):
     lines = [
         "# Postbox Storage Format & Byte-Level Compatibility Specification (Phase 6)",
         "",
-        "This specification documents the exact on-disk wire and file formats of Swift Postbox",
-        "so that an independent Rust Postbox implementation can read and write Swift Postbox",
-        "SQLite/SQLCipher databases, `PostboxCoding` blobs, `ValueBoxKey` indices, `MediaBox`",
-        "encrypted files and range maps, and `StorageBox` accounting databases with **100%",
-        "byte-for-byte binary compatibility**.",
+        "The fixtures sample SQLite and SQLCipher databases, PostboxCoding blobs, ValueBoxKey",
+        "indices, MediaBox files and range maps, and StorageBox accounting. The verifier checks",
+        "test and operation names. See [execution results](STATUS.md) for the measured run.",
+        "Cross-implementation read and write compatibility remains unverified.",
         "",
-        f"Verified by **{len(tests)}** independent Rust byte-level conformance tests in",
+        f"The **{len(tests)}** Rust byte-level conformance tests are in",
         "[phase3_storage_format.rs](../tests/domains/phase3_storage_format.rs) against",
         "[Phase3StorageFormat.swift](../TestSupport/adapter/Phase3StorageFormat.swift).",
         "",
@@ -147,7 +146,7 @@ def render_report(tests):
     ]
     for layer_name, layer_tests in STORAGE_LAYERS:
         present = sum(1 for t in layer_tests if t in tests)
-        status = "100% verified" if present == len(layer_tests) else f"INCOMPLETE ({present}/{len(layer_tests)})"
+        status = "All listed cases found" if present == len(layer_tests) else f"INCOMPLETE ({present}/{len(layer_tests)})"
         lines.append(f"| {layer_name} | {present}/{len(layer_tests)} | {status} |")
     lines += [
         "",

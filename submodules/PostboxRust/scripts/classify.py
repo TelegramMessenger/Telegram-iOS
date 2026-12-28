@@ -36,7 +36,7 @@ reviews['SqliteValueBox.swift']=[
     (1879,1880,'unsafe API','Completing the BLOB callback requires a raw destination pointer.'),
     (1899,1902,'unsafe API','Read and write closures require raw buffers.') ]
 reviews['MappedFile.swift']=[(40,46,'unsafe API','Mapped range transfer requires raw pointers.')]
-reviews['Postbox.swift'] += [(2058,2059,'fault injection','System random data failure.'),(2065,2066,'fault injection','Persisted key readback mismatch.')]
+reviews['Postbox.swift'] += [(2058,2059,'fixed key length','The initializer requires 32 bytes and receives Data(count: 32).'),(2065,2066,'fault injection','Persisted key readback mismatch.')]
 reviews['StoryStatesTable.swift']=[(126,127,'debug guard','The peer key decoder rejects the prefix emitted by the writer.')]
 reviews['IpcPipe.swift']=[(4,14,'descriptor dependent','Nested open passes a descriptor as flags. Delivery depends on descriptor allocation.')]
 reviews['MessageHistoryMetadataTable.swift']=[(529,530,'incompatible shape','The writer produces 25 bytes and this branch requires 21.')]

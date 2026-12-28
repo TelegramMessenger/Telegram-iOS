@@ -416,7 +416,7 @@ Sources/StorageBox/StorageBox.swift,190-193 196-197,database fault,All ordinary 
 Sources/StorageBox/StorageBox.swift,321-323 347-349,negative size,RT08 sends a synthetic negative resize and checks the shared content and peer totals before and after reopening.
 Sources/StorageBox/StorageBox.swift,753-754,query invariant,The cursor uses a strict lower SQL key bound. A returned next key therefore cannot equal its starting cursor.
 Sources/StorageBox/StorageBox.swift,769,lifetime race,The queued total-size unsubscribe must outlive the weak StorageBox implementation. Ordinary queue-scoped disposal retains the owner through the observation.
-Sources/StorageBox/StorageBox.swift,81-83,unused helper,StorageBox retains the Logger but its implementation uses postboxLog directly. Source search found no calls to this helper.
+Sources/StorageBox/StorageBox.swift,81-83,direct observation,REV-media-contexts forwards active IDs through the installed logger and verifies the exact received sequence. Production StorageBox still uses postboxLog directly.
 Sources/StorageBox/StorageBox.swift,907,fixture,FA04 seeds a nonzero peer reference with content type zero and inspects aggregate versus per-message accounting.
 Sources/StoryItemsTable.swift,194 197 266-267 270-271,debug guard,These exits and legacy fallback assignments follow assertionFailure for an unsupported or malformed story row.
 Sources/StoryStatesTable.swift,70,debug guard,The general story-state key decoder assigns this fallback only after assertionFailure on an unknown key prefix.

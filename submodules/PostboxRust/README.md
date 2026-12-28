@@ -26,6 +26,8 @@ The [domain guide](tests/README.md) links the Rust models, input combinations, f
 
 ## Read coverage
 
+Run `python3 -B scripts/faults.py` for [isolated filesystem fault experiments](reports/STATUS.md#eight-reviewed-groups). The command builds a disposable copy with controlled dependencies. Its profiles and tests stay outside the unmodified coverage and portable trace totals.
+
 The [raw report](reports/progress.md) includes all mapped Swift lines. The [adjusted report](reports/adjusted.md) shows both percentages per domain and explains each excluded range. A skip reduces only the adjusted denominator. It never adds a hit or changes the strict gate.
 
 Run `./run.sh coverage` to refresh both reports. To rebuild the adjusted table from existing measurements, run `python3 -B scripts/baseline.py && cargo run --locked --example adjusted`. The [skip register](resources/skips.tsv) ties each comment to source lines and the reviewed file fingerprint. Review callers and remove obsolete skips when the baseline changes. The report rejects overlapping ranges, changed fingerprints and lines outside the measured misses.
@@ -34,11 +36,17 @@ Run `./run.sh coverage` to refresh both reports. To rebuild the adjusted table f
 
 Run `python3 -B scripts/verify_references.py` to validate the [Swift test review](resources/references.csv) against the source declarations and Rust behavior IDs. Each partial match names the missing assertion or setup. Gaps have no mapped case. The strict mode requires a match for every declaration. These labels describe a source review and do not measure XCTest execution.
 
-Run `python3 -B scripts/mutations.py` to check whether selected Rust assertions detect changes to failed sends, anchor persistence, ID and thread scans, append rollback, lease cleanup, scan completion, legacy tag repair, pending action summaries, unread counts, preference storage and notifications, message deletion, forwarding metadata, SQLite recovery, migrations and encoding. It builds a temporary source copy, checks the original behavior and applies one change per build. A crash or compilation failure fails the run. The score covers only these 28 changes.
+The [API evidence report](reports/public-api.md) counts only explicit links from [reviewed declarations](resources/api_evidence.csv) to cataloged Rust tests. Run `python3 -B scripts/test_verify_public_api.py` and `python3 -B scripts/verify_public_api.py --strict`. Each row records an observed result or a specific gap with an empty case field. A file hit, domain association or module path supplies no evidence. Use `POSTBOX_KEEP_RAW=1 ./run.sh coverage` to retain profiles, then run `python3 -B scripts/check_api_profiles.py "$profiles" .build/postbox-conformance/swift/debug/PostboxProbe` with the printed profile directory. The checker looks for contradictions between named tests and source counters and reruns ambiguous trace IDs in isolation. It cannot prove an assertion from execution. After reviewing new links, regenerate the inventory with `python3 -B scripts/verify_public_api.py --generate`. The strict gate also checks the migration and storage inventories.
+
+With `POSTBOX_BACKEND=both POSTBOX_CANDIDATE=/absolute/path/to/probe ./run.sh`, the shared `check` runner retains independent stores for each backend. For cases with operations after a restart it additionally alternates the two executables across batches on the same database, starting once with each backend on separate fresh copies. P04 writes, updates and deletes preferences across two restarts. Custom runners such as forced termination and filesystem corruption retain their own backend loops. See [verification](reports/verification.txt) for the actual backends exercised.
+
+Run `python3 -B scripts/mutations.py` to check whether selected Rust assertions detect changes to failed sends, anchor persistence, ID and thread scans, append rollback, lease cleanup, scan completion, legacy tag repair, pending action summaries, unread counts, preference storage and notifications, message deletion, forwarding metadata, SQLite recovery, migrations and encoding. It builds a temporary source copy, checks the original behavior and applies one change per build. A crash or compilation failure fails the run. The score covers only the selected changes in the [mutation report](reports/mutations.md).
 
 ## Write a test
 
 Add a Rust `#[test]` in [tests/domains](tests/domains) with the setup, operations and expected results. The [message tests](tests/domains/messages.rs) show how to check reads after edits and a restart. The shared `check` function runs each case in a fresh store and compares every reply. The [regression tests](tests/regressions.rs) assert the intended behavior for known bugs separately.
+
+The [portable failure contract](docs/contract.md#portable-failure-replies) describes the IDs for strict write contention and unsupported raw-object encoding and decoding. Rust maps only verified Swift terminations to those IDs. A candidate must return the error response and exit successfully. Trace export records each input sequence once, even when both backends and their handoffs run.
 
 JSON carries requests and replies between processes. The runner exports temporary traces for checksum verification and deletes them when the run finishes. To inspect a change, build the probe with `./run.sh`, then run the following commands from this package.
 
@@ -62,9 +70,9 @@ swift test --build-system native
 ```
 
 - `swift test --build-system native` or `./run.sh` runs the Rust conformance suite against Swift, checks the trace checksums and reports ordinary line coverage.
-- `./run.sh coverage` also exercises coding, migration, history, SQLite and collection failures in isolated Swift child processes. Each child is expected to terminate at a specific source location. The [coverage report](reports/progress.md) shows ordinary coverage separately from the combined total.
+- `./run.sh coverage` also exercises coding, migration, history, SQLite and collection failures in isolated Swift child processes. The diagnostics check exact trap sites. The archive move also accepts a complete sequence of nine valid replies when replay succeeds. The [coverage report](reports/progress.md) shows ordinary coverage separately from the combined total.
 - `./run.sh regressions` checks the intended outcomes for four known Swift defects. Those tests currently fail.
-- `./run.sh strict` runs the combined coverage and regression checks. It fails on incomplete Swift reference mappings, missed lines, functions or source regions, or when branch coverage is missing or incomplete.
+- `./run.sh strict` runs the combined coverage and regression checks. It fails on missing API evidence, incomplete migration, storage or Swift reference mappings, missed lines, functions or source regions, or when branch coverage is missing or incomplete.
 
 The [measurement details](reports/metrics.json) come from the instrumented Swift build. Lines are counted once per source line, even when multiple functions or specializations overlap. LLVM reports functions and source regions separately. The current Swift toolchain emits no branch counters for Postbox, so branch coverage is unknown.
 
@@ -89,7 +97,7 @@ Requires the prepared checkout with generated Lean bindings, SwiftPM, Xcode comm
 | [Reference inventory](resources/references.csv) | Map each existing Swift test declaration to Rust cases or an explicit disposition |
 | [Preferences](tests/domains/preferences.rs) | Rust operations and expectations for commit events and reopen |
 
-## Baseline · 27 December 2026
+## Historical baseline · 27 December 2026
 
 Checkout `/Volumes/SnapBackSSD/Private/Telegram/public_macos` at `b46c9710736a395bc97f3624475cfdfddbde6b32`. Paths below refer to `submodules/telegram-ios/submodules/Postbox` at `32c67f0439d687ab81fb288ec40ca7df5f9d5e8b`.
 

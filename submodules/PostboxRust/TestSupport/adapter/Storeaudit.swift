@@ -122,6 +122,7 @@ private func storeAuditProbeFiles(_ path: String) -> [Any] {
 
 func storeauditProbe(_ op: [Any]) -> [Any] {
     let probe = op[1] as! String
+    if probe == "strictBusy" { databaseGuard("database_busy", box, directory); return [] }
     let path = directory + "/store-audit/" + (probe == "contention" ? ((op[2] as! Bool) ? "snapshot" : "idle") : probe)
     var result: [Any] = []
     storeAuditQueue.sync {

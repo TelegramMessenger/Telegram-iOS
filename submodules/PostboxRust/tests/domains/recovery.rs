@@ -444,6 +444,7 @@ impl RecoveryTrace {
     }
 
     fn check_files(self, mut inspect: impl FnMut(usize, &Path)) {
+        export_rows(&self.rows);
         let want = expected(&self.rows);
         for exe in backend_paths() {
             let dir = tempfile::tempdir().unwrap();

@@ -1,12 +1,11 @@
 # Postbox Storage Format & Byte-Level Compatibility Specification (Phase 6)
 
-This specification documents the exact on-disk wire and file formats of Swift Postbox
-so that an independent Rust Postbox implementation can read and write Swift Postbox
-SQLite/SQLCipher databases, `PostboxCoding` blobs, `ValueBoxKey` indices, `MediaBox`
-encrypted files and range maps, and `StorageBox` accounting databases with **100%
-byte-for-byte binary compatibility**.
+The fixtures sample SQLite and SQLCipher databases, PostboxCoding blobs, ValueBoxKey
+indices, MediaBox files and range maps, and StorageBox accounting. The verifier checks
+test and operation names. See [execution results](STATUS.md) for the measured run.
+Cross-implementation read and write compatibility remains unverified.
 
-Verified by **22** independent Rust byte-level conformance tests in
+The **22** Rust byte-level conformance tests are in
 [phase3_storage_format.rs](../tests/domains/phase3_storage_format.rs) against
 [Phase3StorageFormat.swift](../TestSupport/adapter/Phase3StorageFormat.swift).
 
@@ -14,10 +13,10 @@ Verified by **22** independent Rust byte-level conformance tests in
 
 | Storage Layer | Conformance Tests | Status |
 |---|---:|---|
-| Layer 1: PostboxCoding & AdaptedPostbox | 4/4 | 100% verified |
-| Layer 2: ValueBoxKey & Postbox SQLite Table Schemas | 11/11 | 100% verified |
-| Layer 3: SQLite / SQLCipher Database & WAL File Format | 3/3 | 100% verified |
-| Layer 4: MediaBox Binary File Formats & StorageBox | 4/4 | 100% verified |
+| Layer 1: PostboxCoding & AdaptedPostbox | 4/4 | All listed cases found |
+| Layer 2: ValueBoxKey & Postbox SQLite Table Schemas | 11/11 | All listed cases found |
+| Layer 3: SQLite / SQLCipher Database & WAL File Format | 3/3 | All listed cases found |
+| Layer 4: MediaBox Binary File Formats & StorageBox | 4/4 | All listed cases found |
 
 ---
 

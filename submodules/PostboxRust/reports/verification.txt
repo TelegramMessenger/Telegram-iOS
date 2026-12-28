@@ -1,65 +1,209 @@
-Postbox Rust verification · 28 December 2026
-macOS Debug · standalone SwiftPM host · synthetic stores
-Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
-Target: arm64-apple-macosx27.2.0
-cargo 1.96.1 (356927216 2026-06-26)
-27.2
-246 reference files verified
-6150 distinct Rust request sequences, 29975 steps, 6205 fresh stores
-6137 previous checksums unchanged. All 6151 behavior IDs matched Cargo discovery.
-Rust conformance in two disjoint groups
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 6147 filtered out; finished in 301.25s
-test result: ok. 6147 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 123.68s
-All 6151 conformance tests passed exactly once
-13 new cases passed three consecutive focused runs.
-Isolated Swift guards
-test result: ok. 195 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.87s
-8860 verified Swift process profiles
-52908/54819 conformance lines (96.51%), 546 additional lines from isolated guards
-53454/54819 combined mapped lines (97.51%), 1365 missed, 12 files without counters
-53454/53879 adjusted mapped lines (99.21%), 940 reviewed skips, 425 remaining. Four report tests passed.
-7416/7714 functions (96.14%), 23833/24813 regions (96.05%), no branch counters
-36/46 original unresolved lines executed in the full run and in isolated cases
-1365 missed lines accounted for exactly once. Strict coverage gate failed.
-652 Swift declarations reviewed, 315 matched, 257 partial, 80 gaps. Strict reference gate failed.
-Previous mutation and descriptor checks at 6c9d706f9f
-Hide failed sends when rendering a fresh chat list | chataudit::fresh_chat_list_retains_earlier_failure_until_failed_row_is_removed | mismatch
-Ignore a cleared pending action summary | txextra::edge_review_single_change_keeps_transaction_visible | mismatch
-Skip missing legacy tag intersections | tags::edge_review_thread_custom_tag_repair_survives_restart | mismatch
-Keep the losing lease directory | leasenext::cleanup_parity_competing_lease_shares_winner_until_last_release | mismatch
-Publish a lease across a purge | leasenext::cleanup_parity_purge_during_decryption_discards_copy_and_allows_retry | mismatch
-Advance the marker after an incomplete directory scan | purge::cleanup_parity_directory_lookup_error_forces_retry | mismatch
-Discard the existing file on failed append | medialast::append_rollback_restores_plain_tail_and_empty_header_before_retry | mismatch
-Leave one unread message after a stale decrement | openedge::stale_badge_decrement_clamps_both_totals_and_preserves_archive | mismatch
-Drop the thread tag filter | tags::committed_range_crossed_dates_keep_thread_tag_filter | mismatch
-Ignore reverse order in ID scans | tags::committed_range_ids_ignore_dates_other_peers_and_namespaces | mismatch
-Consult the seed twice | index::seed_is_consulted_only_once_on_first_read | mismatch
-Read the seed instead of the persisted anchor | index::seed_is_not_reconsulted_when_reopening_both_anchor_kinds | mismatch
-Lose the counter change signal | counters::counter_parity_hole_versions | mismatch
-Skip membership refresh after a media update | counters::counter_parity_poll_media_update_removes_membership_without_message_edit | mismatch
-Forget a numeric anchor on disk | holegaps::anchor_round_trip_distinguishes_unknown_from_explicitly_incomplete | mismatch
-Drop a pending unread count | countaudit::read_state_eviction_before_flush_removes_the_persisted_row_after_two_ages | mismatch
-Report the old database as already current | recovery::rotation_snapshots_encrypted_with_committed_wal | mismatch
-Report completion before export | recovery::rotation_parity_owner_recovers_at_every_phase | mismatch
-Treat disk full as permanent | recovery::value_box_recovery_classifies_sqlite_results_and_scopes_file_removal | mismatch
-Classify an empty database as busy | recovery::value_box_recovery_marks_wal_only_unavailable_and_detects_replaced_handles | mismatch
-Ignore a changed forwarding signature | groups::each_forward_field_participates_in_equality | mismatch
-Ignore a changed forwarding source ID | groups::each_forward_field_participates_in_equality | mismatch
-Omit preference notifications | preferences_commit_events_and_reopen | mismatch
-Retain a deleted preference | preferences_commit_events_and_reopen | mismatch
-Forget recently deleted IDs | messages::delete_ranges_cover_gaps_but_recent_deletions_are_ephemeral | mismatch
-Skip the unread reindex marker | upgrades::historical_chat_list_index_upgrade_preserves_pins_timestamps_and_groups | mismatch
-Write the wrong migration version | upgrades::historical_chat_list_index_upgrade_preserves_pins_timestamps_and_groups | mismatch
-Write a different nil tag | exact_coding_bytes_and_independent_decoding | mismatch
-Detected 28 of 28 selected changes
-The descriptor lifetime test passed 25 consecutive runs after separating the hard-link setup from the open-file check.
-Separate regression run
-Postbox/SqliteValueBox.swift:2667: Precondition failed
-test unequal_namespaces_must_not_each_precede_the_other ... FAILED
-test vacuum_should_succeed_after_size_query ... FAILED
-test album_should_rejoin_after_separator_is_deleted ... FAILED
-Postbox/ChatListViewState.swift:1130: Fatal error: Inserting an existing index is not allowed
-test pinned_folder_should_survive_archive_move ... FAILED
-test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
-Rust formatting and Clippy with warnings denied passed.
-Synthetic stores emit t19 diagnostics. Error fixtures include a missing sample table and an intentionally locked database.
+PostboxRust verification, December 28, 2026
+GitLab checkout loom-macos-pin, 6e7316a65a86d12d545fa9186b83a8bedae25709
+arm64 macOS Debug, Swift 6.4.2, Cargo 1.96.1, synthetic stores
+Baseline SHA-256 3d7506fadb87409afa0b8285e558c2be893bdcfffc2cd8ca3f45c0a32ba9aceb
+Corpus SHA-256 da395b68ccd0fca9eac8ef3672fee11ac514fe9b8ed0ea52d850c3e3a71ed5a0
+Evidence ledger SHA-256 309e9f65eeaf62a778bf0c81f7ed20b5d5bc9eea698a2383977d869fdec62c26
+
+Reproduction from PostboxRust, with CARGO_NET_OFFLINE=true and LLVM_PROFILE_FILE=/dev/null
+python3 -B scripts/baseline.py
+./run.sh regressions
+./run.sh coverage
+./run.sh targets
+cargo test --locked --example adjusted
+python3 -B scripts/test_verify_public_api.py
+python3 -B scripts/verify_references.py --strict
+python3 -B scripts/verify_public_api.py --strict
+python3 -B scripts/verify_migrations.py --strict
+python3 -B scripts/verify_storage_format.py --strict
+python3 -B scripts/progress.py --strict
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+
+Equivalent component commands from PostboxRust follow. The separate fault runner reused a warmed disposable workspace.
+work="$PWD/.build/postbox-conformance"
+export CARGO_NET_OFFLINE=true LLVM_PROFILE_FILE=/dev/null CARGO_TARGET_DIR="$work/rust" POSTBOX_SWIFT="$work/swift/debug/PostboxProbe"
+swift build --package-path TestSupport --build-system native --scratch-path "$work/swift" -j 8 -Xswiftc -enable-testing -Xswiftc -profile-generate -Xswiftc -profile-coverage-mapping
+cargo test --locked --test conformance -- noop_invariants released_owner_stays synchronizing_an_empty
+cargo clippy --locked --features fault-injection --test faults -- -D warnings
+python3 -B scripts/faults.py
+cargo test --locked --test regressions
+cargo test --locked --test conformance -- --list
+cargo test --locked --test swift_guards -- --list
+export POSTBOX_PROFILES="$(mktemp -d)" POSTBOX_EXPORT="$(mktemp -d)"
+python3 -B scripts/parallel.py
+cargo test --locked --test swift_guards -- --ignored --test-threads=2
+python3 -B scripts/report.py "$POSTBOX_EXPORT" resources/corpus.csv
+python3 -B scripts/check_api_profiles.py "$POSTBOX_PROFILES" "$POSTBOX_SWIFT" > reports/api-profiles.csv
+python3 -B scripts/measure.py "$POSTBOX_PROFILES" "$work/swift/debug"
+python3 -B scripts/classify.py
+cargo run --locked --quiet --example adjusted
+python3 -B scripts/individual.py
+
+246 fingerprints verified. All 6621 prior trace checksums stayed unchanged.
+Seven new portable cases cover five no-op invariants, a released draft owner and mapping submission.
+The resulting 6628 traces contain 30685 steps across 6684 fresh stores.
+The reviewed additions were registered with scripts/report.py without a comparison argument,
+scripts/index.py and scripts/verify_public_api.py --generate. The frozen comparison then passed.
+All seven focused cases passed. Five additional repetitions of each of the two maintenance cases
+used separate profiles. Postbox.swift line 4141 ran 5 times and MappedFile.swift line 37 ran 25 times.
+The timer closure was invoked manually on the original queue after the owner was deallocated.
+Empty mappings reported EINVAL and nonempty controls left errno clear. Durability remains unproven.
+In a negative control the disposable adapter omitted only file.synchronize() from the new operation.
+The Rust case failed as required with clear errno at every size. The control used no production profiles.
+The five empty hooks preserve the asserted invariants but omission is indistinguishable.
+
+The isolated runner used its own temporary workspace and incremental build cache.
+Only the disposable copy received fault dependencies. The following results have zero weight in
+the portable registry and production line counters. Copied source coordinates follow each arrow.
+test clock::rename_probe_rejects_a_missing_directory_without_retrying ... ok
+test clock::dirstat_returns_the_fast_result_without_requesting_a_fallback ... ok
+test clock::rename_probe_accepts_advancing_change_time_on_the_original_inode ... ok
+test clock::dirstat_returns_zero_after_both_calls_fail_for_a_missing_directory ... ok
+test clock::unknown_directory_entry_type_does_not_follow_a_directory_symlink ... ok
+test clock::native_directory_entry_type_does_not_follow_a_directory_symlink ... ok
+test clock::rename_probe_rejects_a_replacement_inode_even_with_advancing_change_time ... ok
+test clock::rename_probe_rejects_equal_change_time_on_both_attempts ... ok
+test clock::unknown_directory_entry_type_recurses_into_an_actual_directory ... ok
+test io::failed_export_close_preserves_destination_and_removes_temporary_file ... ok
+test io::failed_overlap_sync_preserves_ciphertext_and_map_and_removes_rotation_file ... ok
+test io::failed_migration_sync_preserves_plain_partial_and_map_and_removes_staging ... ok
+test positional::pwrite_retries_eintr_without_losing_progress ... ok
+test positional::pread_retries_eintr_without_losing_progress ... ok
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.01s
+Separate copy only export-close MediaBoxContent.swift:166 -> 173 hits=1
+Separate copy only export-close MediaBoxContent.swift:167 -> 174 hits=1
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:268 -> 270 hits=1
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:269 -> 271 hits=1
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:270 -> 272 hits=1
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:271 -> 273 hits=1
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:272 -> 274 hits=1
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:273 -> 275 hits=1
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:274 -> 276 hits=1
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:286 -> 297 hits=2
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:287 -> 298 hits=1
+Separate copy only clock-ctime-retry-advance MediaBoxEncryptionMigration.swift:281 -> 292 hits=1
+Separate copy only migration-sync MediaBoxEncryptionMigration.swift:566 -> 583 hits=1
+Separate copy only migration-sync MediaBoxEncryptionMigration.swift:567 -> 584 hits=1
+Separate copy only positional-pread-eintr MediaBoxFileCipher.swift:285 -> 285 hits=2
+Separate copy only positional-pwrite-eintr MediaBoxFileCipher.swift:321 -> 321 hits=2
+Separate copy only overlap-sync MediaBoxFileContextV2Impl.swift:796 -> 802 hits=1
+Separate copy only overlap-sync MediaBoxFileContextV2Impl.swift:797 -> 803 hits=1
+Separate copy only clock-dirent-unknown TimeBasedCleanup.swift:223 -> 229 hits=2
+Separate copy only clock-dirent-unknown TimeBasedCleanup.swift:224 -> 230 hits=2
+Separate copy only clock-dirent-unknown TimeBasedCleanup.swift:225 -> 231 hits=2
+Separate copy only clock-dirstat-fast TimeBasedCleanup.swift:311 -> 328 hits=1
+
+Unmodified production profiles
+test result: ok. 6625 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 187.43s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 6625 filtered out; finished in 301.26s
+test result: ok. 212 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.96s
+6629 distinct executed conformance names matched discovery exactly, including the comparator control.
+212 distinct executed Swift guard names matched discovery exactly.
+The three portable failure cases use continuous profiles and independently checked error IDs.
+All 652 reference links resolve to 534 executed cases.
+All 1127 API links resolve to 301 executed cases. Every executable declaration has a review.
+The counter audit found 1098 declaration hits and 29 body or accessor hits.
+Seven ambiguous trace IDs required exact isolated reruns with matched trace hashes.
+Execution alone cannot prove the scope or independence of assertions.
+9437 verified Swift process profiles
+53715/54819 mapped lines (97.99%), 1104 missed, 12 files without counters
+Sources/AdditionalMessageHistoryViewData.swift
+Sources/CachedPeerData.swift
+Sources/InitialMessageHistoryData.swift
+Sources/MediaBoxFileContext.swift
+Sources/MediaResourceStatus.swift
+Sources/MessageHistoryOperation.swift
+Sources/OrderStatisticTable.swift
+Sources/OrderedList.swift
+Sources/PinnedItemId.swift
+Sources/PostboxAccess.swift
+Sources/RedBlackTree.swift
+Sources/Utils/PostboxCodingAdapter.swift
+41/46 original unresolved lines executed
+Overall progress: 97.99%. 53715/54819 mapped Swift lines.
+Uncovered lines: 1104
+Uncovered functions: 264
+Uncovered regions: 808
+Unmeasured branches
+| Overall | 53715 | 54819 | 97.99% | 1082 | 53737 | 22 | 99.96% |
+Adjusted columns in order: hit, mapped, raw, skipped, eligible, missed eligible, adjusted.
+15 isolated cases passed with verified traces, 36/46 original lines hit.
+4 adjusted-report tests and 9 API verifier tests passed. Formatting and Clippy passed.
+Strict reference mapping passed for 652 declarations. Strict API verification failed with 5 unverified executable declarations.
+Migration and format inventory checks passed for 13 transitions, 11 chain/recovery cases, 3 lifecycle guards, 14 coding tags, 35 table entries and 4 storage layers.
+
+Four intended-outcome tests failed, zero passed. The regression source is unchanged.
+album_should_rejoin_after_separator_is_deleted observed split groups.
+unequal_namespaces_must_not_each_precede_the_other observed true in both directions.
+vacuum_should_succeed_after_size_query trapped at SqliteValueBox.swift:2667.
+pinned_folder_should_survive_archive_move trapped at ChatListViewState.swift:1130.
+In the preceding audit twelve separate archive diagnostics observed six exact traps and six complete valid replays.
+The 212 diagnostics are Swift-only and separate from the portable trace catalog.
+Earlier P04 routing used two recording wrappers of the same Swift probe. No actual replacement was tested.
+Fresh stores can emit missing t19 diagnostics. SwiftPM warned about duplicate SSignalKit identity.
+No XCTest, Release, replacement, platform matrix or full mutation rerun was performed.
+
+Changed files relative to PostboxRust
+Cargo.toml
+README.md
+TestSupport/adapter/Maintenance.swift
+TestSupport/adapter/Media.swift
+TestSupport/adapter/Misc.swift
+TestSupport/adapter/Queries.swift
+TestSupport/adapter/Storeaudit.swift
+TestSupport/adapter/Storygaps.swift
+docs/contract.md
+docs/regressions.md
+reports/STATUS.md
+reports/adjusted.md
+reports/coverage.csv
+reports/metrics.json
+reports/misses.csv
+reports/progress.md
+reports/public-api.md
+reports/reachability.csv
+reports/storage-format.md
+reports/verification.txt
+resources/behaviors.csv
+resources/corpus.csv
+resources/public_api.csv
+resources/reviews.csv
+resources/skips.tsv
+run.sh
+scripts/classify.py
+scripts/index.py
+scripts/verify_public_api.py
+scripts/verify_storage_format.py
+tests/conformance.rs
+tests/domains/queries.rs
+tests/domains/recovery.rs
+tests/swift_guards.rs
+TestSupport/faults/clock.swift
+TestSupport/faults/io.swift
+TestSupport/faults/positional.swift
+reports/api-profiles.csv
+resources/api_evidence.csv
+scripts/check_api_profiles.py
+scripts/faults.py
+scripts/faults/clock.py
+scripts/faults/io.py
+scripts/faults/positional.py
+scripts/test_verify_public_api.py
+tests/domains/api_history.rs
+tests/domains/api_media.rs
+tests/domains/api_tx.rs
+tests/domains/api_values.rs
+tests/domains/current_bugs.rs
+tests/domains/noop_invariants.rs
+tests/domains/ordering_review.rs
+tests/domains/portable_errors.rs
+tests/domains/portable_hooks.rs
+tests/domains/portable_media.rs
+tests/domains/portable_wal.rs
+tests/domains/storage_review.rs
+tests/faults.rs
+tests/faults/clock.rs
+tests/faults/io.rs
+tests/faults/positional.rs
+tests/guards/current_bugs.rs

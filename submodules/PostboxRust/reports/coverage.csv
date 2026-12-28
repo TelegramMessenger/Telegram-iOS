@@ -166,7 +166,7 @@ D10,Sources/PendingPeerNotificationSettingsIndexTable.swift,40,swift-debug,31,7,
 D10,Sources/PendingPeerNotificationSettingsView.swift,45,swift-debug,32,0,Rust conformance and Swift guards
 D08,Sources/PinnedItemId.swift,5,review-no-counters,,,
 D08,Sources/PinnedItemsServerWrites.swift,24,swift-debug,12,0,Rust conformance suite
-D04,Sources/Postbox.swift,7082,swift-debug,5908,120,Rust conformance and Swift guards
+D04,Sources/Postbox.swift,7082,swift-debug,5908,119,Rust conformance and Swift guards
 D04,Sources/PostboxAccess.swift,1,review-no-counters,,,
 D04,Sources/PostboxLogging.swift,17,swift-debug,12,0,Rust conformance suite
 D04,Sources/PostboxStateView.swift,22,swift-debug,10,0,Rust conformance suite
@@ -203,7 +203,7 @@ D15,Sources/SimpleDictionary.swift,102,swift-debug,87,0,Rust conformance suite
 D15,Sources/SimpleSet.swift,23,swift-debug,16,0,Rust conformance suite
 D02,Sources/SqliteValueBox.swift,2683,swift-debug,2456,29,Rust conformance and Swift guards
 D02,Sources/SqliteValueBoxReencryption.swift,834,swift-debug,757,22,Rust conformance suite
-D11,Sources/StorageBox/StorageBox.swift,1218,swift-debug,1088,7,Rust conformance and Swift guards
+D11,Sources/StorageBox/StorageBox.swift,1218,swift-debug,1088,4,Rust conformance and Swift guards
 D12,Sources/StoryExpirationTimeItemsView.swift,63,swift-debug,43,0,Rust conformance suite
 D12,Sources/StoryItemsTable.swift,435,swift-debug,373,0,Rust conformance and Swift guards
 D12,Sources/StoryItemsView.swift,53,swift-debug,38,0,Rust conformance suite

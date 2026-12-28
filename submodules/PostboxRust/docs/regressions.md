@@ -4,9 +4,11 @@
 
 This document is the binding behavioral decision contract for the four known defects in the Swift reference implementation of Postbox that are isolated in [tests/regressions.rs](../tests/regressions.rs).
 
-Every test in `tests/conformance.rs` freezes the **current Swift reference behavior** so the suite stays 100% green against the unmodified Swift baseline (`python3 -B scripts/baseline.py`). Every test in `tests/regressions.rs` asserts the **intended target behavior** for the Rust rewrite. The four tests in `tests/regressions.rs` intentionally fail against the pinned Swift baseline (`32c67f0439d687ab81fb288ec40ca7df5f9d5e8b`) and MUST pass against the Phase 8 Rust replacement.
+Every test in `tests/conformance.rs` freezes the **current Swift reference behavior** so the suite stays 100% green against the unmodified Swift baseline (`python3 -B scripts/baseline.py`). Every test in `tests/regressions.rs` asserts the **intended target behavior** for the Rust rewrite. The four tests in `tests/regressions.rs` intentionally fail against the pinned Swift baseline (`6e7316a65a86d12d545fa9186b83a8bedae25709`) and MUST pass against the Phase 8 Rust replacement.
 
 ---
+
+The [portable observations](../tests/domains/current_bugs.rs) check the split album after reopening and the namespace comparison in both directions. The [Swift diagnostics](../tests/guards/current_bugs.rs) check the exact vacuum trap and the order-dependent archive move. The latter requires either the step-three duplicate-index trap after two valid replies or all nine correct replies, including the archive index. The intended-outcome suite remains separate.
 
 ## Summary Matrix
 

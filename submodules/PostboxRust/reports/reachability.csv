@@ -14,7 +14,7 @@ D14,Sources/MessageHistoryViewState.swift,closing brace,1,2271,checkAndSample en
 D04,Sources/Postbox.swift,lifetime guard,79,71-72 148 167 191 359-360 367-368 383-384 554-555 568-569 676 684 709 728 742 763-764 772-773 814 855-856 864-865 903-904 957-958 971-972 986-987 1029-1030 1048-1049 1057-1058 1135 1143 1176-1177 1195-1196 1249-1250 1265-1266 1272 1301-1302 1320-1321 1329-1330 1343-1344 1358-1359 1367-1368 1376-1377 1385-1386 1438 1608 1620 1628 1636 1663 1737 1745 1766,These missed returns require a released Postbox during a live Transaction. The transaction closure retains it.
 D04,Sources/Postbox.swift,explicit trap,1,612,"Direct fatalError, assertionFailure or preconditionFailure in the Debug build."
 D04,Sources/Postbox.swift,trap aftermath,2,613-614,The nil-postbox branch ends at the unconditional preconditionFailure on line 612.
-D04,Sources/Postbox.swift,fault injection,2,2058-2059,System random data failure.
+D04,Sources/Postbox.swift,fixed key length,2,2058-2059,The initializer requires 32 bytes and receives Data(count: 32).
 D04,Sources/Postbox.swift,invalid version,4,2148-2151,Future schema version triggers a Debug assertion.
 D04,Sources/Postbox.swift,no producer,2,2165-2166,"The only registered standalone upgrade, 21 to 22, neither invokes the progress callback nor returns a replacement path."
 D04,Sources/Postbox.swift,no producer,11,2168-2178,Registered standalone 21 to 22 upgrade returns nil instead of a replacement path.
@@ -23,7 +23,6 @@ D04,Sources/Postbox.swift,unused,5,2825-2829,Private takeNextViewId has no calle
 D04,Sources/Postbox.swift,input invariant,3,2980 3056 3059,The per-namespace array is populated only by concrete .Id messages and consumed only for a populated dictionary entry.
 D04,Sources/Postbox.swift,input invariant,1,3007,The only mayJoinASpace caller already matches .Id in the anchored-store prepass.
 D04,Sources/Postbox.swift,control flow,1,3186,The enclosing unconditional search loop can leave only through an explicit return.
-D04,Sources/Postbox.swift,lifetime race,1,4141,"The timer handler must have begun before PostboxImpl deinitializes and invalidates its timer, then reach the weak reference after deinit."
 D04,Sources/Postbox.swift,no producer,2,4977-4978,"Only becomeMasterClient sets currentUpdatedMasterClientId, within a normal transaction. The supplied transactionSignal closure has no setter for it."
 D04,Sources/Postbox.swift,trap aftermath,2,5039-5040,"These returns, branch terminators and breaks follow a Debug assertion without an intervening recoverable path."
 D03,Sources/PostboxUpgrade_15to16.swift,unused,95,104-106 112-148 150-204,Private notification and read-state parsers have no caller in this migration.
@@ -131,8 +130,6 @@ D03,Sources/PostboxUpgrade_19to20.swift,unused,4,10-13,The private namespace-and
 D03,Sources/PostboxUpgrade_19to20.swift,unused,3,53-55,The zero-argument MessageDataFlags initializer has no caller. The migration uses the rawValue initializer for the decoded flags and masks.
 D03,Sources/PostboxUpgrade_20to21.swift,unused,4,10-13,The private namespace-and-id initializer has no caller. The migration uses the packed Int64 initializer at 165.
 D03,Sources/PostboxUpgrade_20to21.swift,unused,3,53-55,The zero-argument MessageDataFlags initializer has no caller. The migration uses the rawValue initializer for the decoded flags and masks.
-D11,Sources/StorageBox/StorageBox.swift,unused helper,3,81-83,StorageBox retains the Logger but its implementation uses postboxLog directly. Source search found no calls to this helper.
-D11,Sources/StorageBox/StorageBox.swift,database fault,4,190-193,All ordinary open retries must fail. The owner may retry after discarding its own path and the final failure terminates Debug execution.
 D11,Sources/MediaBoxContent.swift,integer bound,1,99,Clipped Int64 range length cannot exceed Int.max on the 64-bit target.
 D11,Sources/MediaBoxContent.swift,fault injection,2,166-167,Export requires close to fail on the just-written descriptor.
 D11,Sources/MediaBoxContent.swift,fault injection,2,758-759,Append writer requires fstat failure immediately after successful open.
@@ -148,6 +145,7 @@ D05,Sources/MessageOfInterestHolesView.swift,view invariant,1,111,makeWrappedVie
 D05,Sources/MessageOfInterestHolesView.swift,view invariant,2,250-251,MessageOfInterestViewLocation only supports peer. peerIdsForLocation resolves that input to single or associated and external requires an external location.
 D05,Sources/MessageOfInterestHolesView.swift,view invariant,1,274,unreadAnchor selects a message ID or index or upper bound. MessageHistoryViewState resolves a loading message ID to index or upper bound at 2263 and 2268.
 D03,Sources/PostboxUpgrade_18to19.swift,unused,4,10-13,The private namespace-and-id initializer has no caller. The migration uses the packed Int64 initializer at 56.
+D11,Sources/StorageBox/StorageBox.swift,database fault,4,190-193,All ordinary open retries must fail. The owner may retry after discarding its own path and the final failure terminates Debug execution.
 D07,Sources/MessageCountersIndex.swift,cache invariant,2,144-145,Stats set requires a nonoptional value and caches it before marking the key dirty. clearMemoryCache asserts that updatedKeys is empty.
 D07,Sources/MessageCountersIndex.swift,cache invariant,1,623,fillHole already checked for stats at 611. Its synchronous membership updates only write nonoptional stats and cannot remove that key.
 D14,Sources/MessageHistoryMetadataTable.swift,cache invariant,3,591 701-702,Namespace allocation stores each next ID before marking it dirty. Cache eviction clears both dictionaries and commit clears dirty markers. A dirty peer or namespace cannot lack its cached ID.

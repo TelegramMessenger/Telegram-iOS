@@ -302,6 +302,7 @@ fn value_box_database_size_tracks_growth_and_vacuum() {
         json!([0]),
     );
 
+    export_rows(&rows);
     let expected = expected(&rows);
     for executable in backend_paths() {
         let fixture = tempfile::tempdir().unwrap();
@@ -326,4 +327,63 @@ fn value_box_database_size_tracks_growth_and_vacuum() {
             "{executable}: {sizes:?}"
         );
     }
+}
+
+#[test]
+fn full_text_duplicate_rows_and_global_tag_scope_survive_reopen() {
+    let mut rows = Vec::new();
+    let case = "D02-fts-duplicates";
+    let matches = json!([["a", "shared"], ["a", "shared"], ["b", "other"]]);
+    let searches = vec![
+        json!(["search", "night", null, "missing", 0]),
+        json!(["search", "night", "a", "red", 0]),
+        json!(["search", "night", "a", "blue", 0]),
+        json!(["search", "night", "a", "missing", 0]),
+        json!(["searchStop", "night", "a", null, 1]),
+        json!(["search", "night", "a", null, 0]),
+    ];
+    let expected = json!([
+        matches,
+        [["a", "shared"]],
+        [["a", "shared"]],
+        [],
+        1,
+        [["a", "shared"], ["a", "shared"]]
+    ]);
+    let mut actions = vec![
+        json!(["begin"]),
+        json!(["index", "a", "shared", "night train", "red"]),
+        json!(["index", "a", "shared", "night bus", "blue"]),
+        json!(["index", "b", "other", "night ferry", "red"]),
+        json!(["commit"]),
+    ];
+    actions.extend(searches.clone());
+    query_step(&mut rows, case, "source", actions, expected.clone());
+    query_restart(&mut rows, case);
+    query_step(&mut rows, case, "source", searches, expected);
+    query_step(
+        &mut rows,
+        case,
+        "source",
+        vec![
+            json!(["begin"]),
+            json!(["removeIndex", "shared", true]),
+            json!(["removeIndex", "shared", false]),
+            json!(["commit"]),
+        ],
+        json!([]),
+    );
+    query_restart(&mut rows, case);
+    query_step(
+        &mut rows,
+        case,
+        "source",
+        vec![
+            json!(["search", "night", null, null, 0]),
+            json!(["search", "night", "a", null, 0]),
+            json!(["search", "night", "b", "red", 0]),
+        ],
+        json!([[["b", "other"]], [], [["b", "other"]]]),
+    );
+    check(rows);
 }

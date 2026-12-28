@@ -64,6 +64,8 @@ func queriesProbe(_ op: [Any]) -> [Any] {
             let store = queriesOpen(exported, readOnly: true)
             result = [store != nil]
             store?.internalClose()
+        case "checkpointWAL":
+            result = queriesCheckpointWAL(source, row: op[2] as! String, value: op[3] as! String)
         case "source", "export":
             let isExport = op[1] as! String == "export"
             let store = queriesOpen(isExport ? exported : source, credentials: isExport ? queriesExportKey : nil)!
@@ -73,6 +75,41 @@ func queriesProbe(_ op: [Any]) -> [Any] {
         }
     }
     return result
+}
+
+private func queriesCheckpointWAL(_ source: String, row: String, value: String) -> [Any] {
+    let path = source + "/db_sqlite"
+    let store = queriesOpen(source)!
+    let writer = Database(path, readOnly: false)!
+    defer {
+        store.internalClose()
+        withExtendedLifetime(writer) {}
+    }
+
+    let table = queriesTable("binary")
+    let rowKey = key(row)
+    let rowHex = hex(bytes(row))
+    let valueHex = hex(bytes(value))
+    precondition(writer.execute("PRAGMA wal_autocheckpoint=0"))
+    precondition(writer.execute("UPDATE t\(table.id) SET value=x'\(valueHex)' WHERE key=x'\(rowHex)'"))
+
+    func read(_ store: SqliteValueBox) -> Any {
+        store.get(table, key: rowKey).map { hex($0.makeData()) as Any } ?? NSNull()
+    }
+    func readMainFile(_ name: String) -> Any {
+        let snapshot = source + "/" + name
+        let files = FileManager.default
+        try! files.createDirectory(atPath: snapshot, withIntermediateDirectories: true)
+        try! files.copyItem(atPath: path, toPath: snapshot + "/db_sqlite")
+        let copy = queriesOpen(snapshot)!
+        defer { copy.internalClose() }
+        return read(copy)
+    }
+
+    let before = readMainFile("before-checkpoint")
+    let live = read(store)
+    store.checkpoint()
+    return [before, live, readMainFile("after-checkpoint")]
 }
 
 private func queriesReload(_ reader: SqliteValueBox, source: String) -> [Any] {
@@ -110,6 +147,24 @@ private func queriesActions(_ actions: [[Any]], store: SqliteValueBox, source: S
         case "begin": store.begin()
         case "commit": store.commit()
         case "checkpoint": store.checkpoint()
+        case "observeHook":
+            let table = Table(valueBox: store, table: queriesTable(action[2]), useCaches: action[3] as! Bool)
+            let log = Atomic<[String]>(value: [])
+            func state() -> [Any] {
+                [table.table.id, table.useCaches, table.memoryCacheEntryCount, table.memoryCacheEntryLimit]
+            }
+            let before = state()
+            setPostboxLogger({ message in _ = log.modify { $0 + [message] } }, sync: { _ = log.modify { $0 + ["sync"] } })
+            switch action[1] as! String {
+            case "clear": table.clearMemoryCache()
+            case "age": table.ageMemoryCache()
+            case "beforeCommit": table.beforeCommit()
+            case "beginStats": store.beginStats()
+            case "endStats": store.endStats()
+            default: fatalError("unknown hook")
+            }
+            setPostboxLogger({ _ in }, sync: {})
+            reads.append([before, state(), log.swap([])] as [Any])
         case "statsBegin": store.beginStats()
         case "statsEnd": store.endStats()
         case "size": reads.append(store.getDatabaseSize())
