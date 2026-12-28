@@ -3,11 +3,16 @@ use std::rc::Rc;
 
 use crate::collections::{CollectionChanges, CollectionId, CollectionTables, Item};
 use crate::host::{Host, Object};
+use crate::ids::PeerId;
 use crate::item_cache::{CacheEntryId, ItemCacheTable};
 use crate::key::Key;
 use crate::metadata::MetadataTable;
+use crate::operation_log::{LogEntry, LogEntryUpdate, LogOperation, OperationLogTables};
 use crate::ordered_list::{OrderedEntry, OrderedListTable, OrderedOperations};
 use crate::preferences::{PreferencesOperation, PreferencesTable};
+use crate::stories::{
+    PeerStoryState, StoryChanges, StoryGroup, StoryId, StoryItem, StoryStateKey, StoryTableIds, StoryTables,
+};
 use crate::unordered_list::UnorderedListTable;
 use crate::value_box::{OpenFailure, Options, TableSpec, ValueBox};
 use crate::view::View;
@@ -35,6 +40,8 @@ pub struct Tables {
     pub preferences: PreferencesTable,
     pub ordered_lists: OrderedListTable,
     pub unordered_lists: UnorderedListTable,
+    pub operation_log: OperationLogTables,
+    pub stories: StoryTables,
 }
 
 impl Tables {
@@ -47,6 +54,11 @@ impl Tables {
             preferences: PreferencesTable::new(store(), TableSpec::binary(35)),
             ordered_lists: OrderedListTable::new(store(), 38, 37),
             unordered_lists: UnorderedListTable::new(store(), 42),
+            operation_log: OperationLogTables::new(store(), 29, 30, 31),
+            stories: StoryTables::new(
+                store(),
+                StoryTableIds { states: 65, items: 69, stories: 70, groups: 78, peer_states: 79, top_items: 80 },
+            ),
         }
     }
 
@@ -67,6 +79,8 @@ pub struct Changes {
     pub ordered_lists: OrderedOperations,
     pub cache_entries: BTreeSet<CacheEntryId>,
     pub collections: CollectionChanges,
+    pub operation_log: Vec<LogOperation>,
+    pub stories: StoryChanges,
 }
 
 impl Changes {
@@ -76,6 +90,8 @@ impl Changes {
             && self.cache_entries.is_empty()
             && self.collections.infos.is_empty()
             && self.collections.items.is_empty()
+            && self.operation_log.is_empty()
+            && self.stories.is_empty()
     }
 }
 
@@ -285,5 +301,60 @@ impl Transaction<'_> {
 
     pub fn remove_collection(&mut self, id: CollectionId) {
         self.tables.collections.remove(id, &mut self.changes.collections);
+    }
+
+    pub fn reset_log(&mut self, peer: PeerId, tag: u8, next: i32) {
+        self.tables.operation_log.reset(peer, tag, next);
+    }
+
+    pub fn add_log_entry(&mut self, peer: PeerId, tag: u8, local_index: Option<i32>, merged: bool, contents: Object) {
+        let operations = &mut self.changes.operation_log;
+        self.tables.operation_log.add(peer, tag, local_index, merged, contents, operations);
+    }
+
+    pub fn update_log_entry(
+        &mut self,
+        peer: PeerId,
+        tag: u8,
+        local_index: i32,
+        update: impl FnOnce(Option<&LogEntry>) -> LogEntryUpdate,
+    ) {
+        self.tables.operation_log.update(peer, tag, local_index, update, &mut self.changes.operation_log);
+    }
+
+    pub fn remove_log_entry(&mut self, peer: PeerId, tag: u8, local_index: i32) -> bool {
+        self.tables.operation_log.remove(peer, tag, local_index, &mut self.changes.operation_log)
+    }
+
+    pub fn remove_log_entries_up_to(&mut self, peer: PeerId, tag: u8, maximum: i32) {
+        self.tables.operation_log.remove_up_to(peer, tag, maximum, &mut self.changes.operation_log);
+    }
+
+    pub fn set_story_state(&mut self, key: StoryStateKey, value: Option<&[u8]>) {
+        self.tables.stories.set_state(key, value, &mut self.changes.stories);
+    }
+
+    pub fn replace_story_group(&mut self, group: StoryGroup, state: Option<&[u8]>, peers: &[PeerId]) {
+        self.tables.stories.replace_group(group, state, peers, &mut self.changes.stories);
+    }
+
+    pub fn set_peer_story_state(&mut self, peer: PeerId, state: Option<&PeerStoryState>) {
+        self.tables.stories.set_peer_state(peer, state, &mut self.changes.stories);
+    }
+
+    pub fn replace_story_items(&mut self, peer: PeerId, items: &[StoryItem]) {
+        self.tables.stories.replace_items(peer, items, &mut self.changes.stories);
+    }
+
+    pub fn set_story(&mut self, id: StoryId, value: &[u8]) {
+        self.tables.stories.set_story(id, value, &mut self.changes.stories);
+    }
+
+    pub fn set_inexact_top_story(&mut self, peer: PeerId, id: i32, has_live_items: bool) {
+        self.tables.stories.set_inexact_top_item(peer, id, has_live_items);
+    }
+
+    pub fn clear_inexact_top_story(&mut self, peer: PeerId) {
+        self.tables.stories.clear_inexact_top_item(peer);
     }
 }

@@ -1,11 +1,25 @@
+use std::collections::BTreeSet;
+
 use crate::collections::{CollectionId, CollectionIdsView, CollectionInfoView, CollectionInfosView, CollectionsView};
+use crate::ids::PeerId;
 use crate::item_cache::{CacheEntryId, CachedItemView};
+use crate::operation_log::MergedLogView;
 use crate::ordered_list::OrderedListView;
 use crate::postbox::{Changes, Tables};
 use crate::preferences::PreferencesView;
+use crate::stories::{
+    StoryExpirationView, StoryGroup, StoryGroupView, StoryId, StoryItemsView, StoryStateSource, StoryStateView,
+    StoryStatsView, StoryView,
+};
 
 pub trait View: 'static {
     fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool;
+}
+
+pub(crate) fn assign<T: PartialEq>(slot: &mut T, value: T) -> bool {
+    let updated = *slot != value;
+    *slot = value;
+    updated
 }
 
 macro_rules! views {
@@ -26,6 +40,13 @@ views! {
     CollectionInfoView: |tables, changes| (&tables.collections, &changes.collections);
     CollectionInfosView: |tables, changes| (&tables.collections, &changes.collections);
     CollectionIdsView: |tables, changes| (&tables.collections, &changes.collections);
+    MergedLogView: |tables, changes| (&tables.operation_log, &changes.operation_log);
+    StoryGroupView: |tables, changes| (&tables.stories, &changes.stories);
+    StoryStateView: |tables, changes| (&tables.stories, &changes.stories);
+    StoryItemsView: |tables, changes| (&tables.stories, &changes.stories);
+    StoryView: |tables, changes| (&tables.stories, &changes.stories);
+    StoryStatsView: |tables, changes| (&tables.stories, &changes.stories);
+    StoryExpirationView: |tables, changes| (&tables.stories, &changes.stories);
 }
 
 macro_rules! combined_views {
@@ -66,6 +87,12 @@ combined_views! {
         |tables| CollectionInfosView::new(&tables.collections, namespaces);
     CollectionIds(namespaces: Vec<i32>) => CollectionIdsView
         |tables| CollectionIdsView::new(&tables.collections, &namespaces);
+    StoryGroup(group: StoryGroup) => StoryGroupView |tables| StoryGroupView::new(&tables.stories, group);
+    StoryState(source: StoryStateSource) => StoryStateView |tables| StoryStateView::new(&tables.stories, source);
+    StoryItems(peer: PeerId) => StoryItemsView |tables| StoryItemsView::new(&tables.stories, peer);
+    Story(id: StoryId) => StoryView |tables| StoryView::new(&tables.stories, id);
+    StoryStats(peers: BTreeSet<PeerId>) => StoryStatsView |tables| StoryStatsView::new(&tables.stories, peers);
+    StoryExpiration => StoryExpirationView |tables| StoryExpirationView::new(&tables.stories);
 }
 
 pub struct CombinedView {

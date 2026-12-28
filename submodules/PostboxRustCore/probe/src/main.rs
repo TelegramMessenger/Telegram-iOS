@@ -2,8 +2,10 @@
 
 mod keys;
 mod lists;
+mod ops;
 mod queries;
 mod storage;
+mod stories;
 
 use std::cell::RefCell;
 use std::io::{self, BufRead, Write};
@@ -80,6 +82,8 @@ pub struct Probe {
     watch: Option<ViewId>,
     events: Samples,
     lists: Watch,
+    ops: ops::Watches,
+    stories: Watch,
 }
 
 impl Probe {
@@ -102,6 +106,8 @@ impl Probe {
             watch: None,
             events: Samples::default(),
             lists: Watch::default(),
+            ops: ops::Watches::default(),
+            stories: Watch::default(),
         }
     }
 
@@ -195,6 +201,8 @@ impl Probe {
             "interrupt" => self.interrupt(op),
             "callbacks" => self.callbacks(),
             "lists" => self.lists(op),
+            "ops" => self.ops(op),
+            "stories" => self.stories(op),
             "storage" => Ok(storage::run(&self.directory, op)),
             "durability" => Ok(keys::durability(&self.directory, op)),
             "recovery" => Ok(keys::recovery(&self.directory, op)),
