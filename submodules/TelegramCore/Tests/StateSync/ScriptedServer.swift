@@ -36,6 +36,8 @@ struct ScriptedRequest {
     /// `firstMessageId`, unless it went out again) and the one that send's `invokeAfterMsg` named (0 for none).
     /// Marked as the launch lead (`NetworkEngineRequestOptions.isLaunchLead`; launch sync time, Part 3).
     var isLaunchLead: Bool = false
+    /// Its error policy (`shouldContinueAfterError`) gives up at the first server error (5xx).
+    var stopsAtServerErrors: Bool = false
     var firstMessageId: Int64 = 0
     var answeredMessageId: Int64 = 0
     var chainedToMessageId: Int64 = 0
@@ -682,6 +684,7 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
         let index = self.log.count
         var logged = ScriptedRequest(index: index, name: name, payload: request.payload, metadata: request.metadata, sentAt: self.now)
         logged.isLaunchLead = request.options.isLaunchLead
+        logged.stopsAtServerErrors = !request.shouldContinueAfterError(NetworkEngineErrorContext(floodWaitSeconds: 0, floodWaitErrorText: nil, internalServerErrorCount: 1))
         logged.round = self.roundsReleasedValue + 1
         self.lastActivityAt = logged.sentAt
         self.log.append(logged)

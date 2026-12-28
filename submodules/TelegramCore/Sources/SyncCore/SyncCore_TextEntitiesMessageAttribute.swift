@@ -105,8 +105,14 @@ public struct MessageTextEntity: PostboxCoding, Codable, Equatable {
         self.type = type
     }
     
+    public static func wireRange(_ offset: Int32, _ length: Int32) -> Range<Int> {
+        let lower = max(0, Int(offset))
+        return lower ..< min(lower + max(0, Int(length)), Int(Int32.max))
+    }
+
     public init(decoder: PostboxDecoder) {
-        self.range = Int(decoder.decodeInt32ForKey("start", orElse: 0)) ..< Int(decoder.decodeInt32ForKey("end", orElse: 0))
+        let start = Int(decoder.decodeInt32ForKey("start", orElse: 0))
+        self.range = start ..< max(start, Int(decoder.decodeInt32ForKey("end", orElse: 0)))
         let type: Int32 = decoder.decodeInt32ForKey("_rawValue", orElse: 0)
         switch type {
         case 1:

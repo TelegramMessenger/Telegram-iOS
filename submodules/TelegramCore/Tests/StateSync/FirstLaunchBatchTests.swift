@@ -84,7 +84,7 @@ final class FirstLaunchBatchTests: StateSyncTestCase {
         XCTAssertNotNil(folders)
     }
 
-    /// Simulator A with legacy transport: a transport restart sent all three again under new message ids, each page chained to the
+    /// K1 with legacy transport: a transport restart sent all three again under new message ids, each page chained to the
     /// state's new send. The server ran each page after the state that answered.
     func testABatchSentAgainWholeIsUsed() {
         self.scriptBatch()
@@ -143,5 +143,24 @@ final class FirstLaunchBatchTests: StateSyncTestCase {
             return
         }
         XCTAssertEqual(error.errorDescription, "FOLDER_ID_INVALID")
+    }
+
+    /// The archive's page answered with a server error is its result at once; the network layer would otherwise send it
+    /// again for ever, and the first launch would show no chats.
+    func testAServerErrorOfTheArchiveDoesNotHoldTheBatch() {
+        self.server.on(Name.getState, .result(StateSyncApi.state(pts: 10, date: self.baseDate, seq: 1)))
+        self.server.on(Name.getDialogs, .result(StateSyncApi.dialogs()))
+        self.server.on(Name.getDialogs, .error(code: 500, text: "RPC_CALL_FAIL"))
+        self.server.on(Name.getDialogFilters, .result(self.folders))
+        guard case let .answered(_, root, archive, _) = self.runBatch() else {
+            XCTFail("the batch asked for a repeat")
+            return
+        }
+        guard case .dialogs = root, case let .error(error) = archive else {
+            XCTFail("the archive's error is not its result")
+            return
+        }
+        XCTAssertEqual(error.errorDescription, "RPC_CALL_FAIL")
+        XCTAssertEqual(self.server.requests.map { $0.stopsAtServerErrors }, [false, false, true, false])
     }
 }

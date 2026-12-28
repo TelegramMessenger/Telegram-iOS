@@ -229,7 +229,7 @@ final class FeedEntryGroupingTests: XCTestCase {
     }
 
     // Repeats of old posts are no new posts: 40 posts with one repeat are 39 new ones. With 40 new ones the repeat stays,
-    // in the place the merge left it among the old posts, which go: rows are only dropped, none moves (2026-12-11 on Simulator C,
+    // in the place the merge left it among the old posts, which go: rows are only dropped, none moves (2026-12-11 on K3,
     // a pull's 31 items repeated 20 posts of the open's refresh 20 s before; dropping them left 11 posts).
     func testRepeatedPostsDoNotCountButStayInTheirPlaces() {
         let list = forYouItems(from: self.posts(1 ... 3, peer: self.channelA))

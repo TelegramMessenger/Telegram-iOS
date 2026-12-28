@@ -545,7 +545,7 @@ final class TruthWorld {
     private(set) var accountLog: [TruthLogEntry] = []
     private(set) var channelLogs: [Int64: [TruthLogEntry]] = [:]
     /// A cleared private chat or basic group keeps its old top message in the chat list as a
-    /// `messageActionHistoryClear` service message with the old id and date (Simulator A, 2026-10-24); it is no message of the
+    /// `messageActionHistoryClear` service message with the old id and date (K1, 2026-10-24); it is no message of the
     /// history. Dropped when the chat gets a new message.
     private(set) var clearedTop: [TruthPeer: (id: Int32, date: Int32)] = [:]
     /// Every id that was a cleared chat's top, current or not. The app may keep the service message the chat list

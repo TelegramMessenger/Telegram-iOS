@@ -5482,7 +5482,7 @@ final class TruthSessionDriver {
 
     /// Every chat of the app against the world: missing, ghost (or validation-pending), stale. A cleared chat's
     /// tops (`TruthWorld.historyClearIds`, the history-cleared service messages the chat list shows) are not judged:
-    /// whether the server also has them in history is not known (Simulator A showed one in the chat list only).
+    /// whether the server also has them in history is not known (K1 showed one in the chat list only).
     private func followUpsDrained() -> Bool {
         return (self.fixture.transaction { transaction -> Bool in
             return transaction.getPreferencesEntry(key: PreferencesKeys.pendingSyncReferences)?.get(PendingSyncReferences.self)?.items.isEmpty ?? true

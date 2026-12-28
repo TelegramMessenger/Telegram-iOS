@@ -18,7 +18,11 @@ extension AccountStateManager.Impl {
         let replayer = self.replayer
         
         let signal = initialStateWithUpdateGroups(postbox: postbox, groups: groups)
-        |> mapToSignal { [weak self] state -> Signal<(AccountReplayedFinalState?, AccountFinalState), NoError> in
+        |> mapToSignal { [weak self] state -> Signal<(AccountReplayedFinalState?, AccountFinalState?), NoError> in
+            guard let state = state else {
+                return .single((nil, nil))
+                |> deliverOn(queue)
+            }
             return finalStateWithUpdateGroups(accountPeerId: accountPeerId, postbox: postbox, network: network, state: state, groups: groups, asyncResetChannels: nil)
             |> deliverOn(queue)
             |> mapToSignal { finalState in
@@ -37,13 +41,18 @@ extension AccountStateManager.Impl {
                         return replayer.applyReplay(finalState, policy: .verified, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, transaction: transaction)
                     }
                 }
-                |> map({ ($0, finalState) })
+                |> map({ ($0, Optional(finalState)) })
                 |> deliverOn(queue)
             }
         }
         let _ = signal.start(next: { [weak self] replayedState, finalState in
             if let strongSelf = self {
                 if strongSelf.operations.popProcessBatch() {
+                    guard let finalState = finalState else {
+                        strongSelf.replaceOperations(with: .fetchDifference(strongSelf.getNextId(), AccountFinalStateEvents()))
+                        strongSelf.startFirstOperation()
+                        return
+                    }
                     if let replayedState = replayedState {
                         // A committed replay's events are queued whatever follows. Before a poll that is all of
                         // them, not only the alerts: pts moved past them, so the poll does not bring them again (Q4).

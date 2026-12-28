@@ -2327,13 +2327,20 @@ public func messagesForNotification(transaction: Transaction, id: MessageId, alw
 func resetRecordedChannelsInline(accountPeerId: PeerId, postbox: Postbox, network: Network, replayer: FinalStateReplayer, channels: [(peer: Peer, pts: Int32?)]) -> Signal<Bool, NoError> {
     let peers = channels.map { $0.peer }
     let peerIds = Set(peers.map { $0.id })
-    return postbox.transaction { transaction -> AccountMutableState in
+    return postbox.transaction { transaction -> AccountMutableState? in
         return initialStateWithPeerIds(transaction, peerIds: peerIds, activeChannelIds: Set(), referencedReplyMessageIds: ReferencedReplyMessageIds(), referencedGeneralMessageIds: Set(), peerIdsRequiringLocalChatState: Set(), locallyGeneratedMessageTimestamps: [:], storedStories: [:])
     }
-    |> mapToSignal { state -> Signal<AccountMutableState, NoError> in
+    |> mapToSignal { state -> Signal<AccountMutableState?, NoError> in
+        guard let state = state else {
+            return .single(nil)
+        }
         return resetChannels(accountPeerId: accountPeerId, postbox: postbox, network: network, peers: peers, state: state)
+        |> map(Optional.init)
     }
     |> mapToSignal { state -> Signal<Bool, NoError> in
+        guard let state = state else {
+            return .single(false)
+        }
         return postbox.transaction { transaction -> Bool in
             let replayed = replayer.applyReplay(AccountFinalState(state: state, shouldPoll: false, incomplete: false, discard: false), policy: .verified, removePossiblyDeliveredMessagesUniqueIds: [:], transaction: transaction)
             if replayed != nil, let accountState = transaction.getState() as? AuthorizedAccountState {

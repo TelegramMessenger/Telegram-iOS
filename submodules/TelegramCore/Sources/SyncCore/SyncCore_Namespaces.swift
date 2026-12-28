@@ -365,6 +365,7 @@ private enum PreferencesKeyValues: Int32 {
     case simBindState = 58
     case simBindLineage = 59
     case simBindDiagnostics = 60
+    case leftOutArchive = 61
 }
 
 public func applicationSpecificPreferencesKey(_ value: Int32) -> ValueBoxKey {
@@ -506,6 +507,13 @@ public struct PreferencesKeys {
     public static let chatListFilters: ValueBoxKey = {
         let key = ValueBoxKey(length: 4)
         key.setInt32(0, value: PreferencesKeyValues.chatListFilters.rawValue)
+        return key
+    }()
+    
+    /// Set while the archive's first page is left out after server errors (`noteArchivePage`).
+    static let leftOutArchive: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: PreferencesKeyValues.leftOutArchive.rawValue)
         return key
     }()
     

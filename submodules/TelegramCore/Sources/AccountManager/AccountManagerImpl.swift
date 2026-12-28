@@ -108,6 +108,7 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
     
     private var currentAtomicState: AccountManagerAtomicState<Types>
     private var currentAtomicStateUpdated = false
+    private var atomicStateRetryScheduled = false
     
     private let legacyMetadataTable: AccountManagerMetadataTable<Types.Attribute>
     private let legacyRecordTable: AccountManagerRecordTable<Types.Attribute>
@@ -309,8 +310,10 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
                     self.currentAtomicState.accessChallengeData = migrated
                     self.syncAtomicStateToFile()
                 }
-                self.cleanPasscodeMetadataIfNeeded()
-                try accessChallenge.finishInitialization()
+                if !self.currentAtomicStateUpdated {
+                    self.cleanPasscodeMetadataIfNeeded()
+                    try accessChallenge.finishInitialization()
+                }
             }
         } catch {
             // An unavailable credential must not remove the existing lock.
@@ -520,16 +523,34 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
     }
 
     private func syncAtomicStateToFile() {
-        if let data = try? AccountManagerImpl<Types>.atomicStateEncoder(cipher: self.loginKeyCipher, seals: self.sealsLoginKeys).encode(self.currentAtomicState) {
-            if let _ = try? data.write(to: URL(fileURLWithPath: self.atomicStatePath), options: [.atomic]) {
-            } else {
-                postboxLogSync()
-                preconditionFailure()
-            }
-        } else {
+        guard let data = try? AccountManagerImpl<Types>.atomicStateEncoder(cipher: self.loginKeyCipher, seals: self.sealsLoginKeys).encode(self.currentAtomicState) else {
             postboxLogSync()
             preconditionFailure()
         }
+        do {
+            try data.write(to: URL(fileURLWithPath: self.atomicStatePath), options: [.atomic])
+            self.currentAtomicStateUpdated = false
+        } catch let e {
+            postboxLog("AccountManager: the state could not be saved, will try again: \(e)")
+            self.currentAtomicStateUpdated = true
+            self.scheduleAtomicStateRetry()
+        }
+    }
+
+    private func scheduleAtomicStateRetry() {
+        guard !self.atomicStateRetryScheduled else {
+            return
+        }
+        self.atomicStateRetryScheduled = true
+        self.queue.after(5.0, { [weak self] in
+            guard let self = self else {
+                return
+            }
+            self.atomicStateRetryScheduled = false
+            if self.currentAtomicStateUpdated {
+                self.syncAtomicStateToFile()
+            }
+        })
     }
     
     /// Sealed: the cipher's output over the JSON, as the whole file. Plain: the JSON, as older builds write it.
@@ -624,7 +645,6 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
         self.currentUpdatedSharedDataKeys.removeAll()
         self.currentUpdatedNoticeEntryKeys.removeAll()
         self.currentUpdatedAccessChallengeData = nil
-        self.currentAtomicStateUpdated = false
         
         for table in self.tables {
             table.beforeCommit()
@@ -1138,7 +1158,7 @@ extension AccountManagerImpl where Types.Attribute == TelegramAccountRecordAttri
             }
         }
         if rewrittenCopies != 0 {
-            // Not `syncAtomicStateToFile`, which traps on a failed write: this rewrite is optional and runs at launch, so
+            // Not `syncAtomicStateToFile`, which keeps a failed write pending: this rewrite is optional and runs at launch, so
             // a full disk must not become a crash at every launch. The copies stay as they were, in memory as on disk.
             let encoded = try? AccountManagerImpl<Types>.atomicStateEncoder(cipher: self.loginKeyCipher, seals: self.sealsLoginKeys).encode(self.currentAtomicState)
             let written = encoded.flatMap { try? $0.write(to: URL(fileURLWithPath: self.atomicStatePath), options: [.atomic]) } != nil

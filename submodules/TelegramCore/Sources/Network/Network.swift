@@ -6,7 +6,7 @@ import SwiftSignalKit
 import NetworkPrimitives
 import NetworkLogging
 
-#if os(iOS)
+#if canImport(CloudData)
     import CloudData
 #endif
 
@@ -1208,7 +1208,8 @@ public final class Network: NSObject {
     /// when each page's answer came from a send chained to the getState send whose answer is the state (E-1), however
     /// often each went out; otherwise `.repeatNeeded`, and nothing of the batch may be used. The folders carry no pts:
     /// how often they went out does not matter, and their error is no folders. getState's error fails the signal; a
-    /// page's error answer is that page's result.
+    /// page's error answer is that page's result. A server error (5xx) is the archive's result at once: the reset leaves
+    /// the archive a hole to fill later, and the main list must not wait for it.
     func requestFirstLaunchBatch(rootLimit: Int32, archiveLimit: Int32) -> Signal<NetworkFirstLaunchBatch, MTRpcError> {
         let requestService = self.requestService
         let requestGate = self.requestGate
@@ -1228,7 +1229,7 @@ public final class Network: NSObject {
             disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.messages.getDialogs(flags: 1 << 1, folderId: 0, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: rootLimit, hash: 0), tag: FirstLaunchBatchTag(batch: batch, role: .page), launchLead: lead, completed: { result in
                 collector.pageAnswered(root: true, result)
             }), to: requestService))
-            disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.messages.getDialogs(flags: 1 << 1, folderId: 1, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: archiveLimit, hash: 0), tag: FirstLaunchBatchTag(batch: batch, role: .page), launchLead: lead, completed: { result in
+            disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.messages.getDialogs(flags: 1 << 1, folderId: 1, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: archiveLimit, hash: 0), tag: FirstLaunchBatchTag(batch: batch, role: .page), launchLead: lead, failOnServerErrors: true, completed: { result in
                 collector.pageAnswered(root: false, result)
             }), to: requestService))
             disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.messages.getDialogFilters(), tag: FirstLaunchBatchTag(batch: batch, role: .folders), launchLead: lead, completed: { result in
@@ -1331,7 +1332,7 @@ private struct FirstLaunchBatchTag: NetworkRequestDependencyTag {
 }
 
 /// One request of the batch, completed with its answer and the answer's `NetworkEngineResponseInfo`.
-private func firstLaunchBatchRequest<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), tag: FirstLaunchBatchTag, launchLead: Bool, completed: @escaping (FirstLaunchBatchAnswer<T>) -> Void) -> NetworkEngineRequest {
+private func firstLaunchBatchRequest<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), tag: FirstLaunchBatchTag, launchLead: Bool, failOnServerErrors: Bool = false, completed: @escaping (FirstLaunchBatchAnswer<T>) -> Void) -> NetworkEngineRequest {
     return NetworkEngineRequest(
         payload: data.1.makeData(),
         metadata: WrappedRequestMetadata(metadata: WrappedFunctionDescription(data.0), tag: tag),
@@ -1343,7 +1344,7 @@ private func firstLaunchBatchRequest<T>(_ data: (FunctionDescription, Buffer, De
             return nil
         },
         options: NetworkEngineRequestOptions(isLaunchLead: launchLead),
-        shouldContinueAfterError: networkRequestErrorPolicy(automaticFloodWait: true, onFloodWaitError: nil, failOnServerErrors: false),
+        shouldContinueAfterError: networkRequestErrorPolicy(automaticFloodWait: true, onFloodWaitError: nil, failOnServerErrors: failOnServerErrors),
         dependsOn: networkRequestDependency(tag: tag),
         acknowledged: nil,
         progress: nil,
@@ -1556,7 +1557,7 @@ class Keychain: NSObject, MTKeychain {
         self.remove(group + ":" + aKey)
     }
 }
-#if os(iOS)
+#if canImport(CloudData)
 func makeCloudDataContext(encryptionProvider: EncryptionProvider) -> CloudDataContext? {
     if #available(iOS 10.0, *) {
         return CloudDataContextImpl(encryptionProvider: encryptionProvider)

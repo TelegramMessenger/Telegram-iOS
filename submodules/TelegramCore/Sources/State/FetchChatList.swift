@@ -263,6 +263,8 @@ struct FetchedChatList {
     var pinnedItemIds: [PeerId]?
     var folderSummaries: [PeerGroupId: PeerGroupUnreadCountersSummary]
     var peerGroupIds: [PeerId: PeerGroupId]
+    /// The archive's first page was left out after server errors; the page's write notes it (`noteArchivePage`).
+    var archiveWasLeftOut: Bool = false
     var threadInfos: [PeerAndBoundThreadId: StoreMessageHistoryThreadData]
     /// The drafts of the monoforum threads `resolveForumThreads` fetched for the page (the truth server's drafts, finding
     /// A; owner, 2026-11-05: "Apply it (Recommended)"), applied with `inputStates`' guard.
@@ -372,6 +374,21 @@ func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, lo
     }
 }
 
+/// A folder's first page after a server error (5xx): asked once more, then left out (nil). The archive is asked for apart
+/// (`LeftOutArchive`); the main list must not wait for it (`messages.getDialogs` answered `500 RPC_CALL_FAIL` for one
+/// account's archive every time, and the account showed no chats at all).
+private func folderPageLeftOutAfterServerErrors<T>(_ signal: Signal<T?, MTRpcError>) -> Signal<T?, MTRpcError> {
+    return signal
+    |> retry(retryOnError: isServerError, delayIncrement: 0.2, maxDelay: 5.0, maxRetries: 2, onQueue: .concurrentDefaultQueue())
+    |> `catch` { error -> Signal<T?, MTRpcError> in
+        return isServerError(error) ? .single(nil) : .fail(error)
+    }
+}
+
+func isServerError(_ error: MTRpcError) -> Bool {
+    return error.errorCode == -500 || (500 ..< 600).contains(error.errorCode)
+}
+
 /// `fetchChatList`'s page: with `retries`, every request retried until it answers (`retryRequest`, the pinned chats'
 /// `retryRequestIfNotFrozen`), as `fetchChatList`; without, each request is sent once and its error ends the page
 /// (the core path's chat-list machine owns the retries, M4), the pinned chats' FROZEN_METHOD_INVALID still a missing
@@ -440,7 +457,7 @@ func fetchChatListAttempt(accountPeerId: PeerId, postbox: Postbox, network: Netw
                     flags |= 1 << 0
                     requestFolderId = groupId.rawValue
             }
-            let dialogsRequest = network.request(Api.functions.messages.getDialogs(flags: flags, folderId: requestFolderId, offsetDate: timestamp, offsetId: id, offsetPeer: peer, limit: limit, hash: hash))
+            let dialogsRequest = network.request(Api.functions.messages.getDialogs(flags: flags, folderId: requestFolderId, offsetDate: timestamp, offsetId: id, offsetPeer: peer, limit: limit, hash: hash), failOnServerErrors: !retries)
             let requestChats: Signal<Api.messages.Dialogs, MTRpcError> = retries ? (dialogsRequest |> retryRequest |> castError(MTRpcError.self)) : dialogsRequest
             
             return combineLatest(requestChats, additionalPinnedChats)
@@ -462,17 +479,19 @@ func fetchChatListAttempt(accountPeerId: PeerId, postbox: Postbox, network: Netw
                     combinedReferencedFolders.formUnion(Set(parsedPinnedChats.referencedFolders.keys))
                 }
                 
-                var folderSignals: [Signal<(PeerGroupId, ParsedDialogs), MTRpcError>] = []
+                var folderSignals: [Signal<(PeerGroupId, ParsedDialogs?), MTRpcError>] = []
                 if case .general = location {
                     for groupId in combinedReferencedFolders {
                         let flags: Int32 = 1 << 1
-                        let feedRequest = network.request(Api.functions.messages.getDialogs(flags: flags, folderId: groupId.rawValue, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: 32, hash: 0))
-                        let requestFeed = (retries ? (feedRequest |> retryRequest |> castError(MTRpcError.self)) : feedRequest)
-                        |> map { result -> (PeerGroupId, ParsedDialogs) in
+                        let feedRequest = network.request(Api.functions.messages.getDialogs(flags: flags, folderId: groupId.rawValue, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: 32, hash: 0), failOnServerErrors: true)
+                        |> map { result -> ParsedDialogs? in
                             let extractedData = extractDialogsData(dialogs: result)
                             let parsedChats = parseDialogs(accountPeerId: accountPeerId, apiDialogs: extractedData.apiDialogs, apiMessages: extractedData.apiMessages, apiChats: extractedData.apiChats, apiUsers: extractedData.apiUsers, apiTopics: extractedData.apiTopics, apiIsAtLowestBoundary: extractedData.apiIsAtLowestBoundary)
-                            return (groupId, parsedChats)
+                            return parsedChats
                         }
+                        |> folderPageLeftOutAfterServerErrors
+                        |> map { parsedChats in (groupId, parsedChats) }
+                        let requestFeed = retries ? (feedRequest |> retryRequest |> castError(MTRpcError.self)) : feedRequest
                         folderSignals.append(requestFeed)
                     }
                 }
@@ -534,7 +553,12 @@ func fetchChatListAttempt(accountPeerId: PeerId, postbox: Postbox, network: Netw
                         }
                     }
                     
+                    var archiveWasLeftOut = false
                     for (groupId, folderChats) in folders {
+                        guard let folderChats else {
+                            archiveWasLeftOut = archiveWasLeftOut || groupId == Namespaces.PeerGroup.archive
+                            continue
+                        }
                         for peerId in folderChats.itemIds {
                             peerGroupIds[peerId] = groupId
                         }
@@ -599,6 +623,7 @@ func fetchChatListAttempt(accountPeerId: PeerId, postbox: Postbox, network: Netw
                         pinnedItemIds: pinnedItemIds,
                         folderSummaries: folderSummaries,
                         peerGroupIds: peerGroupIds,
+                        archiveWasLeftOut: archiveWasLeftOut,
                         threadInfos: [:],
                         // A pinned chat appears in both the remote and pinned responses, so the same peer's draft
                         // can be listed twice here. That is intentionally not deduped: `_internal_applyFetchedChatInputStates`

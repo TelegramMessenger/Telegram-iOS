@@ -1825,6 +1825,12 @@ func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, g
     applyFetchedDialogSpamMarks(transaction: transaction, spamMarks: fetchedChats.spamMarks)
     
     transaction.replaceChatListHole(groupId: groupId, index: hole.index, hole: fetchedChats.lowerNonPinnedIndex.flatMap(ChatListHole.init))
+    if fetchedChats.archiveWasLeftOut {
+        transaction.addChatListHole(groupId: Namespaces.PeerGroup.archive, hole: topChatListHole)
+        noteArchivePage(transaction: transaction, leftOut: true)
+    } else if groupId == Namespaces.PeerGroup.archive || fetchedChats.peerGroupIds.values.contains(Namespaces.PeerGroup.archive) {
+        noteArchivePage(transaction: transaction, leftOut: false)
+    }
     
     // A chat keeps its stored folder when its folder move is still queued (a grouped-peers entry: the page may predate
     // the move's reaching the server; the owner's ruling on M6b's P4, "Keep local folder", as the pinned chats keep a

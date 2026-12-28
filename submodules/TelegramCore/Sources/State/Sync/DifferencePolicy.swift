@@ -174,6 +174,9 @@ func applyDifferenceAnswer(_ answer: Api.updates.Difference?, requestedFrom auth
         let mediaBox = postbox.mediaBox
         return initialStateWithDifference(postbox: postbox, difference: difference)
         |> mapToSignal { state -> Signal<DifferenceOutcome, NoError> in
+            guard let state = state else {
+                return .single(.stateChangedMeanwhile)
+            }
             if state.initialState.state != authorizedState {
                 Logger.shared.log("State", "pollDifference initial state \(authorizedState) != current state \(state.initialState.state)")
                 return .single(.stateChangedMeanwhile)

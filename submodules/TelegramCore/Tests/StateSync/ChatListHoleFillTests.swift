@@ -43,6 +43,52 @@ final class ChatListHoleFillTests: StateSyncTestCase {
         return Array(requests.dropFirst(2))
     }
 
+    private let archiveDialog = Api.Dialog.dialogFolder(.init(flags: 0, folder: .folder(.init(flags: 0, id: 1, title: "Archived Chats", photo: nil)), peer: StateSyncApi.peerUser(200), topMessage: 0, unreadMutedPeersCount: 0, unreadUnmutedPeersCount: 0, unreadMutedMessagesCount: 0, unreadUnmutedMessagesCount: 0))
+
+    private func scriptPageWithArchive(archiveAnswers: [ScriptedAnswer]) {
+        self.scriptPage(
+            dialogs: [self.archiveDialog, StateSyncApi.dialog(peer: StateSyncApi.peerUser(200), topMessage: 10)],
+            messages: [self.incomingMessage(10, from: 200, date: self.baseDate)],
+            users: [StateSyncApi.user(id: 200, firstName: "U200")]
+        )
+        for answer in archiveAnswers {
+            self.server.on(Name.getDialogs, answer)
+        }
+    }
+
+    /// The main list's page does not wait for the archive's: a server that answers `messages.getDialogs` for the archive
+    /// with a server error every time left the account without any chats.
+    func testAServerErrorOfTheArchiveDoesNotHoldTheMainList() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.scriptPageWithArchive(archiveAnswers: Array(repeating: .error(code: 500, text: "RPC_CALL_FAIL"), count: 2))
+
+        self.fillRootHole()
+
+        XCTAssertEqual(self.requestsAfterThePage().map { $0.name }, [Name.getDialogs, Name.getDialogs], "the archive is asked twice")
+        XCTAssertEqual(self.requestsAfterThePage().map { $0.stopsAtServerErrors }, [true, true], "the network layer must not send the archive's request again for ever")
+        XCTAssertFalse(self.rootChatListHoles().contains(self.rootHole), "the fill did not complete")
+        XCTAssertNotNil(self.fixture.message(self.messageId(StateSyncFixture.userPeerId(200), 10)))
+    }
+
+    /// One server error is passed over: the archive's page of the second answer is stored with the main list's.
+    func testOneServerErrorOfTheArchiveIsAskedAgain() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        self.scriptPageWithArchive(archiveAnswers: [
+            .error(code: 500, text: "RPC_CALL_FAIL"),
+            .result(StateSyncApi.dialogs(
+                dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerUser(201), topMessage: 7)],
+                messages: [self.incomingMessage(7, from: 201, date: self.baseDate - 1)],
+                users: [StateSyncApi.user(id: 201, firstName: "U201")]
+            ))
+        ])
+
+        self.fillRootHole()
+
+        XCTAssertEqual(self.requestsAfterThePage().map { $0.name }, [Name.getDialogs, Name.getDialogs])
+        XCTAssertNotNil(self.fixture.message(self.messageId(StateSyncFixture.userPeerId(200), 10)))
+        XCTAssertNotNil(self.fixture.message(self.messageId(StateSyncFixture.userPeerId(201), 7)))
+    }
+
     /// The chat-list hole fill leaves every stored message above a dialog's top message alone and asks nothing about
     /// it (owner, 2026-10-24; spec section 3 point 3 as amended). The fill does not move pts, so a message that
     /// arrived and was applied while its page was in flight would never be delivered again if the fill deleted it.

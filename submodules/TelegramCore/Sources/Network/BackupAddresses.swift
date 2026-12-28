@@ -19,7 +19,7 @@ extension Network {
         context.discover = { [weak context] in
             guard let context else { return EmptyDisposable }
             var sources = [context.resolveBackup(phone: phone)]
-            #if os(iOS)
+            #if canImport(CloudData)
             if arguments.isICloudEnabled, let cloud = makeCloudDataContext(encryptionProvider: context.encryptionProvider) {
                 sources.append(cloud.get(phoneNumber: .single(phone)))
             }

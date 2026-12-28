@@ -416,7 +416,9 @@ extension AccountStateManager.Impl {
             let updates = channelUpdates + syncCoreReactionsOfEditedMessages(pushes, edits: channelUpdates)
             finalState = initialStateWithUpdateGroups(postbox: postbox, groups: [.withPts(updates: updates, users: users, chats: chats)])
             |> mapToSignal { snapshot -> Signal<AccountFinalState?, NoError> in
-                var state = snapshot
+                guard var state = snapshot else {
+                    return .single(nil)
+                }
                 state.mergeChats(chats)
                 state.mergeUsers(users)
                 return finalStateWithUpdates(accountPeerId: accountPeerId, postbox: postbox, network: network, state: state, updates: updates, shouldPoll: false, missingUpdates: false, shouldResetChannels: false, updatesDate: nil, asyncResetChannels: nil, channelPolls: { peerIds in

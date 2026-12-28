@@ -944,11 +944,11 @@ func _internal_composeAIMessage(account: Account, text: ComposedRichMessage, mod
                             switch entity {
                             case let .messageEntityDiffReplace(messageEntityDiffReplace):
                                 if messageEntityDiffReplace.length >= 0 {
-                                    diffRanges.append(Int(messageEntityDiffReplace.offset) ..< Int(messageEntityDiffReplace.offset + messageEntityDiffReplace.length))
+                                    diffRanges.append(MessageTextEntity.wireRange(messageEntityDiffReplace.offset, messageEntityDiffReplace.length))
                                 }
                             case let .messageEntityDiffInsert(messageEntityDiffInsert):
                                 if messageEntityDiffInsert.length >= 0 {
-                                    diffRanges.append(Int(messageEntityDiffInsert.offset) ..< Int(messageEntityDiffInsert.offset + messageEntityDiffInsert.length))
+                                    diffRanges.append(MessageTextEntity.wireRange(messageEntityDiffInsert.offset, messageEntityDiffInsert.length))
                                 }
                             default:
                                 break

@@ -493,7 +493,8 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
             if let hole = fetchedChats.lowerNonPinnedIndex.flatMap(ChatListHole.init) {
                 transaction.addChatListHole(groupId: .root, hole: hole)
             }
-            transaction.addChatListHole(groupId: .group(1), hole: ChatListHole(index: MessageIndex(id: MessageId(peerId: PeerId(namespace: Namespaces.Peer.Empty, id: PeerId.Id._internalFromInt64Value(0)), namespace: Namespaces.Message.Cloud, id: 1), timestamp: Int32.max - 1)))
+            transaction.addChatListHole(groupId: .group(1), hole: topChatListHole)
+            noteArchivePage(transaction: transaction, leftOut: fetchedChats.archiveWasLeftOut)
             
             // A listed chat is included with no pinning index when the answers carry the pinned chats: the root list's pins
             // are then set below from the server's list (or the merge, with a local change queued). Its stale pre-reset

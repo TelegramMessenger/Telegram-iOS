@@ -723,25 +723,25 @@ private func parseEntities(_ entities: [SecretApi46.MessageEntity]?) -> TextEnti
         for entity in entities {
             switch entity {
                 case let .messageEntityMention(offset, length):
-                    result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Mention))
+                    result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Mention))
                 case let .messageEntityHashtag(offset, length):
-                    result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Hashtag))
+                    result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Hashtag))
                 case let .messageEntityBotCommand(offset, length):
-                    result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .BotCommand))
+                    result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .BotCommand))
                 case let .messageEntityUrl(offset, length):
-                    result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Url))
+                    result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Url))
                 case let .messageEntityEmail(offset, length):
-                    result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Email))
+                    result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Email))
                 case let .messageEntityBold(offset, length):
-                    result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Bold))
+                    result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Bold))
                 case let .messageEntityItalic(offset, length):
-                    result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Italic))
+                    result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Italic))
                 case let .messageEntityCode(offset, length):
-                    result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Code))
+                    result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Code))
                 case let .messageEntityPre(offset, length, language):
-                    result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Pre(language: language)))
+                    result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Pre(language: language)))
                 case let .messageEntityTextUrl(offset, length, url):
-                    result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .TextUrl(url: url)))
+                    result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .TextUrl(url: url)))
                 case .messageEntityUnknown:
                     break
             }
@@ -942,25 +942,25 @@ private func parseEntities(_ entities: [SecretApi73.MessageEntity]) -> TextEntit
     for entity in entities {
         switch entity {
             case let .messageEntityMention(offset, length):
-                result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Mention))
+                result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Mention))
             case let .messageEntityHashtag(offset, length):
-                result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Hashtag))
+                result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Hashtag))
             case let .messageEntityBotCommand(offset, length):
-                result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .BotCommand))
+                result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .BotCommand))
             case let .messageEntityUrl(offset, length):
-                result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Url))
+                result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Url))
             case let .messageEntityEmail(offset, length):
-                result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Email))
+                result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Email))
             case let .messageEntityBold(offset, length):
-                result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Bold))
+                result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Bold))
             case let .messageEntityItalic(offset, length):
-                result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Italic))
+                result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Italic))
             case let .messageEntityCode(offset, length):
-                result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Code))
+                result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Code))
             case let .messageEntityPre(offset, length, language):
-                result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Pre(language: language)))
+                result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Pre(language: language)))
             case let .messageEntityTextUrl(offset, length, url):
-                result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .TextUrl(url: url)))
+                result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .TextUrl(url: url)))
             case .messageEntityUnknown:
                 break
         }
@@ -1180,31 +1180,31 @@ private func parseEntities(_ entities: [SecretApi101.MessageEntity]) -> TextEnti
     for entity in entities {
         switch entity {
         case let .messageEntityMention(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Mention))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Mention))
         case let .messageEntityHashtag(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Hashtag))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Hashtag))
         case let .messageEntityBotCommand(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .BotCommand))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .BotCommand))
         case let .messageEntityUrl(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Url))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Url))
         case let .messageEntityEmail(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Email))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Email))
         case let .messageEntityBold(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Bold))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Bold))
         case let .messageEntityItalic(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Italic))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Italic))
         case let .messageEntityCode(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Code))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Code))
         case let .messageEntityPre(offset, length, language):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Pre(language: language)))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Pre(language: language)))
         case let .messageEntityTextUrl(offset, length, url):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .TextUrl(url: url)))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .TextUrl(url: url)))
         case let .messageEntityStrike(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Strikethrough))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Strikethrough))
         case let .messageEntityUnderline(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Underline))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Underline))
         case let .messageEntityBlockquote(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .BlockQuote(isCollapsed: false)))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .BlockQuote(isCollapsed: false)))
         case .messageEntityUnknown:
             break
         }
@@ -1217,35 +1217,35 @@ private func parseEntities(_ entities: [SecretApi144.MessageEntity]) -> TextEnti
     for entity in entities {
         switch entity {
         case let .messageEntityMention(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Mention))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Mention))
         case let .messageEntityHashtag(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Hashtag))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Hashtag))
         case let .messageEntityBotCommand(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .BotCommand))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .BotCommand))
         case let .messageEntityUrl(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Url))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Url))
         case let .messageEntityEmail(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Email))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Email))
         case let .messageEntityBold(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Bold))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Bold))
         case let .messageEntityItalic(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Italic))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Italic))
         case let .messageEntityCode(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Code))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Code))
         case let .messageEntityPre(offset, length, language):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Pre(language: language)))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Pre(language: language)))
         case let .messageEntityTextUrl(offset, length, url):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .TextUrl(url: url)))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .TextUrl(url: url)))
         case let .messageEntityStrike(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Strikethrough))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Strikethrough))
         case let .messageEntityUnderline(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Underline))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Underline))
         case let .messageEntityBlockquote(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .BlockQuote(isCollapsed: false)))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .BlockQuote(isCollapsed: false)))
         case let .messageEntitySpoiler(offset, length):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Spoiler))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .Spoiler))
         case let .messageEntityCustomEmoji(offset, length, documentId):
-            result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .CustomEmoji(stickerPack: nil, fileId: documentId)))
+            result.append(MessageTextEntity(range: MessageTextEntity.wireRange(offset, length), type: .CustomEmoji(stickerPack: nil, fileId: documentId)))
         case .messageEntityUnknown:
             break
         }

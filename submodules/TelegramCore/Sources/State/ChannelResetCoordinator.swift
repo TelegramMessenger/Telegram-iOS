@@ -121,7 +121,7 @@ final class ChannelResetCoordinator {
 
                 let channelDisposable = MetaDisposable()
                 channelOperationsContext.pendingChannels[peer.peer.id] = ChannelOperationData(pts: peer.pts, disposable: channelDisposable)
-                channelDisposable.set((self.postbox.transaction { transaction -> AccountMutableState in
+                channelDisposable.set((self.postbox.transaction { transaction -> AccountMutableState? in
                     return initialStateWithPeerIds(
                         transaction,
                         peerIds: Set([peer.peer.id]),
@@ -133,13 +133,17 @@ final class ChannelResetCoordinator {
                         storedStories: [:]
                     )
                 }
-                |> mapToSignal { state -> Signal<AccountMutableState, NoError> in
+                |> mapToSignal { state -> Signal<AccountMutableState?, NoError> in
+                    guard let state = state else {
+                        return .single(nil)
+                    }
                     return resetChannels(
                         accountPeerId: self.accountPeerId,
                         postbox: self.postbox,
                         network: self.network, peers: [peer.peer],
                         state: state
                     )
+                    |> map(Optional.init)
                 }
                 |> deliverOn(self.queue)).start(next: { [weak self] result in
                     guard let self = self else {
@@ -155,7 +159,9 @@ final class ChannelResetCoordinator {
                         assertionFailure("Invalid state")
                     }
 
-                    channelOperationsContext.channelResults[peer.peer.id] = result
+                    if let result = result {
+                        channelOperationsContext.channelResults[peer.peer.id] = result
+                    }
 
                     self.checkChannelOperationsCompletion()
                 }))

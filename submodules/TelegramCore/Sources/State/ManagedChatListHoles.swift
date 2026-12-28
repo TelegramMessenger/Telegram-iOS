@@ -15,18 +15,19 @@ private final class ManagedChatListHolesState {
         }
     }
     
-    func update(entries: [ChatListHolesEntry]) -> (removed: [Disposable], added: [ChatListHolesEntry: MetaDisposable]) {
+    /// `last` is filled when no other hole is left, and makes way for one that comes.
+    func update(entries: [ChatListHolesEntry], last: ChatListHolesEntry?) -> (removed: [Disposable], added: [ChatListHolesEntry: MetaDisposable]) {
         var removed: [Disposable] = []
         var added: [ChatListHolesEntry: MetaDisposable] = [:]
         
         if let (entry, disposable) = self.currentHole {
-            if !entries.contains(entry) {
+            if !entries.contains(entry) || (entry == last && entries.count > 1) {
                 removed.append(disposable)
                 self.currentHole = nil
             }
         }
         
-        if self.currentHole == nil, let entry = entries.first {
+        if self.currentHole == nil, let entry = entries.first(where: { $0 != last }) ?? entries.first {
             let disposable = MetaDisposable()
             self.currentHole = (entry, disposable)
             added[entry] = disposable
@@ -37,8 +38,9 @@ private final class ManagedChatListHolesState {
 }
 
 /// The chat list's holes the views show, filled one at a time, the highest first. With `stateManager` on the core path
-/// (`usesLeanSyncCore`) the holes go to its chat-list machine, which fills them (M4); otherwise they are filled here.
-func managedChatListHoles(network: Network, postbox: Postbox, accountPeerId: PeerId, stateManager: AccountStateManager? = nil) -> Signal<Void, NoError> {
+/// (`usesLeanSyncCore`) the holes go to its chat-list machine, which fills them (M4); otherwise they are filled here. An
+/// archive that was left out is filled without a view once the server answers (`LeftOutArchive`).
+func managedChatListHoles(network: Network, postbox: Postbox, accountPeerId: PeerId, stateManager: AccountStateManager? = nil, leftOutArchivePause: Double = 30.0) -> Signal<Void, NoError> {
     return Signal { _ in
         let core = stateManager.flatMap { $0.usesLeanSyncCore ? $0 : nil }
         let state = Atomic(value: ManagedChatListHolesState())
@@ -48,7 +50,9 @@ func managedChatListHoles(network: Network, postbox: Postbox, accountPeerId: Pee
         let filtersKey: PostboxViewKey = .preferences(keys: Set([PreferencesKeys.chatListFilters]))
         let combinedView = postbox.combinedView(keys: [topRootHoleKey, topArchiveHoleKey, filtersKey])
         
-        let disposable = combineLatest(postbox.chatListHolesView(), combinedView).start(next: { view, combinedView in
+        let archiveSignal = leftOutArchive(postbox: postbox, network: network, pause: leftOutArchivePause)
+        let archiveEntry = ChatListHolesEntry(groupId: Namespaces.PeerGroup.archive, hole: topChatListHole)
+        let disposable = combineLatest(postbox.chatListHolesView(), combinedView, archiveSignal).start(next: { view, combinedView, archive in
             var entries = Array(view.entries).sorted(by: { lhs, rhs in
                 return lhs.hole.index > rhs.hole.index
             })
@@ -70,12 +74,23 @@ func managedChatListHoles(network: Network, postbox: Postbox, accountPeerId: Pee
                 }
             }
             
+            switch archive {
+            case .no:
+                break
+            case .waiting:
+                entries.removeAll(where: { $0 == archiveEntry })
+            case .answers:
+                if !entries.contains(archiveEntry) {
+                    entries.append(archiveEntry)
+                }
+            }
+            
             if let core {
                 core.showChatListHoles(entries)
                 return
             }
             let (removed, added) = state.with { state in
-                return state.update(entries: entries)
+                return state.update(entries: entries, last: archive == .answers ? archiveEntry : nil)
             }
             
             for disposable in removed {
