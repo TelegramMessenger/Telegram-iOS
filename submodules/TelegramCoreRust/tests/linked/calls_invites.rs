@@ -61,6 +61,10 @@ fn settle(ms: u32) -> Value {
     json!({"op":"settle","ms":ms})
 }
 
+fn drain() -> Value {
+    json!({"op":"drain"})
+}
+
 fn op(name: &str) -> Value {
     json!({ "op": name })
 }
@@ -82,10 +86,10 @@ fn a_stored_conference_invitation_rings_until_the_message_says_it_is_over() {
         count(1),
         invite(&[10]),
         conference(10, 4, None, &[]),
-        settle(200),
+        drain(),
         op("ringing"),
         invite(&[10]),
-        settle(200),
+        drain(),
         op("ringing"),
     ];
     let result = run(json!({}), actions);
@@ -100,12 +104,12 @@ fn an_invitation_without_its_message_starts_ringing_when_the_message_arrives() {
         named("a", 11),
         op("watchRinging"),
         invite(&[11]),
-        settle(200),
+        drain(),
         op("ringing"),
         conference(11, 0, None, &[]),
         count(1),
         conference(11, 0, Some(30), &[]),
-        settle(200),
+        drain(),
         op("ringing"),
         op("release_manager"),
     ];
@@ -124,7 +128,7 @@ fn finished_missed_and_unrelated_messages_never_ring() {
         other_message(14, "pin"),
         other_message(15, "text"),
         invite(&[12, 13, 14, 15]),
-        settle(300),
+        drain(),
         op("ringing"),
     ];
     let result = run(json!({}), actions);
@@ -150,12 +154,12 @@ fn declining_an_invitation_reports_it_and_applies_the_answer() {
         count(1),
         drop_call("b"),
         json!({"op":"requests","method":DECLINE,"count":2}),
-        settle(100),
+        drain(),
         json!({"op":"decline","peer":CALLER,"message":18}),
         json!({"op":"awaitUpdates","count":2}),
         json!({"op":"decline","peer":CALLER,"message":19}),
         json!({"op":"requests","method":DECLINE,"count":4}),
-        settle(100),
+        drain(),
         op("release_manager"),
     ];
     let result = run(
@@ -182,10 +186,10 @@ fn a_pushed_invitation_whose_message_is_stored_disappears_without_notice() {
         conference(20, 0, None, &[43]),
         op("watchRinging"),
         external(20, true),
-        settle(500),
+        drain(),
         op("ringing"),
         drop_call("a"),
-        settle(100),
+        drain(),
     ];
     let result = run(json!({}), actions);
     assert_eq!(result["trace"], json!([[]]));
@@ -201,10 +205,10 @@ fn a_pushed_invitation_gives_up_silently_five_seconds_after_no_message_arrives()
         external(21, false),
         settle(1000),
         op("ringing"),
-        settle(5000),
+        json!({"op":"awaitNoRinging"}),
         op("ringing"),
         conference(21, 0, None, &[]),
-        settle(200),
+        drain(),
         op("ringing"),
     ];
     let result = run(json!({}), actions);

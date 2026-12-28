@@ -1,6 +1,7 @@
 #if RUST_REFERENCE
 import Foundation
 import NetworkPrimitives
+import Postbox
 import SwiftSignalKit
 @testable import TelegramCore
 
@@ -31,7 +32,7 @@ final class LinkedNetmoreEngine: NetworkEngineFactory, NetworkEngine, NetworkEng
         condition.broadcast()
         condition.unlock()
         if let reply {
-            queue.async { [weak self] in self?.succeed(method, index, reply) }
+            queue.async { [weak self] in _ = self?.succeed(method, index, reply) }
         }
         return ActionDisposable { [weak self] in
             guard let self else { return }
@@ -42,7 +43,8 @@ final class LinkedNetmoreEngine: NetworkEngineFactory, NetworkEngine, NetworkEng
         }
     }
 
-    private func request(_ method: String, _ index: Int) -> NetworkEngineRequest {
+    private func request(_ method: String, _ index: Int) -> NetworkEngineRequest? {
+        guard wait(method, count: index + 1) else { return nil }
         condition.lock()
         defer { condition.unlock() }
         return requests[method]![index]
@@ -92,23 +94,27 @@ final class LinkedNetmoreEngine: NetworkEngineFactory, NetworkEngine, NetworkEng
         return true
     }
 
-    func succeed(_ method: String, _ index: Int, _ data: Data) {
-        let request = request(method, index)
+    func succeed(_ method: String, _ index: Int, _ data: Data) -> Bool {
+        guard let request = request(method, index) else { return false }
         let info = NetworkEngineResponseInfo(timestamp: 7200, networkType: 0, duration: 0)
         guard let parsed = request.parse(data) else {
             request.completed(.failure(.init(error: MTRpcError(errorCode: 400, errorDescription: "FIXTURE_PARSE_ERROR"), info: info)))
-            return
+            return false
         }
         request.completed(.success(.init(result: parsed, info: info)))
+        return true
     }
 
-    func fail(_ method: String, _ index: Int, code: Int, text: String) {
+    func fail(_ method: String, _ index: Int, code: Int, text: String) -> Bool {
+        guard let request = request(method, index) else { return false }
         let info = NetworkEngineResponseInfo(timestamp: 7200, networkType: 0, duration: 0)
-        request(method, index).completed(.failure(.init(error: MTRpcError(errorCode: Int32(code), errorDescription: text), info: info)))
+        request.completed(.failure(.init(error: MTRpcError(errorCode: Int32(code), errorDescription: text), info: info)))
+        return true
     }
 
     func floodWait(_ method: String, _ index: Int, seconds: Int, text: String) -> Bool {
-        return request(method, index).shouldContinueAfterError(NetworkEngineErrorContext(floodWaitSeconds: seconds, floodWaitErrorText: text, internalServerErrorCount: 0))
+        guard let request = request(method, index) else { return false }
+        return request.shouldContinueAfterError(NetworkEngineErrorContext(floodWaitSeconds: seconds, floodWaitErrorText: text, internalServerErrorCount: 0))
     }
 }
 
@@ -167,4 +173,33 @@ func linkedNetmoreRuns(_ data: Data) -> [[Int]] {
     }
     return runs
 }
+
+func linkedNetmoreBytes(_ value: Any) -> Data {
+    var data = Data()
+    for item in value as! [Any] {
+        if let run = item as? [Int] {
+            data.append(Data(repeating: UInt8(run[0]), count: run[1]))
+        } else {
+            data.append(UInt8(item as! Int))
+        }
+    }
+    return data
+}
+
+func linkedNetmoreContent(_ data: Data) -> Any {
+    let runs = data.count > 262144 ? [] : linkedNetmoreRuns(data)
+    if data.count > 262144 || runs.count > 32 {
+        return ["head": data.prefix(16).map { Int($0) }, "count": data.count] as [String: Any]
+    }
+    return runs
+}
+
+func linkedNetmoreIntervals(_ value: Any) -> [(Range<Int64>, MediaBoxFetchPriority)] {
+    return (value as! [[Any]]).map { item in
+        let lower = (item[0] as! NSNumber).int64Value
+        let upper = (item[1] as? NSNumber)?.int64Value ?? Int64.max
+        return (lower ..< upper, MediaBoxFetchPriority(rawValue: Int32(item[2] as! Int))!)
+    }
+}
+
 #endif

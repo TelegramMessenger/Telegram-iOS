@@ -126,6 +126,7 @@ fn frequent_contacts_follow_the_server_list_and_skip_the_account_and_unknown_pee
     case.managed("peers", json!([12, 11]), 1);
     case.see(json!(["recentIds"]), json!([12, 1000, 11]));
     case.managed("peers", json!([12, 11]), 2);
+    case.managed("peers", json!([12, 11]), 3);
     case.act(json!(["peers", [13]]));
     case.see(json!(["removePeer", 13]), json!(0));
     case.see(json!(["removePeer", 12]), json!(0));
@@ -140,13 +141,13 @@ fn frequent_contacts_follow_the_server_list_and_skip_the_account_and_unknown_pee
     case.see(json!(["recent"]), json!([]));
     let requests = case.run(
         json!({
-            (TOP): [top(0x637b7ed, &[], &[12, 1000, 11]), not_modified()],
+            (TOP): [top(0x637b7ed, &[], &[12, 1000, 11]), "BAD", not_modified()],
             (RESET): [words(&[0x997275b5]), "BAD"],
             (TOGGLE): [words(&[0x997275b5]), words(&[0x997275b5])]
         }),
         &[TOP, RESET, TOGGLE],
     );
-    assert_eq!(requests[TOP], json!([get(1, 50), get(1, 50)]));
+    assert_eq!(requests[TOP], json!(vec![get(1, 50); 3]));
     assert_eq!(
         requests[RESET],
         json!([reset(0x637b7ed, 13), reset(0x637b7ed, 12)])
@@ -179,6 +180,10 @@ fn inline_bots_are_ranked_by_rating_and_bumped_to_the_front_when_used() {
     case.see(json!(["bots"]), json!([[22, 3.5]]));
     case.see(json!(["syncBots"]), json!(["answered"]));
     case.see(json!(["bots"]), json!([]));
+    case.see(json!(["addBot", 22]), json!(1));
+    case.see(json!(["bots"]), json!([[22, 1]]));
+    case.see(json!(["managedBots"]), json!(1));
+    case.see(json!(["bots"]), json!([]));
     let requests = case.run(
         json!({
             (TOP): [
@@ -186,13 +191,14 @@ fn inline_bots_are_ranked_by_rating_and_bumped_to_the_front_when_used() {
                 "BAD",
                 not_modified(),
                 top(0x148677e2, &[(22, 3.5)], &[22]),
-                disabled()
+                disabled(),
+                "FROZEN_METHOD_INVALID"
             ],
             (RESET): [words(&[0x997275b5])]
         }),
         &[TOP, RESET],
     );
-    assert_eq!(requests[TOP], json!(vec![get(131076, 24); 5]));
+    assert_eq!(requests[TOP], json!(vec![get(131076, 24); 6]));
     assert_eq!(requests[RESET], json!([reset(0x148677e2, 23)]));
 }
 
@@ -202,18 +208,19 @@ fn recent_apps_keep_the_server_order_until_disabled() {
     case.see(json!(["apps"]), json!([]));
     case.see(json!(["removeApp", 31]), json!(0));
     case.managed("apps", json!([32, 31, 33]), 1);
+    case.managed("apps", json!([32, 31, 33]), 2);
     case.see(json!(["removeApp", 31]), json!(0));
     case.see(json!(["apps"]), json!([32, 33]));
     case.see(json!(["removeApp", 99]), json!(0));
-    case.managed("apps", json!([32, 33]), 2);
-    case.managed("apps", json!([]), 4);
+    case.managed("apps", json!([32, 33]), 3);
+    case.managed("apps", json!([]), 5);
     let requests = case.run(
         json!({
-            (TOP): [top(0xfd9e7bec, &[], &[32, 31, 33]), not_modified(), disabled(), not_modified()],
+            (TOP): [top(0xfd9e7bec, &[], &[32, 31, 33]), "BAD", not_modified(), disabled(), not_modified()],
             (RESET): ["BAD"]
         }),
         &[TOP, RESET],
     );
-    assert_eq!(requests[TOP], json!(vec![get(65536, 50); 4]));
+    assert_eq!(requests[TOP], json!(vec![get(65536, 50); 5]));
     assert_eq!(requests[RESET], json!([reset(0xfd9e7bec, 31)]));
 }

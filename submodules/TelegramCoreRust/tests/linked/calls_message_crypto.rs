@@ -111,8 +111,8 @@ fn requests(method: &str, count: usize) -> Value {
     json!({"op":"requests","method":method,"count":count})
 }
 
-fn settle(ms: u32) -> Value {
-    json!({"op":"settle","ms":ms})
+fn drain() -> Value {
+    json!({"op":"drain"})
 }
 
 fn step(op: &str) -> Value {
@@ -224,13 +224,13 @@ fn an_encrypted_message_is_serialized_with_every_supported_entity() {
         crypto(json!({}), json!(null)),
         send(SELF, Some(7), "dropped", None),
         expect("messages", 3),
-        settle(150),
+        drain(),
         send_stars(10, true),
         expect("messages", 4),
         step("commit"),
         send_stars(20, false),
         expect("messages", 5),
-        settle(150),
+        drain(),
         snapshot(),
     ];
     let result = run(scenario(
@@ -302,7 +302,7 @@ fn decrypted_messages_keep_the_readable_entities_and_skip_unreadable_payloads() 
         snapshot(),
         pushed(&[opaque(SELF, &[1])]),
         pushed(&[opaque(42, &[9])]),
-        settle(200),
+        drain(),
         snapshot(),
     ];
     let result = run(scenario(
@@ -335,10 +335,10 @@ fn a_context_whose_key_state_is_not_ready_neither_reads_nor_writes_messages() {
     let actions = vec![
         context(true, false, 1000, false),
         pushed(&[opaque(42, &[1])]),
-        settle(400),
+        drain(),
         send(SELF, Some(5), "quiet", None),
         expect("messages", 1),
-        settle(200),
+        drain(),
         snapshot(),
     ];
     let result = run(scenario(

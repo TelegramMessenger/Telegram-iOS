@@ -221,10 +221,6 @@ func observeLinkedMsgfacadeLocal(_ input: [String: Any], host: OfflineAccountCas
                     let state = tx.getTotalUnreadState(groupId: .root)
                     return [state.absoluteCounters.map { [Int($0.key.rawValue), Int($0.value.chatCount), Int($0.value.messageCount)] }.sorted { $0.lexicographicallyPrecedes($1) }]
                 })
-            case "corruptTotals":
-                _ = try transaction { tx in
-                    tx.setNeedsPeerGroupMessageStatsSynchronization(groupId: .root, namespace: Namespaces.Message.Cloud)
-                }
             case "autosave":
                 let indices = (step[1] as! [NSNumber]).map(\.int32Value)
                 messages.removeSyncrhonizeAutosaveItemOperations(indices: indices)
@@ -247,14 +243,12 @@ func observeLinkedMsgfacadeLocal(_ input: [String: Any], host: OfflineAccountCas
                 })
             case "ensure":
                 let rows = (step[1] as! [[String: Any]]).map(msgfacadeLocalRow)
-                let peerId = msgfacadeLocalPeerId(step[2])
                 let source = try transaction { tx -> [Message] in
-                    let added = tx.addMessages(rows, location: .Random)
+                    _ = tx.addMessages(rows, location: .Random)
                     let ids = rows.compactMap { row -> MessageId? in
                         if case let .Id(id) = row.id { return id }
                         return nil
                     }
-                    _ = added
                     let found = ids.compactMap { tx.getMessage($0) }
                     tx.deleteMessages(ids, forEachMedia: nil)
                     return found
@@ -263,7 +257,6 @@ func observeLinkedMsgfacadeLocal(_ input: [String: Any], host: OfflineAccountCas
                 trace.append(try transaction { tx -> Any in
                     source.compactMap { tx.getMessage($0.id) }.map { [msgfacadeLocalId($0.id), $0.text] as [Any] }
                 })
-                _ = peerId
             default:
                 throw CocoaError(.featureUnsupported)
             }

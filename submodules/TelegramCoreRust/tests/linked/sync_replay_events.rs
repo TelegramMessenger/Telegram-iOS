@@ -265,16 +265,50 @@ fn live_drafts_keep_the_latest_update_until_a_stop() {
         ],
     );
     let draft = |id: i64, author: &str, body: &str, flags: &str, rich: bool| {
-        let content = if rich { "RichTextMessageAttribute" } else { "entities:" };
+        let content = if rich {
+            "RichTextMessageAttribute"
+        } else {
+            "entities:"
+        };
         json!({"id":id,"author":author,"text":body,"date":LIVE,"attrs":[format!("draft:{id}:{flags}"), content]})
     };
-    let first = draft(51, "u:1001", "he", "stop=true:keep=false:stopped=false", false);
-    let second = draft(51, "u:1001", "hello", "stop=true:keep=false:stopped=false", false);
+    let first = draft(
+        51,
+        "u:1001",
+        "he",
+        "stop=true:keep=false:stopped=false",
+        false,
+    );
+    let second = draft(
+        51,
+        "u:1001",
+        "hello",
+        "stop=true:keep=false:stopped=false",
+        false,
+    );
     let rich = draft(52, "u:1002", "", "stop=true:keep=true:stopped=false", true);
     let rich_stopped = draft(52, "u:1002", "", "stop=false:keep=true:stopped=true", true);
-    let topic = draft(53, "u:1002", "topic", "stop=false:keep=true:stopped=false", false);
-    let topic_stopped = draft(53, "u:1002", "topic", "stop=false:keep=true:stopped=true", false);
-    let stopped = json!([second, rich_stopped, rich_stopped, topic_stopped, topic_stopped]);
+    let topic = draft(
+        53,
+        "u:1002",
+        "topic",
+        "stop=false:keep=true:stopped=false",
+        false,
+    );
+    let topic_stopped = draft(
+        53,
+        "u:1002",
+        "topic",
+        "stop=false:keep=true:stopped=true",
+        false,
+    );
+    let stopped = json!([
+        second,
+        rich_stopped,
+        rich_stopped,
+        topic_stopped,
+        topic_stopped
+    ]);
     assert_eq!(
         results,
         vec![
@@ -293,10 +327,7 @@ fn calls_signaling_and_group_calls_are_handed_to_their_owners() {
     let phone_empty = tl(0xab0f6b1e, &[tl(0x5366c915, &[long(71)])]);
     let phone_discarded = tl(0xab0f6b1e, &[tl(0x50ca4de1, &[int(0), long(72)])]);
     let signaling = tl(0x2661bf09, &[long(72), data(&[1, 2, 3])]);
-    let participant = tl(
-        0x2a3dc7ac,
-        &[int(0), peer_user(1001), int(500), int(42)],
-    );
+    let participant = tl(0x2a3dc7ac, &[int(0), peer_user(1001), int(500), int(42)]);
     let participants = tl(0xf2ebdb4e, &[input_call(9), list(&[participant]), int(3)]);
     let slug_participants = tl(
         0xf2ebdb4e,
@@ -364,9 +395,7 @@ fn calls_signaling_and_group_calls_are_handed_to_their_owners() {
             cached,
         ],
     );
-    let channel = |call: Value| {
-        json!([{"channel":true,"status":null,"requests":null,"autoremove":"unknown","theme":null,"bots":["u:1002 old"],"call":call,"minAvailable":null,"migration":null,"slowUntil":null}])
-    };
+    let channel = |call: Value| json!([{"channel":true,"status":null,"requests":null,"autoremove":"unknown","theme":null,"bots":["u:1002 old"],"call":call,"minAvailable":null,"migration":null,"slowUntil":null}]);
     assert_eq!(
         results,
         vec![
@@ -432,10 +461,7 @@ fn stories_payments_and_wallet_updates_surface_as_events() {
         ],
     );
     let unchanged = tl(0x48e246c2, &[long(62), tl(0xfe333952, &[])]);
-    let mine = tl(
-        0xdc58f31e,
-        &[long(61), tl(0x2eeed1c4, &[int(0), int(2)])],
-    );
+    let mine = tl(0xdc58f31e, &[long(61), tl(0x2eeed1c4, &[int(0), int(2)])]);
     let dice = tl(
         0xfb9c547a,
         &[tl(
@@ -456,11 +482,7 @@ fn stories_payments_and_wallet_updates_surface_as_events() {
     let stealth = tl(0x2c084dc1, &[tl(0x712e27fd, &[int(3), int(10), int(20)])]);
     let reacted = tl(
         0x7d627683,
-        &[
-            peer_user(1001),
-            int(4),
-            tl(0x1b2286b8, &[text("x")]),
-        ],
+        &[peer_user(1001), int(4), tl(0x1b2286b8, &[text("x")])],
     );
     let privacy_query = json!({"op":"observe","queries":[{"kind":"starsPrivacy"}]});
     let results = run(
@@ -561,12 +583,14 @@ fn stories_payments_and_wallet_updates_surface_as_events() {
 #[test]
 fn account_wide_notices_and_bot_changes_update_cached_data() {
     let command = |name: &str| tl(0x9852d6d2, &[int(0), text(name), text("Does")]);
-    let commands = |peer: Vec<u8>, name: &str| {
-        tl(0x4d712f2e, &[peer, long(1002), list(&[command(name)])])
-    };
+    let commands =
+        |peer: Vec<u8>, name: &str| tl(0x4d712f2e, &[peer, long(1002), list(&[command(name)])]);
     let button = tl(
         0x14b85813,
-        &[long(1002), tl(0xc7b57ce6, &[text("Open"), text("https://a.b")])],
+        &[
+            long(1002),
+            tl(0xc7b57ce6, &[text("Open"), text("https://a.b")]),
+        ],
     );
     let peer_chat = tl(0x36c6019a, &[long(300)]);
     let notices = [
@@ -589,7 +613,10 @@ fn account_wide_notices_and_bot_changes_update_cached_data() {
                 &[int(0), long(5), long(6), text("slug"), text("Theme")],
             )],
         ),
-        tl(0x8951abef, &[int(1), long(91), int(900), text("Mac"), text("Here")]),
+        tl(
+            0x8951abef,
+            &[int(1), long(91), int(900), text("Mac"), text("Here")],
+        ),
         tl(0xb22083a6, &[int(1), long(1002)]),
         tl(0xc39a2ade, &[int(1)]),
         tl(
@@ -597,7 +624,10 @@ fn account_wide_notices_and_bot_changes_update_cached_data() {
             &[
                 int(1),
                 tl(0x997275b5, &[]),
-                tl(0x933ca597, &[int(0), text("a.b"), text("https://a.b"), text("A")]),
+                tl(
+                    0x933ca597,
+                    &[int(0), text("a.b"), text("https://a.b"), text("A")],
+                ),
             ],
         ),
     ];

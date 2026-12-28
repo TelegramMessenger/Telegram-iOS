@@ -144,7 +144,7 @@ fn forum_threads_skip_undecodable_topics_and_report_loading_until_the_index_is_v
 
 #[test]
 fn local_channel_listing_keeps_broadcast_channels_from_both_folders_up_to_the_limit() {
-    let [a, b, c, group] = [1, 2, 3, 4].map(|i| BROADCAST + i);
+    let [a, b, c, group, unstored] = [1, 2, 3, 4, 9].map(|i| BROADCAST + i);
     run(vec![(
         vec![
             peers(&[
@@ -160,12 +160,14 @@ fn local_channel_listing_keeps_broadcast_channels_from_both_folders_up_to_the_li
                 row(c, 1, 300, json!({})),
                 row(group, 1, 400, json!({})),
                 row(5, 1, 500, json!({})),
+                row(unstored, 1, 600, json!({})),
             ]),
             json!(["chat", a, 0, 0, false]),
             json!(["chat", b, 1, 0, false]),
             json!(["chat", c, 0, 0, false]),
             json!(["chat", group, 0, 0, false]),
             json!(["chat", 5, 0, 0, false]),
+            json!(["chat", unstored, 0, 0, false]),
             json!(["channels", 10]),
             json!(["channels", 2]),
             json!(["channels", 1]),
@@ -204,7 +206,15 @@ fn call_history_groups_adjacent_calls_by_day_and_direction_and_filters_missed_ca
             json!(["callList", "all", 1]),
         ],
         vec![
-            json!([[[mid(5, 2), [mid(5, 1), mid(5, 2)]], [mid(6, 3), [mid(6, 3)]], [mid(5, 4), [mid(5, 4)]]], false, false]),
+            json!([
+                [
+                    [mid(5, 2), [mid(5, 1), mid(5, 2)]],
+                    [mid(6, 3), [mid(6, 3)]],
+                    [mid(5, 4), [mid(5, 4)]]
+                ],
+                false,
+                false
+            ]),
             json!([[[mid(5, 2), [mid(5, 1), mid(5, 2)]]], false, false]),
             json!([[], true, false]),
         ],
@@ -262,7 +272,11 @@ fn a_failed_group_holds_adjacent_failed_messages_of_one_author() {
             json!(["correlation", 77]),
         ],
         vec![
-            json!([[[5, 1, 10], "m10"], [[5, 1, 11], "m11"], [[5, 1, 12], "m12"]]),
+            json!([
+                [[5, 1, 10], "m10"],
+                [[5, 1, 11], "m11"],
+                [[5, 1, 12], "m12"]
+            ]),
             json!([[[5, 1, 13], "m13"]]),
             json!([]),
             json!([]),

@@ -91,19 +91,29 @@ private final class ChatCrypto: ConferenceCallE2EContextState {
     }
 }
 
-private func chatSpin(_ host: OfflineAccountCase, milliseconds: Int) throws {
-    let signal = Signal<Never, NoError> { subscriber in
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + .milliseconds(milliseconds))
-        timer.setEventHandler { subscriber.putCompletion() }
-        timer.resume()
-        return ActionDisposable { timer.cancel() }
+private func chatMain(_ host: OfflineAccountCase, context: GroupCallMessagesContext?) throws {
+    let passed = XCTestExpectation(description: "Main queue passed")
+    DispatchQueue.main.async { passed.fulfill() }
+    host.wait(for: [passed], timeout: 30)
+    if let context {
+        _ = try host.first(context.state)
     }
-    _ = try host.terminal(signal)
+}
+
+private func chatDrain(_ host: OfflineAccountCase, account: Account, engine: ScriptedEngine, context: GroupCallMessagesContext?) throws {
+    for _ in 0 ..< 5 {
+        for _ in 0 ..< 2 {
+            engine.enqueue("help.getNearestDc", [.error("PROBE")])
+            _ = try host.terminal(account.network.request(Api.functions.help.getNearestDc()))
+        }
+        _ = try host.first(account.stateManager.addCustomOperation(Signal<Bool, NoError>.single(true)))
+        _ = try host.first(account.postbox.transaction { _ in true })
+        try chatMain(host, context: context)
+    }
 }
 
 private func chatWait(_ condition: @escaping () -> Bool) {
-    let deadline = Date(timeIntervalSinceNow: 4.0)
+    let deadline = Date(timeIntervalSinceNow: 30)
     while !condition() && Date() < deadline {
         RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
     }
@@ -302,17 +312,17 @@ func observeLinkedCallsMessages(_ input: [String: Any], host: OfflineAccountCase
             case "release":
                 let tag: String = try chatRead(action["tag"])
                 try XCTUnwrap(holds.removeValue(forKey: tag)).leave()
-            case "settle":
-                try chatSpin(host, milliseconds: Int(try chatInt(action["ms"])))
+            case "drain":
+                try chatDrain(host, account: account, engine: engine, context: context)
             case "drop":
                 subscription?.dispose()
                 context = nil
             default:
                 XCTFail("Unknown operation \(op)")
             }
-            try chatSpin(host, milliseconds: 1)
+            try chatMain(host, context: context)
         }
-        try chatSpin(host, milliseconds: 100)
+        try chatDrain(host, account: account, engine: engine, context: context)
         let methods: [String] = try chatRead(input["methods"])
         var payloads: ChatFields = [:]
         for method in methods {
@@ -322,7 +332,7 @@ func observeLinkedCallsMessages(_ input: [String: Any], host: OfflineAccountCase
         subscription?.dispose()
         context = nil
         e2e = nil
-        try chatSpin(host, milliseconds: 20)
+        try chatMain(host, context: nil)
     }
     return output
 }

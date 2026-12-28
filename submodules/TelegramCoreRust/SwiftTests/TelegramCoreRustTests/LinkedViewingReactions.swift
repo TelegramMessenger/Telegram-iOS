@@ -110,7 +110,7 @@ private func tapState(_ state: EngineMessageReactionListContext.State) -> Any {
 }
 
 private func tapWait(_ ready: () throws -> Bool, each: () -> Void = {}) throws -> Bool {
-    let deadline = Date().addingTimeInterval(4)
+    let deadline = Date().addingTimeInterval(25)
     while true {
         if try ready() { return true }
         if Date() >= deadline { return false }
@@ -297,6 +297,37 @@ func observeLinkedViewingReactions(_ input: [String: Any], host: OfflineAccountC
             case "awaitCleared":
                 return try tapWait({ try !actionExists(step) })
             case "settle":
+                let method: String = try tapField(step, "method")
+                let count: Int = try tapField(step, "count")
+                _ = try tapWait({ engine.payloads(method).count >= count })
+                RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+                return engine.payloads(method).count
+            case "pendThenDelete":
+                let id = try tapId(step)
+                let key = PostboxViewKey.pendingMessageActions(type: .updateReaction)
+                let deleted = Atomic<Bool>(value: false)
+                let observer = account.postbox.combinedView(keys: [key]).start(next: { view in
+                    let entries = (view.views[key] as? PendingMessageActionsView)?.entries ?? []
+                    guard entries.contains(where: { $0.id == id }), !deleted.swap(true) else { return }
+                    let _ = account.postbox.transaction { $0.deleteMessages([id], forEachMedia: { _ in }) }.start()
+                })
+                defer { observer.dispose() }
+                _ = try transaction { transaction in
+                    transaction.setPendingMessageAction(type: .updateReaction, id: id, action: UpdateMessageReactionsAction())
+                    return NSNull()
+                }
+                _ = try tapWait({ try tapRequire(transaction { $0.getMessage(id) == nil } as? Bool) })
+                RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+                let method: String = try tapField(step, "method")
+                return engine.payloads(method).count
+            case "forceThenDelete":
+                let id = try tapId(step)
+                _ = try transaction { transaction in
+                    account.stateManager.forceSendPendingStarsReaction(messageId: id)
+                    Thread.sleep(forTimeInterval: 0.5)
+                    transaction.deleteMessages([id], forEachMedia: { _ in })
+                    return NSNull()
+                }
                 RunLoop.current.run(until: Date().addingTimeInterval(0.5))
                 let method: String = try tapField(step, "method")
                 return engine.payloads(method).count

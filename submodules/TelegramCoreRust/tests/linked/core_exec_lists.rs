@@ -318,7 +318,7 @@ fn channel_page_hint(variant: &str) {
         vec![json!(["megagroup", CHANNEL, {"pts": 50}])],
         vec![
             json!(["showChats", 0]),
-            json!(["waitChannelState", CHANNEL, 60]),
+            json!(["waitChannelPts", CHANNEL, 60]),
             json!(["waitChatHoles", 0, 0]),
             json!(["chatList", 0]),
             json!(["channelState", CHANNEL]),
@@ -504,7 +504,7 @@ fn forum_pages(variant: &str) {
                 ok(forum_answer(&[deleted_topic(99)], &[], 60)),
                 ok(forum_topics(&[(98, T + 1, 30)], 60))
             ],
-            CHANNEL_DIFF: [ok(channel_answer(60))]
+            CHANNEL_DIFF: [gated(channel_answer(60), "poll"), ok(channel_answer(60))]
         }),
         forum_seed(),
         vec![
@@ -512,7 +512,9 @@ fn forum_pages(variant: &str) {
             json!(["seedTopic", CHANNEL, 98, 30]),
             json!(["showTopics", CHANNEL]),
             json!(["waitBoundary", CHANNEL, 1]),
-            json!(["waitChannelState", CHANNEL, 60]),
+            json!(["release", "poll"]),
+            json!(["waitChannelPts", CHANNEL, 60]),
+            json!(["quiet"]),
             json!(["topics", CHANNEL]),
             json!(["requests", [TOPICS, TOPICS_BY_ID, CHANNEL_DIFF]]),
         ],
@@ -537,7 +539,7 @@ fn forum_pages(variant: &str) {
                     topics_by_id_request(&[99]),
                     topics_by_id_request(&[98])
                 ],
-                CHANNEL_DIFF: [channel_request(50)]
+                CHANNEL_DIFF: [channel_request(50), channel_request(60)]
             }),
         ],
         "{variant}"

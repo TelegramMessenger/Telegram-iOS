@@ -464,10 +464,6 @@ fn simulated_restrictions_are_published_but_never_saved_and_ask_again_when_turne
     assert_eq!(trace[11], json!("[bound,primary]"));
     assert_eq!(
         trace[12],
-        json!([
-            ["answered", "status"],
-            "limitedEvent",
-            ["answered", "send"]
-        ])
+        json!([["answered", "status"], "limitedEvent", ["answered", "send"]])
     );
 }

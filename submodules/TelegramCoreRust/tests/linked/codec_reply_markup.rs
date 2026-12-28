@@ -146,7 +146,10 @@ fn every_action() -> Vec<Rec> {
         action(9, vec![("isq", V::Nil)]),
         action(10, vec![("peerId", l(5))]),
         action(11, vec![("u", s("a")), ("s", i(1))]),
-        action(12, vec![("b", i(4)), ("pt", requested(channel(true))), ("q", i(3))]),
+        action(
+            12,
+            vec![("b", i(4)), ("pt", requested(channel(true))), ("q", i(3))],
+        ),
         action(13, vec![("p", s("copy"))]),
         action(14, vec![]),
     ]
@@ -175,10 +178,7 @@ fn old_button_actions_default_missing_values_and_unknown_kinds_become_text() {
         &[
             (vec![], text.clone()),
             (action(99, vec![]), text),
-            (
-                action(1, vec![]),
-                action(1, vec![("u", s(""))]),
-            ),
+            (action(1, vec![]), action(1, vec![("u", s(""))])),
             (
                 action(2, vec![]),
                 action(2, vec![("p", i(0)), ("d", d(&[]))]),
@@ -191,10 +191,7 @@ fn old_button_actions_default_missing_values_and_unknown_kinds_become_text() {
                 action(5, vec![]),
                 action(5, vec![("s", i(0)), ("q", s("")), ("pt", i(0))]),
             ),
-            (
-                action(9, vec![]),
-                action(9, vec![("isq", V::Nil)]),
-            ),
+            (action(9, vec![]), action(9, vec![("isq", V::Nil)])),
             (
                 action(9, vec![("isq", i(5))]),
                 action(9, vec![("isq", i(1))]),
@@ -203,7 +200,11 @@ fn old_button_actions_default_missing_values_and_unknown_kinds_become_text() {
                 action(12, vec![]),
                 action(
                     12,
-                    vec![("b", i(0)), ("pt", requested(user(None, None))), ("q", i(1))],
+                    vec![
+                        ("b", i(0)),
+                        ("pt", requested(user(None, None))),
+                        ("q", i(1)),
+                    ],
                 ),
             ),
         ],
@@ -213,7 +214,11 @@ fn old_button_actions_default_missing_values_and_unknown_kinds_become_text() {
 #[test]
 fn inline_switch_peer_masks_expand_to_requested_types_in_fixed_order() {
     let switch = |mask: i32| action(5, vec![("s", i(0)), ("q", s("")), ("pt", i(mask))]);
-    let out = run("action", &[switch(0), switch(15), switch(10), switch(16)], &["probe"]);
+    let out = run(
+        "action",
+        &[switch(0), switch(15), switch(10), switch(16)],
+        &["probe"],
+    );
     let plain_channel = peer_type(2, "c", "Channel", vec![("cr", b(false))]);
     let plain_group = peer_type(1, "g", "Group", vec![("cr", b(false)), ("bo", b(false))]);
     assert_eq!(
@@ -274,10 +279,7 @@ fn buttons_keep_the_forwarded_title_but_leave_it_out_of_equality() {
     recoded(
         "button",
         &[
-            (
-                vec![],
-                button("", V::Nil, action(0, vec![]), V::Nil),
-            ),
+            (vec![], button("", V::Nil, action(0, vec![]), V::Nil)),
             (
                 button("t", V::Nil, link("a"), o("Style", vec![])),
                 button("t", V::Nil, link("a"), styled(-1, V::Nil)),
@@ -310,7 +312,11 @@ fn iconed(icon: i64) -> Rec {
 fn sample() -> Rec {
     markup(
         vec![
-            row(vec![iconed(2), iconed(1), button("p", s("q"), link("a"), V::Nil)]),
+            row(vec![
+                iconed(2),
+                iconed(1),
+                button("p", s("q"), link("a"), V::Nil),
+            ]),
             row(vec![iconed(2), iconed(3)]),
         ],
         63,

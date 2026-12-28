@@ -337,8 +337,8 @@ fn release(tag: &str) -> Value {
     json!({"op":"release","tag":tag})
 }
 
-fn settle() -> Value {
-    json!({"op":"settle","ms":150})
+fn drain() -> Value {
+    json!({"op":"drain"})
 }
 
 fn ringing_call(id: i64, video: bool) -> Vec<Value> {
@@ -412,7 +412,7 @@ fn an_active_call_moves_into_a_conference_exactly_once() {
         op("conference", "c"),
         drop_call("c", "hangUp"),
         plain_op("dropAll"),
-        settle(),
+        drain(),
         op("state", "c"),
     ]);
     let result = run(standard(
@@ -500,7 +500,7 @@ fn a_conference_that_cannot_be_created_disconnects_the_call() {
 fn only_an_active_call_can_start_a_conference() {
     let mut actions = vec![named("c", 720), op("conference", "c")];
     actions.extend(ringing_call(720, false));
-    actions.extend([op("conference", "c"), op("conference", "unknown"), settle()]);
+    actions.extend([op("conference", "c"), op("conference", "unknown"), drain()]);
     actions.extend(answer());
     actions.extend([op("conference", "c"), wait("c", "switched")]);
     let result = run(standard(
@@ -546,10 +546,10 @@ fn hanging_up_while_the_conference_is_being_created_wins_over_the_switch() {
                 requests(CREATE, 1),
                 drop_call("c", "hangUp"),
                 requests(DISCARD, 1),
-                settle(),
+                drain(),
                 release("create"),
                 requests(EXPORT, if *watching { export.len() } else { 0 }),
-                settle(),
+                drain(),
             ]);
             standard(
                 replies(730, vec![held("create", create.clone())], export.clone(), 1),
@@ -585,7 +585,7 @@ fn a_remote_migration_reports_the_conference_slug() {
         update(discarded(740, 1 << 2, Some(MIGRATE))),
         watched("c", 4),
         drop_call("c", "hangUp"),
-        settle(),
+        drain(),
     ]);
     let result = run(standard(
         replies(740, vec![], vec![], 0),

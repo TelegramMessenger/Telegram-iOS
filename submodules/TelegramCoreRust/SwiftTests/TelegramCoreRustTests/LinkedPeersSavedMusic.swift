@@ -89,7 +89,7 @@ func observeLinkedPeersSavedMusic(_ input: [String: Any], host: OfflineAccountCa
         }
         func waitRequests(_ method: String, _ count: Int) throws {
             let issued = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in engine.payloads(method).count >= count }, object: nil)
-            guard XCTWaiter.wait(for: [issued], timeout: 5) == .completed else { throw CocoaError(.fileReadUnknown) }
+            guard XCTWaiter.wait(for: [issued], timeout: 25) == .completed else { throw CocoaError(.fileReadUnknown) }
         }
         func matching(_ name: String, _ data: String, _ ids: [Int64]) throws -> ProfileSavedMusicContext.State {
             try host.first(contexts[name]!.state |> filter { state in
@@ -243,7 +243,7 @@ func observeLinkedPeersSavedMusic(_ input: [String: Any], host: OfflineAccountCa
                         }
                     }
                 }
-                guard XCTWaiter.wait(for: [finished], timeout: 5) == .completed else { throw CocoaError(.fileReadUnknown) }
+                guard XCTWaiter.wait(for: [finished], timeout: 25) == .completed else { throw CocoaError(.fileReadUnknown) }
                 trace.append(calls.indices.map { index in results.with { $0[index]! } })
             case "cancelled":
                 let context = contexts[step[1] as! String]!

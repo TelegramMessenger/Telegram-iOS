@@ -278,9 +278,7 @@ fn users_derive_names_media_and_expiry() {
             ["", ""]
         ])
     );
-    let index = |first: &str, last: &str, names: Value, phone: Value| {
-        json!({"personName": {"first": first, "last": last, "addressNames": names, "phoneNumber": phone}})
-    };
+    let index = |first: &str, last: &str, names: Value, phone: Value| json!({"personName": {"first": first, "last": last, "addressNames": names, "phoneNumber": phone}});
     assert_eq!(
         field("index"),
         json!([
@@ -305,7 +303,10 @@ fn users_derive_names_media_and_expiry() {
             [[5, 30]]
         ])
     );
-    assert_eq!(field("timeout"), json!([9, null, null, null, null, null, 0]));
+    assert_eq!(
+        field("timeout"),
+        json!([9, null, null, null, null, null, 0])
+    );
     assert_eq!(probes[0]["related"], json!([null, null, [1, 7]]));
     assert_eq!(probes[1]["related"], json!([null, null, null]));
     assert_eq!(field("self"), json!(vec![true; 7]));
@@ -427,7 +428,10 @@ fn communities_round_trip_and_keep_a_zero_access_hash() {
         "community",
         &[
             (vec![], bare_community()),
-            (with(&community(), "ps", i(7)), with(&community(), "ps", i(0))),
+            (
+                with(&community(), "ps", i(7)),
+                with(&community(), "ps", i(0)),
+            ),
             (with(&community(), "aht", i(3)), community()),
         ],
     );
@@ -485,9 +489,7 @@ fn community_permissions_follow_creator_admin_and_default_rights() {
         .collect();
     assert_eq!(
         json!(allowed),
-        json!([
-            "11001100", "01000100", "11111111", "11001100", "11111111", "01110100"
-        ])
+        json!(["11001100", "01000100", "11111111", "11001100", "11111111", "01110100"])
     );
 }
 
@@ -545,12 +547,8 @@ fn presence_statuses_order_by_recency_and_read_unknown_values_as_none() {
             (with(&base, "la", i(5)), false),
         ],
     );
-    let zero = |value: i32| {
-        vec![("v", i(value)), ("la", i(0))]
-    };
-    let hidden = |value: i32| {
-        vec![("v", i(value)), ("h", b(false)), ("la", i(0))]
-    };
+    let zero = |value: i32| vec![("v", i(value)), ("la", i(0))];
+    let hidden = |value: i32| vec![("v", i(value)), ("h", b(false)), ("la", i(0))];
     recoded(
         "presence",
         &[
@@ -583,7 +581,10 @@ fn restrictions_read_the_legacy_single_reason_and_default_the_platform() {
                 vec![("rsn", s("why"))],
                 restriction(vec![rule("all", "", "why")]),
             ),
-            (restriction(vec![vec![]]), restriction(vec![rule("all", "", "")])),
+            (
+                restriction(vec![vec![]]),
+                restriction(vec![rule("all", "", "")]),
+            ),
         ],
     );
     let base = restriction(vec![rule("ios", "porn", "x")]);
@@ -613,7 +614,10 @@ fn verifications_keep_the_bot_icon_and_description() {
         "verification",
         &record,
         &[
-            (with(&record, "botId", o("PeerId", vec![("iv", l(9))])), false),
+            (
+                with(&record, "botId", o("PeerId", vec![("iv", l(9))])),
+                false,
+            ),
             (with(&record, "iconFileId", l(9)), false),
             (with(&record, "description", s("x")), false),
         ],

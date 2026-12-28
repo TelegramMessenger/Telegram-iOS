@@ -1,26 +1,26 @@
 packet,source,status,lines,rust_hits,remaining,missing_ranges
-0092,Authorization.swift,partial,1535,828,707,24-25 45-47 49-52 54-56 66-68 70-72 75-77 94-100 102-104 108-109 144-170 172 174-402 419-432 445-505 511 515 519 530-532 534 572 580 597 602-605 613 621-622 644 658-659 662 710-711 755 823 825 829-832 845 852-853 856 913 917-924 944 947 953 960-961 964 1012 1017 1024-1025 1028 1111-1112 1117-1118 1137 1143-1144 1147 1181-1182 1205 1216-1222 1228-1230 1233-1338 1377-1378 1476 1518 1526-1527 1534-1535 1562-1578 1588-1589 1592 1632-1764
-0093,ForumChannels.swift,partial,1411,1064,347,47 50 158 195 218-283 295 302 308 393-394 442 461 474-477 616-627 639-640 642 666-667 746-843 853 879 912-913 947-949 954-956 1004-1006 1012-1013 1015-1016 1051-1052 1071-1072 1106-1108 1113-1115 1163-1165 1171-1172 1174-1175 1200-1201 1207-1208 1243 1251-1254 1350-1351 1381-1437 1537 1543 1546 1593-1596 1598-1599 1601-1607 1609-1614 1628-1633 1639-1641 1647-1657 1659-1665
-0094,InstantPageCheckboxToggle.swift,no hits,64,0,64,9-23 27-35 39-59 63-81
-0094,LoadedPeer.swift,no hits,68,0,68,6-73
-0094,LoadedPeerFromMessage.swift,no hits,66,0,66,7-72
-0094,SplitTest.swift,no hits,7,0,7,24-30
-0094,Suggestions.swift,partial,190,187,3,127 162 212
-0094,Themes.swift,partial,593,411,182,24 69-70 117-123 168-169 175 207-215 217-225 227-274 292-293 300-341 388-389 397-398 404-405 409-418 452-453 496-505 523-524 538-540 570 579 601-617 622 628 631 654-655 664-665
-0095,UpdatePeers.swift,partial,554,393,161,23 29 34 40 47 96-133 154-164 166 186-196 198 230-256 307-310 312-315 346-347 360-371 374-385 402-403 424 426 428 432-433 445-446 448-449 464 475 498-501 506-507 511 528-530 556 560-563 566-568 573-574
-0095,Wallpapers.swift,partial,182,89,93,13 36 78-79 85-86 115-123 125-127 129-158 172-174 176-178 180-191 193-210 212-220
-0095,WebpagePreview.swift,partial,272,166,106,32-33 62-149 161 163-167 170-173 193-198
-0096,Account/Account.swift,partial,1744,1683,61,161-165 278-280 366 431 545 766 803 837 840 856 895 901 930 962 970 984 1131-1132 1197 1236 1246 1412-1413 1421-1422 1432-1433 1441-1442 1567-1568 1579 1588-1589 1708 1766-1777 1925-1927 1986 2027-2030
+0092,Authorization.swift,partial,1535,1489,46,96 149 309-310 325 398 473-474 489 621-622 662 710-711 845 856 953 964 1017 1028 1137 1147 1205 1335 1592 1642 1655-1662 1668 1672 1674 1697 1701 1708 1713 1723-1724 1740 1743 1745
+0093,ForumChannels.swift,partial,1411,1403,8,158 195 461 799 1543 1546 1652-1653
+0094,InstantPageCheckboxToggle.swift,all lines,64,64,0,
+0094,LoadedPeer.swift,all lines,68,68,0,
+0094,LoadedPeerFromMessage.swift,all lines,66,66,0,
+0094,SplitTest.swift,all lines,7,7,0,
+0094,Suggestions.swift,partial,190,188,2,127 162
+0094,Themes.swift,partial,593,581,12,69-70 168-169 175 269 336-337 414-415 654-655
+0095,UpdatePeers.swift,partial,554,545,9,402-403 432-433 445-446 448-449 475
+0095,Wallpapers.swift,partial,182,181,1,151
+0095,WebpagePreview.swift,partial,272,271,1,161
+0096,Account/Account.swift,partial,1744,1724,20,161-165 431 545 766 837 840 856 930 970 1131-1132 1579 2027-2030
 0097,Account/AccountApplicationInForeground.swift,all lines,16,16,0,
-0098,Account/AccountIntermediateState.swift,partial,794,731,63,349 358 361 366 371 511-513 519-521 538-540 562-566 584-593 626-628 653-654 657 661-662 713-715 841-843 845-847 849-851 897-898 908-909 918 924-926 1019 1208-1211 1220
+0098,Account/AccountIntermediateState.swift,partial,794,792,2,565-566
 0099,Account/AccountManager.swift,partial,494,492,2,57 278
 0099,Account/LoginKeyCipher.swift,all lines,4,4,0,
 0100,AccountManager/AccessChallengeDataView.swift,all lines,18,18,0,
 0100,AccountManager/AccountManagerAtomicState.swift,all lines,39,39,0,
-0101,AccountManager/AccountManagerImpl.swift,partial,1019,972,47,182 188-189 212-213 234-235 266-269 286-287 527-528 547 583 698-699 726-727 754-755 782-783 842-843 865-866 908-911 992-993 1014-1015 1028-1029 1042-1043 1070-1071 1117 1138 1196-1197
-0102,AccountManager/AccountManagerMetadataTable.swift,partial,206,185,21,9-13 23 25 244-248 260-268
-0102,AccountManager/AccountManagerRecordTable.swift,partial,38,13,25,13-17 30-40 42-50
-0102,AccountManager/AccountManagerResources.swift,partial,40,34,6,32-34 37-39
+0101,AccountManager/AccountManagerImpl.swift,partial,1019,980,39,182 212-213 234-235 266-269 286-287 527-528 583 698-699 726-727 754-755 782-783 865-866 908-911 992-993 1014-1015 1028-1029 1042-1043 1117 1196-1197
+0102,AccountManager/AccountManagerMetadataTable.swift,all lines,206,206,0,
+0102,AccountManager/AccountManagerRecordTable.swift,all lines,38,38,0,
+0102,AccountManager/AccountManagerResources.swift,all lines,40,40,0,
 0102,AccountManager/AccountManagerSharedDataTable.swift,all lines,29,29,0,
 0102,AccountManager/AccountRecord.swift,all lines,75,75,0,
 0102,AccountManager/AccountRecordsView.swift,all lines,69,69,0,
@@ -33,450 +33,450 @@ packet,source,status,lines,rust_hits,remaining,missing_ranges
 0104,ApiUtils/BotInfo.swift,all lines,64,64,0,
 0105,ApiUtils/CachedChannelParticipants.swift,all lines,187,187,0,
 0105,ApiUtils/CachedGroupParticipants.swift,all lines,22,22,0,
-0105,ApiUtils/CachedPinnedMessageId.swift,partial,34,19,15,15 18 21 32-42 47
-0105,ApiUtils/ChatContextResult.swift,partial,632,630,2,126-127
-0105,ApiUtils/CloudFileMediaResource.swift,partial,42,30,12,12-17 28-30 40-42
+0105,ApiUtils/CachedPinnedMessageId.swift,all lines,34,34,0,
+0105,ApiUtils/ChatContextResult.swift,all lines,632,632,0,
+0105,ApiUtils/CloudFileMediaResource.swift,all lines,42,42,0,
 0105,ApiUtils/EncryptedMediaResource.swift,omitted,,,,
-0106,ApiUtils/ExportedInvitation.swift,partial,50,31,19,25 34 43 47-54 56-63
-0106,ApiUtils/ImageRepresentationWithReference.swift,no hits,8,0,8,7-10 18-21
+0106,ApiUtils/ExportedInvitation.swift,all lines,50,50,0,
+0106,ApiUtils/ImageRepresentationWithReference.swift,all lines,8,8,0,
 0106,ApiUtils/InstantPage.swift,all lines,505,505,0,
 0106,ApiUtils/InstantPageButton.swift,all lines,124,124,0,
 0106,ApiUtils/MediaResourceApiUtils.swift,all lines,3,3,0,
 0106,ApiUtils/PeerAccessRestrictionInfo.swift,all lines,10,10,0,
-0107,ApiUtils/PeerGeoLocation.swift,no hits,14,0,14,7-20
+0107,ApiUtils/PeerGeoLocation.swift,all lines,14,14,0,
 0107,ApiUtils/ReactionsMessageAttribute.swift,all lines,313,313,0,
-0107,ApiUtils/RemoteStorageConfiguration.swift,partial,21,20,1,23
+0107,ApiUtils/RemoteStorageConfiguration.swift,all lines,21,21,0,
 0107,ApiUtils/ReplyMarkupMessageAttribute.swift,all lines,198,198,0,
 0107,ApiUtils/ReplyQuoteApi.swift,all lines,40,40,0,
 0107,ApiUtils/RichText.swift,all lines,161,161,0,
-0108,ApiUtils/StoreMessage_Telegram.swift,partial,1601,1595,6,75-76 156 163-164 169
-0109,ApiUtils/TelegramChannel.swift,partial,290,274,16,57 73 94-97 144 153 164 170 188 222 246 272 288-289
+0108,ApiUtils/StoreMessage_Telegram.swift,all lines,1601,1601,0,
+0109,ApiUtils/TelegramChannel.swift,partial,290,288,2,153 164
 0109,ApiUtils/TelegramChannelAdminRights.swift,all lines,16,16,0,
 0109,ApiUtils/TelegramChannelBannedRights.swift,all lines,17,17,0,
 0109,ApiUtils/TelegramExtendedMedia.swift,all lines,23,23,0,
 0109,ApiUtils/TelegramGroup.swift,all lines,49,49,0,
-0109,ApiUtils/TelegramInvertMediaMessageAttribute.swift,partial,11,8,3,20-22
+0109,ApiUtils/TelegramInvertMediaMessageAttribute.swift,all lines,11,11,0,
 0110,ApiUtils/TelegramMediaAction.swift,all lines,463,463,0,
 0110,ApiUtils/TelegramMediaFile.swift,all lines,223,223,0,
 0110,ApiUtils/TelegramMediaGame.swift,all lines,11,11,0,
-0110,ApiUtils/TelegramMediaImage.swift,partial,71,65,6,29 31 66-69
+0110,ApiUtils/TelegramMediaImage.swift,all lines,71,71,0,
 0110,ApiUtils/TelegramMediaMap.swift,all lines,20,20,0,
-0110,ApiUtils/TelegramMediaPoll.swift,partial,68,57,11,25-35
+0110,ApiUtils/TelegramMediaPoll.swift,all lines,68,68,0,
 0111,ApiUtils/TelegramMediaTodo.swift,all lines,25,25,0,
 0111,ApiUtils/TelegramMediaWebDocument.swift,all lines,10,10,0,
 0111,ApiUtils/TelegramMediaWebpage.swift,all lines,134,134,0,
-0111,ApiUtils/TelegramPeerNotificationSettings.swift,partial,105,102,3,34 44 51
+0111,ApiUtils/TelegramPeerNotificationSettings.swift,all lines,105,105,0,
 0111,ApiUtils/TelegramUser.swift,partial,382,378,4,278-279 284 376
-0111,ApiUtils/TelegramUserPresence.swift,partial,37,26,11,10 18-20 22-24 26-28 37
-0112,ApiUtils/TextEntitiesMessageAttribute.swift,partial,92,43,49,14 16 20 22 24 30 32 34 40 42 44-48 50 52 54 56 58 60-87 89
+0111,ApiUtils/TelegramUserPresence.swift,all lines,37,37,0,
+0112,ApiUtils/TextEntitiesMessageAttribute.swift,all lines,92,92,0,
 0112,ApiUtils/Theme.swift,all lines,64,64,0,
-0112,ApiUtils/TypingDraftMessageAttribute.swift,partial,43,7,36,9-13 15-21 23-30 53-59 61-69
+0112,ApiUtils/TypingDraftMessageAttribute.swift,all lines,43,43,0,
 0112,ApiUtils/Wallpaper.swift,all lines,112,112,0,
 0113,ChatInputContent/ChatInputContentButton.swift,all lines,44,44,0,
 0113,ChatInputContent/ChatInputContentCustomEmoji.swift,all lines,96,96,0,
-0113,ChatInputContent/ChatInputContentInstantPage.swift,partial,530,528,2,272-273
+0113,ChatInputContent/ChatInputContentInstantPage.swift,all lines,530,530,0,
 0113,ChatInputContent/ChatInputContentMedia.swift,all lines,27,27,0,
-0114,ChatInputContent/ChatInputContentModel.swift,partial,757,755,2,224 1230
+0114,ChatInputContent/ChatInputContentModel.swift,partial,757,756,1,1230
 0115,ChatInputContent/ChatInputContentReplaceRange.swift,partial,111,110,1,46
 0115,ChatInputContent/ChatInputContentRuns.swift,all lines,43,43,0,
 0116,MacOS/GroupReturnAndLeft.swift,omitted,,,,
-0116,MacOS/MacInternal.swift,no hits,215,0,215,13-76 84-185 187-235
-0116,MacOS/MacRequests.swift,no hits,31,0,31,13-27 32-34 46-54 56-59
-0116,MacOS/NetworkBenchmarkRequests.swift,no hits,61,0,61,18-20 23-47 51-83
-0116,MacOS/NotificationAutolockReportManager.swift,partial,55,42,13,41 51 69-79
-0116,MacOS/TelegramApplicationIcons.swift,partial,42,17,25,13-15 17-19 22-25 27-30 34-37 60 64-69
-0117,Network/BackupAddresses.swift,partial,87,36,51,24-25 29-31 34-40 42-46 61-66 72-99
-0117,Network/DebugNetworkShaper.swift,partial,98,92,6,57-62
-0117,Network/Download.swift,partial,351,207,144,7-18 29-32 100-106 116-117 128-134 149 161 168-173 176-222 224-273 285 300-301 322 337-338 361
+0116,MacOS/MacInternal.swift,all lines,215,215,0,
+0116,MacOS/MacRequests.swift,all lines,31,31,0,
+0116,MacOS/NetworkBenchmarkRequests.swift,all lines,61,61,0,
+0116,MacOS/NotificationAutolockReportManager.swift,partial,55,54,1,51
+0116,MacOS/TelegramApplicationIcons.swift,all lines,42,42,0,
+0117,Network/BackupAddresses.swift,all lines,87,87,0,
+0117,Network/DebugNetworkShaper.swift,all lines,98,98,0,
+0117,Network/Download.swift,partial,351,350,1,9
 0117,Network/DownloadThroughputMeter.swift,all lines,62,62,0,
-0117,Network/FetchHttpResource.swift,partial,24,22,2,26-27
-0118,Network/FetchV2.swift,partial,1134,1032,102,43 279-280 484 505 541 584-586 593-595 608-610 694-695 765 793 815 874 912-918 961 1041-1042 1066 1075 1094 1106-1132 1152-1159 1165 1171-1172 1198 1206 1272-1284 1296-1297 1300-1312
-0119,Network/FetchedMediaResource.swift,partial,1098,1033,65,170 411 429 492-493 508-509 514-515 550-551 556-557 569 580-581 586-587 599 610-611 616-617 629 640-641 646-647 665-666 689 705-706 718-719 724-725 736-737 742-743 761-762 786-787 810-811 837-838 855-856 943 1030 1036-1038 1097 1128 1147 1158 1171-1175
-0120,Network/LaunchRequestCountingNetworkEngine.swift,partial,53,38,15,18-20 22-24 26-28 45-47 73-75
-0121,Network/MultipartFetch.swift,partial,966,877,89,123 130-131 189 210 218 228-234 261-262 318 330 339 353-354 395-396 420 424-425 427-428 447 466 603-613 728-741 743 745-747 750-762 781-782 879-885 893 913 936-937 959 964 984 1052-1053
-0122,Network/MultipartUpload.swift,partial,464,318,146,20-25 34-35 42-46 50-70 180-182 184-186 232-236 240-242 277-278 281-288 290 297-301 311 323-324 348-349 362 373-374 378-406 447-460 496-502 516-535 538-539 554-555
-0122,Network/MultiplexedRequestManager.swift,partial,393,316,77,11-18 123 137 150 183 186-189 236-241 265 274-278 282 305-306 308-309 319-320 323-327 337 341-358 366 403-415 458-459 479-480
-0123,Network/Network.swift,partial,1209,1184,25,37-39 112 441-444 558-561 607 919-920 922 1535 1550 1560-1566
+0117,Network/FetchHttpResource.swift,all lines,24,24,0,
+0118,Network/FetchV2.swift,partial,1134,1075,59,43 505 541 584-586 593-595 765 793 815 874 961 1066 1075 1106-1132 1165 1198 1206 1272-1284
+0119,Network/FetchedMediaResource.swift,partial,1098,1047,51,492-493 508-509 514-515 550-551 556-557 580-581 586-587 610-611 616-617 640-641 646-647 665-666 689 705-706 718-719 724-725 736-737 742-743 761-762 786-787 810-811 837-838 855-856 1030 1171-1175
+0120,Network/LaunchRequestCountingNetworkEngine.swift,all lines,53,53,0,
+0121,Network/MultipartFetch.swift,partial,966,934,32,123 130-131 210 218 232-234 261-262 420 447 728-741 743 745-747 964 984
+0122,Network/MultipartUpload.swift,partial,464,462,2,373-374
+0122,Network/MultiplexedRequestManager.swift,partial,393,380,13,403-415
+0123,Network/Network.swift,partial,1209,1197,12,113-115 441-444 607 1535 1550 1564-1565
 0124,Network/NetworkContext.swift,all lines,309,309,0,
 0124,Network/NetworkEngine.swift,all lines,102,102,0,
-0125,Network/NetworkRequestGate.swift,partial,361,299,62,84 91 150 159-170 179 294-296 301-302 383-384 387 390-391 396-398 402-406 418-419 422 425-426 446-447 474-475 486-491 505-515 522-523
+0125,Network/NetworkRequestGate.swift,all lines,361,361,0,
 0125,Network/NetworkSpeedLimitDebug.swift,all lines,22,22,0,
-0125,Network/NetworkStatsContext.swift,partial,75,41,34,37-40 44-48 68-80 89-99 102
-0126,Network/NetworkTelemetry.swift,partial,1194,1172,22,519-521 655-659 963 1072-1073 1258 1272-1273 1428 1526 1722 1735 1738 1745-1746 1759
-0127,Network/NetworkTelemetryReporter.swift,partial,157,132,25,45 54 60-61 176-196
-0127,Network/NetworkType.swift,partial,97,72,25,22 24 26 28 88-107 116
+0125,Network/NetworkStatsContext.swift,all lines,75,75,0,
+0126,Network/NetworkTelemetry.swift,partial,1194,1193,1,1735
+0127,Network/NetworkTelemetryReporter.swift,partial,157,153,4,45 54 60-61
+0127,Network/NetworkType.swift,partial,97,92,5,90 101-103 116
 0127,Network/NetworkUsage.swift,all lines,54,54,0,
 0127,Network/ProxyServersStatuses.swift,all lines,88,88,0,
 0127,Network/RecordingNetworkEngine.swift,all lines,99,99,0,
-0127,Network/SimBindDebug.swift,partial,107,104,3,37 40 46
-0128,Network/SimBindDiagnostics.swift,partial,355,347,8,72 157 162 253 286 314 337 349
-0129,Network/SimBindFlows.swift,partial,638,596,42,189 198 205 231 248 267 305 318 333 342 348 405 412 471 489 505 508-509 512-516 524 547 550 570 638-639 684 732 737 759-760 790 795-796 800 811 827-828 831
-0130,Network/SimBindReporter.swift,partial,321,309,12,69 81 111 156 230 237 246-247 272 295-296 327
-0130,Network/SimBindStateContext.swift,partial,485,475,10,427 492 520 523-526 558 566 579
+0127,Network/SimBindDebug.swift,all lines,107,107,0,
+0128,Network/SimBindDiagnostics.swift,all lines,355,355,0,
+0129,Network/SimBindFlows.swift,partial,638,614,24,189 198 205 231 248 267 305 318 342 348 405 412 471 489 505 513 524 547 550 570 737 790 800 831
+0130,Network/SimBindReporter.swift,partial,321,318,3,81 295-296
+0130,Network/SimBindStateContext.swift,partial,485,483,2,566 579
 0130,Network/SimBindSwitches.swift,all lines,39,39,0,
 0130,Network/SimStatusChecking.swift,all lines,29,29,0,
-0131,PendingMessages/ChatUpdatingMessageMedia.swift,no hits,36,0,36,13-21 23-46 48-50
-0132,PendingMessages/EnqueueMessage.swift,partial,1476,951,525,21-32 34-44 67-69 101-106 127-150 176-183 185-192 194-201 203-210 212-219 221-228 230-236 272 285-289 292 301-309 326 330 332 334 340 346 348 350 354 356 358 360 362 364 366 373-374 376 391-392 421 435 437 439 441 443 445 447 449 451 453 455 508 523 525 527 529 533 535 537 557 591-631 640-641 648 651 655 667-668 672-673 680-681 685-686 689-692 710 712 714 716 718 720 724 726 728 732-739 746-749 761-762 775-810 821 869 903-911 925 929-932 939-940 943 961-970 998-1005 1010-1023 1028-1031 1035-1037 1066-1067 1070-1071 1074-1075 1099 1103-1107 1117-1118 1134-1141 1167 1192-1195 1206 1213-1215 1223-1229 1240-1241 1273-1274 1279 1326-1332 1337-1338 1354-1392 1407-1408 1432 1434-1435 1441-1444 1448-1471 1476-1478 1484-1486 1491-1492 1501-1502 1511-1515 1524-1530 1532-1542 1547-1555 1576-1577 1580-1581 1590-1599 1618-1619
+0131,PendingMessages/ChatUpdatingMessageMedia.swift,all lines,36,36,0,
+0132,PendingMessages/EnqueueMessage.swift,partial,1476,1439,37,373-374 640-641 1066-1067 1070-1071 1074-1075 1367-1368 1441 1448-1471
 0133,PendingMessages/OutgoingReplyPeer.swift,all lines,9,9,0,
-0134,PendingMessages/PendingMessageUploadedContent.swift,partial,1530,966,564,81 156-157 184-191 200 213 258 273-275 278-326 333-339 502-503 515-526 569 586-587 603 615 633-637 687 696 715 753-755 759-760 772 776 781 788-798 819 824 833-851 855 879-880 886-907 911-912 923-924 934 942 946 954-955 966-971 976-981 1010-1011 1032-1034 1036-1037 1039-1040 1044 1050 1052 1055-1056 1059 1072 1076 1078-1095 1097 1099-1123 1125-1140 1142 1144 1146 1148 1175-1195 1197-1210 1212-1249 1255-1259 1261-1265 1279-1332 1336 1344-1345 1350-1351 1359 1379-1383 1388-1445 1455 1458 1465-1480 1482-1497 1506-1507 1516 1535-1536 1538-1539 1542-1543 1545-1546 1551-1559 1572-1584 1588-1589 1592 1617-1619 1621-1622 1624-1625 1627-1628 1632 1638 1640 1643-1644 1647-1648 1650-1654
-0135,PendingMessages/PendingPeerMediaUploadManager.swift,partial,340,39,301,25-29 31-42 44-46 48-50 53-102 104-132 136 138-140 153-157 180 184-188 190-305 307-321 323-333 335-344 370-374 376-380 382-392 394-404
-0135,PendingMessages/PendingUpdateMessageManager.swift,partial,163,43,120,26-30 32-36 46-50 60-62 66-67 78-79 83-87 89-146 148-156 184-194 203-207 209-213 215-219
-0135,PendingMessages/RequestEditMessage.swift,partial,460,305,155,60-98 112 121 128 131 136 143-145 172-177 180-181 200-201 219-220 222-223 266-267 269-270 290 297-298 304-328 330-354 356-380 382 386 394 410 413 419-420 424 458-459 480-481
-0136,PendingMessages/StandaloneSendMessage.swift,partial,908,492,416,64-66 76-79 89-92 165-166 168-180 182 188-189 191 198-199 204-205 208-209 215 225-226 242-285 318 338 354-389 405 416-418 442 444 449-466 472-489 505-506 511-513 516-517 525-526 529-530 541-542 544-545 547-548 551-557 560-561 566-567 578-579 581-582 584-585 588-592 595-596 601-613 615-639 641-660 662-663 670 672 688-689 709 717-719 737 743-749 756 762-774 782-783 788-789 793-795 798-799 810-811 814-821 832-836 845-868 877 913 917 934-940 954-955 967-974 981-1004 1026-1040 1042-1056
-0137,PendingMessages/StandaloneUploadedMedia.swift,partial,181,123,58,44 71 82-105 126-127 142 169 174-175 178-202 204
-0137,PendingMessages/UploadMediaToCloud.swift,partial,193,171,22,78 82 97-98 106 112 115 124-125 130 133 141 162-163 167-168 176 199 205 208 227-228
+0134,PendingMessages/PendingMessageUploadedContent.swift,partial,1530,1509,21,323-324 696 781 934 1032-1034 1044 1186 1207 1245 1294-1295 1305-1307 1477-1478 1494-1495
+0135,PendingMessages/PendingPeerMediaUploadManager.swift,partial,340,328,12,210 216 220-223 233 245 266 286 296-297
+0135,PendingMessages/PendingUpdateMessageManager.swift,all lines,163,163,0,
+0135,PendingMessages/RequestEditMessage.swift,partial,460,459,1,394
+0136,PendingMessages/StandaloneSendMessage.swift,partial,908,785,123,208-209 284 338 405 442 444 449-452 464-466 472-482 486-489 511-513 525-526 529-530 544-545 547-548 551-554 560-561 566-567 581-582 584-585 588-592 595-596 615-639 647-653 662-663 670 737 743-746 756 762-765 788-789 793-795 814-817 972-974 993-995 1035 1039 1051 1055
+0137,PendingMessages/StandaloneUploadedMedia.swift,partial,181,177,4,44 126-127 204
+0137,PendingMessages/UploadMediaToCloud.swift,partial,193,190,3,112 141 205
 0138,SecretChats/SecretChatEncryption.swift,partial,349,346,3,124 153 200
 0138,SecretChats/SecretChatEncryptionConfig.swift,partial,28,26,2,31-32
 0138,SecretChats/SecretChatFileReference.swift,all lines,9,9,0,
 0138,SecretChats/SecretChatIncomingEncryptedOperation.swift,all lines,18,18,0,
 0138,SecretChats/SecretChatLayerNegotiation.swift,all lines,54,54,0,
 0138,SecretChats/SecretChatOutgoingOperation.swift,all lines,25,25,0,
-0139,SecretChats/SecretChatRekeySession.swift,partial,144,135,9,83 114-115 117 132-136
+0139,SecretChats/SecretChatRekeySession.swift,partial,144,136,8,114-115 117 132-136
 0139,SecretChats/SetSecretChatMessageAutoremoveTimeoutInteractively.swift,all lines,34,34,0,
-0139,SecretChats/UpdateSecretChat.swift,partial,137,134,3,37 124-125
+0139,SecretChats/UpdateSecretChat.swift,partial,137,135,2,124-125
 0140,Settings/AccountWebBrowserSettings.swift,all lines,232,232,0,
-0140,Settings/AutodownloadSettings.swift,partial,40,39,1,12
-0140,Settings/AvailableColorOptions.swift,no hits,3,0,3,6-8
-0140,Settings/CacheStorageSettings.swift,no hits,26,0,26,5-17 19-31
-0140,Settings/ContentSettings.swift,partial,60,17,43,34-37 39-46 54-57 60-72 74-87
-0140,Settings/GlobalNotificationSettings.swift,partial,42,39,3,23 30 37
+0140,Settings/AutodownloadSettings.swift,all lines,40,40,0,
+0140,Settings/AvailableColorOptions.swift,all lines,3,3,0,
+0140,Settings/CacheStorageSettings.swift,all lines,26,26,0,
+0140,Settings/ContentSettings.swift,all lines,60,60,0,
+0140,Settings/GlobalNotificationSettings.swift,all lines,42,42,0,
 0141,Settings/LimitsConfiguration.swift,all lines,12,12,0,
-0141,Settings/LoggingSettings.swift,no hits,20,0,20,6-25
-0141,Settings/NetworkSettings.swift,partial,30,23,7,7-11 30-31
-0141,Settings/PeerContactSettings.swift,partial,102,72,30,95-124
-0141,Settings/PrivacySettings.swift,partial,331,240,91,15-17 19-27 45-66 164-218 389-390
-0141,Settings/ProxySettings.swift,partial,127,26,101,7-11 16 29 37 50-52 54-56 58-60 62-64 66-71 89-99 101-108 110-135 137-151 153-157 159-168
-0142,Settings/ReactionSettings.swift,partial,30,16,14,15-28
+0141,Settings/LoggingSettings.swift,all lines,20,20,0,
+0141,Settings/NetworkSettings.swift,all lines,30,30,0,
+0141,Settings/PeerContactSettings.swift,all lines,102,102,0,
+0141,Settings/PrivacySettings.swift,partial,331,329,2,389-390
+0141,Settings/ProxySettings.swift,all lines,127,127,0,
+0142,Settings/ReactionSettings.swift,all lines,30,30,0,
 0142,Settings/VoipConfiguration.swift,all lines,14,14,0,
-0143,State/AccountState.swift,partial,64,47,17,35-36 38-39 41-42 44-45 47-48 53-54 56-57 70 72 74
-0143,State/AccountStateEventHub.swift,partial,514,482,32,185-187 242-244 247-257 273-278 298-299 310-311 391-392 394-395 406
+0143,State/AccountState.swift,all lines,64,64,0,
+0143,State/AccountStateEventHub.swift,all lines,514,514,0,
 0143,State/AccountStateManager+BatchUpdates.swift,all lines,13,13,0,
 0143,State/AccountStateManager+Custom.swift,all lines,13,13,0,
 0143,State/AccountStateManager+DispatchEvents.swift,all lines,17,17,0,
-0143,State/AccountStateManager+FetchDifference.swift,partial,94,54,40,38-64 66-70 80-85 93-94
-0144,State/AccountStateManager+GapWait.swift,no hits,14,0,14,13-26
-0144,State/AccountStateManager+ProcessBatch.swift,partial,67,62,5,30-33 68
-0144,State/AccountStateManager+ReplayPrebuilt.swift,no hits,30,0,30,11-40
-0144,State/AccountStateManager+StateBarrier.swift,partial,29,24,5,14-15 28-29 35
-0145,State/AccountStateManager.swift,partial,1801,1611,190,65 75 181-182 421-423 504-506 548 574 609-626 681-688 697-706 749 759 763-780 822-823 837-838 848-851 879-880 975-976 996 1009 1016-1018 1026 1038-1047 1058-1061 1185-1186 1199-1203 1258 1552-1553 1567-1568 1645-1649 1653-1657 1697-1698 1769-1771 1786-1788 1809-1815 1828-1832 1834-1838 1890-1894 2023-2025 2041 2109 2112 2114-2116 2327-2355
-0146,State/AccountTaskManager.swift,partial,355,336,19,49 67-70 72-75 77-80 91 105 115-116 261-262
-0147,State/AccountViewTracker.swift,partial,2545,1384,1161,35-43 54-58 64-164 166-188 253 270-273 275-279 281 298 300 302-304 308-310 312 317 320-328 330-333 337-338 341-343 359 442-444 476-479 489 492-494 543-548 551-560 566-567 570-572 577-616 633-638 641-650 656-657 660-662 667-723 739-744 747-756 762-763 766-768 773-783 824 853 858-859 862 897-898 926-930 963 1033-1035 1037 1042-1043 1048-1049 1086-1087 1091 1100-1101 1139-1140 1144 1155-1156 1160-1163 1165 1178-1179 1185-1186 1194 1197 1218-1309 1311-1389 1391-1453 1505 1520-1521 1607 1622-1623 1675-1683 1687-1689 1692-1694 1696-1706 1708-1725 1727-1737 1786 1793 1797-1807 1816-1821 1835 1839-1849 1866-1942 1947-1977 1983-1984 1993-1996 2007-2008 2010-2012 2014 2025 2027 2030-2081 2094-2095 2113-2114 2119 2127-2128 2149 2178 2188-2261 2267-2268 2276-2277 2294-2295 2300-2305 2311-2312 2328-2329 2332-2380 2382-2430 2447 2464-2466 2484-2486 2495 2512-2513 2519-2520 2538-2541 2563-2564 2572-2573 2581-2582 2609-2610 2625-2626 2656 2677-2689 2691-2703 2716-2719 2721-2724 2731
-0148,State/AccumulatedPeersFullCopies.swift,partial,58,16,42,31-33 41-46 52-57 60-65 68-76 80-91
-0148,State/AppChangelog.swift,no hits,3,0,3,7-9
+0143,State/AccountStateManager+FetchDifference.swift,partial,94,93,1,58
+0144,State/AccountStateManager+GapWait.swift,all lines,14,14,0,
+0144,State/AccountStateManager+ProcessBatch.swift,all lines,67,67,0,
+0144,State/AccountStateManager+ReplayPrebuilt.swift,all lines,30,30,0,
+0144,State/AccountStateManager+StateBarrier.swift,all lines,29,29,0,
+0145,State/AccountStateManager.swift,partial,1801,1799,2,684-685
+0146,State/AccountTaskManager.swift,partial,355,351,4,91 105 115-116
+0147,State/AccountViewTracker.swift,partial,2545,2503,42,72 74 81 83-87 281 298 300 302-304 489 559-560 581 615-616 649-650 722-723 755-756 782-783 963 1037 1197 1890 2048-2049 2339-2340 2342-2343 2389-2390 2392-2393
+0148,State/AccumulatedPeersFullCopies.swift,all lines,58,58,0,
+0148,State/AppChangelog.swift,all lines,3,3,0,
 0148,State/AppChangelogState.swift,all lines,5,5,0,
 0148,State/AppConfiguration.swift,all lines,14,14,0,
-0148,State/AppLogEventCollection.swift,partial,122,74,48,84 98-103 113-153
-0148,State/AppUpdate.swift,partial,43,17,26,23-34 42-49 56-61
-0149,State/ApplyUpdateMessage.swift,partial,764,754,10,184-185 480-481 575-576 608 632-633 736
-0149,State/AroundHoleFillRange.swift,partial,19,18,1,18
-0149,State/AvailableMessageEffects.swift,partial,212,49,163,45-65 67-96 98-126 145-153 155-160 162-167 171-189 204 210-217 234-267
-0150,State/AvailableReactions.swift,partial,389,106,283,16-17 111-146 148-212 214-256 270-277 279-287 289-298 300-305 309-346 361 367-374 392-393 397-400 413-463
+0148,State/AppLogEventCollection.swift,all lines,122,122,0,
+0148,State/AppUpdate.swift,all lines,43,43,0,
+0149,State/ApplyUpdateMessage.swift,partial,764,758,6,575-576 608 632-633 736
+0149,State/AroundHoleFillRange.swift,all lines,19,19,0,
+0149,State/AvailableMessageEffects.swift,partial,212,211,1,115
+0150,State/AvailableReactions.swift,partial,389,380,9,16-17 240 392-393 397-400
 0150,State/CachedSentMediaReferences.swift,partial,39,38,1,51
-0151,State/CallSessionManager.swift,partial,1512,1486,26,446 467 474 577-580 623 651 742 762 780-781 908 969-970 977 1057 1063 1137 1269 1313 1348 1353 1433-1434
-0152,State/ChannelBoost.swift,partial,433,410,23,60 63 66 69 72 149-150 213 322 353-366
-0152,State/ChannelResetCoordinator.swift,partial,180,15,165,34 36-39 41-43 47-48 50 53 56-58 88-170 177-181 188-249
-0153,State/ChatHistoryPreloadManager.swift,partial,474,459,15,63-65 76-78 90-92 184 236 526 545 567-568
+0151,State/CallSessionManager.swift,partial,1512,1491,21,446 467 474 577-580 623 742 780-781 908 969-970 1137 1269 1313 1348 1353 1433-1434
+0152,State/ChannelBoost.swift,partial,433,415,18,149-150 213 322 353-366
+0152,State/ChannelResetCoordinator.swift,partial,180,172,8,150 153-154 159-160 190 239-240
+0153,State/ChatHistoryPreloadManager.swift,partial,474,469,5,90-92 526 545
 0153,State/CloudChatRemoveMessagesOperation.swift,partial,47,45,2,36-37
-0153,State/ConferenceCallE2EContext.swift,partial,426,413,13,100 202-203 231 237 268 281 339 362-364 410 429
-0154,State/ContactSyncManager.swift,partial,352,95,257,7-15 67-73 77 82-86 94-97 112 115-119 123-130 141-152 159-164 167-168 170-192 201-281 285-362 367-368 370-382
-0154,State/DeferredCloudIds.swift,partial,78,58,20,60-61 83-86 90-103
-0154,State/DifferenceChainLog.swift,partial,50,41,9,28-31 41-42 48-50
-0154,State/EmojiSearchCategories.swift,partial,181,69,112,71-74 76-87 89-94 96-101 116 122-129 153-227
-0154,State/Fetch.swift,partial,139,47,92,12-22 51-62 90-103 119-173
-0155,State/FetchChatList.swift,partial,549,528,21,51-52 370-372 385-386 420-428 577 616-617 650-651
+0153,State/ConferenceCallE2EContext.swift,partial,426,418,8,202-203 231 237 268 281 339 429
+0154,State/ContactSyncManager.swift,partial,352,344,8,68 149-150 174-175 179 225 232
+0154,State/DeferredCloudIds.swift,all lines,78,78,0,
+0154,State/DifferenceChainLog.swift,all lines,50,50,0,
+0154,State/EmojiSearchCategories.swift,all lines,181,181,0,
+0154,State/Fetch.swift,partial,139,138,1,152
+0155,State/FetchChatList.swift,partial,549,542,7,51-52 370-372 616-617
 0155,State/FetchSecretFileResource.swift,all lines,16,16,0,
-0155,State/ForeignFeedMark.swift,partial,42,29,13,31-34 57-58 62 68-70 72-74
-0155,State/ForumChannelState.swift,partial,9,3,6,9-11 13-15
+0155,State/ForeignFeedMark.swift,partial,42,39,3,72-74
+0155,State/ForumChannelState.swift,all lines,9,9,0,
 0155,State/ForumFillStoreFirst.swift,all lines,11,11,0,
-0155,State/ForumThreadInfoRetry.swift,partial,160,57,103,80-81 95-97 103-188 194-204 214
+0155,State/ForumThreadInfoRetry.swift,partial,160,159,1,131
 0156,State/ForumThreadResolutionGuard.swift,all lines,6,6,0,
-0156,State/HistoryAnchors.swift,partial,134,122,12,64-65 99 134-135 177 180-183 204 215
-0156,State/HistoryFillReconciliation.swift,partial,277,223,54,19 57 65 141-144 171-172 190 211-218 225 228 258 262-264 266-268 272-273 275-276 304-310 313-323 328 366-368 414
-0156,State/HistoryFillRequestRetry.swift,partial,34,32,2,59-60
-0157,State/HistoryViewStateValidation.swift,partial,1623,1408,215,64 66 93-94 96 98 107 109 124 211-212 253 273 286 342 365 447-448 452 544-547 560-561 580-600 610 638-640 681 692 722 737-741 743-747 761 790-794 796-800 807-808 810 835-839 841-845 847-851 855 858-859 861 960-961 975-976 991-992 1053-1054 1072-1073 1082 1089 1108-1109 1118 1146-1147 1151 1183 1192-1194 1199-1200 1202 1207-1208 1213-1215 1217-1218 1227-1228 1231-1232 1251-1252 1259-1260 1266-1270 1274-1275 1293-1294 1296-1297 1368 1452 1458-1461 1469 1487 1490-1491 1503-1504 1511-1512 1517-1518 1535-1536 1542-1543 1561-1565 1582-1585 1614-1615 1619-1620 1630 1632 1660-1662 1689-1692 1703-1704 1708 1710-1711 1719-1728 1743-1747 1766-1767 1772 1775 1784 1786
-0158,State/Holes.swift,partial,1839,1662,177,170-171 216 276-277 301-337 436 569 596 676-677 739 867 929 1013 1151-1153 1165-1167 1187-1188 1210-1212 1224-1226 1245-1249 1274-1276 1293-1295 1346-1348 1360-1362 1396-1399 1421-1423 1435-1437 1468-1470 1477-1481 1484-1487 1504 1527-1528 1554 1560 1578-1579 1610-1611 1636-1647 1710 1737 1741-1746 1762 1806-1810 1815-1823 1848-1849 1856-1857 1876-1889 1927-1930 1937-1941 1956-1957
+0156,State/HistoryAnchors.swift,all lines,134,134,0,
+0156,State/HistoryFillReconciliation.swift,partial,277,276,1,414
+0156,State/HistoryFillRequestRetry.swift,all lines,34,34,0,
+0157,State/HistoryViewStateValidation.swift,partial,1623,1582,41,64 66 93-94 96 98 107 109 560-561 580-600 638-640 681 722 810 861 1082 1089 1452
+0158,State/Holes.swift,partial,1839,1792,47,569 596 1151-1153 1165-1167 1210-1212 1224-1226 1274-1276 1293-1295 1346-1348 1360-1362 1396-1399 1421-1423 1435-1437 1468-1470 1484-1487 1848-1849 1856-1857
 0159,State/InitializeAccountAfterLogin.swift,all lines,18,18,0,
-0159,State/LaunchSyncTimeline.swift,partial,227,197,30,111-112 118 158 170-175 195-206 217 256-262
+0159,State/LaunchSyncTimeline.swift,partial,227,225,2,197 217
 0159,State/LeanSyncCoreSwitch.swift,partial,257,255,2,116 134
-0159,State/ManagedAccountPresence.swift,partial,72,59,13,29 49-53 65-66 68-72
+0159,State/ManagedAccountPresence.swift,partial,72,69,3,29 50 69
 0159,State/ManagedAnimatedEmojiUpdates.swift,all lines,82,82,0,
 0159,State/ManagedAppConfigurationUpdates.swift,all lines,87,87,0,
 0160,State/ManagedAutodownloadSettingsUpdates.swift,all lines,51,51,0,
-0160,State/ManagedAutoremoveMessageOperations.swift,partial,185,128,57,82-121 174-190
-0160,State/ManagedChatListHoles.swift,partial,195,107,88,11-12 23-27 30-33 53-54 57-71 74-75 82 86 96 116-120 125-128 131 140-142 147-183 196-197 205 209 219
-0160,State/ManagedCloudChatRemoveMessagesOperations.swift,partial,603,584,19,60-61 74 83 120-123 428-429 505 541 550-552 587 619-621
+0160,State/ManagedAutoremoveMessageOperations.swift,all lines,185,185,0,
+0160,State/ManagedChatListHoles.swift,partial,195,192,3,180-182
+0160,State/ManagedCloudChatRemoveMessagesOperations.swift,partial,603,590,13,120-121 428-429 505 541 550-552 587 619-621
 0161,State/ManagedConfigurationUpdates.swift,all lines,120,120,0,
-0161,State/ManagedConsumePersonalMessagesActions.swift,partial,675,657,18,26 148-151 199-202 407 413-418 434 521
+0161,State/ManagedConsumePersonalMessagesActions.swift,partial,675,661,14,26 148-149 199-200 407 413-418 434 521
 0161,State/ManagedEmojiGameUpdates.swift,all lines,81,81,0,
-0162,State/ManagedGlobalNotificationSettings.swift,partial,438,435,3,43 96-97
-0162,State/ManagedLocalInputActivities.swift,partial,176,129,47,72 94 117 119 121 123 125 127 129 131 133 135 137 140-141 148 151-158 164 166 170-171 182-183 186-187 189-190 192-202 204-205
-0162,State/ManagedLocalizationUpdatesOperations.swift,partial,298,288,10,60-61 74 99-102 232 312-313
-0163,State/ManagedMessageHistoryHoles.swift,partial,244,102,142,19-23 32-37 39-41 48-51 91 118 122-131 144-159 162-175 181-199 218-245 250-251 254-271 280-291 309-311
+0162,State/ManagedGlobalNotificationSettings.swift,all lines,438,438,0,
+0162,State/ManagedLocalInputActivities.swift,partial,176,174,2,140-141
+0162,State/ManagedLocalizationUpdatesOperations.swift,partial,298,293,5,99-100 232 312-313
+0163,State/ManagedMessageHistoryHoles.swift,partial,244,204,40,48-51 91 144-159 162-175 191 232-234 265
 0163,State/ManagedNotificationSettingsBehaviors.swift,partial,30,29,1,10
 0163,State/ManagedPeerColorUpdates.swift,partial,322,320,2,319 342
-0163,State/ManagedPeerTimestampAttributeOperations.swift,partial,91,84,7,23-25 69 79 90-91
-0163,State/ManagedPendingPeerNotificationSettings.swift,partial,254,247,7,97-98 254-258
-0164,State/ManagedPendingWalletTransferMessages.swift,partial,88,84,4,42-43 64 86
+0163,State/ManagedPeerTimestampAttributeOperations.swift,partial,91,90,1,69
+0163,State/ManagedPendingPeerNotificationSettings.swift,partial,254,252,2,97-98
+0164,State/ManagedPendingWalletTransferMessages.swift,partial,88,87,1,86
 0164,State/ManagedPremiumPromoConfigurationUpdates.swift,all lines,82,82,0,
-0164,State/ManagedProxyInfoUpdates.swift,partial,270,105,165,31-43 56-57 61-72 87-95 131-145 158-163 167-173 177-188 193-241 246-247 249-252 260-269 309 316-318 328-347
+0164,State/ManagedProxyInfoUpdates.swift,partial,270,267,3,40-41 309
 0164,State/ManagedRecentStickers.swift,all lines,474,474,0,
-0165,State/ManagedSecretChatOutgoingOperations.swift,partial,2160,2117,43,101-102 174-177 215-216 234 273 275 289 349 406-409 426-429 446-449 466-469 781 836 891 1688-1690 1703 1715-1717 1720-1722 2030
+0165,State/ManagedSecretChatOutgoingOperations.swift,partial,2160,2126,34,174-175 215-216 273 275 289 406-409 426-429 446-449 466-469 781 836 891 1703 1715-1717 1720-1722 2030
 0166,State/ManagedServiceViews.swift,all lines,17,17,0,
-0166,State/ManagedSynchronizeAppLogEventsOperations.swift,partial,134,33,101,21-30 43-47 50-57 62 68-75 79 85-91 93-102 106-156
-0166,State/ManagedSynchronizeChatInputStateOperations.swift,partial,335,185,150,40-42 46 66-74 93-94 106-129 143 152-155 158-159 186 197-200 215-220 224-276 280-285 287-288 292-293 304-312 323-331 334-339 347-348 350-351 354-355
-0166,State/ManagedSynchronizeConsumeMessageContentsOperations.swift,partial,149,143,6,60-61 107-110
-0166,State/ManagedSynchronizeEmojiKeywordsOperations.swift,partial,233,54,179,18-27 32-35 39 52-66 74-79 90 94-109 118 125-129 131-250
-0166,State/ManagedSynchronizeGroupMessageStats.swift,partial,179,107,72,21-24 65 72-73 78-79 99 128-160 169-170 176 182-207
+0166,State/ManagedSynchronizeAppLogEventsOperations.swift,partial,134,132,2,62 79
+0166,State/ManagedSynchronizeChatInputStateOperations.swift,partial,335,333,2,152-153
+0166,State/ManagedSynchronizeConsumeMessageContentsOperations.swift,partial,149,147,2,107-108
+0166,State/ManagedSynchronizeEmojiKeywordsOperations.swift,partial,233,231,2,100-101
+0166,State/ManagedSynchronizeGroupMessageStats.swift,partial,179,177,2,149-150
 0167,State/ManagedSynchronizeGroupedPeersOperations.swift,partial,149,148,1,148
-0167,State/ManagedSynchronizeInstalledStickerPacksOperations.swift,partial,770,755,15,59-60 82 131-134 586 640 649 741-742 748 829 836
-0168,State/ManagedSynchronizeMarkAllUnseenPersonalMessagesOperations.swift,partial,337,135,202,17-26 31-34 38 51-66 86 90-104 113 129 132 146-164 169-189 206 210-224 233 240-257 274 278-292 301 308-325 327-368
-0168,State/ManagedSynchronizeMarkFeaturedStickerPacksAsSeenOperations.swift,partial,126,120,6,60-61 109-112
+0167,State/ManagedSynchronizeInstalledStickerPacksOperations.swift,partial,770,760,10,131-132 586 640 649 741-742 748 829 836
+0168,State/ManagedSynchronizeMarkAllUnseenPersonalMessagesOperations.swift,partial,337,330,7,95-96 171 215-216 283-284
+0168,State/ManagedSynchronizeMarkFeaturedStickerPacksAsSeenOperations.swift,partial,126,124,2,109-110
 0168,State/ManagedSynchronizePeerReadStates.swift,partial,157,153,4,45 102 115 126
-0168,State/ManagedSynchronizePeerStoriesOperations.swift,partial,122,103,19,18 26-28 68-69 80-85 106-107 109-112 137
-0169,State/ManagedSynchronizePinnedChatsOperations.swift,partial,425,410,15,59-60 74 105-109 150-151 276-277 379-380 411
-0169,State/ManagedSynchronizeRecentlyUsedMediaOperations.swift,partial,191,187,4,115-116 183-184
-0169,State/ManagedSynchronizeSavedGifsOperations.swift,partial,174,165,9,60-61 81 106-109 174-175
-0169,State/ManagedSynchronizeSavedStickersOperations.swift,partial,174,165,9,60-61 81 106-109 174-175
-0169,State/ManagedSynchronizeViewStoriesOperations.swift,partial,130,99,31,18 26-29 43-45 48 69-70 81-86 97 107-108 110-113 116-117 137 141-142 144-145
+0168,State/ManagedSynchronizePeerStoriesOperations.swift,partial,122,119,3,109-110 137
+0169,State/ManagedSynchronizePinnedChatsOperations.swift,partial,425,419,6,105-107 276-277 411
+0169,State/ManagedSynchronizeRecentlyUsedMediaOperations.swift,partial,191,189,2,115-116
+0169,State/ManagedSynchronizeSavedGifsOperations.swift,partial,174,172,2,106-107
+0169,State/ManagedSynchronizeSavedStickersOperations.swift,partial,174,172,2,106-107
+0169,State/ManagedSynchronizeViewStoriesOperations.swift,partial,130,128,2,110-111
 0170,State/ManagedVoipConfigurationUpdates.swift,all lines,22,22,0,
 0170,State/ManagedWebBrowserSettingsUpdates.swift,all lines,9,9,0,
-0170,State/MessageCounterConfirmation.swift,partial,246,26,220,22-28 41 83 86 92-120 123-152 154-168 171-190 192-197 199-218 220-286 290-309 311-313
-0170,State/MessageCounterExecutors.swift,partial,492,487,5,147 186 295 509 515
-0170,State/MessageCounterMembership.swift,partial,70,37,33,29-48 58 61 80-90
-0171,State/MessageCounterReadAll.swift,partial,183,26,157,6-32 39-55 59-64 70-78 83-104 108-110 124-125 141-142 159 165-191 195-235
-0171,State/MessageCounterScreens.swift,partial,214,59,155,22-23 25 27 29 61-62 67-74 77-84 87-98 111 121 129-136 145 153-154 156-160 164-176 179-233 235-251 253-262 265-271
-0171,State/MessageCounterWrites.swift,partial,212,165,47,56 106 126 129-130 133-135 184 208-209 211-225 239 242-243 257-259 270 276-277 286-295 314 328
-0171,State/MessageMediaPreuploadManager+Media.swift,partial,42,23,19,26-36 39-41 46 50 58-60
-0171,State/MessageMediaPreuploadManager.swift,partial,154,105,49,11 39-41 47 53-60 68-71 99 112-139 150-152
-0172,State/MessageReactions.swift,partial,1011,791,220,17 19 69-70 80-95 103-104 138 249-253 330 333 353 356 410-498 511-513 560-571 598-601 619 642 646-676 685 716-738 755-759 793-807 875 937 1129
-0172,State/MessageWidgetStoreUpdates.swift,partial,23,21,2,27-28
-0173,State/NonMemberChannelReadState.swift,partial,51,31,20,26 43-49 64-67 89-96
-0173,State/PaidMessages.swift,partial,333,330,3,125 326-327
-0173,State/PeerInputActivity.swift,partial,131,42,89,10-13 18-20 22-55 57 59-66 88 90 92 96 98 100 102 104 106 108 112-114 121 123 125 129-130 132-133 135-136 138 140-141 145 147 149-154 156-157 159 161 163 165
-0173,State/PeerInputActivityManager.swift,partial,396,305,91,45-67 76-83 109-125 149 164 221-238 242-243 249 264 278 307 317 330 332 338-339 362-368 378 386 392-393 402
-0174,State/PendingMessageManager.swift,partial,2279,1496,783,17-20 41 43 45 49 53 57 97-98 110 112 116 118 120 147 150 153 171-177 186 221-226 260-262 302 314-315 325 334 350 353 370 373 376-384 388-390 395-409 426 479-498 523-524 536 540-543 611 662 671 684 689-777 813 859 865 870-871 877-878 882-889 894 900-907 955 957 963-965 967-969 975-977 979-981 983-985 1001-1004 1026-1040 1043-1045 1071 1118-1126 1133-1140 1172 1177 1191-1198 1203-1204 1220 1230 1237-1241 1270-1271 1274 1278 1289-1294 1299-1303 1311 1332-1334 1351-1352 1355 1362-1370 1374-1380 1388-1390 1393-1394 1403-1404 1406-1407 1413-1415 1421-1423 1434-1435 1459 1464-1465 1470-1478 1486 1488-1489 1503-1504 1511-1518 1522-1528 1532-1534 1546-1553 1595-1617 1626-1628 1637-1639 1649 1651 1686-1687 1691-1706 1708-1715 1722 1755-1757 1786 1811 1815-1818 1845-1847 1850-1851 1861-1862 1883-1890 1892-1895 1897-1898 1903 1920-1921 1925-2001 2003-2053 2061-2087 2094-2096 2100-2106 2109-2110 2118-2119 2129-2131 2136-2137 2144 2148 2150-2152 2156 2178-2179 2183-2207 2216 2218 2228 2235-2236 2240-2241 2266-2308 2317 2343-2351 2360 2388-2419
+0170,State/MessageCounterConfirmation.swift,partial,246,240,6,141 164 208 223 275 297
+0170,State/MessageCounterExecutors.swift,partial,492,490,2,147 186
+0170,State/MessageCounterMembership.swift,all lines,70,70,0,
+0171,State/MessageCounterReadAll.swift,all lines,183,183,0,
+0171,State/MessageCounterScreens.swift,partial,214,210,4,157 182 238 256
+0171,State/MessageCounterWrites.swift,partial,212,211,1,212
+0171,State/MessageMediaPreuploadManager+Media.swift,partial,42,41,1,32
+0171,State/MessageMediaPreuploadManager.swift,partial,154,149,5,47 54 150-152
+0172,State/MessageReactions.swift,partial,1011,1005,6,598-599 664-665 937 1129
+0172,State/MessageWidgetStoreUpdates.swift,all lines,23,23,0,
+0173,State/NonMemberChannelReadState.swift,all lines,51,51,0,
+0173,State/PaidMessages.swift,partial,333,331,2,326-327
+0173,State/PeerInputActivity.swift,partial,131,127,4,50 53 64-65
+0173,State/PeerInputActivityManager.swift,partial,396,392,4,222 232 307 317
+0174,State/PendingMessageManager.swift,partial,2279,2202,77,314-315 481 714 813 859 865 1220 1351-1352 1403-1404 1406-1407 1413-1415 1549 1626-1628 2003-2053 2136-2137 2148 2152 2156
 0175,State/PendingMessageReferences.swift,all lines,40,40,0,
-0175,State/PendingThreadReads.swift,partial,154,144,10,72 89 167 175-181
+0175,State/PendingThreadReads.swift,partial,154,147,7,175-181
 0175,State/PinnedChatsServerWrite.swift,partial,81,78,3,77 111 116
-0175,State/PremiumRequiredToContact.swift,partial,78,20,58,25-47 55 60-62 68-98
+0175,State/PremiumRequiredToContact.swift,all lines,78,78,0,
 0176,State/ProcessSecretChatIncomingDecryptedOperations.swift,partial,1589,1564,25,216-217 230-231 247 249 359-360 363-364 367 399-401 753-763
 0177,State/ProcessSecretChatIncomingEncryptedOperations.swift,partial,136,132,4,77 90 135-136
-0177,State/ProvedHistoryIndexSwitch.swift,partial,104,70,34,30-32 34-36 38-42 44-48 52-59 64 122-127 133 144 168
-0177,State/ProvedHistoryWrites.swift,partial,299,267,32,85-91 130 172 176 245 275-276 339 384 430-434 437-440 447-454
-0177,State/ProvedHistoryWritesSwitch.swift,partial,70,41,29,31-33 35-37 39-43 45-49 53-60 65 73 96 99-100
-0177,State/PtsTotalLimit.swift,partial,16,8,8,23 29-35
+0177,State/ProvedHistoryIndexSwitch.swift,all lines,104,104,0,
+0177,State/ProvedHistoryWrites.swift,partial,299,294,5,90-91 130 275-276
+0177,State/ProvedHistoryWritesSwitch.swift,all lines,70,70,0,
+0177,State/PtsTotalLimit.swift,all lines,16,16,0,
 0177,State/ReadStateRequestRetry.swift,all lines,28,28,0,
 0178,State/RefreshOutcome.swift,all lines,17,17,0,
-0178,State/ReindexUnreadCounters.swift,partial,25,20,5,24-27 38
-0178,State/ResetState.swift,partial,726,706,20,68-70 156 262 468-469 479-480 487 490 507-508 515-516 589 760-761 765-766
-0178,State/RestoreFetchedDrafts.swift,partial,106,45,61,15-18 21-73 77 119-120 122
+0178,State/ReindexUnreadCounters.swift,all lines,25,25,0,
+0178,State/ResetState.swift,partial,726,720,6,487 490 507-508 515-516
+0178,State/RestoreFetchedDrafts.swift,all lines,106,106,0,
 0178,State/RetryingOnError.swift,partial,44,43,1,24
-0179,State/SavedMessageTags.swift,partial,201,104,97,101-105 135-224 233-234
-0179,State/Serialization.swift,partial,297,199,98,11-12 112-113 130-184 205-243
-0179,State/ServerMessageMerge.swift,partial,88,58,30,40-44 50-51 60 62-63 72-84 96-102
-0179,State/ServerReadStateWrite.swift,partial,47,45,2,18 59
-0179,State/StateSyncDebugSettings.swift,no hits,22,0,22,14-16 18-20 22-26 28-32 36-41
-0180,State/StickerManagement.swift,partial,376,83,293,13-20 22-29 32-39 41-51 64-139 141-269 271-289 291-321 356-357 370
-0180,State/StoredMessageConfirmation.swift,partial,292,249,43,51-56 76-78 80-83 85-88 117-119 151 155-156 161 171-172 208 212-213 218 228-229 276 285-286 288-289 292-293 316 386 389 398
-0180,State/StoredMessageConfirmationDeletionReporters.swift,partial,40,37,3,46 78-79
-0180,State/SynchronizeAppLogEventsOperation.swift,partial,91,67,24,35-37 82-102
-0180,State/SynchronizeAutosaveItemOperations.swift,no hits,57,0,57,10-13 19-22 24-32 34-36 39-44 46-51 53-72 74-78
-0180,State/SynchronizeChatInputStateOperation.swift,partial,38,22,16,10-20 23 27 33-34 38
+0179,State/SavedMessageTags.swift,partial,201,200,1,141
+0179,State/Serialization.swift,partial,297,283,14,11-12 112-113 155-156 161-162 166 227-228 233-234 237
+0179,State/ServerMessageMerge.swift,all lines,88,88,0,
+0179,State/ServerReadStateWrite.swift,all lines,47,47,0,
+0179,State/StateSyncDebugSettings.swift,all lines,22,22,0,
+0180,State/StickerManagement.swift,partial,376,366,10,32-39 257-258
+0180,State/StoredMessageConfirmation.swift,partial,292,291,1,386
+0180,State/StoredMessageConfirmationDeletionReporters.swift,all lines,40,40,0,
+0180,State/SynchronizeAppLogEventsOperation.swift,all lines,91,91,0,
+0180,State/SynchronizeAutosaveItemOperations.swift,all lines,57,57,0,
+0180,State/SynchronizeChatInputStateOperation.swift,all lines,38,38,0,
 0181,State/SynchronizeConsumeMessageContentsOperation.swift,partial,14,12,2,12-13
-0181,State/SynchronizeEmojiKeywordsOperation.swift,partial,16,12,4,12-14 17
+0181,State/SynchronizeEmojiKeywordsOperation.swift,all lines,16,16,0,
 0181,State/SynchronizeGroupedPeersOperation.swift,all lines,31,31,0,
 0181,State/SynchronizeInstalledStickerPacksOperation.swift,partial,148,143,5,48-49 165 181-182
 0181,State/SynchronizeLocalizationUpdatesOperation.swift,all lines,16,16,0,
-0181,State/SynchronizeMarkAllUnseenPersonalMessagesOperation.swift,partial,65,39,26,14-22 25 28 41-44 64-72 75 78
-0182,State/SynchronizePeerReadState.swift,partial,454,411,43,52-53 103 137-138 174-188 190-201 274 342 344-345 376 378-379 408 449-451
+0181,State/SynchronizeMarkAllUnseenPersonalMessagesOperation.swift,all lines,65,65,0,
+0182,State/SynchronizePeerReadState.swift,partial,454,414,40,103 137-138 174-188 190-201 274 342 344-345 376 378-379 449-451
 0182,State/SynchronizeRecentlyUsedMediaOperations.swift,all lines,50,50,0,
 0182,State/SynchronizeSavedGifsOperation.swift,all lines,84,84,0,
-0182,State/SynchronizeSavedStickersOperation.swift,partial,155,154,1,79
-0183,State/TranscriptionModels.swift,partial,285,96,189,23-25 45-49 51-58 60-75 93-98 100-106 108-114 116-118 123-130 140-142 160 168-175 181-187 189-191 193-208 211-215 229-231 233-239 241-248 250-256 264-296 320-329 354-355 363-368 378-384
-0183,State/TypingDraftStop.swift,partial,110,17,93,21-49 55-67 74-75 92-140
-0183,State/UnauthorizedAccountStateManager.swift,partial,75,64,11,14-15 21-25 33-34 39 98
-0183,State/UpdateGroup.swift,partial,207,187,20,24 39 54 70 72 100-101 110-111 127-128 185-190 240 251-252
-0183,State/UpdateMessageService.swift,partial,67,53,14,22-24 30-34 61 75-79
+0182,State/SynchronizeSavedStickersOperation.swift,all lines,155,155,0,
+0183,State/TranscriptionModels.swift,partial,285,282,3,71 160 379
+0183,State/TypingDraftStop.swift,all lines,110,110,0,
+0183,State/UnauthorizedAccountStateManager.swift,all lines,75,75,0,
+0183,State/UpdateGroup.swift,all lines,207,207,0,
+0183,State/UpdateMessageService.swift,all lines,67,67,0,
 0184,State/UpdatesApiUtils.swift,all lines,776,776,0,
 0184,State/UserLimitsConfiguration.swift,all lines,120,120,0,
-0185,State/WidgetPublicDataPolling.swift,partial,261,126,135,202 205 210-251 253-268 270-316 320-347
+0185,State/WidgetPublicDataPolling.swift,partial,261,258,3,272 297 312
 0186,State/Core/LeanSyncCore.swift,partial,22,19,3,16 21-22
-0186,State/Core/SyncCoreChannelExecutors.swift,partial,524,389,135,30-34 56 60 70-71 76-83 88-99 112-113 118-139 160 173 194-195 201-203 228 243 256 305-306 313-314 333 365 420 425-426 436 444-447 452 458 477-480 485-486 489 492 498-503 508-513 520-521 523-524 534 547 553-554 574-599 607-608
-0186,State/Core/SyncCoreChatListExecutors.swift,partial,166,7,159,28-33 35-38 41-49 70-78 83-85 89-124 132-223
-0186,State/Core/SyncCoreContent.swift,partial,178,165,13,118 129 148-149 151-152 193 201 203 205 207 232-233
-0187,State/Core/SyncCoreCounterExecutors.swift,partial,201,188,13,129 171-172 178 193-194 234-239 252
-0187,State/Core/SyncCoreExecutors.swift,partial,675,587,88,32 74-75 166 188 259-260 292 295-296 308-309 313-316 323 335 341-342 357-361 395 398-399 405-408 420-431 452 470-495 537-539 564 570-571 583 592 605 609-610 784-787 809-810
-0188,State/Core/SyncCoreHistoryExecutors.swift,partial,391,353,38,60-63 105 215 233 252 255 260 362-363 385-386 420-422 433-443 467 469 483 495-497 511-512 517-518
-0189,State/Core/SyncCoreHost.swift,partial,2159,1815,344,429 432 486-487 602 654-671 675-680 691-708 712-717 732 758-760 862 877 884-890 897 920-921 971 1035 1039-1042 1045-1048 1057-1060 1127 1137 1154-1155 1161-1167 1171-1173 1175 1186-1198 1200-1212 1243-1247 1254 1258 1262-1263 1267-1275 1278-1285 1288-1290 1295-1306 1323 1375 1399-1411 1413-1448 1453 1474 1512 1562 1599 1630 1650 1690 1702 1716 1766 1841 1853 1858-1860 1865 1926-1928 1988 1996 2002-2008 2013 2018-2024 2029 2038 2047 2052-2058 2063 2094-2098 2123 2137-2161 2163-2186 2198 2206 2242 2250-2254 2276 2309 2341-2342 2397 2411-2413 2463 2471 2479 2488 2497 2506 2549 2596-2597
-0190,State/Core/SyncCoreHost2.swift,partial,2015,1219,796,39 41 43 45 51 59-84 93 95 97 99 103 105 376-377 420-421 455-474 566-583 587-592 603-620 624-629 641-654 659-666 668-674 751-757 762-773 777-784 787-793 797-804 810-812 816-818 820-840 843-853 856-867 871-882 885-894 897-909 916-928 931-962 964-977 979-1009 1012-1015 1018-1031 1033-1071 1073-1085 1087-1099 1112-1114 1117-1119 1122-1124 1130-1134 1141 1145 1149-1150 1154-1162 1165-1172 1175-1176 1181-1189 1200 1241-1242 1246-1258 1260-1287 1289-1301 1313 1325 1332 1351 1363-1366 1401 1438 1469 1489 1517 1526-1532 1540 1569-1570 1624 1668 1670 1672 1674 1676 1680 1682 1684 1712 1714-1717 1719 1736-1737 1772 1780 1785-1791 1793-1799 1801-1807 1809-1815 1820 1828 1833-1839 1844 1852 1876 1904 1945 1962 1974-2022 2024-2040 2042-2057 2059-2071 2102-2103 2105-2109 2124-2125 2139 2141-2142 2144-2145 2168-2169 2207-2209 2331-2341 2389-2394 2396-2401 2403-2408 2410-2415 2417-2422 2428 2431-2436 2438-2443 2449 2456
-0191,State/Core/SyncCoreHosting.swift,partial,21,12,9,108-110 112-114 120-122
-0191,State/Core/SyncCoreOutboxExecutors.swift,partial,342,313,29,39-40 67-68 155 159 165 184 186 222-223 236 240 245-250 258 327-329 379-380 391 427 435 449
-0191,State/Core/SyncCoreReadStateExecutors.swift,partial,386,371,15,60-61 80 150 158 265 346-348 386-388 457 465 475
-0192,State/Core/SyncCoreRecorder.swift,partial,208,179,29,46-48 66-68 83-91 109 121-125 131 133 146 148 235 237 264 266
-0192,State/Core/SyncCoreRefresh.swift,partial,200,119,81,28-30 53-72 98 112 121-122 148-149 151 153 155 157 161 163 167 169 171 173 175 177 179 181 183 185 187 189 191 193 195 197 199 201 203 205 207 209 211 213 215 217 219 221 223 225 227 229-232 234 236-239 241-244 246 248
-0193,State/Core/SyncCoreRefs.swift,partial,549,77,472,41-43 46-48 69-72 74-77 79-81 85-98 100-113 126-135 147-165 167-184 194-196 214 218 226-228 235 243-244 249-309 325-328 335-340 342-353 358-464 470-508 513-618 621-651 657 660-661
-0193,State/Core/SyncCoreTopicListExecutors.swift,no hits,229,0,229,21-26 28-31 33-35 37-39 42-46 60-66 71-92 97-130 135-214 221-285
-0194,State/Sync/ChannelPolling.swift,partial,658,119,539,13 28 39-81 83-108 110-114 116-146 155-165 168-333 336-369 395-402 423-429 433 441-443 469-470 477-480 482-485 492-495 502-582 589 607-712
+0186,State/Core/SyncCoreChannelExecutors.swift,partial,524,520,4,446-447 607-608
+0186,State/Core/SyncCoreChatListExecutors.swift,partial,166,164,2,137-138
+0186,State/Core/SyncCoreContent.swift,all lines,178,178,0,
+0187,State/Core/SyncCoreCounterExecutors.swift,partial,201,199,2,171-172
+0187,State/Core/SyncCoreExecutors.swift,partial,675,668,7,259-260 537-539 809-810
+0188,State/Core/SyncCoreHistoryExecutors.swift,partial,391,388,3,495-497
+0189,State/Core/SyncCoreHost.swift,partial,2159,2144,15,1297 1599 2063 2250-2254 2341-2342 2411-2413 2596-2597
+0190,State/Core/SyncCoreHost2.swift,partial,2015,1948,67,1241-1242 1282-1283 1438 1569-1570 1668 1670 1672 1674 1676 1680 1682 1736-1737 1844 1876 1962 2015-2016 2035-2036 2052-2053 2066-2067 2102-2103 2105-2109 2124-2125 2141-2142 2144-2145 2168-2169 2207-2209 2337-2338 2389-2394 2400 2407 2414 2421 2428 2431-2436 2442 2449 2456
+0191,State/Core/SyncCoreHosting.swift,partial,21,18,3,108-110
+0191,State/Core/SyncCoreOutboxExecutors.swift,all lines,342,342,0,
+0191,State/Core/SyncCoreReadStateExecutors.swift,partial,386,382,4,265 386-388
+0192,State/Core/SyncCoreRecorder.swift,all lines,208,208,0,
+0192,State/Core/SyncCoreRefresh.swift,partial,200,197,3,112 121-122
+0193,State/Core/SyncCoreRefs.swift,partial,549,545,4,481-482 539 569
+0193,State/Core/SyncCoreTopicListExecutors.swift,all lines,229,229,0,
+0194,State/Sync/ChannelPolling.swift,partial,658,650,8,229-230 307-308 623 625 684-685
 0194,State/Sync/DifferenceOutcome.swift,omitted,,,,
-0194,State/Sync/DifferencePolicy.swift,partial,182,121,61,74-77 92-95 117 140-145 160 178 181-182 188-191 201-202 210-213 226-230 238-242 244-258 266-272
-0194,State/Sync/FinalStateReplayer.swift,partial,17,12,5,16-18 40-41
+0194,State/Sync/DifferencePolicy.swift,all lines,182,182,0,
+0194,State/Sync/FinalStateReplayer.swift,all lines,17,17,0,
 0195,State/Sync/StateOperationQueue.swift,partial,238,215,23,223-224 297-299 307-309 316-318 325-327 334-336 346-348 355-357
 0195,State/Sync/StateReplay+Calls.swift,partial,91,90,1,69
-0195,State/Sync/StateReplay+ChatList.swift,partial,194,180,14,12-14 22-23 27 157 190-196
-0196,State/Sync/StateReplay+Finalize.swift,partial,678,400,278,20-21 23-27 36-37 57-76 79-80 113-276 285 314 367-368 389-396 424-425 437-462 474-480 483-487 493 539-541 549-551 575-584 587-590 643 656 679-680 686-688 693 749-750
-0197,State/Sync/StateReplay+Messages.swift,partial,607,558,49,42-45 68 104-106 110-122 195-196 206-209 213-214 228 253 282 382-383 445-447 450-451 540-542 553-555 564-565 595-596
+0195,State/Sync/StateReplay+ChatList.swift,all lines,194,194,0,
+0196,State/Sync/StateReplay+Finalize.swift,partial,678,673,5,262-265 693
+0197,State/Sync/StateReplay+Messages.swift,all lines,607,607,0,
 0197,State/Sync/StateReplay+Payments.swift,all lines,32,32,0,
-0197,State/Sync/StateReplay+Peers.swift,partial,75,69,6,30-33 83-84
-0197,State/Sync/StateReplay+ReadStates.swift,partial,143,61,82,25-33 37-54 66-67 86-89 95-96 102-104 114-125 127-152 154-156 158-160
+0197,State/Sync/StateReplay+Peers.swift,partial,75,73,2,83-84
+0197,State/Sync/StateReplay+ReadStates.swift,partial,143,141,2,95-96
 0197,State/Sync/StateReplay+SecretChats.swift,all lines,13,13,0,
-0197,State/Sync/StateReplay+Settings.swift,partial,120,113,7,38 52-53 64-65 126-127
-0198,State/Sync/StateReplay+StateAdvance.swift,partial,46,36,10,23 51-57 63-64
-0198,State/Sync/StateReplay+Stories.swift,partial,39,34,5,44-48
-0198,State/Sync/StateReplay+Threads.swift,partial,144,58,86,14-64 67-69 74-93 114 148-149 154-162
-0198,State/Sync/StateReplay+Typing.swift,partial,59,57,2,21-22
-0198,State/Sync/StateReplay.swift,partial,513,462,51,10-39 59 62 430 450 454-459 465 467 469 471 513 603 605 607 694-695 699
+0197,State/Sync/StateReplay+Settings.swift,all lines,120,120,0,
+0198,State/Sync/StateReplay+StateAdvance.swift,all lines,46,46,0,
+0198,State/Sync/StateReplay+Stories.swift,all lines,39,39,0,
+0198,State/Sync/StateReplay+Threads.swift,partial,144,142,2,148-149
+0198,State/Sync/StateReplay+Typing.swift,all lines,59,59,0,
+0198,State/Sync/StateReplay.swift,all lines,513,513,0,
 0198,State/Sync/StateReplayBatching.swift,all lines,76,76,0,
 0199,State/Sync/StateReplayPolicy.swift,all lines,16,16,0,
-0199,State/Sync/StateReplayPrepass.swift,partial,183,138,45,44-47 61-62 64-65 68 102-103 114-115 121-122 134-140 165-183 197 203 209 220
-0199,State/Sync/StateReplayVerification.swift,partial,77,65,12,36-38 46-48 52 54 94-95 106-107
+0199,State/Sync/StateReplayPrepass.swift,all lines,183,183,0,
+0199,State/Sync/StateReplayVerification.swift,all lines,77,77,0,
 0199,State/Sync/StoreMessage+Updating.swift,all lines,3,3,0,
-0199,State/Sync/SyncChannelRecovery.swift,partial,236,135,101,54-55 59-61 75-80 87-88 99-100 144-177 212-216 220-242 244 250-267 274-275 287-288 294
-0199,State/Sync/SyncDifference.swift,partial,87,73,14,54-55 64-67 69-72 82-83 90-91
-0200,State/Sync/SyncResolve.swift,partial,1142,1076,66,83-84 108-111 565 608 660-671 731-732 805 831-865 878-879 912 922 955-956 1051-1052
-0201,State/Sync/SyncSequencing.swift,partial,137,116,21,80-81 100-115 145 148 165
-0201,State/Sync/SyncSnapshot.swift,partial,532,455,77,21 39-48 121 134-135 138-139 182-188 240 260 268-269 285-286 305 309-318 333-335 339-341 349-351 356-358 361 391 411 418-425 440 443 473-474 479-483 496-497 523-524 542
-0201,State/Sync/UpdateInterpreter+Bots.swift,partial,57,55,2,55-56
+0199,State/Sync/SyncChannelRecovery.swift,all lines,236,236,0,
+0199,State/Sync/SyncDifference.swift,partial,87,85,2,54-55
+0200,State/Sync/SyncResolve.swift,partial,1142,1139,3,608 1051-1052
+0201,State/Sync/SyncSequencing.swift,partial,137,134,3,145 148 165
+0201,State/Sync/SyncSnapshot.swift,partial,532,526,6,268-269 305 361 391 411
+0201,State/Sync/UpdateInterpreter+Bots.swift,all lines,57,57,0,
 0201,State/Sync/UpdateInterpreter+Calls.swift,all lines,44,44,0,
-0201,State/Sync/UpdateInterpreter+Channels.swift,partial,197,148,49,36-46 56-57 81-82 85-86 102-105 107-110 117-118 121-122 124-125 141-143 153 170-171 175-178 180-183 218-219 222-223
+0201,State/Sync/UpdateInterpreter+Channels.swift,all lines,197,197,0,
 0201,State/Sync/UpdateInterpreter+ChatList.swift,all lines,71,71,0,
-0202,State/Sync/UpdateInterpreter+Messages.swift,partial,307,286,21,91-94 96-99 112-115 117-120 145-146 229-231
-0202,State/Sync/UpdateInterpreter+Payments.swift,partial,74,70,4,81-84
-0202,State/Sync/UpdateInterpreter+Peers.swift,partial,229,210,19,31 124 136 161-162 171-172 181-182 195-196 201 209 215-216 236-237 244-245
-0202,State/Sync/UpdateInterpreter+ReadStates.swift,partial,79,21,58,22 32-39 46-49 51-54 56-73 75-78 80-82 84-93 96-98 102-104
+0202,State/Sync/UpdateInterpreter+Messages.swift,all lines,307,307,0,
+0202,State/Sync/UpdateInterpreter+Payments.swift,all lines,74,74,0,
+0202,State/Sync/UpdateInterpreter+Peers.swift,partial,229,227,2,215-216
+0202,State/Sync/UpdateInterpreter+ReadStates.swift,all lines,79,79,0,
 0202,State/Sync/UpdateInterpreter+Settings.swift,all lines,108,108,0,
 0202,State/Sync/UpdateInterpreter+Stories.swift,all lines,12,12,0,
 0203,State/Sync/UpdateInterpreter+Typing.swift,all lines,95,95,0,
-0203,State/Sync/UpdateInterpreter.swift,partial,487,445,42,19-20 26-27 40-41 52 64-65 74-75 79 88-89 135 173-175 178-180 240-242 278-281 334 338 340 342 378 380 402 404 483 485 524 533 535 538
-0204,Statistics/MessageStatistics.swift,partial,186,177,9,69-70 75-79 130-131
-0205,Statistics/PeerStatistics.swift,partial,994,967,27,313-314 426 441 456 471 486 501 516 531 546 561 576 591 822-823 905 920 935 950 965 980 995 1010 1142 1145-1146
+0203,State/Sync/UpdateInterpreter.swift,all lines,487,487,0,
+0204,Statistics/MessageStatistics.swift,partial,186,182,4,69-70 130-131
+0205,Statistics/PeerStatistics.swift,partial,994,987,7,313-314 822-823 1142 1145-1146
 0206,Statistics/PollStatistics.swift,partial,153,150,3,48-49 133
-0206,Statistics/StarsRevenueStatistics.swift,partial,449,372,77,136-143 190-191 259-262 280-284 416-419 427-465 534-548
-0207,Statistics/StoryStatistics.swift,partial,369,362,7,54-55 66-67 97-98 375
+0206,Statistics/StarsRevenueStatistics.swift,partial,449,447,2,190-191
+0207,Statistics/StoryStatistics.swift,partial,369,364,5,54-55 97-98 375
 0208,SyncCore/DerivedDataMessageAttribute.swift,partial,25,22,3,12-14
-0208,SyncCore/GuestChatMessageAttribute.swift,partial,12,9,3,7-9
-0208,SyncCore/PaidStarsMessageAttribute.swift,partial,15,12,3,24-26
+0208,SyncCore/GuestChatMessageAttribute.swift,all lines,12,12,0,
+0208,SyncCore/PaidStarsMessageAttribute.swift,all lines,15,15,0,
 0208,SyncCore/ParticipantRankMessageAttribute.swift,all lines,9,9,0,
-0208,SyncCore/QuickReplyMessageAttribute.swift,partial,12,9,3,20-22
-0208,SyncCore/ReportDeliveryMessageAttribute.swift,partial,12,9,3,20-22
-0209,SyncCore/ScheduledRepeatAttribute.swift,partial,12,3,9,12-14 16-18 20-22
+0208,SyncCore/QuickReplyMessageAttribute.swift,all lines,12,12,0,
+0208,SyncCore/ReportDeliveryMessageAttribute.swift,all lines,12,12,0,
+0209,SyncCore/ScheduledRepeatAttribute.swift,all lines,12,12,0,
 0209,SyncCore/SuggestedPostMessageAttribute.swift,all lines,94,94,0,
-0209,SyncCore/SummarizationMessageAttribute.swift,partial,56,5,51,13-16 18-21 23-26 43-51 53-63 65-76 80-86
+0209,SyncCore/SummarizationMessageAttribute.swift,all lines,56,56,0,
 0209,SyncCore/SyncCore_AccountBackupDataAttribute.swift,partial,127,126,1,212
-0209,SyncCore/SyncCore_AccountEnvironmentAttribute.swift,partial,21,20,1,36
+0209,SyncCore/SyncCore_AccountEnvironmentAttribute.swift,all lines,21,21,0,
 0209,SyncCore/SyncCore_AccountSortOrderAttribute.swift,all lines,19,19,0,
-0210,SyncCore/SyncCore_AppChangelogState.swift,partial,16,10,6,14-19
+0210,SyncCore/SyncCore_AppChangelogState.swift,all lines,16,16,0,
 0210,SyncCore/SyncCore_AppConfiguration.swift,all lines,19,19,0,
-0210,SyncCore/SyncCore_AudioTranscriptionMessageAttribute.swift,partial,69,45,24,71-91 97-99
+0210,SyncCore/SyncCore_AudioTranscriptionMessageAttribute.swift,all lines,69,69,0,
 0210,SyncCore/SyncCore_AuthSessionInfoAttribute.swift,all lines,15,15,0,
 0210,SyncCore/SyncCore_AuthorSignatureMessageAttribute.swift,all lines,10,10,0,
-0210,SyncCore/SyncCore_AuthorizedAccountState.swift,partial,88,82,6,7-9 39-41
-0211,SyncCore/SyncCore_AutodownloadSettings.swift,partial,69,63,6,30-31 35-36 40-41
-0211,SyncCore/SyncCore_AutoremoveTimeoutMessageAttribute.swift,partial,174,140,34,65 80 105 109 120 136 142-149 151-158 164-171 174 177 200 217
-0211,SyncCore/SyncCore_BoostCountMessageAttribute.swift,partial,10,4,6,13-15 17-19
-0211,SyncCore/SyncCore_BotInfo.swift,partial,172,138,34,78 85-86 88 93 98 120-126 128-142 169 174 187 196 201 218
+0210,SyncCore/SyncCore_AuthorizedAccountState.swift,all lines,88,88,0,
+0211,SyncCore/SyncCore_AutodownloadSettings.swift,all lines,69,69,0,
+0211,SyncCore/SyncCore_AutoremoveTimeoutMessageAttribute.swift,all lines,174,174,0,
+0211,SyncCore/SyncCore_BoostCountMessageAttribute.swift,all lines,10,10,0,
+0211,SyncCore/SyncCore_BotInfo.swift,all lines,172,172,0,
 0211,SyncCore/SyncCore_CacheStorageSettings.swift,all lines,103,103,0,
 0212,SyncCore/SyncCore_CachedChannelData.swift,all lines,918,918,0,
-0213,SyncCore/SyncCore_CachedCommunityData.swift,partial,119,102,17,95 116 146-148 150-161
-0213,SyncCore/SyncCore_CachedGroupData.swift,partial,363,321,42,68-69 89-99 118 121 124 236 271 281-285 388-406
-0213,SyncCore/SyncCore_CachedGroupParticipants.swift,partial,99,81,18,28 68 72 76-85 92 94 118-120
+0213,SyncCore/SyncCore_CachedCommunityData.swift,all lines,119,119,0,
+0213,SyncCore/SyncCore_CachedGroupData.swift,partial,363,361,2,68-69
+0213,SyncCore/SyncCore_CachedGroupParticipants.swift,all lines,99,99,0,
 0213,SyncCore/SyncCore_CachedLocalizationInfos.swift,all lines,13,13,0,
 0213,SyncCore/SyncCore_CachedRecentPeers.swift,all lines,20,20,0,
 0213,SyncCore/SyncCore_CachedResolvedByNamePeer.swift,partial,30,28,2,18-19
 0214,SyncCore/SyncCore_CachedResolvedByPhonePeer.swift,partial,30,28,2,18-19
-0214,SyncCore/SyncCore_CachedSecureIdConfiguration.swift,no hits,31,0,31,7-9 11-16 18-23 30-33 35-40 42-47
-0214,SyncCore/SyncCore_CachedStickerPack.swift,partial,58,51,7,24-27 42 50 53
+0214,SyncCore/SyncCore_CachedSecureIdConfiguration.swift,all lines,31,31,0,
+0214,SyncCore/SyncCore_CachedStickerPack.swift,partial,58,57,1,50
 0214,SyncCore/SyncCore_CachedStickerQueryResult.swift,all lines,28,28,0,
 0214,SyncCore/SyncCore_CachedThemesConfiguration.swift,all lines,13,13,0,
 0215,SyncCore/SyncCore_CachedUserData.swift,partial,1650,1648,2,458 464
 0216,SyncCore/SyncCore_CachedWallpapersConfiguration.swift,all lines,13,13,0,
 0216,SyncCore/SyncCore_ChannelMessageStateVersionAttribute.swift,all lines,9,9,0,
-0216,SyncCore/SyncCore_ChannelState.swift,partial,44,32,12,46-51 53-55 57-59
-0216,SyncCore/SyncCore_CloudChatRemoveMessagesOperation.swift,partial,107,104,3,18 114 116
-0217,SyncCore/SyncCore_CloudFileMediaResource.swift,partial,937,917,20,754-756 973 985 996 1008 1026 1036 1048 1170-1171 1180 1185 1190 1195 1200 1207 1212 1217
+0216,SyncCore/SyncCore_ChannelState.swift,all lines,44,44,0,
+0216,SyncCore/SyncCore_CloudChatRemoveMessagesOperation.swift,all lines,107,107,0,
+0217,SyncCore/SyncCore_CloudFileMediaResource.swift,partial,937,918,19,754-756 973 985 996 1008 1026 1036 1048 1170-1171 1180 1185 1190 1195 1207 1212 1217
 0218,SyncCore/SyncCore_ConsumableContentMessageAttribute.swift,all lines,9,9,0,
 0218,SyncCore/SyncCore_ConsumablePersonalMentionMessageAttribute.swift,all lines,12,12,0,
-0218,SyncCore/SyncCore_ConsumePersonalMessageAction.swift,partial,26,12,14,14-20 33-39
+0218,SyncCore/SyncCore_ConsumePersonalMessageAction.swift,all lines,26,26,0,
 0218,SyncCore/SyncCore_ContactsSettings.swift,all lines,16,16,0,
-0218,SyncCore/SyncCore_ContentPrivacySettings.swift,no hits,24,0,24,8-10 12-20 22-30 32-34
-0218,SyncCore/SyncCore_ContentRequiresValidationMessageAttribute.swift,partial,6,2,4,8-9 11-12
+0218,SyncCore/SyncCore_ContentPrivacySettings.swift,all lines,24,24,0,
+0218,SyncCore/SyncCore_ContentRequiresValidationMessageAttribute.swift,all lines,6,6,0,
 0219,SyncCore/SyncCore_DeferredCloudIdMessageAttribute.swift,all lines,16,16,0,
-0219,SyncCore/SyncCore_EditedMessageAttribute.swift,partial,20,12,8,26-33
+0219,SyncCore/SyncCore_EditedMessageAttribute.swift,all lines,20,20,0,
 0219,SyncCore/SyncCore_EffectMessageAttribute.swift,all lines,9,9,0,
-0219,SyncCore/SyncCore_EmbeddedMediaStickersMessageAttribute.swift,partial,9,3,6,11-13 15-17
-0219,SyncCore/SyncCore_EmojiKeywordCollectionInfo.swift,partial,43,25,18,39-56
-0219,SyncCore/SyncCore_EmojiKeywordItem.swift,partial,25,22,3,35-37
-0220,SyncCore/SyncCore_EmojiSearchQueryMessageAttribute.swift,no hits,10,0,10,7 9-11 13-15 17-19
-0220,SyncCore/SyncCore_EphemeralMessageAttributes.swift,partial,95,93,2,12 72
-0220,SyncCore/SyncCore_ExportedInvitation.swift,partial,73,65,8,61-65 70-71 80
-0220,SyncCore/SyncCore_FactCheckMessageAttribute.swift,partial,52,4,48,8-23 25-35 41-43 53-57 59-62 64-72
-0220,SyncCore/SyncCore_FeaturedStickerPack.swift,partial,55,36,19,10-16 18-23 44-45 49-50 67 70
-0220,SyncCore/SyncCore_FeaturedStickersConfiguration.swift,no hits,13,0,13,6-8 10-14 16-20
+0219,SyncCore/SyncCore_EmbeddedMediaStickersMessageAttribute.swift,all lines,9,9,0,
+0219,SyncCore/SyncCore_EmojiKeywordCollectionInfo.swift,all lines,43,43,0,
+0219,SyncCore/SyncCore_EmojiKeywordItem.swift,all lines,25,25,0,
+0220,SyncCore/SyncCore_EmojiSearchQueryMessageAttribute.swift,all lines,10,10,0,
+0220,SyncCore/SyncCore_EphemeralMessageAttributes.swift,all lines,95,95,0,
+0220,SyncCore/SyncCore_ExportedInvitation.swift,all lines,73,73,0,
+0220,SyncCore/SyncCore_FactCheckMessageAttribute.swift,partial,52,50,2,19-20
+0220,SyncCore/SyncCore_FeaturedStickerPack.swift,partial,55,54,1,67
+0220,SyncCore/SyncCore_FeaturedStickersConfiguration.swift,all lines,13,13,0,
 0221,SyncCore/SyncCore_ForwardCountMessageAttribute.swift,all lines,10,10,0,
 0221,SyncCore/SyncCore_ForwardHideSendersNamesMessageAttribute.swift,all lines,12,12,0,
 0221,SyncCore/SyncCore_ForwardSourceInfoAttribute.swift,all lines,11,11,0,
 0221,SyncCore/SyncCore_ForwardVideoTimestampAttribute.swift,all lines,9,9,0,
-0221,SyncCore/SyncCore_GlobalNotificationSettings.swift,partial,103,96,7,96-102
-0221,SyncCore/SyncCore_ImportableDeviceContactData.swift,partial,27,15,12,26-37
-0222,SyncCore/SyncCore_InlineBotMessageAttribute.swift,partial,62,35,27,48-54 61-68 70-81
-0223,SyncCore/SyncCore_InstantPage.swift,partial,1754,1719,35,626 631 636 641 646 651 656 661 666 671 678 683 688 703 708 713 718 723 728 736 741 746 751 756 761 767 772 777 782 787 792 1237 1243 1983-1984
+0221,SyncCore/SyncCore_GlobalNotificationSettings.swift,all lines,103,103,0,
+0221,SyncCore/SyncCore_ImportableDeviceContactData.swift,all lines,27,27,0,
+0222,SyncCore/SyncCore_InlineBotMessageAttribute.swift,all lines,62,62,0,
+0223,SyncCore/SyncCore_InstantPage.swift,partial,1754,1721,33,626 631 636 641 646 651 656 661 666 671 678 683 688 703 708 713 718 723 728 736 741 746 751 756 761 767 772 777 782 787 792 1237 1243
 0224,SyncCore/SyncCore_InstantPageButton.swift,partial,154,147,7,64 69 74 79 88 93 98
 0224,SyncCore/SyncCore_JSON.swift,all lines,87,87,0,
 0224,SyncCore/SyncCore_LimitsConfiguration.swift,all lines,37,37,0,
 0224,SyncCore/SyncCore_LinksConfiguration.swift,all lines,28,28,0,
 0224,SyncCore/SyncCore_Localization.swift,partial,196,193,3,43-45
-0224,SyncCore/SyncCore_LocalizationInfo.swift,partial,67,37,30,26-36 52-70
+0224,SyncCore/SyncCore_LocalizationInfo.swift,all lines,67,67,0,
 0225,SyncCore/SyncCore_LocalizationListState.swift,all lines,19,19,0,
-0225,SyncCore/SyncCore_LocalizationSettings.swift,partial,66,41,25,35-49 65-71 85-87
+0225,SyncCore/SyncCore_LocalizationSettings.swift,all lines,66,66,0,
 0225,SyncCore/SyncCore_LoggedOutAccountAttribute.swift,all lines,9,9,0,
-0225,SyncCore/SyncCore_LoggingSettings.swift,no hits,40,0,40,14-18 20-26 28-34 36-38 40-42 44-46 48-59
+0225,SyncCore/SyncCore_LoggingSettings.swift,all lines,40,40,0,
 0225,SyncCore/SyncCore_MediaReference.swift,partial,819,811,8,120-121 184-185 209-210 242-243
 0226,SyncCore/SyncCore_MediaReferenceFlatBuffers.swift,partial,150,146,4,82 91 100 111
 0226,SyncCore/SyncCore_MediaSpoilerMessageAttribute.swift,all lines,8,8,0,
-0226,SyncCore/SyncCore_Namespaces.swift,partial,396,340,56,179-183 271-273 279-296 407-411 467-471 548-552 737-741 779-783 791-795
+0226,SyncCore/SyncCore_Namespaces.swift,all lines,396,396,0,
 0226,SyncCore/SyncCore_NetworkSettings.swift,all lines,25,25,0,
-0226,SyncCore/SyncCore_NewBotConnectionReview.swift,partial,65,8,57,24-29 31-45 48-66 68-76 78-85
-0227,SyncCore/SyncCore_NewSessionReview.swift,partial,108,88,20,96-115
+0226,SyncCore/SyncCore_NewBotConnectionReview.swift,partial,65,63,2,53 71
+0227,SyncCore/SyncCore_NewSessionReview.swift,partial,108,107,1,101
 0227,SyncCore/SyncCore_NonPremiumMessageAttribute.swift,all lines,8,8,0,
 0227,SyncCore/SyncCore_NotificationInfoMessageAttribute.swift,all lines,15,15,0,
-0227,SyncCore/SyncCore_OutgoingChatContextResultMessageAttribute.swift,partial,22,21,1,29
-0227,SyncCore/SyncCore_OutgoingContentInfoMessageAttribute.swift,partial,18,15,3,33-35
-0227,SyncCore/SyncCore_OutgoingMessageInfoAttribute.swift,partial,62,52,10,46-47 49 71 77-79 85-87
-0228,SyncCore/SyncCore_OutgoingScheduleInfoMessageAttribute.swift,partial,40,24,16,29-31 33-35 48-57
-0228,SyncCore/SyncCore_PeerAccessHash.swift,partial,46,43,3,22 27 31
-0228,SyncCore/SyncCore_PeerAccessRestrictionInfo.swift,partial,75,8,67,16-20 22-26 28-32 34-45 47-51 53-63 73-79 81-83 85-87 89-91 93-100
-0228,SyncCore/SyncCore_PeerGroupMessageStateVersionAttribute.swift,no hits,9,0,9,7-9 11-13 15-17
+0227,SyncCore/SyncCore_OutgoingChatContextResultMessageAttribute.swift,all lines,22,22,0,
+0227,SyncCore/SyncCore_OutgoingContentInfoMessageAttribute.swift,all lines,18,18,0,
+0227,SyncCore/SyncCore_OutgoingMessageInfoAttribute.swift,all lines,62,62,0,
+0228,SyncCore/SyncCore_OutgoingScheduleInfoMessageAttribute.swift,all lines,40,40,0,
+0228,SyncCore/SyncCore_PeerAccessHash.swift,partial,46,44,2,22 27
+0228,SyncCore/SyncCore_PeerAccessRestrictionInfo.swift,all lines,75,75,0,
+0228,SyncCore/SyncCore_PeerGroupMessageStateVersionAttribute.swift,all lines,9,9,0,
 0228,SyncCore/SyncCore_PeerReference.swift,partial,114,109,5,37-38 89 94 99
-0228,SyncCore/SyncCore_PeerStatusSettings.swift,partial,121,113,8,190-197
+0228,SyncCore/SyncCore_PeerStatusSettings.swift,all lines,121,121,0,
 0229,SyncCore/SyncCore_PendingWalletTransferMessageAttribute.swift,all lines,107,107,0,
-0229,SyncCore/SyncCore_PixelDimensions.swift,partial,10,4,6,15-17 19-21
+0229,SyncCore/SyncCore_PixelDimensions.swift,all lines,10,10,0,
 0229,SyncCore/SyncCore_PremiumPromoConfiguration.swift,all lines,86,86,0,
 0229,SyncCore/SyncCore_ProxySettings.swift,all lines,104,104,0,
-0229,SyncCore/SyncCore_ReactionsMessageAttribute.swift,partial,498,472,26,122 142 219-220 240 259 263 268 276 301-304 317 319 429 432 441 490-491 556-557 593-594 601-602
-0230,SyncCore/SyncCore_RecentDownloadItem.swift,no hits,224,0,224,9-27 35-40 42-49 51-58 60-74 76-78 88-94 96-116 119-181 183-191 193-198 200-233 235-259
-0230,SyncCore/SyncCore_RecentHashtagItem.swift,partial,6,4,2,7-8
-0230,SyncCore/SyncCore_RecentMediaItem.swift,partial,272,174,98,47-49 57 65 69-71 83-109 111-121 123-136 147-149 151-159 161-170 172-174 212-214 285 299 307-308 316-318 360-362
+0229,SyncCore/SyncCore_ReactionsMessageAttribute.swift,all lines,498,498,0,
+0230,SyncCore/SyncCore_RecentDownloadItem.swift,partial,224,220,4,124 186 224 253
+0230,SyncCore/SyncCore_RecentHashtagItem.swift,all lines,6,6,0,
+0230,SyncCore/SyncCore_RecentMediaItem.swift,partial,272,263,9,65 106-108 212-214 307-308
 0230,SyncCore/SyncCore_RecentPeerItem.swift,all lines,26,26,0,
-0230,SyncCore/SyncCore_RegularChatState.swift,no hits,25,0,25,6-8 10-12 14-20 22-24 26-31 33-35
-0230,SyncCore/SyncCore_RemoteStorageConfiguration.swift,partial,19,13,6,22-27
-0231,SyncCore/SyncCore_ReplyMarkupMessageAttribute.swift,partial,342,306,36,182-183 224-243 496-509
+0230,SyncCore/SyncCore_RegularChatState.swift,all lines,25,25,0,
+0230,SyncCore/SyncCore_RemoteStorageConfiguration.swift,all lines,19,19,0,
+0231,SyncCore/SyncCore_ReplyMarkupMessageAttribute.swift,partial,342,340,2,182-183
 0231,SyncCore/SyncCore_ReplyMessageAttribute.swift,all lines,122,122,0,
 0231,SyncCore/SyncCore_ReplyThreadMessageAttribute.swift,all lines,36,36,0,
-0231,SyncCore/SyncCore_RestrictedContentMessageAttribute.swift,partial,9,3,6,11-13 15-17
+0231,SyncCore/SyncCore_RestrictedContentMessageAttribute.swift,all lines,9,9,0,
 0232,SyncCore/SyncCore_RichText.swift,partial,773,743,30,490 495 500 505 510 515 520 525 531 536 541 546 551 557 562 568 573 578 583 588 593 598 603 608 613 618 623 628 633 639
-0232,SyncCore/SyncCore_RichTextMessageAttribute.swift,partial,91,81,10,18 31 91-94 109-110 112-113
+0232,SyncCore/SyncCore_RichTextMessageAttribute.swift,all lines,91,91,0,
 0232,SyncCore/SyncCore_SavedSimBindDiagnostics.swift,all lines,23,23,0,
 0232,SyncCore/SyncCore_SavedSimBindState.swift,all lines,40,40,0,
-0232,SyncCore/SyncCore_SavedStickerItem.swift,partial,36,29,7,21-22 32 40 46-48
+0232,SyncCore/SyncCore_SavedStickerItem.swift,partial,36,35,1,40
 0232,SyncCore/SyncCore_SearchBotsConfiguration.swift,all lines,34,34,0,
 0233,SyncCore/SyncCore_SecretChatEncryptionConfig.swift,all lines,15,15,0,
 0233,SyncCore/SyncCore_SecretChatFileReference.swift,all lines,25,25,0,
@@ -487,19 +487,19 @@ packet,source,status,lines,rust_hits,remaining,missing_ranges
 0234,SyncCore/SyncCore_SecretChatSettings.swift,all lines,16,16,0,
 0234,SyncCore/SyncCore_SecretChatState.swift,partial,487,482,5,218-219 334 527-528
 0234,SyncCore/SyncCore_SecretFileEncryptionKey.swift,all lines,18,18,0,
-0234,SyncCore/SyncCore_SecureFileMediaResource.swift,no hits,46,0,46,7-9 11-13 15-17 23-25 27-29 31-33 35-37 39-47 49-57 59-65
-0234,SyncCore/SyncCore_SecureIdFileReference.swift,no hits,9,0,9,13-21
+0234,SyncCore/SyncCore_SecureFileMediaResource.swift,all lines,46,46,0,
+0234,SyncCore/SyncCore_SecureIdFileReference.swift,all lines,9,9,0,
 0234,SyncCore/SyncCore_SendAsMessageAttribute.swift,all lines,9,9,0,
-0235,SyncCore/SyncCore_SendScheduledMessageImmediatelyAction.swift,no hits,13,0,13,4-5 7-8 10-11 13-19
-0235,SyncCore/SyncCore_SimBindLineage.swift,partial,37,36,1,53
-0235,SyncCore/SyncCore_SourceReferenceMessageAttribute.swift,partial,60,30,30,52-63 65-82
-0235,SyncCore/SyncCore_StandaloneAccountTransaction.swift,partial,354,274,80,19-40 78 83 118-120 126 132 164-165 212-213 219-222 228-229 243-249 263-270 286-287 299 326-327 332-333 353-371
-0235,SyncCore/SyncCore_StickerPackCollectionInfo.swift,partial,248,156,92,17-34 89 94 99 163 166 172 175 178 181 184 216-224 237-243 245-251 255 271 277-283 285-291 293-299 301-307 309-319
-0235,SyncCore/SyncCore_StickerPackItem.swift,partial,103,59,44,22 43-45 48-52 68 76-77 81-92 110-129
-0236,SyncCore/SyncCore_SuggestedLocalizationEntry.swift,partial,19,16,3,26-28
+0235,SyncCore/SyncCore_SendScheduledMessageImmediatelyAction.swift,all lines,13,13,0,
+0235,SyncCore/SyncCore_SimBindLineage.swift,all lines,37,37,0,
+0235,SyncCore/SyncCore_SourceReferenceMessageAttribute.swift,all lines,60,60,0,
+0235,SyncCore/SyncCore_StandaloneAccountTransaction.swift,partial,354,350,4,118-120 368
+0235,SyncCore/SyncCore_StickerPackCollectionInfo.swift,all lines,248,248,0,
+0235,SyncCore/SyncCore_StickerPackItem.swift,partial,103,101,2,76-77
+0236,SyncCore/SyncCore_SuggestedLocalizationEntry.swift,all lines,19,19,0,
 0236,SyncCore/SyncCore_SuggestedLocalizationUpdatesOperation.swift,all lines,6,6,0,
 0236,SyncCore/SyncCore_SynchronizeAppLogEventsOperation.swift,partial,62,60,2,30-31
-0236,SyncCore/SyncCore_SynchronizeChatInputStateOperation.swift,partial,20,18,2,19 24
+0236,SyncCore/SyncCore_SynchronizeChatInputStateOperation.swift,all lines,20,20,0,
 0236,SyncCore/SyncCore_SynchronizeConsumeMessageContentsOperation.swift,all lines,11,11,0,
 0236,SyncCore/SyncCore_SynchronizeEmojiKeywordsOperation.swift,all lines,23,23,0,
 0237,SyncCore/SyncCore_SynchronizeGroupedPeersOperation.swift,all lines,12,12,0,
@@ -509,106 +509,106 @@ packet,source,status,lines,rust_hits,remaining,missing_ranges
 0237,SyncCore/SyncCore_SynchronizeRecentlyUsedMediaOperation.swift,partial,45,43,2,27-28
 0237,SyncCore/SyncCore_SynchronizeSavedGifsOperation.swift,partial,41,39,2,23-24
 0238,SyncCore/SyncCore_SynchronizeSavedStickersOperation.swift,partial,41,39,2,23-24
-0238,SyncCore/SyncCore_SynchronizeableChatInputState.swift,partial,178,171,7,69 103 221-225
-0238,SyncCore/SyncCore_TelegramChannel.swift,partial,598,538,60,73-75 89 92-97 125 130 134 252-258 261-262 264-265 269 409 505 517 521 525 529 533 536 539 542 545 548 551 554 557 560 563 566 569 572 609-611 617-619 621-623 629-631 652 717-718
-0239,SyncCore/SyncCore_TelegramChatAdminRights.swift,partial,76,69,7,82-84 89-92
+0238,SyncCore/SyncCore_SynchronizeableChatInputState.swift,all lines,178,178,0,
+0238,SyncCore/SyncCore_TelegramChannel.swift,partial,598,595,3,125 130 652
+0239,SyncCore/SyncCore_TelegramChatAdminRights.swift,all lines,76,76,0,
 0239,SyncCore/SyncCore_TelegramChatBannedRights.swift,all lines,31,31,0,
-0239,SyncCore/SyncCore_TelegramCommunity.swift,partial,183,82,101,86-87 109-110 113 126 137-148 150-178 180-185 187-201 211-243
+0239,SyncCore/SyncCore_TelegramCommunity.swift,all lines,183,183,0,
 0239,SyncCore/SyncCore_TelegramDeviceContactImportedData.swift,partial,26,24,2,14-15
-0239,SyncCore/SyncCore_TelegramGroup.swift,partial,285,262,23,19-20 50 55 61 254 306-312 316 319 322 325 331 334 337 340 343 346
+0239,SyncCore/SyncCore_TelegramGroup.swift,partial,285,280,5,19-20 50 55 254
 0240,SyncCore/SyncCore_TelegramMediaAction.swift,partial,1040,1034,6,111-112 199-200 204-205
-0241,SyncCore/SyncCore_TelegramMediaContact.swift,partial,53,47,6,54-56 67-69
+0241,SyncCore/SyncCore_TelegramMediaContact.swift,all lines,53,53,0,
 0241,SyncCore/SyncCore_TelegramMediaDice.swift,all lines,62,62,0,
-0241,SyncCore/SyncCore_TelegramMediaExpiredContent.swift,partial,24,5,19,21-23 25-27 29-31 33-39 41-43
-0242,SyncCore/SyncCore_TelegramMediaFile.swift,partial,1655,1632,23,50-51 77-78 103 128 136 141 148 408 506 511 516 523 528 543 840-841 857 972-973 1409 1671
+0241,SyncCore/SyncCore_TelegramMediaExpiredContent.swift,all lines,24,24,0,
+0242,SyncCore/SyncCore_TelegramMediaFile.swift,partial,1655,1636,19,50-51 77-78 103 128 136 141 148 408 506 511 516 523 528 543 840-841 1671
 0243,SyncCore/SyncCore_TelegramMediaGame.swift,all lines,88,88,0,
 0243,SyncCore/SyncCore_TelegramMediaGiveaway.swift,all lines,87,87,0,
 0243,SyncCore/SyncCore_TelegramMediaGiveawayResults.swift,all lines,100,100,0,
-0243,SyncCore/SyncCore_TelegramMediaImage.swift,partial,553,542,11,22-23 48-49 203-204 223 228 446-448
+0243,SyncCore/SyncCore_TelegramMediaImage.swift,partial,553,544,9,22-23 203-204 223 228 446-448
 0244,SyncCore/SyncCore_TelegramMediaInvoice.swift,partial,209,207,2,57-58
 0244,SyncCore/SyncCore_TelegramMediaLiveStream.swift,all lines,36,36,0,
 0244,SyncCore/SyncCore_TelegramMediaMap.swift,all lines,181,181,0,
 0244,SyncCore/SyncCore_TelegramMediaPaidContent.swift,all lines,43,43,0,
-0244,SyncCore/SyncCore_TelegramMediaPoll.swift,partial,390,386,4,63 217-218 376
+0244,SyncCore/SyncCore_TelegramMediaPoll.swift,partial,390,388,2,217-218
 0244,SyncCore/SyncCore_TelegramMediaResource.swift,omitted,,,,
 0245,SyncCore/SyncCore_TelegramMediaStory.swift,all lines,45,45,0,
 0245,SyncCore/SyncCore_TelegramMediaTodo.swift,all lines,108,108,0,
-0245,SyncCore/SyncCore_TelegramMediaUnsupported.swift,partial,20,13,7,18-20 26 29-31
+0245,SyncCore/SyncCore_TelegramMediaUnsupported.swift,all lines,20,20,0,
 0245,SyncCore/SyncCore_TelegramMediaVideoDisplayMetadata.swift,all lines,180,180,0,
 0245,SyncCore/SyncCore_TelegramMediaWebFile.swift,all lines,69,69,0,
 0246,SyncCore/SyncCore_TelegramMediaWebpage.swift,partial,528,526,2,489-490
 0246,SyncCore/SyncCore_TelegramMediaWidget.swift,partial,114,113,1,69
-0247,SyncCore/SyncCore_TelegramPeerNotificationSettings.swift,partial,450,422,28,103-104 131 205-206 217 224-225 227-228 239 245-246 278-279 296-297 358-359 385-386 449 454 530 535 540 627-628
+0247,SyncCore/SyncCore_TelegramPeerNotificationSettings.swift,partial,450,438,12,103-104 205-206 227-228 245-246 358-359 385-386
 0247,SyncCore/SyncCore_TelegramSecretChat.swift,all lines,92,92,0,
 0247,SyncCore/SyncCore_TelegramTheme.swift,all lines,175,175,0,
-0248,SyncCore/SyncCore_TelegramUser.swift,partial,559,416,143,77-80 82-91 128-131 133-140 407 483-484 518 608-635 637-721
-0248,SyncCore/SyncCore_TelegramUserPresence.swift,partial,83,45,38,8-11 13-18 27-40 42-44 49 53 55 57 59 74-75 77-78 110-111
+0248,SyncCore/SyncCore_TelegramUser.swift,all lines,559,559,0,
+0248,SyncCore/SyncCore_TelegramUserPresence.swift,all lines,83,83,0,
 0249,SyncCore/SyncCore_TelegramWallpaper.swift,partial,324,322,2,136-137
-0249,SyncCore/SyncCore_TemporaryTwoStepPasswordToken.swift,partial,22,19,3,31-33
+0249,SyncCore/SyncCore_TemporaryTwoStepPasswordToken.swift,all lines,22,22,0,
 0249,SyncCore/SyncCore_TextEntitiesMessageAttribute.swift,all lines,409,409,0,
-0249,SyncCore/SyncCore_ThemeSettings.swift,partial,20,17,3,26-28
-0249,SyncCore/SyncCore_TranslationMessageAttribute.swift,partial,69,48,21,81-101
+0249,SyncCore/SyncCore_ThemeSettings.swift,all lines,20,20,0,
+0249,SyncCore/SyncCore_TranslationMessageAttribute.swift,all lines,69,69,0,
 0250,SyncCore/SyncCore_UnauthorizedAccountState.swift,partial,358,355,3,55 224-225
-0250,SyncCore/SyncCore_UpdateMessageReactionsAction.swift,partial,32,20,12,17-18 37-46
-0250,SyncCore/SyncCore_ValidationMessageAttribute.swift,no hits,6,0,6,5-6 8-9 11-12
+0250,SyncCore/SyncCore_UpdateMessageReactionsAction.swift,all lines,32,32,0,
+0250,SyncCore/SyncCore_ValidationMessageAttribute.swift,all lines,6,6,0,
 0250,SyncCore/SyncCore_ViewCountMessageAttribute.swift,all lines,10,10,0,
 0250,SyncCore/SyncCore_VoipConfiguration.swift,all lines,16,16,0,
-0250,SyncCore/SyncCore_WallapersState.swift,no hits,29,0,29,8-10 12-14 16-23 25-33 37-42
+0250,SyncCore/SyncCore_WallapersState.swift,all lines,29,29,0,
 0251,SyncCore/SyncCore_WasScheduledMessageAttribute.swift,all lines,9,9,0,
-0251,SyncCore/SynchronizePeerStoriesOperation.swift,partial,24,19,5,20-24
-0251,SyncCore/SynchronizeViewStoriesOperation.swift,partial,35,32,3,37-39
-0252,TelegramEngine/TelegramEngine.swift,partial,99,66,33,20-22 72-74 80-82 84-86 88-90 96-98 124-126 128-130 132-134 141-143 145-147
+0251,SyncCore/SynchronizePeerStoriesOperation.swift,all lines,24,24,0,
+0251,SyncCore/SynchronizeViewStoriesOperation.swift,all lines,35,35,0,
+0252,TelegramEngine/TelegramEngine.swift,all lines,99,99,0,
 0253,TelegramEngine/AccountData/BotConnectionReviews.swift,all lines,30,30,0,
-0253,TelegramEngine/AccountData/ChangeAccountPhoneNumber.swift,partial,198,179,19,14-28 105-106 182-183
+0253,TelegramEngine/AccountData/ChangeAccountPhoneNumber.swift,partial,198,194,4,105-106 182-183
 0253,TelegramEngine/AccountData/RegisterNotificationToken.swift,all lines,44,44,0,
-0253,TelegramEngine/AccountData/TelegramEngineAccountData.swift,partial,352,334,18,42-44 109 135 144 204-205 274-278 290-294
-0253,TelegramEngine/AccountData/TermsOfService.swift,partial,63,27,36,23-35 50-58 65-72 79-84
-0253,TelegramEngine/AccountData/UpdateAccountPeerName.swift,partial,115,108,7,13-15 74-77
+0253,TelegramEngine/AccountData/TelegramEngineAccountData.swift,partial,352,350,2,204-205
+0253,TelegramEngine/AccountData/TermsOfService.swift,all lines,63,63,0,
+0253,TelegramEngine/AccountData/UpdateAccountPeerName.swift,all lines,115,115,0,
 0254,TelegramEngine/Agent/TelegramEngineAgent.swift,all lines,300,300,0,
-0255,TelegramEngine/Auth/AuthTransfer.swift,no hits,152,0,152,23-154 163-182
+0255,TelegramEngine/Auth/AuthTransfer.swift,all lines,152,152,0,
 0255,TelegramEngine/Auth/CancelAccountReset.swift,all lines,61,61,0,
 0255,TelegramEngine/Auth/ConfirmTwoStepRecoveryEmail.swift,all lines,33,33,0,
-0255,TelegramEngine/Auth/TelegramEngineAuth.swift,partial,206,203,3,19-21
+0255,TelegramEngine/Auth/TelegramEngineAuth.swift,all lines,206,206,0,
 0255,TelegramEngine/Auth/TwoStepVerification.swift,all lines,373,373,0,
-0256,TelegramEngine/Calls/GroupCalls.swift,partial,4217,3791,426,16-24 34-36 41 234-237 250 359 363-364 409-410 467-468 532 649-652 663-673 700-701 716 730-732 755-756 776-781 814 858-860 943 1010 1147-1148 1187-1201 1238-1245 1254 1257-1262 1317-1319 1324-1325 1333 1339 1342 1345 1351 1357 1360 1363 1366 1369 1372 1395-1397 1401 1405-1407 1409 1411 1418-1419 1480-1481 1535-1546 1553-1561 1568-1571 1573-1575 1699-1700 1728-1747 1761-1762 1825-1837 1844 1848-1849 1863-1877 1881-1907 1913-1939 1943-1999 2017-2026 2186 2204 2213 2232 2240 2261 2274-2275 2278-2279 2408 2431-2432 2467 2499 2520 2557 2582-2583 2589 2603-2604 2606 2610 2645-2649 2661 2681 2691 2722 2823 2946 3125 3131-3136 3150-3151 3206-3207 3408 3497-3498 3630-3631 3647 3658 3982 4036-4037 4066-4067 4088 4185 4230-4234 4338 4431 4493 4513 4644-4645 4656 4678-4679 4699 4711-4712 4819-4824 4856-4872
-0257,TelegramEngine/Calls/RateCall.swift,partial,74,64,10,51-53 57-59 64-66 81
+0256,TelegramEngine/Calls/GroupCalls.swift,partial,4217,4129,88,250 1187-1201 1369 1545 1553-1561 1826 1844 1914 1961 1979 1993 2186 2278-2279 2408 2646 2661 2681 2691 2722 3125 3131-3136 3150-3151 3206-3207 3408 3647 3658 3982 4036-4037 4066-4067 4185 4431 4493 4656 4819-4824 4856-4872
+0257,TelegramEngine/Calls/RateCall.swift,partial,74,67,7,51-53 64-66 81
 0257,TelegramEngine/Calls/TelegramEngineCalls.swift,all lines,159,159,0,
 0258,TelegramEngine/Contacts/ContactManagement.swift,partial,192,185,7,7-13
 0258,TelegramEngine/Contacts/DeviceContact.swift,all lines,44,44,0,
-0258,TelegramEngine/Contacts/ImportContact.swift,partial,125,122,3,93-94 96
+0258,TelegramEngine/Contacts/ImportContact.swift,all lines,125,125,0,
 0258,TelegramEngine/Contacts/PhoneNumber.swift,all lines,7,7,0,
-0258,TelegramEngine/Contacts/TelegramDeviceContactImportInfo.swift,partial,111,87,24,15-28 39-47 99
-0258,TelegramEngine/Contacts/TelegramEngineContacts.swift,partial,151,146,5,33-37
+0258,TelegramEngine/Contacts/TelegramDeviceContactImportInfo.swift,all lines,111,111,0,
+0258,TelegramEngine/Contacts/TelegramEngineContacts.swift,all lines,151,151,0,
 0259,TelegramEngine/Contacts/UpdateContactName.swift,all lines,42,42,0,
-0260,TelegramEngine/Data/ChatListData.swift,no hits,12,0,12,9-10 12-14 16-22
-0260,TelegramEngine/Data/ConfigurationData.swift,partial,372,340,32,70-72 156-167 269 290 313 334 355 378 399 420 441 462 483 504 525 546 578 599 620
-0260,TelegramEngine/Data/ContactsData.swift,no hits,43,0,43,8-11 21-23 25-27 29-34 40-41 43-45 47-57 63-64 66-68 70-75
-0260,TelegramEngine/Data/ItemCacheData.swift,no hits,13,0,13,12-15 17-19 21-26
-0261,TelegramEngine/Data/MessagesData.swift,partial,315,288,27,73 125 149 170 198 225 258 264 280 283 293-295 307 317-319 331 368 402 412-414 426 452 481 499
-0261,TelegramEngine/Data/NoticesData.swift,no hits,12,0,12,11-13 15-17 19-24
-0261,TelegramEngine/Data/OrderedListsData.swift,no hits,75,0,75,9-10 12-14 16-23 29-30 32-34 36-43 51-52 54-56 58-65 73-75 77-79 81-86 96-98 100-102 104-109 117-119 121-123 125-130
-0262,TelegramEngine/Data/PeersData.swift,partial,1922,1756,166,62-69 73-80 82-89 97-106 108-117 132-141 158 173-175 187 200-202 214 230-232 244 272-274 286 303-305 317 343 370 394 430 454 488 518 546 580 614 646 658-659 681 705 733 760 787 827 857 887 915 946 979 1011 1043 1071 1099 1127 1159 1195 1227 1259 1287 1315 1345 1373 1402 1430 1458 1486 1514 1548 1576 1604 1632 1660 1692 1719 1746 1784-1785 1788-1789 1792-1793 1814-1815 1837 1869 1898 1949 1974 1997 2026 2054 2082 2110 2138 2166 2194 2222 2253 2281 2305 2333 2361 2389 2424 2452 2480 2508 2536 2564 2594 2622 2650 2694 2719 2746 2774
+0260,TelegramEngine/Data/ChatListData.swift,partial,12,11,1,18
+0260,TelegramEngine/Data/ConfigurationData.swift,partial,372,355,17,269 290 313 334 355 378 399 420 441 462 483 504 525 546 578 599 620
+0260,TelegramEngine/Data/ContactsData.swift,partial,43,41,2,31 72
+0260,TelegramEngine/Data/ItemCacheData.swift,partial,13,12,1,23
+0261,TelegramEngine/Data/MessagesData.swift,partial,315,300,15,125 149 170 198 225 258 280 307 331 368 402 426 452 481 499
+0261,TelegramEngine/Data/NoticesData.swift,partial,12,11,1,21
+0261,TelegramEngine/Data/OrderedListsData.swift,partial,75,69,6,18 38 60 83 106 127
+0262,TelegramEngine/Data/PeersData.swift,partial,1922,1829,93,158 187 214 244 286 317 343 370 394 430 454 488 518 546 580 614 646 681 705 733 760 787 827 857 887 915 946 979 1011 1043 1071 1099 1127 1159 1195 1227 1259 1287 1315 1345 1373 1402 1430 1458 1486 1514 1548 1576 1604 1632 1660 1692 1719 1746 1784-1785 1788-1789 1792-1793 1837 1869 1898 1949 1974 1997 2026 2054 2082 2110 2138 2166 2194 2222 2253 2281 2305 2333 2361 2389 2424 2452 2480 2508 2536 2564 2594 2622 2650 2694 2719 2746 2774
 0263,TelegramEngine/Data/TelegramEngineData.swift,all lines,329,329,0,
-0264,TelegramEngine/Feed/AddedFeedContext.swift,partial,414,404,10,125 204 258 286 290-291 303 313 365 390
+0264,TelegramEngine/Feed/AddedFeedContext.swift,partial,414,411,3,125 204 390
 0264,TelegramEngine/Feed/ChatListViewTracker.swift,all lines,16,16,0,
 0264,TelegramEngine/Feed/FeedApiConversion.swift,all lines,109,109,0,
 0264,TelegramEngine/Feed/FeedCache.swift,all lines,45,45,0,
 0264,TelegramEngine/Feed/FeedChannelCounts.swift,partial,68,67,1,94
-0265,TelegramEngine/Feed/FeedEntryGrouping.swift,partial,321,306,15,72 111-112 118 223-225 236-238 248 263-265 297
+0265,TelegramEngine/Feed/FeedEntryGrouping.swift,partial,321,319,2,111-112
 0265,TelegramEngine/Feed/FeedEventReporter.swift,partial,325,324,1,399
-0265,TelegramEngine/Feed/FeedInterests.swift,partial,69,68,1,71
-0265,TelegramEngine/Feed/FeedModels.swift,partial,81,80,1,157
-0266,TelegramEngine/Feed/FeedPageStorage.swift,partial,28,26,2,18-19
+0265,TelegramEngine/Feed/FeedInterests.swift,all lines,69,69,0,
+0265,TelegramEngine/Feed/FeedModels.swift,all lines,81,81,0,
+0266,TelegramEngine/Feed/FeedPageStorage.swift,all lines,28,28,0,
 0266,TelegramEngine/Feed/FeedPostVotes.swift,all lines,24,24,0,
 0266,TelegramEngine/Feed/FeedRequestHold.swift,all lines,22,22,0,
 0266,TelegramEngine/Feed/FeedSettings.swift,all lines,238,238,0,
-0266,TelegramEngine/Feed/FeedSponsoredMessagesContext.swift,partial,198,194,4,107 173 260-261
-0267,TelegramEngine/Feed/ForYouFeedContext.swift,partial,408,399,9,142 182 202 205 216 252-253 274-275
-0267,TelegramEngine/Feed/ForYouReplacementAsk.swift,partial,49,36,13,22-24 45 49-50 72-78
+0266,TelegramEngine/Feed/FeedSponsoredMessagesContext.swift,partial,198,196,2,260-261
+0267,TelegramEngine/Feed/ForYouFeedContext.swift,partial,408,406,2,142 182
+0267,TelegramEngine/Feed/ForYouReplacementAsk.swift,all lines,49,49,0,
 0267,TelegramEngine/Feed/TelegramEngineFeed.swift,all lines,135,135,0,
-0268,TelegramEngine/HistoryImport/TelegramEngineHistoryImport.swift,partial,189,180,9,104 128-129 135-136 163 179-180 229
-0269,TelegramEngine/ItemCache/TelegramEngineItemCache.swift,no hits,55,0,55,11-13 15-22 24-29 31-38 46-48 50-57 59-63 65-70 72-79
-0270,TelegramEngine/ItemCollections/TelegramEngineItemCollections.swift,no hits,9,0,9,9-11 13-18
+0268,TelegramEngine/HistoryImport/TelegramEngineHistoryImport.swift,partial,189,187,2,104 163
+0269,TelegramEngine/ItemCache/TelegramEngineItemCache.swift,all lines,55,55,0,
+0270,TelegramEngine/ItemCollections/TelegramEngineItemCollections.swift,all lines,9,9,0,
 0271,TelegramEngine/Localization/Countries.swift,all lines,124,124,0,
 0271,TelegramEngine/Localization/LocalizationInfo.swift,all lines,12,12,0,
 0271,TelegramEngine/Localization/LocalizationListState.swift,all lines,58,58,0,
@@ -616,217 +616,217 @@ packet,source,status,lines,rust_hits,remaining,missing_ranges
 0271,TelegramEngine/Localization/Localizations.swift,partial,155,154,1,128
 0271,TelegramEngine/Localization/SuggestedLocalizationEntry.swift,all lines,14,14,0,
 0272,TelegramEngine/Localization/TelegramEngineLocalization.swift,all lines,42,42,0,
-0273,TelegramEngine/Messages/AdMessages.swift,no hits,290,0,290,14 27-31 33-39 41-47 49-59 61-71 73-83 85-94 103-125 128 130-134 137-138 140-166 168-171 173-235 237-244 246-248 250-273 277 282-295 297-305 307-311 313-317 319-323 325-329 333-347 349-356
-0273,TelegramEngine/Messages/AiComposeChatStyle.swift,partial,171,73,98,54 56 58 69 74-76 78-79 98 100 102 106-107 111-138 176-219 228-230 232-234 236-241
-0273,TelegramEngine/Messages/ApplyMaxReadIndexInteractively.swift,partial,368,148,220,39 51 56-111 114-139 156-157 160-161 175-176 179-180 197-198 210-214 218 221 224 227 240-243 265 268 274 293-357 367-388 390-398 400-408 410-414
-0274,TelegramEngine/Messages/AttachMenuBots.swift,partial,627,549,78,85-87 89-91 140-157 180-181 223-231 274-275 382-383 726-755 809-817
+0273,TelegramEngine/Messages/AdMessages.swift,partial,290,259,31,49-59 61-71 92-93 117-122 231
+0273,TelegramEngine/Messages/AiComposeChatStyle.swift,partial,171,170,1,238
+0273,TelegramEngine/Messages/ApplyMaxReadIndexInteractively.swift,partial,368,360,8,156-157 160-161 175-176 179-180
+0274,TelegramEngine/Messages/AttachMenuBots.swift,partial,627,625,2,274-275
 0274,TelegramEngine/Messages/AudioFileTranscription.swift,omitted,,,,
-0275,TelegramEngine/Messages/BotWebView.swift,partial,1308,1100,208,118-119 208-256 309-310 458 496-497 511-515 527 583 604-605 621-624 632-644 668 674 677 705-706 739-740 771-772 792-794 796-802 829-852 907-922 933 936 948 963-964 980-983 987-991 1017-1021 1034-1042 1096 1099 1107 1195 1227-1228 1231 1391-1422
-0276,TelegramEngine/Messages/CallList.swift,no hits,5,0,5,22-26
-0276,TelegramEngine/Messages/ChatList.swift,partial,534,530,4,524 628 666 669
-0276,TelegramEngine/Messages/ClearCloudDrafts.swift,partial,79,55,24,28-31 34 47-52 56-64 77-78 80 82
-0276,TelegramEngine/Messages/CommunityChatListSummary.swift,partial,214,26,188,12-18 27-36 38-74 76-105 107-183 185-196 213-219 223-224 231-236
-0277,TelegramEngine/Messages/DebugResetDiscussionCaches.swift,no hits,126,0,126,10-82 87-139
-0277,TelegramEngine/Messages/DeleteMessages.swift,partial,419,113,306,13 29-30 35-40 54-55 80-81 83-84 90-91 93-94 97-190 192-282 295-304 322-328 334-344 353-398 411 421-447
-0277,TelegramEngine/Messages/DeleteMessagesInteractively.swift,partial,314,78,236,16-37 47-66 73-96 100-104 116-117 127 131-133 149-171 179-180 192-212 216-286 288-329
+0275,TelegramEngine/Messages/BotWebView.swift,partial,1308,1300,8,496-497 668 908 948 963-964 1107
+0276,TelegramEngine/Messages/CallList.swift,all lines,5,5,0,
+0276,TelegramEngine/Messages/ChatList.swift,all lines,534,534,0,
+0276,TelegramEngine/Messages/ClearCloudDrafts.swift,all lines,79,79,0,
+0276,TelegramEngine/Messages/CommunityChatListSummary.swift,partial,214,209,5,54-55 126 143 187
+0277,TelegramEngine/Messages/DebugResetDiscussionCaches.swift,all lines,126,126,0,
+0277,TelegramEngine/Messages/DeleteMessages.swift,partial,419,417,2,380-381
+0277,TelegramEngine/Messages/DeleteMessagesInteractively.swift,partial,314,312,2,311-312
 0277,TelegramEngine/Messages/EngineGroupCallDescription.swift,all lines,18,18,0,
-0278,TelegramEngine/Messages/EngineStoryViewListContext.swift,partial,791,777,14,53 78 86 103-106 381 411 440 676 794 849 852
-0279,TelegramEngine/Messages/EphemeralMessages.swift,partial,648,552,96,23 27 35-36 61-71 73-105 141-142 164 195-211 274 286-287 300-301 303 325-326 351 369-370 445 453-454 461-462 465-466 490 500-501 512-515 593-594 636
-0279,TelegramEngine/Messages/ExportMessageLink.swift,partial,34,32,2,36-37
-0279,TelegramEngine/Messages/ExtendedMedia.swift,no hits,33,0,33,7-31 33-40
-0279,TelegramEngine/Messages/FactCheck.swift,no hits,116,0,116,7-35 37-57 59-66 68-125
+0278,TelegramEngine/Messages/EngineStoryViewListContext.swift,partial,791,786,5,381 411 794 849 852
+0279,TelegramEngine/Messages/EphemeralMessages.swift,partial,648,574,74,23 27 35-36 61-71 73-105 141-142 195-211 300-301 303 351 445 461-462
+0279,TelegramEngine/Messages/ExportMessageLink.swift,all lines,34,34,0,
+0279,TelegramEngine/Messages/ExtendedMedia.swift,all lines,33,33,0,
+0279,TelegramEngine/Messages/FactCheck.swift,all lines,116,116,0,
 0279,TelegramEngine/Messages/FeedHistory.swift,omitted,,,,
-0279,TelegramEngine/Messages/ForumTopicsPage.swift,partial,96,32,64,58-59 73-105 107-135
-0280,TelegramEngine/Messages/ForwardGame.swift,no hits,53,0,53,10-36 38-63
-0280,TelegramEngine/Messages/InstallInteractiveReadMessagesAction.swift,partial,225,219,6,118-119 135 144-145 195
-0280,TelegramEngine/Messages/InviteUsersToBot.swift,no hits,79,0,79,14-33 38-43 51-87 89-104
-0280,TelegramEngine/Messages/LoadMessagesIfNecessary.swift,partial,115,99,16,26-29 36-39 77-78 80-82 84 90-91
-0280,TelegramEngine/Messages/LocalWidgetMessages.swift,no hits,60,0,60,13-17 36-48 54-77 79-96
-0280,TelegramEngine/Messages/MarkAllChatsAsRead.swift,no hits,68,0,68,8-75
-0281,TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift,partial,260,90,170,19-39 59-77 87-105 115-116 124-166 185-193 196-202 209-256 263-264
-0281,TelegramEngine/Messages/Media.swift,partial,270,119,151,40-41 46-47 49-53 55-59 61-65 67-71 73-77 79-83 85-89 91-95 97-101 103-107 109-113 115-119 121-125 127-131 133-137 139-143 145-149 151-155 157-161 174 176 178 180 182 184 186 188 190 192 194 196 198 200 202 204 206 208 210 227 229 231 233 235 237 241 243 245 247 249 251 253 257 259 261 274 276 278 280 282 284 286 290 292 294 296 298 300 302 304 306 308
-0281,TelegramEngine/Messages/MediaArea.swift,partial,171,90,81,103-123 125-147 189 193-195 197-200 202-204 210-214 216-218 227-229 231-234 236-238 244-248 250-252
-0281,TelegramEngine/Messages/MediaPreupload.swift,no hits,54,0,54,28 30-34 36-40 42-61 67-73 76-91
-0282,TelegramEngine/Messages/Message.swift,partial,219,139,80,26-28 64-66 76-78 85-87 91-106 110-112 151 195 198 201 204 207 210 213 216 219 222 225 228 231 234 237 247-249 251-253 255-257 259-261 263-265 267-269 271-273 275-277 279-281 283-285 287-289
-0282,TelegramEngine/Messages/MessageCounterFill.swift,partial,39,32,7,9-11 31-32 53 57
-0282,TelegramEngine/Messages/MessageReadStats.swift,no hits,112,0,112,10-14 17-123
-0282,TelegramEngine/Messages/NextUnseenMessage.swift,partial,84,21,63,24-71 74-86 111-112
-0282,TelegramEngine/Messages/NotificationRequestMessageIds.swift,no hits,27,0,27,33-35 37-51 53-61
+0279,TelegramEngine/Messages/ForumTopicsPage.swift,all lines,96,96,0,
+0280,TelegramEngine/Messages/ForwardGame.swift,all lines,53,53,0,
+0280,TelegramEngine/Messages/InstallInteractiveReadMessagesAction.swift,all lines,225,225,0,
+0280,TelegramEngine/Messages/InviteUsersToBot.swift,all lines,79,79,0,
+0280,TelegramEngine/Messages/LoadMessagesIfNecessary.swift,all lines,115,115,0,
+0280,TelegramEngine/Messages/LocalWidgetMessages.swift,partial,60,59,1,58
+0280,TelegramEngine/Messages/MarkAllChatsAsRead.swift,partial,68,65,3,55-56 60
+0281,TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift,all lines,260,260,0,
+0281,TelegramEngine/Messages/Media.swift,partial,270,269,1,261
+0281,TelegramEngine/Messages/MediaArea.swift,all lines,171,171,0,
+0281,TelegramEngine/Messages/MediaPreupload.swift,all lines,54,54,0,
+0282,TelegramEngine/Messages/Message.swift,all lines,219,219,0,
+0282,TelegramEngine/Messages/MessageCounterFill.swift,all lines,39,39,0,
+0282,TelegramEngine/Messages/MessageReadStats.swift,all lines,112,112,0,
+0282,TelegramEngine/Messages/NextUnseenMessage.swift,partial,84,82,2,38-39
+0282,TelegramEngine/Messages/NotificationRequestMessageIds.swift,partial,27,26,1,48
 0282,TelegramEngine/Messages/OutgoingMessageWithChatContextResult.swift,all lines,208,208,0,
-0283,TelegramEngine/Messages/PeerLiveLocationsContext.swift,partial,255,15,240,10-52 68-95 106-162 203 208-214 218-227 229-234 236-247 249-276 280-289 294-301 308-337
-0283,TelegramEngine/Messages/PendingStoryManager.swift,partial,526,504,22,380 397 422 425 466 514 518-527 530-531 544 553-554 557
-0284,TelegramEngine/Messages/Polls.swift,partial,513,505,8,73-74 79-80 213-214 370 467
-0284,TelegramEngine/Messages/PreparedInlineMessages.swift,no hits,59,0,59,14-47 49-73
-0285,TelegramEngine/Messages/QuickReplyMessages.swift,partial,1113,913,200,16-24 63-80 91-102 110 126 217-241 281 297-304 457-458 473 477 480 483 486 532 535 538 546-556 582 645 648 651 654 706 709 712 719-743 747-754 784-785 787-788 790-791 794-795 797-798 800-801 803-804 806-807 809-810 812-813 815-816 818-819 821-822 829-854 865-866 871-872 1106 1109 1112 1115 1118 1121 1131
+0283,TelegramEngine/Messages/PeerLiveLocationsContext.swift,partial,255,250,5,30-31 45-46 282
+0283,TelegramEngine/Messages/PendingStoryManager.swift,partial,526,519,7,422 425 466 514 530-531 544
+0284,TelegramEngine/Messages/Polls.swift,partial,513,511,2,370 467
+0284,TelegramEngine/Messages/PreparedInlineMessages.swift,all lines,59,59,0,
+0285,TelegramEngine/Messages/QuickReplyMessages.swift,partial,1113,1108,5,110 126 231-232 281
 0286,TelegramEngine/Messages/RecentDiscussionMessageFetches.swift,all lines,22,22,0,
-0286,TelegramEngine/Messages/RecentlyUsedHashtags.swift,partial,42,34,8,21 34-40
-0287,TelegramEngine/Messages/ReplyThreadHistory.swift,partial,1015,856,159,10-15 100 105-106 111-117 125 128 136-137 147-148 160 168-169 203 221-222 231 240-241 253-254 275-276 310 313 343-344 350-378 390-392 394-396 487-488 601-602 684-686 707 740-741 778-779 783-784 807-809 818-833 866-868 900 905 952-953 967-983 1002-1008 1017-1020 1025 1045 1070-1071 1082-1089 1101-1105
-0288,TelegramEngine/Messages/ReplyThreadHoleTracker.swift,partial,98,76,22,84 109-110 132-143 145-151
+0286,TelegramEngine/Messages/RecentlyUsedHashtags.swift,partial,42,41,1,21
+0287,TelegramEngine/Messages/ReplyThreadHistory.swift,partial,1015,1001,14,100 112 160 390-392 394-396 1101-1105
+0288,TelegramEngine/Messages/ReplyThreadHoleTracker.swift,partial,98,97,1,84
 0288,TelegramEngine/Messages/ReplyThreadOpenPlan.swift,all lines,57,57,0,
-0288,TelegramEngine/Messages/ReportAds.swift,no hits,26,0,26,22-47
-0288,TelegramEngine/Messages/ReportContent.swift,no hits,94,0,94,28-37 50-133
-0288,TelegramEngine/Messages/ReportMessageDelivery.swift,no hits,29,0,29,6-15 17-35
-0288,TelegramEngine/Messages/RequestChatContextResults.swift,partial,133,114,19,93-108 138 159-160
-0289,TelegramEngine/Messages/RequestMessageActionCallback.swift,partial,341,336,5,156-159 198
-0289,TelegramEngine/Messages/RequestStartBot.swift,no hits,65,0,65,8-31 42-82
-0289,TelegramEngine/Messages/ScheduledMessages.swift,partial,145,56,89,7-12 24-33 38-41 45 58-69 87 91-117 126 138-145 148-166
-0290,TelegramEngine/Messages/SearchMessages.swift,partial,1276,1163,113,27 30 34 38 65 68 108 158 224 235-236 240-243 300-302 316-317 321-322 329-335 344-345 358 403-404 411-412 435-436 454-455 520-521 526-527 531-541 570 633-636 639-640 645-646 648-649 702 774-797 887-888 939-941 958 985-986 1032-1033 1062 1068 1110-1112 1216 1254-1255 1283 1316 1325-1326
-0291,TelegramEngine/Messages/SendAsPeers.swift,partial,301,299,2,154 314
-0292,TelegramEngine/Messages/SparseMessageList.swift,partial,950,875,75,29-34 100 103 125 132-141 144-145 162 165 191-193 205 228 249-250 267 270 275 289 292 297 310 317 327 354-355 369 385 388 396-397 400-406 410-411 419-420 422-423 448-449 615 632 684 721 733 755-756 827-828 863 870 892 1021 1032
+0288,TelegramEngine/Messages/ReportAds.swift,all lines,26,26,0,
+0288,TelegramEngine/Messages/ReportContent.swift,all lines,94,94,0,
+0288,TelegramEngine/Messages/ReportMessageDelivery.swift,all lines,29,29,0,
+0288,TelegramEngine/Messages/RequestChatContextResults.swift,partial,133,132,1,138
+0289,TelegramEngine/Messages/RequestMessageActionCallback.swift,partial,341,340,1,198
+0289,TelegramEngine/Messages/RequestStartBot.swift,all lines,65,65,0,
+0289,TelegramEngine/Messages/ScheduledMessages.swift,partial,145,143,2,99-100
+0290,TelegramEngine/Messages/SearchMessages.swift,partial,1276,1263,13,108 702 958 1062 1110-1112 1254-1255 1283 1316 1325-1326
+0291,TelegramEngine/Messages/SendAsPeers.swift,all lines,301,301,0,
+0292,TelegramEngine/Messages/SparseMessageList.swift,partial,950,936,14,125 162 165 205 396-397 632 684 721 733 755-756 1021 1032
 0293,TelegramEngine/Messages/SparseMessageListLayout.swift,all lines,303,303,0,
-0293,TelegramEngine/Messages/SponsoredMessageEntry.swift,partial,355,218,137,95-96 104-105 109-110 137-140 144-147 165-219 221-287 413
-0294,TelegramEngine/Messages/Stories.swift,partial,3306,3212,94,103 933-940 995 1004-1005 1102 1134-1135 1372 1401-1403 1467-1468 1535 1551 1556 1597-1604 1645 1648 1670 1675 1702 1759 1797-1798 1808 1814-1817 1837-1838 1848-1850 1892-1893 1895 2117 2263 2730 2796-2797 2810-2813 2820-2824 2928 2990-2992 3029-3034 3071-3072 3241 3446 3650-3651 3705-3707 3759-3760 3826-3831
-0295,TelegramEngine/Messages/StoryListContext.swift,partial,3532,3345,187,349 352 371 374 433 532 540-545 606-612 696 706 717 722-723 729 744 770 777 789-790 798-799 866 1162-1165 1320-1324 1331-1332 1347-1349 1352-1354 1362-1364 1502 1520 1533-1537 1572 1596 1668-1669 1732 1871 2077 2172 2177 2185 2360-2364 2366-2441 2547-2548 2664 2687 2817 2819 2828 2887 2890 2893 2963 3014 3037 3043-3047 3189-3190 3388 3420 3484 3598 3603 3675 3683 3738 3797 3865 3868 3886 3889-3890 3903 3922
-0296,TelegramEngine/Messages/Summarize.swift,no hits,70,0,70,15-84
-0297,TelegramEngine/Messages/TelegramEngineMessages.swift,partial,2083,805,1278,32-38 54-68 159-163 243-245 260-262 264-266 268-270 272-274 276-278 280-282 284-286 288-290 292-294 296-298 307-309 322 344-346 348-350 352-354 368-370 372-374 384-387 389-391 393-395 428-430 432-434 437-439 441-443 445-447 449-451 469-471 473-475 477-479 481-483 485-487 489-491 493-495 497-511 513-527 529-543 558-612 614-616 618-620 625-634 639-648 650-652 654-656 658-660 664-670 676-678 684-686 688-690 695-700 717 734-741 745-765 767-769 771-773 775-777 779-781 789-790 812-813 825-907 909-911 913-925 927-929 933-935 937-939 941-943 945-947 949-951 953-955 957-959 961-963 965-967 971-986 988-990 992-994 996-998 1017-1019 1023-1025 1028-1030 1032-1042 1044-1046 1156-1158 1160-1162 1164-1166 1168-1170 1172-1174 1176-1178 1180-1182 1184-1186 1188-1190 1192-1194 1196-1198 1200-1202 1204-1206 1208-1210 1212-1214 1216-1218 1220-1222 1224-1226 1228-1234 1236-1240 1242-1246 1248-1252 1254-1262 1264-1271 1273-1280 1305-1307 1310-1312 1314-1316 1318-1320 1322-1324 1328-1330 1335-1337 1340-1342 1344-1346 1348-1353 1355-1360 1362-1367 1369-1372 1374-1377 1379-1383 1391 1394-1395 1439 1442 1453-1454 1457-1467 1470-1471 1473-1474 1478-1485 1488-1489 1497-1501 1513-1518 1538-1575 1580-1661 1665-1697 1700-1728 1756-1877 1881-1883 1885-1887 1916-1917 1924 1929-1930 1956-1958 1960-1962 1964-1969 1971-1973 1975-1980 1982-1987 1989-1994 1996-2001 2003-2005 2007-2009 2011-2013 2015-2017 2019-2021 2023-2025 2027-2029 2031-2033 2039-2041 2043-2045 2047-2049 2051-2053 2055-2057 2059-2061 2063-2065 2067-2069 2079-2081 2083-2096 2098-2111 2113-2125 2127-2129 2131-2135 2137-2139 2141-2143 2145-2147 2149-2151 2153-2155 2157-2197 2212-2214 2216-2218 2253-2266 2268-2274 2276-2278 2280-2282 2284-2286 2288-2290 2371-2372 2392-2393 2461-2465 2468 2474-2475 2486-2492
-0298,TelegramEngine/Messages/TimeZones.swift,partial,86,23,63,13-17 19-33 39-42 44-55 63 68 79-80 82-104
-0298,TelegramEngine/Messages/Todo.swift,no hits,64,0,64,12-47 53-80
-0298,TelegramEngine/Messages/Transcription.swift,partial,171,42,129,29-109 111-155 166-168
-0299,TelegramEngine/Messages/Translate.swift,partial,1091,957,134,41-42 269 294 353-386 500-517 523 552-561 595-606 672-701 722 751-758 764-769 783-792
-0300,TelegramEngine/Messages/UpdatePinnedMessage.swift,partial,207,193,14,22 108 118-119 124 138 144 162-165 199-200 206
-0300,TelegramEngine/Messages/WidgetQueries.swift,no hits,74,0,74,13-18 20-25 27-29 37-46 56-59 62-68 72-74 76-78 87-95 97-119
-0301,TelegramEngine/Notices/TelegramEngineNotices.swift,partial,35,21,14,13-22 26-29
-0302,TelegramEngine/OrderedLists/TelegramEngineOrderedLists.swift,no hits,23,0,23,9-11 13-20 22-27 29-34
+0293,TelegramEngine/Messages/SponsoredMessageEntry.swift,all lines,355,355,0,
+0294,TelegramEngine/Messages/Stories.swift,partial,3306,3302,4,1102 2730 2928 3446
+0295,TelegramEngine/Messages/StoryListContext.swift,partial,3532,3512,20,349 352 371 374 433 541 1520 2817 2819 2887 2890 2893 2963 3037 3044 3420 3675 3738 3797 3922
+0296,TelegramEngine/Messages/Summarize.swift,partial,70,69,1,77
+0297,TelegramEngine/Messages/TelegramEngineMessages.swift,partial,2083,2049,34,322 587 740-741 758 812-813 1391 1439 1442 1453-1454 1581 1598 1601 1658 1668 1757 1760 1783 1789 1792 2088 2103 2117 2257-2265
+0298,TelegramEngine/Messages/TimeZones.swift,partial,86,85,1,63
+0298,TelegramEngine/Messages/Todo.swift,all lines,64,64,0,
+0298,TelegramEngine/Messages/Transcription.swift,all lines,171,171,0,
+0299,TelegramEngine/Messages/Translate.swift,all lines,1091,1091,0,
+0300,TelegramEngine/Messages/UpdatePinnedMessage.swift,partial,207,203,4,22 108 124 206
+0300,TelegramEngine/Messages/WidgetQueries.swift,all lines,74,74,0,
+0301,TelegramEngine/Notices/TelegramEngineNotices.swift,all lines,35,35,0,
+0302,TelegramEngine/OrderedLists/TelegramEngineOrderedLists.swift,all lines,23,23,0,
 0303,TelegramEngine/Payments/AppStore.swift,all lines,193,193,0,
 0303,TelegramEngine/Payments/BankCards.swift,all lines,38,38,0,
-0304,TelegramEngine/Payments/BotPaymentForm.swift,partial,783,729,54,126-135 807-811 813-817 819 856-885 973-975
+0304,TelegramEngine/Payments/BotPaymentForm.swift,partial,783,775,8,808-811 814-817
 0304,TelegramEngine/Payments/Currencies.swift,all lines,48,48,0,
 0305,TelegramEngine/Payments/GiftCodes.swift,all lines,314,314,0,
 0305,TelegramEngine/Payments/Onramp.swift,all lines,228,228,0,
 0305,TelegramEngine/Payments/StarGiftOnchainOffer.swift,all lines,107,107,0,
 0305,TelegramEngine/Payments/StarGiftOnchainSale.swift,all lines,106,106,0,
-0306,TelegramEngine/Payments/StarGifts.swift,partial,4490,4384,106,514 516 635 741-742 1357 1568 1679 1819-1820 2021-2022 2024 2044 2054-2055 2198-2199 2399-2400 2452 2461-2462 2619-2620 2717 2750 2759 2790 2812-2813 2828-2829 2840-2841 2883 2931 2943 2984 3001-3002 3023-3025 3046-3048 3069 3285 3424-3450 3822 3972-3973 4000-4001 4017 4047-4048 4050-4051 4283 4289 4395 4423 4429-4434 4724-4725 4940 4948 5000 5034 5037-5038 5119 5140
-0307,TelegramEngine/Payments/StarGiftsAuctions.swift,partial,558,517,41,180 198-199 206-210 492-507 511-526 541
-0307,TelegramEngine/Payments/StarGiftsCollections.swift,partial,395,390,5,353 367 383 417 440
+0306,TelegramEngine/Payments/StarGifts.swift,partial,4490,4476,14,635 1357 1568 1819-1820 2931 3069 3822 4724-4725 4940 4948 5034 5140
+0307,TelegramEngine/Payments/StarGiftsAuctions.swift,partial,558,554,4,180 207 493 512
+0307,TelegramEngine/Payments/StarGiftsCollections.swift,partial,395,394,1,353
 0307,TelegramEngine/Payments/StarGiftsOffers.swift,all lines,39,39,0,
-0308,TelegramEngine/Payments/Stars.swift,partial,1415,998,417,41-48 99-106 108-115 183-188 190-195 218-228 230-240 438 450 453-454 512 585-590 612 616-622 627 637-642 649-662 699-700 900-971 1020-1049 1080-1100 1117-1123 1127-1133 1141-1145 1154-1164 1199-1201 1203-1206 1217 1228-1289 1312 1323 1375-1381 1401-1407 1409-1415 1459 1469 1488-1503 1506-1533 1577-1581 1583-1587 1611-1612 1643-1647 1649-1653 1655 1662-1663
-0309,TelegramEngine/Payments/TelegramEnginePayments.swift,partial,225,114,111,68-70 72-74 76-78 80-82 84-86 88-90 120-122 124-126 128-130 132-134 136-138 148-150 152-154 156-158 160-162 175-177 179-181 183-185 191-193 195-197 203-205 207-209 211-213 215-217 219-221 223-225 228-230 232-234 260-262 264-266 276-278 280-282 288-290 300-302 310-312 314-316 318-320
-0310,TelegramEngine/Peers/AdPeers.swift,partial,83,82,1,68
-0310,TelegramEngine/Peers/AddPeerMember.swift,partial,405,378,27,26-40 99-100 156 220 250-253 260-261 263-264
-0311,TelegramEngine/Peers/AddressNames.swift,partial,722,696,26,202-209 250 497-501 545-556
+0308,TelegramEngine/Payments/Stars.swift,partial,1415,1399,16,453-454 612 617 1231 1312 1469 1523 1644-1647 1650-1653
+0309,TelegramEngine/Payments/TelegramEnginePayments.swift,all lines,225,225,0,
+0310,TelegramEngine/Peers/AdPeers.swift,all lines,83,83,0,
+0310,TelegramEngine/Peers/AddPeerMember.swift,partial,405,404,1,156
+0311,TelegramEngine/Peers/AddressNames.swift,partial,722,713,9,202-209 250
 0311,TelegramEngine/Peers/AntiSpam.swift,all lines,31,31,0,
-0311,TelegramEngine/Peers/AssignCollectibleUsername.swift,partial,56,14,42,41-82
+0311,TelegramEngine/Peers/AssignCollectibleUsername.swift,all lines,56,56,0,
 0311,TelegramEngine/Peers/AutoTranslate.swift,all lines,13,13,0,
-0311,TelegramEngine/Peers/Birthdays.swift,partial,140,132,8,46 49 52 87-89 125 168
-0312,TelegramEngine/Peers/BotProfileWidget.swift,partial,186,75,111,24-31 34-46 50-52 54-56 58-60 83-90 111-133 144-146 152-153 162 164-165 172-173 196-197 203-207 225-234 244-253 255-267
-0312,TelegramEngine/Peers/BotRecomendation.swift,partial,106,27,79,12-16 18-24 26-32 40-41 50-55 60-85 93-96 99-108 117-128
-0312,TelegramEngine/Peers/BotUsernames.swift,partial,55,43,12,66-72 77 79 81 83 85
-0312,TelegramEngine/Peers/ChangePeerNotificationSettings.swift,partial,347,246,101,9 18-36 43-44 49-54 69 71 77 79 81 141-174 198-199 221-232 271-272 293-294 312-323 335-336 356-357
-0312,TelegramEngine/Peers/ChannelAdminEventLogContext.swift,partial,174,168,6,10-12 14-16
-0313,TelegramEngine/Peers/ChannelAdminEventLogs.swift,partial,396,314,82,15-17 138-140 193-194 231-232 234-235 237-240 290-291 295-296 305-306 311 313 315-316 318-319 321 323 325 327-328 330-331 333-334 339-340 348-349 359 365-366 378 387 396-397 410 435 441-468 470-471 473-474
-0313,TelegramEngine/Peers/ChannelAds.swift,partial,65,38,27,20-44 73-74
-0313,TelegramEngine/Peers/ChannelBlacklist.swift,partial,254,245,9,69-70 92 153-157 221
-0313,TelegramEngine/Peers/ChannelCreation.swift,partial,95,48,47,28-29 32-33 38-39 44 46 48 54-80 105-115
-0313,TelegramEngine/Peers/ChannelHistoryAvailabilitySettings.swift,partial,39,13,26,21-46
-0313,TelegramEngine/Peers/ChannelInNewsLocalChanges.swift,partial,45,38,7,40-44 57-58
+0311,TelegramEngine/Peers/Birthdays.swift,partial,140,139,1,125
+0312,TelegramEngine/Peers/BotProfileWidget.swift,partial,186,185,1,263
+0312,TelegramEngine/Peers/BotRecomendation.swift,partial,106,104,2,40-41
+0312,TelegramEngine/Peers/BotUsernames.swift,all lines,55,55,0,
+0312,TelegramEngine/Peers/ChangePeerNotificationSettings.swift,all lines,347,347,0,
+0312,TelegramEngine/Peers/ChannelAdminEventLogContext.swift,all lines,174,174,0,
+0313,TelegramEngine/Peers/ChannelAdminEventLogs.swift,all lines,396,396,0,
+0313,TelegramEngine/Peers/ChannelAds.swift,all lines,65,65,0,
+0313,TelegramEngine/Peers/ChannelBlacklist.swift,partial,254,253,1,221
+0313,TelegramEngine/Peers/ChannelCreation.swift,partial,95,94,1,71
+0313,TelegramEngine/Peers/ChannelHistoryAvailabilitySettings.swift,all lines,39,39,0,
+0313,TelegramEngine/Peers/ChannelInNewsLocalChanges.swift,all lines,45,45,0,
 0314,TelegramEngine/Peers/ChannelMembers.swift,all lines,108,108,0,
-0314,TelegramEngine/Peers/ChannelOwnershipTransfer.swift,partial,169,163,6,81 154 167-168 178-179
-0314,TelegramEngine/Peers/ChannelParticipants.swift,partial,9,6,3,21-23
-0314,TelegramEngine/Peers/ChannelRecommendation.swift,partial,244,239,5,78-79 154-155 248
+0314,TelegramEngine/Peers/ChannelOwnershipTransfer.swift,partial,169,168,1,81
+0314,TelegramEngine/Peers/ChannelParticipants.swift,all lines,9,9,0,
+0314,TelegramEngine/Peers/ChannelRecommendation.swift,all lines,244,244,0,
 0314,TelegramEngine/Peers/ChannelSendRestriction.swift,all lines,84,84,0,
-0315,TelegramEngine/Peers/ChatFolders.swift,partial,687,342,345,6-29 77-120 279-377 393-397 407-412 427-440 442-455 457-470 472-485 491-521 551-559 578-585 587-589 591-595 665 683 697-745 778-779 790-791
-0316,TelegramEngine/Peers/ChatListFiltering.swift,partial,1841,1301,540,51-52 54-55 60-61 71-72 77-78 254-255 404-431 433-446 479-480 482-483 488-501 514 527-528 533-534 536-542 598-599 644-645 667-686 690-710 712-757 771-789 794-803 810-831 838-859 866 885 893-1108 1182-1183 1224-1227 1297-1304 1314-1317 1358 1513-1516 1533-1534 1597-1599 1603 1624-1625 1679 1683 1706 1715-1718 1722-1723 1756-1757 1786 1790-1796 1864-1865 1914-1915 1920-1932 1947-1948 1971-1972 1985 2021-2022
-0317,TelegramEngine/Peers/ChatOnlineMembers.swift,partial,21,14,7,12 16-21
+0315,TelegramEngine/Peers/ChatFolders.swift,all lines,687,687,0,
+0316,TelegramEngine/Peers/ChatListFiltering.swift,partial,1841,1813,28,254-255 776 784 786 788 885 1019-1020 1095-1096 1183 1683 1715-1716 1920-1932
+0317,TelegramEngine/Peers/ChatOnlineMembers.swift,all lines,21,21,0,
 0317,TelegramEngine/Peers/CheckPeerChatServiceActions.swift,all lines,14,14,0,
-0317,TelegramEngine/Peers/Communities.swift,partial,754,749,5,314 675 726 822 840
+0317,TelegramEngine/Peers/Communities.swift,partial,754,752,2,675 726
 0317,TelegramEngine/Peers/ContactToken.swift,all lines,25,25,0,
-0317,TelegramEngine/Peers/ConvertGroupToSupergroup.swift,partial,67,11,56,16 23-61 68-83
-0317,TelegramEngine/Peers/CopyProtection.swift,partial,49,8,41,15-55
-0318,TelegramEngine/Peers/CreateGroup.swift,partial,80,29,51,22-25 35 41-42 52 57-99
-0318,TelegramEngine/Peers/CreateSecretChat.swift,partial,44,43,1,31
+0317,TelegramEngine/Peers/ConvertGroupToSupergroup.swift,partial,67,66,1,53
+0317,TelegramEngine/Peers/CopyProtection.swift,all lines,49,49,0,
+0318,TelegramEngine/Peers/CreateGroup.swift,all lines,80,80,0,
+0318,TelegramEngine/Peers/CreateSecretChat.swift,all lines,44,44,0,
 0318,TelegramEngine/Peers/FindChannelById.swift,all lines,31,31,0,
 0318,TelegramEngine/Peers/GroupsInCommon.swift,partial,188,186,2,77 143
-0318,TelegramEngine/Peers/InactiveChannels.swift,partial,38,35,3,17-19
-0319,TelegramEngine/Peers/InvitationLinks.swift,partial,1017,949,68,18-19 31-32 37-38 54 207-208 214-215 308-314 398 464-465 469 487-488 492 516-517 558 723-729 855-863 870 874-879 892-896 912-914 948-949 953 995 1126-1130
-0320,TelegramEngine/Peers/JoinChannel.swift,partial,111,110,1,109
-0320,TelegramEngine/Peers/JoinLink.swift,partial,183,69,114,33 35 37 123-172 180 187-216 231-238 250-260 278-288
-0320,TelegramEngine/Peers/ManageChannelDiscussionGroup.swift,partial,96,45,51,17-35 56-62 67-71 85-89 92-104 111-112
+0318,TelegramEngine/Peers/InactiveChannels.swift,all lines,38,38,0,
+0319,TelegramEngine/Peers/InvitationLinks.swift,partial,1017,1009,8,31-32 214-215 398 492 870 995
+0320,TelegramEngine/Peers/JoinChannel.swift,all lines,111,111,0,
+0320,TelegramEngine/Peers/JoinLink.swift,partial,183,181,2,203 215
+0320,TelegramEngine/Peers/ManageChannelDiscussionGroup.swift,all lines,96,96,0,
 0320,TelegramEngine/Peers/NoPaidMessagesToken.swift,partial,63,62,1,75
-0320,TelegramEngine/Peers/NotificationExceptionsList.swift,partial,72,39,33,16-18 33 46-48 52-76 81
-0320,TelegramEngine/Peers/NotificationSoundList.swift,partial,325,93,232,8-10 12-22 24-26 43-48 50-55 57-61 80-88 90-95 97-102 108 130 136-140 142-169 205-247 273-298 305-338 347-348 355-374 378-394
+0320,TelegramEngine/Peers/NotificationExceptionsList.swift,all lines,72,72,0,
+0320,TelegramEngine/Peers/NotificationSoundList.swift,partial,325,324,1,283
 0321,TelegramEngine/Peers/OpaqueChatState.swift,omitted,,,,
-0321,TelegramEngine/Peers/Peer.swift,partial,523,243,280,13-16 18-23 32-45 47-49 138-140 147-172 190-194 196-200 202-206 208-212 279-288 299 301 307-320 329 335-344 357-364 384 388 390 392 397 401-416 442-444 446-457 465-467 469-471 481-483 485-487 489-491 493-495 497-499 501-503 505-507 509-511 513-515 517-519 521-523 525-536 538-540 542-544 546-548 550-552 554-556 558-560 562-564 566-568 570-572 574-576 578-580 582-584 586-588 605 647 650 667-668 689-691 704-711 724-731 745-753
-0321,TelegramEngine/Peers/PeerAdmins.swift,partial,280,271,9,38-39 107-108 197 225-226 292-293
-0321,TelegramEngine/Peers/PeerCommands.swift,partial,49,9,40,10-12 14-17 23-25 31-60
-0322,TelegramEngine/Peers/PeerPhotoUpdater.swift,partial,727,636,91,76-77 87-88 95-96 147 161 165-166 171 203-210 228 243 259 299-300 308-309 316-317 324-325 335-339 349-355 374-375 389 405-416 440-441 447-448 480 495-496 508-509 516-517 546-552 558-559 573-577 597-598 648-649 655-656 671-672 721
-0322,TelegramEngine/Peers/PeerSpecificStickerPack.swift,partial,63,12,51,9-11 21-44 53-76
-0322,TelegramEngine/Peers/ProfileTabs.swift,partial,33,20,13,13-15 26-27 29-36
+0321,TelegramEngine/Peers/Peer.swift,partial,523,521,2,397 605
+0321,TelegramEngine/Peers/PeerAdmins.swift,partial,280,279,1,197
+0321,TelegramEngine/Peers/PeerCommands.swift,all lines,49,49,0,
+0322,TelegramEngine/Peers/PeerPhotoUpdater.swift,partial,727,713,14,351-355 374-375 573-577 655-656
+0322,TelegramEngine/Peers/PeerSpecificStickerPack.swift,all lines,63,63,0,
+0322,TelegramEngine/Peers/ProfileTabs.swift,all lines,33,33,0,
 0322,TelegramEngine/Peers/Ranks.swift,all lines,93,93,0,
-0323,TelegramEngine/Peers/RecentPeers.swift,partial,329,194,135,26-35 40-41 45-50 59-60 67-68 73-79 81 102-107 117-118 126-127 130 144-148 157-186 188-204 208-221 227-228 234-236 281-282 291 303 313-314 319-325 329-331 344-348 359-360
-0323,TelegramEngine/Peers/RecentlySearchedPeerIds.swift,partial,115,105,10,91 99-100 103-109
+0323,TelegramEngine/Peers/RecentPeers.swift,partial,329,327,2,200-201
+0323,TelegramEngine/Peers/RecentlySearchedPeerIds.swift,all lines,115,115,0,
 0323,TelegramEngine/Peers/RemovePeerChat.swift,all lines,95,95,0,
-0323,TelegramEngine/Peers/RemovePeerMember.swift,partial,94,17,77,15-23 33 42-47 57-62 66-120
-0323,TelegramEngine/Peers/ReportPeer.swift,partial,323,312,11,26-32 107 267 289-290
-0324,TelegramEngine/Peers/RequestUserPhotos.swift,partial,139,57,82,48-50 62 74-151
+0323,TelegramEngine/Peers/RemovePeerMember.swift,all lines,94,94,0,
+0323,TelegramEngine/Peers/ReportPeer.swift,all lines,323,323,0,
+0324,TelegramEngine/Peers/RequestUserPhotos.swift,partial,139,138,1,62
 0324,TelegramEngine/Peers/ResolvePeerByName.swift,all lines,105,105,0,
 0324,TelegramEngine/Peers/SavedMusic.swift,partial,446,441,5,24 82 131-132 377
-0324,TelegramEngine/Peers/SearchGroupMembers.swift,partial,91,88,3,11 15 58
-0324,TelegramEngine/Peers/SearchPeers.swift,partial,193,187,6,92 115 123-125 157
-0325,TelegramEngine/Peers/ShareTheme.swift,partial,279,98,181,30-37 41-46 72-74 80 100-120 130-136 141-161 169-201 204-209 219-229 236-270 277-295 309-310 313 317 320-324 335
-0325,TelegramEngine/Peers/SlowMode.swift,partial,26,11,15,20-34
-0325,TelegramEngine/Peers/SuggestBirthday.swift,partial,17,13,4,16 23-25
+0324,TelegramEngine/Peers/SearchGroupMembers.swift,all lines,91,91,0,
+0324,TelegramEngine/Peers/SearchPeers.swift,all lines,193,193,0,
+0325,TelegramEngine/Peers/ShareTheme.swift,all lines,279,279,0,
+0325,TelegramEngine/Peers/SlowMode.swift,all lines,26,26,0,
+0325,TelegramEngine/Peers/SuggestBirthday.swift,all lines,17,17,0,
 0325,TelegramEngine/Peers/SupportPeerId.swift,all lines,23,23,0,
-0326,TelegramEngine/Peers/TelegramEnginePeers.swift,partial,1632,1107,525,60-73 75-116 131-151 408-456 561-570 691-692 747-754 764-769 856-860 989-1011 1127-1234 1236-1260 1262-1284 1296 1308 1335-1346 1350-1351 1368-1372 1374-1378 1401 1414-1416 1455-1462 1464-1469 1495-1504 1506-1517 1519-1553 1555-1559 1577-1579 1707-1709 1812-1879 1881-1887 2002 2005
-0327,TelegramEngine/Peers/ToggleChannelSignatures.swift,partial,18,8,10,11-20
-0327,TelegramEngine/Peers/TogglePeerChatPinned.swift,partial,134,62,72,29-30 34-43 47 56-57 61 64 73-94 104-113 125-126 128-148
-0327,TelegramEngine/Peers/UpdateBotInfo.swift,partial,190,167,23,18-19 26-27 35-36 65-69 93-94 100-108 149
-0328,TelegramEngine/Peers/UpdateCachedPeerData.swift,partial,1109,880,229,10 21 56-59 63-84 118 125-131 135 142 144 164 178-179 202-218 225-229 239-240 258-260 391-392 396-397 401-402 406-407 411-412 416-417 425-430 442-443 457-461 470-474 549 557-565 616-622 631-632 634 661 708 728-729 731-732 740-741 743-744 746-747 749-750 752-753 755-756 758-759 770-771 777 784-792 811-812 827-841 862 870-884 892-893 901-907 914 916-917 922 985-986 988-989 1033 1099-1125
-0329,TelegramEngine/Peers/UpdateGroupSpecificStickerset.swift,partial,64,36,28,17 27-38 40 55 65-76 78
-0329,TelegramEngine/Peers/UpdatePeerInfo.swift,partial,247,235,12,19-20 106-109 154 200-203 283
-0330,TelegramEngine/Preferences/TelegramEnginePreferences.swift,no hits,11,0,11,11-13 15-22
-0331,TelegramEngine/Privacy/ActiveSessionsContext.swift,partial,318,307,11,40-41 63 93 114 233 284-287 335
-0331,TelegramEngine/Privacy/BlockedPeers.swift,partial,75,73,2,65-66
-0331,TelegramEngine/Privacy/BlockedPeersContext.swift,partial,323,319,4,145-146 269 341
+0326,TelegramEngine/Peers/TelegramEnginePeers.swift,partial,1632,1624,8,1155 1158 1167 1308 1401 1824 1834 1840
+0327,TelegramEngine/Peers/ToggleChannelSignatures.swift,all lines,18,18,0,
+0327,TelegramEngine/Peers/TogglePeerChatPinned.swift,partial,134,132,2,39-40
+0327,TelegramEngine/Peers/UpdateBotInfo.swift,all lines,190,190,0,
+0328,TelegramEngine/Peers/UpdateCachedPeerData.swift,partial,1109,1097,12,10 21 125-131 164 178-179
+0329,TelegramEngine/Peers/UpdateGroupSpecificStickerset.swift,all lines,64,64,0,
+0329,TelegramEngine/Peers/UpdatePeerInfo.swift,all lines,247,247,0,
+0330,TelegramEngine/Preferences/TelegramEnginePreferences.swift,all lines,11,11,0,
+0331,TelegramEngine/Privacy/ActiveSessionsContext.swift,partial,318,316,2,63 335
+0331,TelegramEngine/Privacy/BlockedPeers.swift,all lines,75,75,0,
+0331,TelegramEngine/Privacy/BlockedPeersContext.swift,partial,323,321,2,145-146
 0331,TelegramEngine/Privacy/CloseFriends.swift,all lines,52,52,0,
 0331,TelegramEngine/Privacy/RecentAccountSession.swift,all lines,92,92,0,
-0331,TelegramEngine/Privacy/RecentAccountSessions.swift,partial,71,69,2,79-80
-0332,TelegramEngine/Privacy/RecentWebSessions.swift,partial,55,52,3,18-20
+0331,TelegramEngine/Privacy/RecentAccountSessions.swift,all lines,71,71,0,
+0332,TelegramEngine/Privacy/RecentWebSessions.swift,all lines,55,55,0,
 0332,TelegramEngine/Privacy/TelegramEnginePrivacy.swift,all lines,64,64,0,
-0332,TelegramEngine/Privacy/UpdatedAccountPrivacySettings.swift,partial,576,574,2,34-35
-0333,TelegramEngine/Resolve/DeepLinkInfo.swift,no hits,12,0,12,12-23
-0333,TelegramEngine/Resolve/TelegramEngineResolve.swift,no hits,6,0,6,8-10 12-14
-0334,TelegramEngine/Resources/CollectCacheUsageStats.swift,partial,809,787,22,49-51 157 163-172 177 181 400 570 573 677 696 752
-0335,TelegramEngine/Resources/TelegramEngineResources.swift,partial,442,424,18,65-68 81-82 89 364-365 421 423 425 427 429 431 445-447
-0336,TelegramEngine/SecureId/AccessSecureId.swift,partial,168,156,12,11-17 48 87 91 107 143
-0336,TelegramEngine/SecureId/GrantSecureIdAccess.swift,no hits,323,0,323,8-39 41-72 75-104 107-136 138-295 297-307 313-342
-0336,TelegramEngine/SecureId/RequestSecureIdForm.swift,no hits,268,0,268,14-43 45-51 57-230 232-236 247-295 297-299
-0336,TelegramEngine/SecureId/SaveSecureIdValue.swift,no hits,258,0,258,20-41 43-65 67-87 89-96 109-149 151-209 211-257 264-277 289-302 304-312
-0336,TelegramEngine/SecureId/SecureFileMediaResource.swift,no hits,9,0,9,7-9 11-16
-0337,TelegramEngine/SecureId/SecureIdAddressValue.swift,no hits,62,0,62,11-18 20-40 44-63 65-77
-0337,TelegramEngine/SecureId/SecureIdBankStatementValue.swift,no hits,21,0,21,7-10 12-20 24-28 30-32
-0337,TelegramEngine/SecureId/SecureIdConfiguration.swift,no hits,40,0,40,8-47
-0337,TelegramEngine/SecureId/SecureIdDataTypes.swift,no hits,53,0,53,10-14 16-18 26-30 39-47 51-60 62-69 73-82 84-86
-0337,TelegramEngine/SecureId/SecureIdDriversLicenseValue.swift,no hits,52,0,52,12-20 22-45 49-58 60-68
-0337,TelegramEngine/SecureId/SecureIdEmailValue.swift,no hits,9,0,9,6-8 10-15
-0338,TelegramEngine/SecureId/SecureIdForm.swift,no hits,17,0,17,30-34 36-47
-0338,TelegramEngine/SecureId/SecureIdIDCardValue.swift,no hits,52,0,52,12-20 22-45 49-58 60-68
-0338,TelegramEngine/SecureId/SecureIdInternalPassportValue.swift,no hits,48,0,48,11-18 20-40 44-53 55-63
-0338,TelegramEngine/SecureId/SecureIdPadding.swift,no hits,27,0,27,3-19 21-30
-0338,TelegramEngine/SecureId/SecureIdPassportRegistrationValue.swift,no hits,21,0,21,7-10 12-20 24-28 30-32
-0338,TelegramEngine/SecureId/SecureIdPassportValue.swift,no hits,49,0,49,11-18 20-40 44-53 55-64
-0339,TelegramEngine/SecureId/SecureIdPersonalDetailsValue.swift,no hits,58,0,58,11-18 22-50 52-72
-0339,TelegramEngine/SecureId/SecureIdPhoneValue.swift,no hits,9,0,9,6-8 10-15
-0339,TelegramEngine/SecureId/SecureIdRentalAgreementValue.swift,no hits,21,0,21,7-10 12-20 24-28 30-32
-0339,TelegramEngine/SecureId/SecureIdTemporaryRegistrationValue.swift,no hits,21,0,21,7-10 12-20 24-28 30-32
-0339,TelegramEngine/SecureId/SecureIdUtilityBillValue.swift,no hits,21,0,21,7-10 12-20 24-28 30-32
-0339,TelegramEngine/SecureId/SecureIdValue.swift,no hits,145,0,145,34-95 97-126 130-132 135-166 189-199 201-207
-0340,TelegramEngine/SecureId/SecureIdValueAccessContext.swift,no hits,25,0,25,7-15 18-20 22-34
-0340,TelegramEngine/SecureId/SecureIdValueContentError.swift,no hits,92,0,92,70-161
-0340,TelegramEngine/SecureId/SecureIdVerificationDocumentReference.swift,no hits,16,0,16,7-22
+0332,TelegramEngine/Privacy/UpdatedAccountPrivacySettings.swift,all lines,576,576,0,
+0333,TelegramEngine/Resolve/DeepLinkInfo.swift,all lines,12,12,0,
+0333,TelegramEngine/Resolve/TelegramEngineResolve.swift,all lines,6,6,0,
+0334,TelegramEngine/Resources/CollectCacheUsageStats.swift,partial,809,789,20,49-51 157 163-172 177 181 400 570 573 677
+0335,TelegramEngine/Resources/TelegramEngineResources.swift,partial,442,429,13,81-82 364-365 421 423 425 427 429 431 445-447
+0336,TelegramEngine/SecureId/AccessSecureId.swift,partial,168,166,2,107 143
+0336,TelegramEngine/SecureId/GrantSecureIdAccess.swift,partial,323,318,5,291 304 318 321 324
+0336,TelegramEngine/SecureId/RequestSecureIdForm.swift,partial,268,263,5,181 186 191 196 201
+0336,TelegramEngine/SecureId/SaveSecureIdValue.swift,partial,258,248,10,29 160 163 166 169 173 176 217-218 249
+0336,TelegramEngine/SecureId/SecureFileMediaResource.swift,all lines,9,9,0,
+0337,TelegramEngine/SecureId/SecureIdAddressValue.swift,all lines,62,62,0,
+0337,TelegramEngine/SecureId/SecureIdBankStatementValue.swift,all lines,21,21,0,
+0337,TelegramEngine/SecureId/SecureIdConfiguration.swift,partial,40,37,3,27-29
+0337,TelegramEngine/SecureId/SecureIdDataTypes.swift,all lines,53,53,0,
+0337,TelegramEngine/SecureId/SecureIdDriversLicenseValue.swift,all lines,52,52,0,
+0337,TelegramEngine/SecureId/SecureIdEmailValue.swift,all lines,9,9,0,
+0338,TelegramEngine/SecureId/SecureIdForm.swift,all lines,17,17,0,
+0338,TelegramEngine/SecureId/SecureIdIDCardValue.swift,all lines,52,52,0,
+0338,TelegramEngine/SecureId/SecureIdInternalPassportValue.swift,all lines,48,48,0,
+0338,TelegramEngine/SecureId/SecureIdPadding.swift,all lines,27,27,0,
+0338,TelegramEngine/SecureId/SecureIdPassportRegistrationValue.swift,all lines,21,21,0,
+0338,TelegramEngine/SecureId/SecureIdPassportValue.swift,all lines,49,49,0,
+0339,TelegramEngine/SecureId/SecureIdPersonalDetailsValue.swift,all lines,58,58,0,
+0339,TelegramEngine/SecureId/SecureIdPhoneValue.swift,all lines,9,9,0,
+0339,TelegramEngine/SecureId/SecureIdRentalAgreementValue.swift,all lines,21,21,0,
+0339,TelegramEngine/SecureId/SecureIdTemporaryRegistrationValue.swift,all lines,21,21,0,
+0339,TelegramEngine/SecureId/SecureIdUtilityBillValue.swift,all lines,21,21,0,
+0339,TelegramEngine/SecureId/SecureIdValue.swift,all lines,145,145,0,
+0340,TelegramEngine/SecureId/SecureIdValueAccessContext.swift,partial,25,24,1,24
+0340,TelegramEngine/SecureId/SecureIdValueContentError.swift,all lines,92,92,0,
+0340,TelegramEngine/SecureId/SecureIdVerificationDocumentReference.swift,all lines,16,16,0,
 0340,TelegramEngine/SecureId/TelegramEngineSecureId.swift,all lines,6,6,0,
-0340,TelegramEngine/SecureId/UploadSecureIdFile.swift,no hits,91,0,91,29-51 53-64 66-88 90-122
-0340,TelegramEngine/SecureId/VerifySecureIdValue.swift,no hits,69,0,69,21-38 46-63 76-93 101-115
+0340,TelegramEngine/SecureId/UploadSecureIdFile.swift,partial,91,86,5,31 40 47 93 104
+0340,TelegramEngine/SecureId/VerifySecureIdValue.swift,all lines,69,69,0,
 0341,TelegramEngine/Stickers/ArchivedStickerPacks.swift,all lines,46,46,0,
 0341,TelegramEngine/Stickers/CachedStickerPack.swift,partial,393,392,1,14
 0341,TelegramEngine/Stickers/EmojiKeywords.swift,partial,79,77,2,84-85
-0342,TelegramEngine/Stickers/ImportStickers.swift,partial,612,547,65,72-73 105-106 108 141 195 208-209 228 273-274 352 357-366 378-386 390 403-404 407 415-416 419-420 423 446-447 473-474 477 504-512 516 520-521 531 570 588 592-593 623 655
+0342,TelegramEngine/Stickers/ImportStickers.swift,partial,612,609,3,108 363 407
 0342,TelegramEngine/Stickers/InlineStickers.swift,omitted,,,,
-0342,TelegramEngine/Stickers/LoadedStickerPack.swift,partial,165,162,3,7-9
-0342,TelegramEngine/Stickers/SavedStickers.swift,partial,38,37,1,40
-0343,TelegramEngine/Stickers/SearchStickers.swift,partial,1774,1720,54,81-82 242-248 256 265 305 429 466 550 673 704 832-838 846 855 1233 1245-1248 1250-1256 1279-1285 1304-1310 1319 1328
-0344,TelegramEngine/Stickers/StickerPack.swift,partial,134,129,5,113 117-118 142-143
+0342,TelegramEngine/Stickers/LoadedStickerPack.swift,all lines,165,165,0,
+0342,TelegramEngine/Stickers/SavedStickers.swift,all lines,38,38,0,
+0343,TelegramEngine/Stickers/SearchStickers.swift,partial,1774,1723,51,81-82 242-248 256 265 305 429 550 673 832-838 846 855 1245-1248 1250-1256 1279-1285 1304-1310 1319 1328
+0344,TelegramEngine/Stickers/StickerPack.swift,partial,134,131,3,113 142-143
 0344,TelegramEngine/Stickers/StickerPackInteractiveOperations.swift,partial,115,111,4,82-83 103-104
-0344,TelegramEngine/Stickers/StickerSetInstallation.swift,partial,243,240,3,171-173
+0344,TelegramEngine/Stickers/StickerSetInstallation.swift,all lines,243,243,0,
 0344,TelegramEngine/Stickers/TelegramEngineStickers.swift,partial,353,351,2,182 195
 0345,TelegramEngine/Themes/ChatThemes.swift,partial,556,546,10,53-54 68-69 147-148 150 191 194 624
 0345,TelegramEngine/Themes/TelegramEngineThemes.swift,all lines,25,25,0,
@@ -835,31 +835,31 @@ packet,source,status,lines,rust_hits,remaining,missing_ranges
 0346,TelegramEngine/Utils/TempBox.swift,omitted,,,,
 0347,TelegramEngine/Wallet/TelegramEngineWallet.swift,all lines,196,196,0,
 0348,TelegramEngine/Wallet/Wallet.swift,all lines,738,738,0,
-0349,TelegramEngine/Wallet/WalletBackup.swift,partial,295,289,6,71 93-97
+0349,TelegramEngine/Wallet/WalletBackup.swift,partial,295,294,1,71
 0349,TelegramEngine/Wallet/WalletCard.swift,all lines,71,71,0,
 0349,TelegramEngine/Wallet/WalletNfts.swift,all lines,121,121,0,
 0349,TelegramEngine/Wallet/WalletPendingTransferMessages.swift,partial,276,274,2,42 194
 0349,TelegramEngine/Wallet/WalletStaking.swift,all lines,130,130,0,
 0350,TelegramEngine/Wallet/WalletTonConnect.swift,all lines,298,298,0,
-0351,Utils/AutomaticCacheEviction.swift,partial,243,155,88,42 55 95-100 121 127 129-133 141-191 210-213 219-220 224-237 249-250
-0351,Utils/CanSendMessagesToPeer.swift,no hits,37,0,37,9-23 25-46
-0351,Utils/Coding.swift,no hits,6,0,6,5-7 11-13
-0351,Utils/DecryptedResourceData.swift,no hits,13,0,13,4-16
-0351,Utils/EarlyValuesUntilPublished.swift,no hits,32,0,32,9-40
+0351,Utils/AutomaticCacheEviction.swift,all lines,243,243,0,
+0351,Utils/CanSendMessagesToPeer.swift,all lines,37,37,0,
+0351,Utils/Coding.swift,all lines,6,6,0,
+0351,Utils/DecryptedResourceData.swift,all lines,13,13,0,
+0351,Utils/EarlyValuesUntilPublished.swift,all lines,32,32,0,
 0351,Utils/FlatBuffersUtils.swift,partial,38,36,2,31-32
-0352,Utils/ImageRepresentationsUtils.swift,partial,110,89,21,100-120
+0352,Utils/ImageRepresentationsUtils.swift,all lines,110,110,0,
 0352,Utils/InstantPageCustomEmoji.swift,all lines,105,105,0,
 0352,Utils/InstantPageReferencedUsers.swift,all lines,108,108,0,
-0352,Utils/JSON.swift,partial,292,243,49,50 190 193 229-231 235-237 241-243 247-249 259-261 265-267 271-273 277-279 295-297 310-312 319-321 330 334-340 386 390 392 394 404
-0353,Utils/Log.swift,partial,474,444,30,52-53 57-64 299-313 318-319 403-404 409
-0353,Utils/MD5.swift,no hits,3,0,3,10-12
-0353,Utils/MediaResourceNetworkStatsTag.swift,partial,18,16,2,26 30
+0352,Utils/JSON.swift,partial,292,284,8,50 193 310-312 319-321
+0353,Utils/Log.swift,partial,474,443,31,52-53 61-62 119-125 299-313 318-319 403-404 409
+0353,Utils/MD5.swift,all lines,3,3,0,
+0353,Utils/MediaResourceNetworkStatsTag.swift,all lines,18,18,0,
 0353,Utils/MemoryBufferExtensions.swift,all lines,13,13,0,
-0353,Utils/MessageReadMetricsTracker.swift,partial,204,193,11,198-200 244-251
-0354,Utils/MessageUtils.swift,partial,803,794,9,135 140 145 150 579 593-594 785 801
+0353,Utils/MessageReadMetricsTracker.swift,all lines,204,204,0,
+0354,Utils/MessageUtils.swift,all lines,803,803,0,
 0355,Utils/PeerUtils.swift,all lines,570,570,0,
-0356,Utils/RichReplyQuote.swift,partial,617,615,2,546-547
-0356,Utils/StoredMessageFromSearchPeer.swift,partial,44,29,15,36-50
+0356,Utils/RichReplyQuote.swift,all lines,617,617,0,
+0356,Utils/StoredMessageFromSearchPeer.swift,all lines,44,44,0,
 0356,Utils/StringFormat.swift,omitted,,,,
-0356,Utils/TelegramMedia_FlatBuffers.swift,partial,73,63,10,11 16 20 40-41 64-65 80 85 89
-0356,Utils/UpdateMessageMedia.swift,partial,109,77,32,24-25 43 57 62-75 85-87 98 104-109 113-114 120-121
+0356,Utils/TelegramMedia_FlatBuffers.swift,partial,73,67,6,11 16 40-41 80 85
+0356,Utils/UpdateMessageMedia.swift,all lines,109,109,0,

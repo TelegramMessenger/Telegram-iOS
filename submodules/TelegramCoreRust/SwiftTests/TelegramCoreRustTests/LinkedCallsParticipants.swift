@@ -109,17 +109,27 @@ private func rosterStateValue(_ state: Roster.State) -> RosterFields {
         "messages": [state.messagesAreEnabled.isEnabled, rosterOptional(state.messagesAreEnabled.sendPaidMessagesStars)] as [Any]]
 }
 
-private func rosterSpin(_ milliseconds: Int) {
-    let deadline = Date(timeIntervalSinceNow: Double(milliseconds) / 1000.0)
-    while Date() < deadline {
+private func rosterWait(_ condition: @escaping () -> Bool) {
+    let deadline = Date(timeIntervalSinceNow: 30)
+    while !condition() && Date() < deadline {
         RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
     }
 }
 
-private func rosterWait(_ condition: @escaping () -> Bool) {
-    let deadline = Date(timeIntervalSinceNow: 4.0)
-    while !condition() && Date() < deadline {
-        RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
+private func rosterDrain(_ host: OfflineAccountCase, account: Account, network: ScriptedEngine, peer: PeerId?) throws {
+    for _ in 0 ..< 5 {
+        for _ in 0 ..< 2 {
+            network.enqueue("help.getNearestDc", [.error("PROBE")])
+            _ = try host.terminal(account.network.request(Api.functions.help.getNearestDc()))
+        }
+        _ = try host.first(account.stateManager.addCustomOperation(Signal<Bool, NoError>.single(true)))
+        if let peer {
+            _ = try host.first(account.peerInputActivities(peerId: PeerActivitySpace(peerId: peer, category: .voiceChat)))
+        }
+        _ = try host.first(account.postbox.transaction { _ in true })
+        let passed = XCTestExpectation(description: "Main queue passed")
+        DispatchQueue.main.async { passed.fulfill() }
+        host.wait(for: [passed], timeout: 30)
     }
 }
 
@@ -225,6 +235,10 @@ private func rosterScenario(_ input: RosterFields, host: OfflineAccountCase, acc
     }
 
     var trace: [Any] = []
+    let activityPeer = (input["peer"] as? NSNumber).map { PeerId($0.int64Value) }
+    func drain() throws {
+        try rosterDrain(host, account: account, network: network, peer: activityPeer)
+    }
     let ops: [[Any]] = try rosterRead(input["ops"])
     for op in ops {
         let name: String = try rosterRead(op[0])
@@ -239,7 +253,7 @@ private func rosterScenario(_ input: RosterFields, host: OfflineAccountCase, acc
             }
             let date: Int32 = name == "pushNow" ? Int32(Date().timeIntervalSince1970 + account.network.globalTimeDifference) : 100
             account.stateManager.addUpdateGroups(groupUpdates(updates, users: [], chats: [], date: date, seqRange: nil))
-            rosterSpin(200)
+            try drain()
         case "add":
             let rows: [Any] = try rosterRead(op[1])
             for row in rows {
@@ -250,46 +264,50 @@ private func rosterScenario(_ input: RosterFields, host: OfflineAccountCase, acc
                 }
                 context.addUpdates(updates: [.state(update: Roster.Update.StateUpdate(participants: data.participants, version: data.version))])
             }
-            rosterSpin(200)
+            try drain()
         case "ensure":
             let ssrcs: [NSNumber] = try rosterRead(op[1])
             context.ensureHaveParticipants(ssrcs: Set(ssrcs.map { $0.uint32Value }))
-            rosterSpin(100)
+            try drain()
         case "release":
             holds.removeValue(forKey: try rosterRead(op[1]))?.leave()
-            rosterSpin(200)
+            try drain()
         case "speaking":
             let rows: [[NSNumber]] = try rosterRead(op[1])
             context.reportSpeakingParticipants(ids: Dictionary(uniqueKeysWithValues: rows.map { (PeerId($0[0].int64Value), $0[1].uint32Value) }))
-            rosterSpin(50)
+            try drain()
         case "mute":
             let mute = (op[2] as? [Bool]).map { RosterMember.MuteState(canUnmute: $0[0], mutedByYou: $0[1]) }
             context.updateMuteState(peerId: try peer(1), muteState: mute, volume: (op[3] as? NSNumber)?.int32Value, raiseHand: op[4] as? Bool)
-            rosterSpin(100)
+            try drain()
         case "video":
             context.updateVideoState(peerId: try peer(1), isVideoMuted: op[2] as? Bool, isVideoPaused: op[3] as? Bool, isPresentationPaused: op[4] as? Bool)
-            rosterSpin(100)
+            try drain()
         case "defaultMute":
             context.updateDefaultParticipantsAreMuted(isMuted: try rosterRead(op[1]))
-            rosterSpin(100)
+            try drain()
         case "messages":
             context.updateMessagesEnabled(isEnabled: try rosterRead(op[1]), sendPaidMessageStars: (op[2] as? NSNumber)?.int64Value)
-            rosterSpin(100)
+            try drain()
         case "removeLocal":
             context.removeLocalPeerId()
-            rosterSpin(50)
+            try drain()
         case "participants":
             _ = chain.participants.swap(try rosterChainRows(op[1]))
         case "blocks":
             let rows: [Any] = try rosterRead(op[1])
             encryption?.addChainBlocksUpdate(subChainId: 0, blocks: try rows.map(rosterData), nextOffset: Int(try rosterInt(op[2])))
-            rosterSpin(1300)
+            try drain()
         case "reject":
             _ = chain.rejected.swap(true)
-        case "settle":
-            rosterSpin(Int(try rosterInt(op[1])))
+        case "awaitCount":
+            let count = Int(try rosterInt(op[1]))
+            rosterWait { states.with { $0?.participants.count } == count }
+        case "awaitRanked":
+            let count = Int(try rosterInt(op[1]))
+            rosterWait { states.with { $0?.participants.filter({ $0.activityRank != nil }).count } == count }
         case "state":
-            rosterSpin(20)
+            try drain()
             trace.append(rosterOptional(states.with { $0 }.map(rosterStateValue)))
         case "speakers":
             trace.append(speakers.with { $0 })

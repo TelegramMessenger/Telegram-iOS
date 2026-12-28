@@ -345,3 +345,34 @@ fn replacing_the_list_validates_peers_and_clears_missing_user_flags() {
     });
     check(cases.to_vec());
 }
+
+#[test]
+fn a_block_or_unblock_answered_after_the_list_is_released_still_completes() {
+    let held = |bytes: Bytes| json!({ "held": bytes });
+    let add = [words(&[0x74cf44fe, 0]), input(11)].concat();
+    let drop = [words(&[0xb550d328, 0]), input(11)].concat();
+    let adding = case(
+        json!({ (LIST): [all(&[])], (BLOCK): [held(yes())] }),
+        json!([
+            ["peers", [[0, 11]]],
+            ["open", false],
+            ["state"],
+            ["releasedAdd", [0, 11]],
+            ["cached", [0, 11]]
+        ]),
+        json!([state(false, json!(0), &[]), "ok", [true, false]]),
+        json!({ (LIST): [get(0, 0, 200)], (BLOCK): [add] }),
+    );
+    let removing = case(
+        json!({ (LIST): [all(&[11])], (UNBLOCK): [held(yes())] }),
+        json!([
+            ["open", false],
+            ["state"],
+            ["releasedRemove", [0, 11]],
+            ["cached", [0, 11]]
+        ]),
+        json!([state(false, json!(1), &[11]), "ok", [false, false]]),
+        json!({ (LIST): [get(0, 0, 200)], (UNBLOCK): [drop] }),
+    );
+    check(vec![adding, removing]);
+}

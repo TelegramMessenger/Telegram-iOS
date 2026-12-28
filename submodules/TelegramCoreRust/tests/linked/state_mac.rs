@@ -303,7 +303,7 @@ fn the_updater_channel_supplies_the_feed_the_archive_and_the_icons() {
                 channel_messages(&[plain_message(5, 4)], 5),
                 empty_messages()
             ],
-            (FILE): [chunk]
+            (FILE): [{"held": chunk}]
         }),
         json!([
             ["store", [900, "<rss/>"]],
@@ -322,7 +322,7 @@ fn the_updater_channel_supplies_the_feed_the_archive_and_the_icons() {
         ]),
     );
     let failed = json!([[], "xmlLoad"]);
-    let refused = json!([true, [], "archiveLoad"]);
+    let refused = json!([true, false, [], "archiveLoad"]);
     let stored = json!([[911, "a.tgs", 10], [910, "b.tgs", 12]]);
     assert_eq!(
         result["trace"],
@@ -332,7 +332,7 @@ fn the_updater_channel_supplies_the_feed_the_archive_and_the_icons() {
             failed,
             failed,
             failed,
-            [true, [[true, "NEWBIN"]], null],
+            [true, true, [[true, "NEWBIN"]], null],
             refused,
             refused,
             refused,

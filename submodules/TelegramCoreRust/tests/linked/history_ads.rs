@@ -301,11 +301,14 @@ fn an_empty_answer_leaves_the_cached_ads_on_screen_and_in_the_cache() {
         open("first"),
         ["awaitStates", "first", 2],
         open("second"),
+        ["awaitStates", "second", 1],
         ["awaitRequests", ADS, 2],
         ["settle"],
         ["states", "second"],
         open("third"),
+        ["awaitStates", "third", 1],
         ["awaitRequests", ADS, 3],
+        ["awaitCache", NEWS, []],
         ["settle"],
         ["states", "third"],
         held("fourth"),
@@ -333,11 +336,13 @@ fn a_removed_ad_leaves_the_state_and_the_cache() {
         ["remove", "first", [9]],
         ["remove", "first", [1]],
         ["awaitStates", "first", 1],
+        ["awaitCache", NEWS, [[2]]],
         ["settle"],
         ["states", "first"],
         held("second"),
         ["awaitStates", "second", 1],
         ["remove", "second", [2]],
+        ["awaitCache", NEWS, []],
         ["settle"],
         ["states", "second"],
         held("third"),
@@ -355,7 +360,7 @@ fn a_removed_ad_leaves_the_state_and_the_cache() {
 fn views_and_clicks_are_reported_with_the_ads_id() {
     let done = words(&[0x9972_75b5]);
     let actual = run(json!([
-        ["enqueue", SEEN, [done, "FAILED"]],
+        ["enqueue", SEEN, [done, "FAILED", "FAILED"]],
         ["enqueue", CLICK, [done, done, done, "FAILED"]],
         held("ads"),
         ["seen", "ads", [1, 2]],
@@ -370,13 +375,15 @@ fn views_and_clicks_are_reported_with_the_ads_id() {
         ["awaitRequests", CLICK, 3],
         ["click", "ads", [1, 2], true, true],
         ["awaitRequests", CLICK, 4],
+        ["engineSeen", [7]],
+        ["awaitRequests", SEEN, 3],
         ["settle"],
         ["requests", SEEN],
         ["requests", CLICK],
     ]));
     let view = |id: &[u8]| [words(&[0x269e_3643]), blob(id)].concat();
     let click = |flags: u32| [words(&[0x8235_057e, flags]), blob(&[1, 2])].concat();
-    assert_eq!(actual[0], json!([view(&[1, 2]), view(&[3])]));
+    assert_eq!(actual[0], json!([view(&[1, 2]), view(&[3]), view(&[7])]));
     assert_eq!(actual[1], json!([click(0), click(1), click(2), click(3)]));
 }
 
@@ -385,6 +392,10 @@ fn ads_for_one_message_name_it_and_are_not_cached() {
     let actual = run(json!([
         ["enqueue", ADS, [answer(None, None, &[plain(1, "Here")])]],
         ["open", "message", NEWS, 98, false],
+        ["awaitStates", "message", 1],
+        ["settle"],
+        ["states", "message"],
+        ["remove", "message", [1]],
         ["awaitStates", "message", 1],
         ["settle"],
         ["states", "message"],
@@ -399,8 +410,9 @@ fn ads_for_one_message_name_it_and_are_not_cached() {
         json!([[null, null, null, [shown_plain(1, "Here")]]])
     );
     assert_eq!(actual[1], json!([[null, null, null, []]]));
+    assert_eq!(actual[2], json!([[null, null, null, []]]));
     let named = [words(&[0x3d6c_e850, 1]), peer(NEWS), words(&[98])].concat();
-    assert_eq!(actual[2], json!([named]));
+    assert_eq!(actual[3], json!([named]));
 }
 
 #[test]
@@ -408,10 +420,12 @@ fn a_refused_request_or_an_unknown_chat_shows_nothing() {
     let actual = run(json!([
         ["enqueue", ADS, ["CHANNEL_PRIVATE"]],
         open("refused"),
+        ["awaitStates", "refused", 1],
         ["awaitRequests", ADS, 1],
         ["settle"],
         ["states", "refused"],
         ["open", "unknown", NEWS + 1, null, false],
+        ["awaitStates", "unknown", 1],
         ["settle"],
         ["states", "unknown"],
         ["requests", ADS],
@@ -477,4 +491,213 @@ fn a_collectible_colour_leaves_the_sponsor_blue() {
             [null, null, null, [shown_plain(6, "Gift")]],
         ])
     );
+}
+
+#[test]
+fn a_delay_between_ads_alone_is_a_new_state() {
+    let only_between = [
+        words(&[0x9aa4_ce9f, 1 << 2, 23]),
+        vector(&[]),
+        vector(&[]),
+        vector(&[]),
+    ]
+    .concat();
+    let actual = run(json!([
+        ["enqueue", ADS, [only_between]],
+        open("first"),
+        ["awaitStates", "first", 2],
+        ["settle"],
+        ["states", "first"],
+    ]));
+    assert_eq!(
+        actual[0],
+        json!([[null, null, null, []], [null, null, 23, []]])
+    );
+}
+
+#[test]
+fn a_cache_from_before_ad_kinds_reads_as_sponsored_and_an_old_one_is_ignored() {
+    let entries = json!([
+        [[1], null, "Untyped"],
+        [[2], 9, "Unknown"],
+        [[3], 1, "Recommended"],
+    ]);
+    let actual = run(json!([
+        ["seed", NEWS, 3600, entries],
+        held("stale"),
+        ["awaitStates", "stale", 1],
+        ["settle"],
+        ["states", "stale"],
+        ["seed", NEWS, 240, entries],
+        held("fresh"),
+        ["awaitStates", "fresh", 1],
+        ["settle"],
+        ["states", "fresh"],
+        ["requests", ADS],
+    ]));
+    assert_eq!(actual[0], json!([[null, null, null, []]]));
+    let mut recommended = shown_plain(3, "Recommended");
+    recommended[6][1] = json!(true);
+    assert_eq!(
+        actual[1],
+        json!([[
+            7,
+            null,
+            null,
+            [
+                shown_plain(1, "Untyped"),
+                shown_plain(2, "Unknown"),
+                recommended
+            ]
+        ]])
+    );
+    assert_eq!(actual[2], json!([]));
+}
+
+#[derive(Clone, Copy)]
+struct Ad {
+    flags: u32,
+    id: u8,
+    url: &'static str,
+    title: &'static str,
+    body: &'static str,
+    entity: u32,
+    photo: Option<i64>,
+    phone: Option<&'static str>,
+    color: u32,
+    button: &'static str,
+    sponsor: &'static str,
+    additional: &'static str,
+    shortest: u32,
+    longest: u32,
+}
+
+const FULL_AD: Ad = Ad {
+    flags: (1 << 1) | (1 << 7) | (1 << 8) | (1 << 12) | (1 << 13) | (1 << 15),
+    id: 1,
+    url: "https://a",
+    title: "Title",
+    body: "body",
+    entity: 2,
+    photo: Some(500),
+    phone: Some("555"),
+    color: 3,
+    button: "Open",
+    sponsor: "Who",
+    additional: "More",
+    shortest: 4,
+    longest: 11,
+};
+
+impl Ad {
+    fn answer(self) -> Bytes {
+        let photo_flag = u32::from(self.photo.is_some()) << 6;
+        let media_flag = u32::from(self.phone.is_some()) << 14;
+        let photo = self.photo.map_or_else(Vec::new, |id| {
+            let mut bytes = photo();
+            bytes[8..16].copy_from_slice(&long(id));
+            bytes
+        });
+        let media = self.phone.map_or_else(Vec::new, |phone| {
+            [
+                words(&[0x7032_2949]),
+                text(phone),
+                text("Ann"),
+                text("Lee"),
+                text(""),
+                long(0),
+            ]
+            .concat()
+        });
+        let ad = [
+            words(&[0x7dbf_8673, self.flags | photo_flag | media_flag]),
+            blob(&[self.id]),
+            text(self.url),
+            text(self.title),
+            text(self.body),
+            vector(&[words(&[0xbd61_0bc9, 0, self.entity])]),
+            photo,
+            media,
+            words(&[0xb54b_5acf, 1, self.color]),
+            text(self.button),
+            text(self.sponsor),
+            text(self.additional),
+            words(&[self.shortest, self.longest]),
+        ]
+        .concat();
+        answer(None, None, &[ad])
+    }
+}
+
+#[test]
+fn two_stored_ads_are_equal_when_all_but_their_colors_are() {
+    let base = FULL_AD;
+    let variants = [
+        base,
+        Ad { id: 2, ..base },
+        Ad {
+            flags: base.flags | (1 << 5),
+            ..base
+        },
+        Ad {
+            title: "Other",
+            ..base
+        },
+        Ad {
+            body: "text",
+            ..base
+        },
+        Ad { entity: 3, ..base },
+        Ad {
+            photo: None,
+            ..base
+        },
+        Ad {
+            photo: Some(501),
+            ..base
+        },
+        Ad {
+            phone: None,
+            ..base
+        },
+        Ad {
+            phone: Some("556"),
+            ..base
+        },
+        Ad {
+            url: "https://b",
+            ..base
+        },
+        Ad {
+            button: "Join",
+            ..base
+        },
+        Ad {
+            sponsor: "Whom",
+            ..base
+        },
+        Ad {
+            additional: "Less",
+            ..base
+        },
+        Ad {
+            flags: base.flags & !(1 << 12),
+            ..base
+        },
+        Ad {
+            shortest: 5,
+            ..base
+        },
+        Ad {
+            longest: 12,
+            ..base
+        },
+        Ad { color: 4, ..base },
+    ];
+    let answers: Vec<Bytes> = variants.iter().map(|ad| ad.answer()).collect();
+    let actual = run(json!([["equal", answers]]));
+    let expected: Vec<bool> = (0..variants.len())
+        .map(|i| i == 0 || i == variants.len() - 1)
+        .collect();
+    assert_eq!(actual[0], json!(expected));
 }

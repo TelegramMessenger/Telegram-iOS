@@ -14,9 +14,17 @@ func observeLinkedAuthBlocked(_ input: [String: Any], host: OfflineAccountCase) 
     var requests: [String: [[UInt8]]] = [:]
     try host.withAccount { account, engine in
         let replies = input["replies"] as! [String: [Any]]
+        var held: [String: DispatchGroup] = [:]
+        defer { held.values.forEach { $0.leave() } }
         for (method, values) in replies {
             engine.enqueue(method, values.map { value in
                 if let error = value as? String { return .error(error) }
+                if let fields = value as? [String: [UInt8]] {
+                    let group = DispatchGroup()
+                    group.enter()
+                    held[method] = group
+                    return .after(group, delay: .milliseconds(0), Data(fields["held"]!))
+                }
                 return .value(Data(value as! [UInt8]))
             })
         }
@@ -26,6 +34,23 @@ func observeLinkedAuthBlocked(_ input: [String: Any], host: OfflineAccountCase) 
             |> mapToSignal { _ -> Signal<String, E> in .complete() }
             |> then(Signal<String, E>.single("ok"))
             |> `catch` { error -> Signal<String, NoError> in .single(String(describing: error)) })
+        }
+        func spin(until done: () -> Bool) throws {
+            let deadline = Date(timeIntervalSinceNow: 20)
+            while !done() {
+                guard Date() < deadline else { throw CocoaError(.userCancelled) }
+                _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
+            }
+        }
+        func released(_ method: String, _ start: (@escaping (String) -> Void) -> Disposable) throws -> String {
+            let ended = Atomic<[String]>(value: [])
+            let running = start { value in _ = ended.modify { $0 + [value] } }
+            defer { running.dispose() }
+            try spin { !engine.payloads(method).isEmpty }
+            context = nil
+            held.removeValue(forKey: method)!.leave()
+            try spin { ended.with { !$0.isEmpty } }
+            return ended.with { $0.joined(separator: " ") }
         }
         for a in input["actions"] as! [[Any]] {
             switch a[0] as! String {
@@ -58,6 +83,14 @@ func observeLinkedAuthBlocked(_ input: [String: Any], host: OfflineAccountCase) 
                     guard let data = tx.getPeerCachedData(peerId: id) as? CachedUserData else { return NSNull() }
                     return [data.isBlocked, data.flags.contains(.isBlockedFromStories)] as [Any]
                 }))
+            case "releasedAdd":
+                trace.append(try released("contacts.block") { end in
+                    context!.add(peerId: blockedPeerId(a[1])).start(error: { end(String(describing: $0)) }, completed: { end("ok") })
+                })
+            case "releasedRemove":
+                trace.append(try released("contacts.unblock") { end in
+                    context!.remove(peerId: blockedPeerId(a[1])).start(error: { end(String(describing: $0)) }, completed: { end("ok") })
+                })
             default: throw CocoaError(.featureUnsupported)
             }
         }

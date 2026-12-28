@@ -196,7 +196,7 @@ fn installed_sticker_packs_follow_additions_and_reorders() {
                 new_set(Pack {
                     count: 3,
                     emoticons: vec![("a", vec![101, 102]), ("b", vec![101])],
-                    keywords: vec![(101, vec!["k1", "k2"])],
+                    keywords: vec![(101, vec!["k1", "k2"]), (103, vec!["k3"])],
                     documents: vec![101, 102, 103],
                     ..pack(11, "Alpha", 0)
                 }),
@@ -230,7 +230,7 @@ fn installed_sticker_packs_follow_additions_and_reorders() {
             json!([
                 [
                     "12 Beta count=0 []",
-                    "11 Alpha count=3 [101:0:a+b+k1+k2 102:1:a 103:2:]"
+                    "11 Alpha count=3 [101:0:a+b+k1+k2 102:1:a 103:2:k3]"
                 ],
                 ["22 Mask two count=0 []", "21 Mask one count=0 []"],
                 ["32 Emoji two count=0 []", "31 Emoji one count=0 []"]
@@ -238,7 +238,7 @@ fn installed_sticker_packs_follow_additions_and_reorders() {
             json!({}),
             json!([
                 [
-                    "11 Alpha count=3 [101:0:a+b+k1+k2 102:1:a 103:2:]",
+                    "11 Alpha count=3 [101:0:a+b+k1+k2 102:1:a 103:2:k3]",
                     "12 Beta count=0 []"
                 ],
                 ["22 Mask two count=0 []", "21 Mask one count=0 []"],
@@ -248,7 +248,7 @@ fn installed_sticker_packs_follow_additions_and_reorders() {
             json!([
                 [
                     "12 Beta count=0 []",
-                    "11 Alpha count=3 [101:0:a+b+k1+k2 102:1:a 103:2:]"
+                    "11 Alpha count=3 [101:0:a+b+k1+k2 102:1:a 103:2:k3]"
                 ],
                 ["21 Mask one count=0 []", "22 Mask two count=0 []"],
                 ["31 Emoji one count=0 []", "32 Emoji two count=0 []"]
@@ -256,7 +256,7 @@ fn installed_sticker_packs_follow_additions_and_reorders() {
             json!({}),
             json!([
                 [
-                    "11 Alpha count=3 [101:0:a+b+k1+k2 102:1:a 103:2:]",
+                    "11 Alpha count=3 [101:0:a+b+k1+k2 102:1:a 103:2:k3]",
                     "12 Beta count=0 []"
                 ],
                 ["22 Mask two count=0 []", "21 Mask one count=0 []"],

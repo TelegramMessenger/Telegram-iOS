@@ -46,6 +46,7 @@ func observeLinkedPayProfile(_ input: [String: Any], host: OfflineAccountCase) t
         let replies = input["replies"] as! [String: [Any]]
         var held: [DispatchGroup] = []
         defer { held.forEach { $0.leave() } }
+        var heldByMethod: [String: DispatchGroup] = [:]
         for (method, values) in replies {
             engine.enqueue(method, values.map { value in
                 if let error = value as? String { return .error(error) }
@@ -53,6 +54,7 @@ func observeLinkedPayProfile(_ input: [String: Any], host: OfflineAccountCase) t
                     let group = DispatchGroup()
                     group.enter()
                     held.append(group)
+                    heldByMethod[method] = group
                     return .after(group, delay: .milliseconds(0), Data(fields["held"]!))
                 }
                 return .value(Data(value as! [UInt8]))
@@ -99,7 +101,7 @@ func observeLinkedPayProfile(_ input: [String: Any], host: OfflineAccountCase) t
             return (values + [result!]).joined(separator: " ")
         }
         func wait(_ count: Int) throws {
-            let deadline = Date(timeIntervalSinceNow: 5)
+            let deadline = Date(timeIntervalSinceNow: 20)
             while emissions.count < count {
                 guard Date() < deadline else { throw CocoaError(.userCancelled) }
                 _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
@@ -114,7 +116,7 @@ func observeLinkedPayProfile(_ input: [String: Any], host: OfflineAccountCase) t
             case "wait": try wait(a[1] as! Int)
             case "release": held.removeFirst().leave()
             case "requests":
-                let deadline = Date(timeIntervalSinceNow: 5)
+                let deadline = Date(timeIntervalSinceNow: 20)
                 while engine.payloads(a[1] as! String).count < a[2] as! Int {
                     guard Date() < deadline else { throw CocoaError(.userCancelled) }
                     _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
@@ -154,6 +156,79 @@ func observeLinkedPayProfile(_ input: [String: Any], host: OfflineAccountCase) t
                     cached.render(transaction: transaction)
                     return [cached.count, cached.notificationsEnabled as Any, cached.gifts.map(profileCode)] as [Any]
                 }))
+            case "token":
+                let token = TemporaryTwoStepPasswordToken(token: Data(a[1] as! [UInt8]), validUntilDate: Int32.max, requiresBiometrics: false)
+                _ = try host.first(account.postbox.transaction { transaction in
+                    let key = ValueBoxKey(length: 1)
+                    key.setUInt8(0, value: 1)
+                    if let entry = CodableEntry(token) {
+                        transaction.putItemCacheEntry(id: ItemCacheEntryId(collectionId: Namespaces.CachedItemCollection.cachedTwoStepToken, key: key), entry: entry)
+                    }
+                })
+            case "seedChannel":
+                let id = PeerId(a[1] as! Int64)
+                let channel = TelegramChannel(id: id, accessHash: .personal(5), title: "C", username: nil, photo: [], creationDate: 1,
+                    version: 1, participationStatus: .member, info: .broadcast(.init(flags: [])), flags: [], restrictionInfo: nil,
+                    adminRights: nil, bannedRights: nil, defaultBannedRights: nil, usernames: [], storiesHidden: nil, nameColor: nil,
+                    backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, emojiStatus: nil, approximateBoostLevel: nil,
+                    subscriptionUntilDate: nil, verificationIconFileId: nil, sendPaidMessageStars: nil, linkedMonoforumId: nil,
+                    linkedCommunityId: nil)
+                _ = try host.first(account.postbox.transaction { transaction in
+                    updatePeersCustom(transaction: transaction, peers: [channel], update: { _, updated in updated })
+                    transaction.updatePeerCachedData(peerIds: [id], update: { _, _ in
+                        CachedChannelData().withUpdatedStarGiftsCount(Int32(a[2] as! Int))
+                    })
+                })
+            case "channelCount":
+                let id = PeerId(a[1] as! Int64)
+                let expected = Int32(a[2] as! Int)
+                let deadline = Date(timeIntervalSinceNow: 20)
+                var count: Int32?
+                repeat {
+                    count = try host.first(account.postbox.transaction { transaction -> Int32 in
+                        (transaction.getPeerCachedData(peerId: id) as? CachedChannelData)?.starGiftsCount ?? -1
+                    })
+                } while count != expected && Date() < deadline
+                outcomes.append(Int(count!))
+            case "released":
+                let ended = Atomic<[String]>(value: [])
+                func started<T, E>(_ signal: Signal<T, E>) -> Disposable {
+                    signal.start(next: { _ in _ = ended.modify { $0 + ["value"] } },
+                        error: { error in _ = ended.modify { $0 + [String(describing: error)] } },
+                        completed: { _ = ended.modify { $0 + ["ok"] } })
+                }
+                func spin(until done: () -> Bool) throws {
+                    let deadline = Date(timeIntervalSinceNow: 20)
+                    while !done() {
+                        guard Date() < deadline else { throw CocoaError(.userCancelled) }
+                        _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
+                    }
+                }
+                let method: String
+                let running: Disposable
+                switch a[1] as! String {
+                case "withdraw":
+                    method = "payments.withdrawStarGift"
+                    running = started(context!.withdrawStarGift(reference: reference(a[2]), keepOnProfile: a[3] as! Bool, password: nil))
+                case "buy":
+                    method = "payments.sendStarsForm"
+                    running = started(context!.buyStarGift(slug: a[2] as! String, peerId: PeerId(a[3] as! Int64), price: nil))
+                default:
+                    method = "payments.upgradeStarGift"
+                    running = started(context!.upgradeStarGift(formId: nil, reference: reference(a[2]), keepOriginalInfo: false))
+                }
+                defer { running.dispose() }
+                try spin { !engine.payloads(method).isEmpty }
+                disposable.set(nil)
+                context = nil
+                var drained = false
+                DispatchQueue.main.async { drained = true }
+                try spin { drained }
+                let group = heldByMethod[method]!
+                held.removeAll { $0 === group }
+                group.leave()
+                try spin { ended.with { !$0.isEmpty } }
+                outcomes.append(ended.with { $0.joined(separator: " ") })
             default: throw CocoaError(.featureUnsupported)
             }
         }

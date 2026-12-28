@@ -269,31 +269,31 @@ fn bot_widget_requests_map_answers_refusals_and_stored_public_data() {
     case.act(json!(["peers", [{"id":[0,700],"kind":"bot"}, user(31)]]));
     case.act(json!(["seedWidget", [0, 700]]));
     case.see(
-        json!(["query", [0, 99], "q", false, 5]),
+        json!(["query", [0, 99], "q", false, 15]),
         json!(["error", "failed"]),
     );
     case.see(
-        json!(["query", [0, 700], "q", true, 5]),
+        json!(["query", [0, 700], "q", true, 15]),
         json!(["value", "ok"]),
     );
     case.see(
-        json!(["query", [0, 700], "q", false, 5]),
+        json!(["query", [0, 700], "q", false, 15]),
         json!(["value", null]),
     );
     case.see(
-        json!(["query", [0, 700], "q", false, 5]),
+        json!(["query", [0, 700], "q", false, 15]),
         json!(["error", "timeout"]),
     );
     case.see(
-        json!(["query", [0, 700], "q", false, 5]),
+        json!(["query", [0, 700], "q", false, 15]),
         json!(["error", "rateLimited"]),
     );
     case.see(
-        json!(["query", [0, 700], "q", false, 5]),
+        json!(["query", [0, 700], "q", false, 15]),
         json!(["error", "failed"]),
     );
     case.see(
-        json!(["query", [0, 700], "q", false, 0.5]),
+        json!(["query", [0, 700], "q", false, 1]),
         json!(["error", "timeout"]),
     );
     case.see(

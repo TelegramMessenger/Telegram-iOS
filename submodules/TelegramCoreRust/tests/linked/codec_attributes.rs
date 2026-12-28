@@ -47,7 +47,11 @@ fn scalar_attributes_keep_their_keys_and_read_missing_values_as_zero() {
         ("rank", vec![("r", s("boss"))], vec![("r", s(""))]),
         ("quickReply", vec![("s", s("hi"))], vec![("s", s(""))]),
         ("reportDelivery", vec![("d", i(70))], vec![("d", i(0))]),
-        ("scheduledRepeat", vec![("rp", i(86400))], vec![("rp", i(0))]),
+        (
+            "scheduledRepeat",
+            vec![("rp", i(86400))],
+            vec![("rp", i(0))],
+        ),
         ("boost", vec![("c", i(3))], vec![("c", i(0))]),
         ("channelVersion", vec![("p", i(11))], vec![("p", i(0))]),
         ("groupVersion", vec![("p", i(12))], vec![("p", i(0))]),
@@ -60,7 +64,12 @@ fn scalar_attributes_keep_their_keys_and_read_missing_values_as_zero() {
         ("processing", vec![("et", i(90))], vec![("et", i(0))]),
         (
             "chatContext",
-            vec![("q", l(8)), ("i", s("r1")), ("v", b(true)), ("wurl", s("u"))],
+            vec![
+                ("q", l(8)),
+                ("i", s("r1")),
+                ("v", b(true)),
+                ("wurl", s("u")),
+            ],
             vec![("q", l(0)), ("i", s("")), ("v", b(false)), ("wurl", V::Nil)],
         ),
         (
@@ -119,12 +128,7 @@ fn guest_chat_attribute_reports_the_guest_peer() {
 
 #[test]
 fn paid_stars_store_the_amount_as_json_and_compare_both_fields() {
-    let amount = |value: &str| {
-        vec![
-            ("s", d(value.as_bytes())),
-            ("ps", b(true)),
-        ]
-    };
+    let amount = |value: &str| vec![("s", d(value.as_bytes())), ("ps", b(true))];
     let base = amount(r#"{"value":12,"nanos":5}"#);
     let records = [
         base.clone(),
@@ -191,7 +195,10 @@ fn embedded_stickers_keep_their_files() {
     let files = vec![("files", oa(vec![("TelegramMediaFile", file_record(7))]))];
     let probe = recoded(
         "embeddedStickers",
-        &[(files.clone(), files), (vec![], vec![("files", oa(vec![]))])],
+        &[
+            (files.clone(), files),
+            (vec![], vec![("files", oa(vec![]))]),
+        ],
     );
     assert_eq!(probe, json!([plain(), plain()]));
 }
@@ -210,7 +217,11 @@ fn restricted_content_keeps_rules_and_defaults_platform_to_all() {
     let bare = vec![("rs", oa(vec![rule(vec![])]))];
     let filled = vec![(
         "rs",
-        oa(vec![rule(vec![("p", s("all")), ("r", s("")), ("t", s(""))])]),
+        oa(vec![rule(vec![
+            ("p", s("all")),
+            ("r", s("")),
+            ("t", s("")),
+        ])]),
     )];
     recoded(
         "restricted",
@@ -260,11 +271,7 @@ fn ephemeral_attribute_needs_the_whole_anchor_and_skips_a_zero_receiver() {
     );
     assert_eq!(
         probe,
-        json!([
-            refs(json!([[0, 77]]), json!([])),
-            plain(),
-            plain()
-        ])
+        json!([refs(json!([[0, 77]]), json!([])), plain(), plain()])
     );
 }
 
@@ -309,12 +316,7 @@ fn ephemeral_replacement_links_the_message_only_while_active() {
 }
 
 fn outgoing(state: i32) -> Rec {
-    vec![
-        ("b", l(PI)),
-        ("r", l(99)),
-        ("s", i(state)),
-        ("w", b(true)),
-    ]
+    vec![("b", l(PI)), ("r", l(99)), ("s", i(state)), ("w", b(true))]
 }
 
 #[test]
@@ -355,7 +357,12 @@ fn outgoing_content_flags_can_be_cleared() {
 }
 
 fn sent(flags: i32, ack: i32, code: Option<&str>, partial: bool) -> Rec {
-    let mut out = vec![("u", l(31)), ("f", i(flags)), ("ack", i(ack)), ("cid", l(6))];
+    let mut out = vec![
+        ("u", l(31)),
+        ("f", i(flags)),
+        ("ack", i(ack)),
+        ("cid", l(6)),
+    ];
     if let Some(code) = code {
         out.push(("sendErrorCode", s(code)));
     }
@@ -480,13 +487,7 @@ fn transcription_timestamps_pair_up_and_unknown_errors_are_dropped() {
 #[test]
 fn transcription_merge_keeps_the_new_text_and_any_rating() {
     let fresh = transcription(false, i(0), None);
-    let old = |rated: bool| {
-        vec![
-            ("id", l(1)),
-            ("text", s("old")),
-            ("didRate", b(rated)),
-        ]
-    };
+    let old = |rated: bool| vec![("id", l(1)), ("text", s("old")), ("didRate", b(rated))];
     for (rated, expected) in [(false, false), (true, true)] {
         let out = call(json!({
             "type": "audio",
@@ -536,13 +537,7 @@ fn inline_bot_attributes_report_the_bot_when_known() {
     let bot = |peer: V, title: V| vec![("i", peer), ("t", title)];
     for kind in ["inlineBot", "businessBot"] {
         let full = bot(l(PI), s("Bot"));
-        let probe = recoded(
-            kind,
-            &[
-                (full.clone(), full),
-                (vec![], bot(V::Nil, V::Nil)),
-            ],
-        );
+        let probe = recoded(kind, &[(full.clone(), full), (vec![], bot(V::Nil, V::Nil))]);
         assert_eq!(
             probe,
             json!([refs(json!([[0, 5]]), json!([])), plain()]),
@@ -557,7 +552,10 @@ fn source_reference_packs_namespace_and_id_into_one_value() {
     let probe = recoded(
         "sourceReference",
         &[
-            (source((21 << 32) | 3, CHANNEL), source((21 << 32) | 3, CHANNEL)),
+            (
+                source((21 << 32) | 3, CHANNEL),
+                source((21 << 32) | 3, CHANNEL),
+            ),
             (vec![], source(0, 0)),
         ],
     );
@@ -573,7 +571,12 @@ fn source_reference_packs_namespace_and_id_into_one_value() {
 #[test]
 fn source_author_info_reports_the_original_author_when_known() {
     let author = |peer: V, name: V, date: V, outgoing: bool| {
-        vec![("oa", peer), ("oan", name), ("od", date), ("oout", b(outgoing))]
+        vec![
+            ("oa", peer),
+            ("oan", name),
+            ("od", date),
+            ("oout", b(outgoing)),
+        ]
     };
     let full = author(l(PI), s("Ann"), i(60), true);
     let probe = recoded(
@@ -583,10 +586,7 @@ fn source_author_info_reports_the_original_author_when_known() {
             (vec![], author(V::Nil, V::Nil, V::Nil, false)),
         ],
     );
-    assert_eq!(
-        probe,
-        json!([refs(json!([[0, 5]]), json!([])), plain()])
-    );
+    assert_eq!(probe, json!([refs(json!([[0, 5]]), json!([])), plain()]));
 }
 
 fn padded(text: &str) -> Vec<u8> {
@@ -613,7 +613,12 @@ fn forward_header(flags: i32, author: Option<(u32, i64)>, name: Option<&str>) ->
 #[test]
 fn quoted_reply_takes_author_from_the_forward_header() {
     let quoted = |peer: V, name: V, is_quote: bool| {
-        vec![("p", peer), ("a", name), ("qu", V::Nil), ("iq", b(is_quote))]
+        vec![
+            ("p", peer),
+            ("a", name),
+            ("qu", V::Nil),
+            ("iq", b(is_quote)),
+        ]
     };
     let cases = [
         (
@@ -636,10 +641,7 @@ fn quoted_reply_takes_author_from_the_forward_header() {
         let out = call(json!({"header": header, "isQuote": is_quote}));
         assert_eq!(out, json!(hex(&expected)));
     }
-    let probe = recoded(
-        "quotedReply",
-        &[(vec![], quoted(V::Nil, V::Nil, true))],
-    );
+    let probe = recoded("quotedReply", &[(vec![], quoted(V::Nil, V::Nil, true))]);
     assert_eq!(probe, json!([plain()]));
 }
 

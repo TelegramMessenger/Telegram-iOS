@@ -81,12 +81,7 @@ fn until(time: i32) -> Vec<(&'static str, V)> {
 
 #[test]
 fn peer_settings_read_every_mute_preview_and_story_value() {
-    let full = peer(
-        until(100),
-        cloud(7),
-        1,
-        story(2, 1, bundled(1, 4)),
-    );
+    let full = peer(until(100), cloud(7), 1, story(2, 1, bundled(1, 4)));
     let upgraded = peer(until(100), cloud(7), 1, story(2, 1, cloud(MODERN + 4)));
     let out = run(
         "peer",
@@ -274,7 +269,11 @@ fn coded_sounds_upgrade_bundled_ids_and_drop_a_missing_cloud_file() {
             (vec![], None),
         ],
     );
-    let out = run("sound", &[silent(), system(), cloud(12)], &["probe", "matrix"]);
+    let out = run(
+        "sound",
+        &[silent(), system(), cloud(12)],
+        &["probe", "matrix"],
+    );
     assert_eq!(
         out["probe"],
         json!(["none", "default", {"cloud": {"fileId": 12}}])
@@ -474,7 +473,11 @@ fn coded_limits_fall_back_per_field() {
             (mistyped, Some(limits(allowed))),
         ],
     );
-    let out = run("limits", &[full.clone(), full, limits(fallback)], &["matrix"]);
+    let out = run(
+        "limits",
+        &[full.clone(), full, limits(fallback)],
+        &["matrix"],
+    );
     assert_eq!(out["matrix"], json!(["110", "110", "001"]));
 }
 
@@ -520,7 +523,10 @@ fn defaults_are_stored_with_these_values() {
         ("peer", peer(mute(2), system(), 0, plain_story())),
         ("message", chat),
         ("set", all.clone()),
-        ("global", vec![("r", o("GlobalNotificationSettingsSet", all))]),
+        (
+            "global",
+            vec![("r", o("GlobalNotificationSettingsSet", all))],
+        ),
         (
             "limits",
             limits([200, 200000, 50, 20, 172800, 0, 172800, 172800]),

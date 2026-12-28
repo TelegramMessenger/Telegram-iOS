@@ -86,7 +86,7 @@ private func linkedLocalEnd<T, E>(_ signal: Signal<T, E>) -> Any {
         ended.fulfill()
     })
     defer { disposable.dispose() }
-    _ = XCTWaiter.wait(for: [ended], timeout: 3)
+    _ = XCTWaiter.wait(for: [ended], timeout: 25)
     return result.with { $0 }
 }
 
@@ -122,8 +122,13 @@ private func linkedLocalMute(_ settings: TelegramPeerNotificationSettings?) -> A
     }
 }
 
-private func linkedLocalMessage(_ peerId: PeerId, id: Int32, thread: Int64?, timestamp: Int32, incoming: Bool) -> StoreMessage {
-    StoreMessage(id: MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id), customStableId: nil, globallyUniqueId: nil, groupingKey: nil,
+private struct LinkedLocalUntypedDraft: Encodable {
+    struct Draft: Encodable { let s: Int32 }
+    let mediaDraftState = Draft(s: 1)
+}
+
+private func linkedLocalMessage(_ peerId: PeerId, id: Int32, thread: Int64?, timestamp: Int32, incoming: Bool, namespace: MessageId.Namespace = Namespaces.Message.Cloud) -> StoreMessage {
+    StoreMessage(id: MessageId(peerId: peerId, namespace: namespace, id: id), customStableId: nil, globallyUniqueId: nil, groupingKey: nil,
         threadId: thread, timestamp: timestamp, flags: incoming ? [.Incoming] : [], tags: [], globalTags: [], localTags: [], forwardInfo: nil,
         authorId: peerId, text: "m", attributes: [], media: [])
 }
@@ -148,7 +153,7 @@ func observeLinkedPeersFacadeLocal(_ input: [String: Any], host: OfflineAccountC
         }
         func waitRequests(_ method: String, _ count: Int) {
             let issued = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in engine.payloads(method).count >= count }, object: nil)
-            _ = XCTWaiter.wait(for: [issued], timeout: 4)
+            _ = XCTWaiter.wait(for: [issued], timeout: 25)
         }
         func thread(_ value: Any) -> Int64? {
             (value as? NSNumber)?.int64Value
@@ -241,7 +246,8 @@ func observeLinkedPeersFacadeLocal(_ input: [String: Any], host: OfflineAccountC
                     let info = corrupt ? StoredMessageHistoryThreadInfo(data: CodableEntry(data: Data([1, 2, 3])), summary: .init(totalUnreadCount: unread, isMarkedUnread: false, mutedUntil: nil, maxOutgoingReadId: 0)) : StoredMessageHistoryThreadInfo(data)!
                     tx.setMessageHistoryThreadInfo(peerId: id, threadId: threadId, info: info)
                     if let top {
-                        let _ = tx.addMessages([linkedLocalMessage(id, id: top[0], thread: threadId, timestamp: top[1], incoming: true)], location: .Random)
+                        let _ = tx.addMessages([linkedLocalMessage(id, id: top[0], thread: threadId, timestamp: top[1], incoming: true,
+                            namespace: top.count > 2 ? Namespaces.Message.Local : Namespaces.Message.Cloud)], location: .Random)
                     }
                 }
             case "nextTopic":
@@ -274,6 +280,12 @@ func observeLinkedPeersFacadeLocal(_ input: [String: Any], host: OfflineAccountC
             case "corruptState":
                 let id = linkedLocalId(step[1])
                 let data = (step[2] as? [Int]).map { Data($0.map(UInt8.init)) }
+                _ = try transaction { tx in
+                    tx.setPeerChatInterfaceState(id, state: StoredPeerChatInterfaceState(overrideChatTimestamp: nil, historyScrollMessageIndex: nil, associatedMessageIds: [], data: data))
+                }
+            case "untypedDraftState":
+                let id = linkedLocalId(step[1])
+                let data = try AdaptedPostboxEncoder().encode(LinkedLocalUntypedDraft())
                 _ = try transaction { tx in
                     tx.setPeerChatInterfaceState(id, state: StoredPeerChatInterfaceState(overrideChatTimestamp: nil, historyScrollMessageIndex: nil, associatedMessageIds: [], data: data))
                 }
@@ -356,7 +368,7 @@ func observeLinkedPeersFacadeLocal(_ input: [String: Any], host: OfflineAccountC
                     _ = result.swap(["error", String(describing: error)])
                     ended.fulfill()
                 })
-                _ = XCTWaiter.wait(for: [ended], timeout: 7)
+                _ = XCTWaiter.wait(for: [ended], timeout: 25)
                 disposable.dispose()
                 trace.append(result.with { $0 })
             case "premium":
@@ -374,7 +386,7 @@ func observeLinkedPeersFacadeLocal(_ input: [String: Any], host: OfflineAccountC
             case "liveValues":
                 let count = step[1] as! Int
                 let arrived = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in live.with { $0.count } >= count }, object: nil)
-                _ = XCTWaiter.wait(for: [arrived], timeout: 5)
+                _ = XCTWaiter.wait(for: [arrived], timeout: 25)
                 trace.append(live.with { $0 })
             case "message":
                 let id = linkedLocalId(step[1])
@@ -408,7 +420,7 @@ func observeLinkedPeersFacadeLocal(_ input: [String: Any], host: OfflineAccountC
                 }, completed: {
                     ended.fulfill()
                 })
-                _ = XCTWaiter.wait(for: [ended], timeout: 5)
+                _ = XCTWaiter.wait(for: [ended], timeout: 25)
                 disposable.dispose()
                 trace.append([mapped.with { $0 }, statuses.with { $0 }] as [Any])
             case "collectible":

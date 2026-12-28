@@ -185,9 +185,10 @@ fn a_forced_refresh_still_in_flight_counts_as_the_fetch_of_the_next_view() {
 }
 
 fn seen(id: i64, mention: Value, unseen: Value, queued: bool) -> (Value, Value) {
+    let state = json!({"mention":mention,"unseen":unseen,"queued":queued});
     (
-        json!({"op":"seen","peer":FIRST,"id":id}),
-        json!({"mention":mention,"unseen":unseen,"queued":queued}),
+        json!({"op":"seen","peer":FIRST,"id":id,"until":state}),
+        state,
     )
 }
 

@@ -80,6 +80,9 @@ private final class LinkedEngine: NetworkEngine {
         self.state = state
     }
 
+    func activate() { state.events.add(["activated"]) }
+    func deactivate() { state.events.add(["deactivated"]) }
+
     func makeSession(datacenterId: Int, role: NetworkEngineSessionRole, usageCalculationInfo: MTNetworkUsageCalculationInfo?, delegate: NetworkEngineSessionDelegate?) -> NetworkEngineSession {
         let roleValue: Any
         switch role {
@@ -147,6 +150,9 @@ func observeLinkedNetEngine(_ input: [String: Any]) throws -> Any {
     var requests: [String: NetworkEngineRequest] = [:]
     var disposables: [String: Disposable] = [:]
 
+    let timeline = LaunchSyncTimeline(label: "count")
+    let counting = LaunchRequestCountingNetworkEngine(engine: inner, timeline: timeline)
+
     var trace: [Any] = []
     for a in input["actions"] as! [[Any]] {
         switch a[0] as! String {
@@ -164,6 +170,18 @@ func observeLinkedNetEngine(_ input: [String: Any]) throws -> Any {
             let session = recording.makeSession(datacenterId: spec["dc"] as! Int, role: role, usageCalculationInfo: nil, delegate: (spec["delegate"] as? Bool ?? false) ? delegate : nil)
             sessions[a[1] as! String] = session
             events.add(["made", session.datacenterId])
+        case "countingKind":
+            events.add(["kind", counting.kind == .rust])
+            counting.activate()
+            counting.deactivate()
+        case "countingSession":
+            let session = counting.makeSession(datacenterId: a[2] as! Int, role: .main, usageCalculationInfo: nil, delegate: delegate)
+            sessions[a[1] as! String] = session
+            events.add(["made", session.datacenterId])
+        case "startCounting":
+            timeline.startCountingRequests()
+        case "summary":
+            events.add(["summary", timeline.record.summaryLine()])
         case "releaseDelegate":
             delegate = nil
         case "pause":

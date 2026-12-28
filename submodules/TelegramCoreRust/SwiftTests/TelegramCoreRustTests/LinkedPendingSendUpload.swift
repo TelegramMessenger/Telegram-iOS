@@ -94,6 +94,13 @@ private func uploadResource(_ spec: UploadFields) throws -> TelegramMediaResourc
         return SecretFileMediaResource(fileId: id, accessHash: id + 500, containerSize: 16, decryptedSize: 3, datacenterId: 2,
             key: SecretFileEncryptionKey(aesKey: Data(repeating: 1, count: 32), aesIv: Data(repeating: 2, count: 32)))
     }
+    if let path = spec["path"] {
+        let id = try uploadInt(path)
+        let location = NSTemporaryDirectory() + "upload-source-\(id)"
+        try uploadData(spec["bytes"]).write(to: URL(fileURLWithPath: location))
+        return LocalFileReferenceMediaResource(localFilePath: location, randomId: id, isUniquelyReferencedTemporaryFile: false,
+            size: (spec["size"] as? NSNumber)?.int64Value)
+    }
     throw CocoaError(.featureUnsupported)
 }
 
@@ -122,7 +129,7 @@ private func uploadImage(_ spec: UploadFields) throws -> TelegramMediaImage {
     var reference: TelegramMediaImageReference?
     if let cloud = spec["cloudReference"] {
         let value = try uploadInt(cloud)
-        reference = .cloud(imageId: value, accessHash: value + 500, fileReference: Data([1, 2, 3]))
+        reference = .cloud(imageId: value, accessHash: value + 500, fileReference: (spec["noReference"] as? Bool) == true ? nil : Data([1, 2, 3]))
     }
     return TelegramMediaImage(imageId: id, representations: representations, immediateThumbnailData: nil, reference: reference,
         partialReference: try uploadPartial(spec["partial"]), flags: [], video: try (spec["video"] as? UploadFields).map(uploadFile))
@@ -174,6 +181,7 @@ private func uploadMedia(_ spec: UploadFields) throws -> Media {
 private func uploadMessageAttribute(_ spec: UploadFields) throws -> MessageAttribute {
     let kind: String = try uploadRead(spec["kind"])
     switch kind {
+    case "rich": return try uploadRich(spec)
     case "autoclear": return AutoclearTimeoutMessageAttribute(timeout: Int32(try uploadInt(spec["seconds"])), countdownBeginTime: nil)
     case "autoremove": return AutoremoveTimeoutMessageAttribute(timeout: Int32(try uploadInt(spec["seconds"])), countdownBeginTime: nil)
     case "spoiler": return MediaSpoilerMessageAttribute()
@@ -270,6 +278,14 @@ private func uploadRich(_ spec: UploadFields) throws -> RichTextMessageAttribute
         media[image.imageId] = image
         blocks.append(.image(id: image.imageId, caption: InstantPageCaption(text: .empty, credit: .empty), url: nil, webpageId: nil, spoiler: false))
     }
+    for value in spec["media"] as? [UploadFields] ?? [] {
+        let item = try uploadMedia(value)
+        let id = try item.id ?? MediaId(namespace: Int32(uploadInt(value["namespace"])), id: uploadInt(value["id"]))
+        media[id] = item
+        if item is TelegramMediaImage {
+            blocks.append(.image(id: id, caption: InstantPageCaption(text: .empty, credit: .empty), url: nil, webpageId: nil, spoiler: false))
+        }
+    }
     return RichTextMessageAttribute(instantPage: InstantPage(blocks: blocks, rawMedia: media, isComplete: true, rtl: false, url: "",
         views: nil), fullInstantPage: nil)
 }
@@ -319,7 +335,12 @@ private func uploadPrepare(_ row: UploadFields, account: Account, network: Scrip
     let messageId = try row["message"].map { try uploadMessageId($0) }
     let text = row["text"] as? String ?? "caption"
     var transform: TransformOutgoingMessageMedia?
-    if let value = row["transform"] {
+    if (row["transform"] as? String) == "never" {
+        transform = { _, _, _, _ in
+            _ = calls.modify { $0 + 1 }
+            return .never()
+        }
+    } else if let value = row["transform"] {
         let replacement = try (value as? UploadFields).map(uploadMedia)
         transform = { _, _, _, _ in
             _ = calls.modify { $0 + 1 }

@@ -12,11 +12,7 @@ fn run(cases: Vec<(Vec<Value>, Vec<Value>)>) {
         .collect();
     let actual = crate::common::batch("linked-msgfacade_stories", &inputs);
     for (index, (actual, (_, trace))) in actual.into_iter().zip(cases).enumerate() {
-        assert_eq!(
-            actual,
-            json!({"trace":trace,"payloads":{}}),
-            "case {index}"
-        );
+        assert_eq!(actual, json!({"trace":trace,"payloads":{}}), "case {index}");
     }
 }
 
@@ -149,11 +145,7 @@ fn subscriptions_rank_unseen_then_service_premium_and_recency() {
                 ranked,
                 "cur_7"
             ]),
-            json!([
-                item(ME, true, true, true, false, 3, 2, 7),
-                ranked,
-                "cur_7"
-            ]),
+            json!([item(ME, true, true, true, false, 3, 2, 7), ranked, "cur_7"]),
         ],
     )]);
 }
@@ -163,10 +155,21 @@ fn pending_uploads_mark_their_targets_and_add_unsubscribed_ones() {
     let mut steps = feed();
     steps.extend([
         stories(ME, &[story(1, 5)]),
-        json!(["local", [
-            ["mine", 500], ["mine", 501], [4, 999], [5, 600], [5, 550], [1, 50],
-            [7, 10], [12, 10], [11, 10], [HIDDEN_CHANNEL, 10]
-        ]]),
+        json!([
+            "local",
+            [
+                ["mine", 500],
+                ["mine", 501],
+                [4, 999],
+                [5, 600],
+                [5, 550],
+                [1, 50],
+                [7, 10],
+                [12, 10],
+                [11, 10],
+                [HIDDEN_CHANNEL, 10]
+            ]
+        ]),
         json!(["subs", false]),
         subscriptions("hidden", json!(["h", 1, false]), &[12, HIDDEN_CHANNEL, 1]),
         json!(["subs", true]),
@@ -344,4 +347,62 @@ fn story_upload_queries_are_inert_without_a_pending_story_manager() {
             json!([2]),
         ],
     )]);
+}
+
+#[test]
+fn service_peers_lead_equal_times_order_by_id_and_unaddressable_peers_are_not_preloaded() {
+    let peers = json!([
+        "peers",
+        [
+            user(ME),
+            user(20),
+            user(21),
+            json!({"id":30,"kind":"user","nohash":true}),
+            user(333000),
+            user(500000)
+        ]
+    ]);
+    let feed = vec![
+        stories(333000, &[story(1, 50)]),
+        stories(500000, &[story(2, 200)]),
+        stories(30, &[story(3, 100)]),
+        stories(20, &[story(4, 40)]),
+        stories(21, &[story(5, 40)]),
+        subscriptions(
+            "filtered",
+            json!(["a", 1, false]),
+            &[333000, 500000, 30, 20, 21],
+        ),
+    ];
+    let mut listing = vec![peers.clone(), stories(ME, &[story(6, 5)])];
+    listing.extend(feed.clone());
+    listing.push(json!(["subs", false]));
+    let mut preload = vec![peers];
+    preload.extend(feed);
+    preload.push(json!(["preload", false, false]));
+    run(vec![
+        (
+            listing,
+            vec![json!([
+                seen(ME, 5),
+                [
+                    seen(333000, 50),
+                    seen(500000, 200),
+                    seen(30, 100),
+                    seen(20, 40),
+                    seen(21, 40),
+                ],
+                null
+            ])],
+        ),
+        (
+            preload,
+            vec![json!([
+                [101, 333000, 1, 101, [], ["top", 0]],
+                [102, 500000, 2, 102, [], ["top", 1]],
+                [104, 20, 4, 104, [], ["top", 2]],
+                [105, 21, 5, 105, [], ["top", 3]],
+            ])],
+        ),
+    ]);
 }

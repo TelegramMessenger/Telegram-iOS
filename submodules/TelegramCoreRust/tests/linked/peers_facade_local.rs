@@ -339,6 +339,11 @@ fn next_unread_channel_takes_only_the_newest_unread_match_of_each_list() {
         result(73, 4, json!("archived")),
     );
     case.see(json!(["nextChannel", [2, 73], null]), Value::Null);
+    case.see(
+        json!(["filters", [{"id":4,"title":"Empty","peers":[[0,31]]}]]),
+        json!(1),
+    );
+    case.see(json!(["nextChannel", [0, 31], 4]), Value::Null);
     case.run();
 }
 
@@ -352,6 +357,7 @@ fn next_unread_topic_skips_the_current_read_empty_and_unreadable_threads() {
     case.act(json!(["thread", [2, 81], 4, 4, [14, 300], false]));
     case.act(json!(["thread", [2, 81], 5, 3, [15, 400], true]));
     case.act(json!(["thread", [2, 81], 6, 1, [16, 250], false]));
+    case.act(json!(["thread", [2, 81], 7, 5, [17, 450, 1], false]));
     case.see(json!(["nextTopic", [2, 81], 4]), json!([6, 1]));
     case.see(json!(["nextTopic", [2, 81], 6]), json!([4, 4]));
     case.see(json!(["nextTopic", [2, 99], 6]), Value::Null);
@@ -478,6 +484,12 @@ fn interface_state_keeps_clear_times_override_timestamps_and_queues_cloud_drafts
         json!([[null, [], empty, false, [[2, null]]], false]),
     );
     case.act(json!(["corruptState", [0, 31], null]));
+    case.see(json!(["state", [0, 31], null]), Value::Null);
+    case.see(
+        json!(["stored", [0, 31], null]),
+        json!([[null, [], null, false, [[2, null]]], false]),
+    );
+    case.act(json!(["untypedDraftState", [0, 31]]));
     case.see(json!(["state", [0, 31], null]), Value::Null);
     case.see(
         json!(["stored", [0, 31], null]),

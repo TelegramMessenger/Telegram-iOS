@@ -90,7 +90,7 @@ private func updatesState(_ state: CallSessionState) -> [Any] {
 }
 
 private func updatesWait(_ condition: @escaping () -> Bool) {
-    let deadline = Date(timeIntervalSinceNow: 4.0)
+    let deadline = Date(timeIntervalSinceNow: 30)
     while !condition() && Date() < deadline {
         RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
     }

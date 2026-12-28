@@ -105,9 +105,66 @@ private func linkedResolveAll(_ input: LinkedResolveFields) throws -> Any {
     return AccumulatedPeers(chats: chats, users: users).allIds.map { $0.toInt64() }.sorted()
 }
 
+private func linkedResolveList(_ list: FetchedChatList?) -> Any {
+    guard let list else { return NSNull() }
+    return ["groups": list.peerGroupIds.map { [$0.key.toInt64(), Int64($0.value.rawValue)] }.sorted { $0[0] < $1[0] },
+        "chats": list.chatPeerIds.map { $0.toInt64() }, "pinned": list.pinnedItemIds.map { $0.map { $0.toInt64() } as Any } ?? NSNull(),
+        "summaries": list.folderSummaries.map { [Int32($0.key.rawValue), $0.value.all.messageCount, $0.value.all.chatCount] }
+            .sorted { $0[0] < $1[0] }] as LinkedResolveFields
+}
+
+private func linkedResolveAuthorize(account: Account, host: OfflineAccountCase) throws {
+    _ = try host.first(account.postbox.transaction { transaction -> Bool in
+        transaction.setState(AuthorizedAccountState(isTestingEnvironment: true, masterDatacenterId: 2, peerId: account.peerId,
+            state: nil, invalidatedChannels: []))
+        return true
+    })
+}
+
+private func linkedResolvePage(_ input: LinkedResolveFields, account: Account, engine: ScriptedEngine, host: OfflineAccountCase) throws -> LinkedResolveFields {
+    let signal: Signal<Any, NoError>
+    if input["retries"] as? Bool ?? true {
+        signal = fetchChatList(accountPeerId: account.peerId, postbox: account.postbox, network: account.network, location: .general,
+            upperBound: .absoluteUpperBound(), hash: 0, limit: 100)
+        |> map { linkedResolveList($0) }
+    } else {
+        signal = fetchChatListAttempt(accountPeerId: account.peerId, postbox: account.postbox, network: account.network, location: .general,
+            upperBound: .absoluteUpperBound(), hash: 0, limit: 100, retries: false, resolvesEmoji: false)
+        |> map { linkedResolveList($0) }
+        |> `catch` { error -> Signal<Any, NoError> in
+            .single(["error": error.errorDescription ?? ""] as LinkedResolveFields)
+        }
+    }
+    var result: LinkedResolveFields = [:]
+    if input["authorizeLater"] as? Bool ?? false {
+        let value = Atomic<Any?>(value: nil)
+        let disposable = signal.start(next: { next in
+            _ = value.swap(next)
+        })
+        defer { disposable.dispose() }
+        _ = try host.first(account.postbox.transaction { _ -> Bool in true })
+        result["before"] = ["finished": value.with({ $0 != nil }),
+            "requests": (input["methods"] as? [String] ?? []).reduce(0) { $0 + engine.payloads($1).count }] as LinkedResolveFields
+        try linkedResolveAuthorize(account: account, host: host)
+        let deadline = Date().addingTimeInterval(30)
+        while value.with({ $0 == nil }) {
+            if Date() >= deadline {
+                throw NSError(domain: "history-resolve: page after authorization not met", code: 0)
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        result["page"] = value.with { $0 } ?? NSNull()
+    } else {
+        result["page"] = try host.first(signal)
+    }
+    return result
+}
+
 private func linkedResolveRun(_ input: LinkedResolveFields, account: Account, engine: ScriptedEngine, host: OfflineAccountCase, output: inout LinkedResolveFields) throws {
     let source = FetchMessageHistoryHoleSource.network(account.network)
     switch input["kind"] as? String {
+    case "page":
+        output.merge(try linkedResolvePage(input, account: account, engine: engine, host: host)) { _, new in new }
     case "emoji":
         let files = input["files"] as? [Int64] ?? []
         var results: [LinkedResolveFields] = []
@@ -146,7 +203,10 @@ private func linkedResolveRun(_ input: LinkedResolveFields, account: Account, en
             let previous = engine.payloads(method).count
             let build = historyFillRequest(accountPeerId: account.peerId, source: source, peer: peer,
                 inputPeer: try linkedResolveRequire(forceApiInputPeer(peer)), subPeer: subPeer, hash: 9,
-                peerInput: .direct(peerId: peerId, threadId: fields["thread"] as? Int64),
+                peerInput: fields["fromChannel"] as? Bool ?? false
+                    ? .threadFromChannel(channelMessageId: MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud,
+                        id: Int32(try linkedResolveRequire(fields["thread"] as? Int64))))
+                    : .direct(peerId: peerId, threadId: fields["thread"] as? Int64),
                 direction: try linkedResolveDirection(fields["direction"], peerId: peerId), space: try linkedResolveSpace(fields["space"]),
                 count: try linkedResolveRequire(fields["count"] as? Int), coreBounds: bounds)
             guard let build else {
@@ -190,9 +250,10 @@ func observeLinkedHistoryMoreResolve(_ input: [String: Any], host: OfflineAccoun
         let peers = try (input["peers"] as? [Int64] ?? []).map { raw in
             linkedResolvePeer(PeerId(raw), monoforum: false)
         }
+        if input["authorizeLater"] as? Bool != true {
+            try linkedResolveAuthorize(account: account, host: host)
+        }
         _ = try host.first(account.postbox.transaction { transaction -> Bool in
-            transaction.setState(AuthorizedAccountState(isTestingEnvironment: true, masterDatacenterId: 2, peerId: account.peerId,
-                state: nil, invalidatedChannels: []))
             updatePeersCustom(transaction: transaction, peers: peers, update: { _, updated in updated })
             return true
         })

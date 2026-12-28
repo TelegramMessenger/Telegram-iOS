@@ -2,6 +2,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
+import TelegramApi
 @testable import TelegramCore
 
 private func resaleAttribute(_ value: ResaleGiftsContext.Attribute) -> [Any] {
@@ -69,9 +70,17 @@ func observeLinkedPayResale(_ input: [String: Any], host: OfflineAccountCase) th
     var requests: [String: [[UInt8]]] = [:]
     try host.withAccount { account, engine in
         let replies = input["replies"] as! [String: [Any]]
+        var held: [String: DispatchGroup] = [:]
+        defer { held.values.forEach { $0.leave() } }
         for (method, values) in replies {
             engine.enqueue(method, values.map { value in
                 if let error = value as? String { return .error(error) }
+                if let fields = value as? [String: [UInt8]] {
+                    let group = DispatchGroup()
+                    group.enter()
+                    held[method] = group
+                    return .after(group, delay: .milliseconds(0), Data(fields["held"]!))
+                }
                 return .value(Data(value as! [UInt8]))
             })
         }
@@ -86,7 +95,7 @@ func observeLinkedPayResale(_ input: [String: Any], host: OfflineAccountCase) th
             |> `catch` { error -> Signal<String, NoError> in .single(String(describing: error)) })
         }
         func wait(_ count: Int) throws {
-            let deadline = Date(timeIntervalSinceNow: 5)
+            let deadline = Date(timeIntervalSinceNow: 20)
             while emissions.count < count {
                 guard Date() < deadline else { throw CocoaError(.userCancelled) }
                 _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
@@ -123,6 +132,36 @@ func observeLinkedPayResale(_ input: [String: Any], host: OfflineAccountCase) th
             case "buy": outcomes.append(try outcome(context!.buyStarGift(slug: a[1] as! String, peerId: host.fixtureUser(a[2] as! Int64).id, price: resaleAmount(a[3]), hideName: a[4] as! Bool, text: a[5] as? String)))
             case "resell": outcomes.append(try outcome(context!.updateStarGiftResellPrice(slug: a[1] as! String, price: resaleAmount(a[2]))))
             case "current": outcomes.append(resaleGifts(context!.currentState!.gifts))
+            case "removeGeneric":
+                let bytes = Data(a[1] as! [UInt8])
+                guard let api = Api.parse(Buffer(data: bytes)) as? Api.StarGift, let gift = StarGift(apiStarGift: api) else {
+                    throw CocoaError(.coderReadCorrupt)
+                }
+                context!.removeStarGift(gift: gift)
+            case "buyReleased":
+                let ended = Atomic<[String]>(value: [])
+                func started(_ signal: Signal<Never, BuyStarGiftError>) -> Disposable {
+                    signal.start(error: { error in _ = ended.modify { $0 + [String(describing: error)] } },
+                        completed: { _ = ended.modify { $0 + ["ok"] } })
+                }
+                func spin(until done: () -> Bool) throws {
+                    let deadline = Date(timeIntervalSinceNow: 20)
+                    while !done() {
+                        guard Date() < deadline else { throw CocoaError(.userCancelled) }
+                        _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
+                    }
+                }
+                let running = started(context!.buyStarGift(slug: a[1] as! String, peerId: host.fixtureUser(a[2] as! Int64).id, price: nil, hideName: false, text: nil))
+                defer { running.dispose() }
+                try spin { !engine.payloads("payments.sendStarsForm").isEmpty }
+                disposable.set(nil)
+                context = nil
+                var drained = false
+                DispatchQueue.main.async { drained = true }
+                try spin { drained }
+                held.removeValue(forKey: "payments.sendStarsForm")!.leave()
+                try spin { ended.with { !$0.isEmpty } }
+                outcomes.append(ended.with { $0.joined(separator: " ") })
             default: throw CocoaError(.featureUnsupported)
             }
         }

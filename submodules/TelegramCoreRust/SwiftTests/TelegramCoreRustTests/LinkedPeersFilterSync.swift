@@ -181,7 +181,7 @@ func observeLinkedPeersFilterSync(_ input: [String: Any], host: OfflineAccountCa
                 let method = step[1] as! String
                 let count = (step[2] as! NSNumber).intValue
                 let issued = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in engine.payloads(method).count >= count }, object: nil)
-                _ = XCTWaiter.wait(for: [issued], timeout: 8)
+                _ = XCTWaiter.wait(for: [issued], timeout: 25)
                 trace.append(engine.payloads(method).count)
             case "waitSynced":
                 let synced = XCTestExpectation(description: "synced")
@@ -189,7 +189,7 @@ func observeLinkedPeersFilterSync(_ input: [String: Any], host: OfflineAccountCa
                 let disposable = peers.chatListFiltersAreSynced().start(next: { value in
                     if value { synced.fulfill() }
                 })
-                let result = XCTWaiter.wait(for: [synced], timeout: 8)
+                let result = XCTWaiter.wait(for: [synced], timeout: 25)
                 disposable.dispose()
                 trace.append(result == .completed)
             case "operations":

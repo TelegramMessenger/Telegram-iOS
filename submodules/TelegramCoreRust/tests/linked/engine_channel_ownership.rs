@@ -619,3 +619,37 @@ fn rank_refusals_map_to_typed_errors_and_unknown_peers_send_nothing() {
         }),
     );
 }
+
+#[test]
+fn transferring_to_a_recorded_creator_keeps_counts_and_reports_presences() {
+    let output = observe(
+        json!({
+            (GET): [
+                bytes(&creator(ME, "founder")), bytes(&creator(11, "co")),
+                bytes(&creator(ME, "founder")), bytes(&creator(11, "co"))
+            ],
+            (PASSWORD): [bytes(&protected()), bytes(&protected())],
+            (TRANSFER): [bytes(&updates()), bytes(&updates())],
+        }),
+        json!([
+            seed(),
+            ["presence", [0, 11]],
+            admins(2),
+            ["transfer", [2, 500], [0, 11], "secret"],
+            ["readCache", [2, 500]],
+            ["cache", [2, 500], "channel", {}],
+            ["transfer", [2, 500], [0, 11], "secret"],
+            ["readCache", [2, 500]],
+        ]),
+        &[TRANSFER],
+    );
+    let trace = &output["trace"];
+    for index in [3, 6] {
+        assert_eq!(trace[index][0][1][1][3], json!([[0, 11], [0, ME]]));
+    }
+    assert_eq!(trace[4], cached_admins(2));
+    assert_eq!(
+        trace[7],
+        json!(["channel", null, null, null, null, [], null, null])
+    );
+}

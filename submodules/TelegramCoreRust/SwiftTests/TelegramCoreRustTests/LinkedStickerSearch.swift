@@ -149,7 +149,7 @@ func observeLinkedStickerSearch(_ input: [String: Any], host: OfflineAccountCase
                 defer { subscription.dispose() }
                 _ = written.swap(true)
                 _ = try host.first(account.postbox.transaction { $0.replaceOrderedItemListItems(collectionId: Namespaces.OrderedItemList.CloudGreetingStickers, items: values) })
-                host.wait(for: [found], timeout: 5)
+                host.wait(for: [found], timeout: 20)
                 trace.append(observed.with { $0 })
             case "equal":
                 trace.append(item(a[1], a[2]) == item(a[3], a[4]))

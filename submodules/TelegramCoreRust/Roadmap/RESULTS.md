@@ -4,17 +4,36 @@ The implementation under test is TelegramCore tree `a7449d315b1c19a110b715d5a279
 
 ## Rust-driven measurement
 
-The linked suite has 3,294 Rust tests in 418 modules. Each module passed on macOS in its latest verified batch. One LeanSyncCore topic list case timed out once under load and then passed three times alone.
+The linked suite has 4,247 Rust tests in 611 modules. The tests hold the inputs, order and expected values. Thin Swift bindings only call the compiled module.
 
-The simulator ran part of this suite. In the latest run 264 of 266 tests passed. The two failures came from test timing: a reply arrived before the fetch was disposed, and two reachability streams started at different moments. Both tests were corrected and pass on macOS, but have not run again on the simulator. Modules without platform differences still await their simulator run.
+| TelegramCore lines on the simulator | Lines | Share |
+|---|---:|---:|
+| Instrumented | 203,451 | 100% |
+| Hit by Rust tests | 200,887 | 98.74% |
+| Not hit, with a reason | 2,564 | 1.26% |
+| Not hit, without a reason | 0 | 0% |
 
-The simulator measurements recorded 167,081 of 203,451 instrumented TelegramCore lines (82.1235%) with hits in 758 files. This total joins several runs of the same production sources.
+All 854 instrumented files have hits. Ten more files have no instrumented code. The total joins several runs of the same production sources. The [Rust-only inventory](rust-gaps.csv) excludes earlier Swift test profiles and standalone extracts.
 
-An earlier batch had 727 tests, and all of them passed on macOS and the simulator. That suite includes 1,325 ordinary fixture records across 59 suites and explicit Rust scenarios for account state, user and group models, peer caches, channel permissions, offline pin requests, channel boosts, folder synchronization, invite links, forum topics, reactions, web views, story updates, message actions, sticker searches, poll requests, gifts, Stars, payment forms, cached peer refreshes, translations, invitations, reply threads, communities, story lists, admin logs, contact sync, multipart transfers, web previews, themes, enqueue and resend, quick replies, group calls, browser settings, peer photos, authorization, memberships, peer operations and statistics, bot menus, temporary messages, history import, sparse lists, standalone sends, store receipts, view tracking, both sync hosts, auctions, sticker installation, pending delivery, interactive reads, story viewers, peer reports, peer data, feed pagination, message search, message updates, pending uploads, call broadcasts and rosters, gift mutations, entities, media files, structured documents, polls, composer edits, reply records, secret state and suggested posts.
+[unreachable.csv](unreachable.csv) lists the lines that no test reaches, with a category and a reason for each range:
 
-That earlier batch recorded 77,346 lines (38.0170%). Only the bridge entry ran in the 747 fresh processes. The [Rust-only inventory](rust-gaps.csv) excludes prior Swift test profiles and standalone extracts. Another 35 ordinary records passed on macOS in the separate audio transcription target. This leaves 248 ordinary records awaiting linked verification. All ten macOS-only Rust transcription tests passed, including request and update ordering, early completion, and error delivery. These results do not change the simulator line counts. Use this measurement to track progress toward portable contracts. Lean coverage is reported separately below.
+| Category | Lines | Meaning |
+|---|---:|---|
+| dead-code | 1,179 | No caller, or an earlier check always wins |
+| crash-guard | 669 | Stops the process in a debug build |
+| impossible-type | 427 | The types cannot hold the needed value |
+| released-self | 182 | The owner is released and its work disposed first |
+| other-platform | 27 | Runs only on another system or version. The macOS run covers three of these |
+| race | 21 | Needs an ordering or a chance value that no test controls |
+| long-timer | 13 | A fixed 20-minute delay |
+| debug-only | 12 | Needs a launch argument, or runs only in release builds |
+| system-failure | 6 | Needs the system's random source to fail |
 
-Two earlier macOS runs with three concurrent hosts had intermittent failures. The malformed CDN redirect case observed a third identical master request where two were expected. The story folder mutation case timed out waiting for a state emission. A subsequent three-host simulator run also timed out in three payment cases and story pagination. The channel invitation trace now waits for the asynchronous membership refresh before checking its exact bytes. All 658 tests passed with two concurrent hosts on each platform. The later 727-test batch passed with two concurrent hosts on macOS and four on the simulator. The intermittent timeouts and duplicate multipart request remain open for investigation.
+These add up to 2,536 lines. Another 28 lines are hit, but the coverage report leaves them out because their counters overflow. The reasons come from reading the source. A second reader checked the dead-code, impossible-type, race and long-timer groups, and every line shown to be reachable got a test. Crash guards were only sampled. A line hit alone does not prove that every outcome is checked.
+
+Two transcription modules run only on macOS. [FINDINGS.md](FINDINGS.md) lists behavior that looks wrong. The tests record it as it is now.
+
+The older notes below describe earlier runs.
 
 The original 1,179 macOS methods passed independently across 169 classes after sharing the observer functions with Rust. Their hits are excluded from the Rust-only inventory.
 
@@ -88,8 +107,8 @@ We count unique file and line pairs in LLVM DA records. Compiler function summar
 
 ## Lean SyncCore
 
-The [LeanSyncCoreRust package](../../LeanSyncCoreRust/README.md) measured 192,488 of 227,927 generated C lines (84.45%) across 62 of 62 production modules and 14,724 of 15,814 branches (93.11%). All 759 Rust tests passed in each of three configurations. These include real Lean model worlds and state-machine decisions, separate from simulator host integration. Keep this denominator separate from Swift. No candidate implementation has been evaluated.
+The [LeanSyncCoreRust package](../../LeanSyncCoreRust/README.md) measured 196,070 of 227,927 generated C lines (86.02%) across all 62 production modules and 14,860 of 15,814 branches (93.97%). All 1,287 Rust tests passed. These include real Lean model worlds and state-machine decisions, separate from simulator host integration. Keep this denominator separate from Swift. No candidate implementation has been evaluated. The [coverage audit](../../LeanSyncCoreRust/coverage-audit.md) explains the lines that stay unhit.
 
-The 1,251 tests include exact diagnostic representations and ordinal mappings for generated Lean constructors. These are separate from network encodings. The [coverage notes](../../LeanSyncCoreRust/README.md) explain how compiler specialization affects the results and how to generate the inventory of uncalled functions.
+The tests include exact diagnostic representations and ordinal mappings for generated Lean constructors. These are separate from network encodings. The [coverage notes](../../LeanSyncCoreRust/README.md) explain how compiler specialization affects the results.
 
 The full Lake run completed all 667 build jobs for SyncCore, SyncCoreTests, ModelTests, SchedEquiv, Proofs and BindingsFixture. This includes the long HistoryWorldTests run and 195 proof modules. Existing lint warnings were present. The optimized Bazel build also passed the proof axiom check. These results do not add hits to the generated C profile.

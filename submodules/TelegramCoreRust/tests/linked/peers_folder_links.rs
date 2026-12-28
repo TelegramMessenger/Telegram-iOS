@@ -126,7 +126,8 @@ fn limits() -> Value {
         "dialog_filters_limit_default":8,"dialog_filters_limit_premium":18,
         "dialog_filters_chats_limit_default":9,"dialog_filters_chats_limit_premium":19,
         "chatlists_joined_limit_default":10,"chatlists_joined_limit_premium":20,
-        "chatlist_invites_limit_default":11,"chatlist_invites_limit_premium":21
+        "chatlist_invites_limit_default":11,"chatlist_invites_limit_premium":21,
+        "chatlist_update_period":3600
     }])
 }
 fn error(name: &str) -> Value {
@@ -216,10 +217,24 @@ fn join_counts_only_chats_that_can_be_joined_and_needs_the_folder_update() {
         json!(["value", [76, "Joined", 1, false, 2]]),
     );
     case.see(json!(["join", "none", []]), error("generic"));
+    let installed = json!([{"id":76,"title":"Cached","animations":true,"shared":true,"include":[]},
+        {"id":77,"title":"Later","animations":true,"shared":true,"include":[]}]);
+    let arrival = json!(["joinThenInstall", "late", installed, 3]);
+    case.see(arrival.clone(), json!(true));
+    case.trace.push((case.actions.len() - 1, json!(false)));
+    case.trace
+        .push((case.actions.len() - 1, json!(["value", [77, "Joined", 0]])));
+    let later = join(&[
+        words(&[0x96537bd7, 0x10000000, 77]),
+        title("Joined", Some(6)),
+        vector(&[]),
+        vector(&[]),
+    ]);
+    let later = join(&[words(&[0x26ffde7d, 1, 77]), later]);
     let request =
         |slug: &str, peers: &[Bytes]| join(&[words(&[0xa6b1e39a]), text(slug), vector(peers)]);
     case.run(
-        json!({(JOIN): [updates(&[update]), updates(&[])]}),
+        json!({(JOIN): [updates(&[update]), updates(&[]), updates(&[later])]}),
         vec![(
             JOIN,
             vec![
@@ -228,6 +243,7 @@ fn join_counts_only_chats_that_can_be_joined_and_needs_the_folder_update() {
                     &[input_user(101), input_user(102), input_channel(95)],
                 ),
                 request("none", &[]),
+                request("late", &[]),
             ],
         )],
     );
@@ -272,7 +288,7 @@ fn invite_previews_report_membership_and_reject_empty_new_invites() {
     ]);
     let mut case = case();
     case.act(json!(["peers", [user(71), user(72)]]));
-    case.act(json!(["folders", [{"id":20,"title":"Local title","animations":false,"shared":false,"include":[]}]]));
+    case.act(json!(["folders", [{"id":0},{"id":20,"title":"Local title","animations":false,"shared":false,"include":[]}]]));
     case.act(json!(["member", [0, 71]]));
     case.see(
         json!(["check", "fresh"]),
@@ -289,12 +305,23 @@ fn invite_previews_report_membership_and_reject_empty_new_invites() {
     );
     case.see(json!(["check", "empty"]), error("generic"));
     case.see(json!(["check", "invalid"]), error("generic"));
-    let requests = ["fresh", "installed", "absent", "empty", "invalid"]
+    case.see(
+        json!(["check", "all"]),
+        json!(["value", {"id":0,"title":null,"peers":[[0,72]],"members":[],"counts":[]}]),
+    );
+    let all_chats = join(&[
+        words(&[0xfa87f659, 0]),
+        vector(&[peer_user(72)]),
+        vector(&[]),
+        vector(&[]),
+        vector(&[]),
+    ]);
+    let requests = ["fresh", "installed", "absent", "empty", "invalid", "all"]
         .iter()
         .map(|slug| join(&[words(&[0x41c10fff]), text(slug)]))
         .collect();
     case.run(
-        json!({(CHECK): [preview, already, absent, empty, "BAD_SLUG"]}),
+        json!({(CHECK): [preview, already, absent, empty, "BAD_SLUG", all_chats]}),
         vec![(CHECK, requests)],
     );
 }
@@ -339,6 +366,9 @@ fn folder_updates_are_polled_once_per_period_joined_hidden_and_left() {
     case.act(json!(["remember", 71, "a"]));
     case.see(json!(["poll", 71]), Value::Null);
     case.see(json!(["stored"]), json!([update71]));
+    case.act(json!(["ageUpdates"]));
+    case.see(json!(["poll", 71]), Value::Null);
+    case.see(json!(["stored"]), json!([update71]));
     case.see(json!(["poll", 72]), Value::Null);
     case.see(json!(["updates", 72]), Value::Null);
     case.see(json!(["poll", 73]), Value::Null);
@@ -347,6 +377,18 @@ fn folder_updates_are_polled_once_per_period_joined_hidden_and_left() {
     case.act(json!(["remember", 73, "c"]));
     case.see(json!(["same", "a", "b"]), json!(true));
     case.see(json!(["same", "a", "c"]), json!(false));
+    let folders = |first: Value, third: Value| {
+        json!(["folders", [
+            {"id":71,"title":"Shared","animations":true,"shared":true,"include":first},
+            {"id":72,"title":"Private","animations":true,"shared":false,"include":[]},
+            {"id":73,"title":"Other","animations":true,"shared":true,"include":third}
+        ]])
+    };
+    case.act(folders(json!([[0, 81], [0, 82]]), json!([[0, 82]])));
+    case.act(json!(["remember", 71, "d"]));
+    case.see(json!(["same", "a", "d"]), json!(false));
+    case.see(json!(["updates", 73]), Value::Null);
+    case.act(folders(json!([[0, 81]]), json!([])));
     let selected = json!(["joinAvailable", "a", [[2, 83], [0, 999], [0, 82]]]);
     case.see(selected.clone(), limit("dialogFilterLimitExceeded", 8, 18));
     case.see(selected.clone(), limit("sharedFolderLimitExceeded", 10, 20));
@@ -375,7 +417,7 @@ fn folder_updates_are_polled_once_per_period_joined_hidden_and_left() {
     let leave = |peers: &[Bytes]| join(&[filter_request(0x74fae13a, 74), vector(peers)]);
     case.run(
         json!({
-            (POLL): [first, "UNAVAILABLE", other],
+            (POLL): [first.clone(), first, "UNAVAILABLE", other],
             (JOIN_UPDATES): ["DIALOG_FILTERS_TOO_MUCH","FILTERS_TOO_MUCH","BAD",updates(&[]),
                 "DIALOG_FILTERS_TOO_MUCH","FILTERS_TOO_MUCH"],
             (HIDE): ["BAD", words(&[0x997275b5])],
@@ -385,7 +427,7 @@ fn folder_updates_are_polled_once_per_period_joined_hidden_and_left() {
         vec![
             (
                 POLL,
-                [71, 72, 73]
+                [71, 71, 72, 73]
                     .iter()
                     .map(|id| filter_request(0x89419521, *id))
                     .collect(),

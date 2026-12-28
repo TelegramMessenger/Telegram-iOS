@@ -169,7 +169,7 @@ fn pts_updates_apply_once_skip_duplicates_and_stop_at_a_gap() {
             received("u:1001", "u:1001", "1"),
             json!({}),
             json!({"flags":["incomplete"]}),
-            json!([[11,0,1000,5],[message("0/1", 1100, "one", "u:1001")]]),
+            json!([[11, 0, 1000, 5], [message("0/1", 1100, "one", "u:1001")]]),
         ]
     );
 }
@@ -201,7 +201,8 @@ fn seq_gates_only_the_updates_without_pts() {
             ],
         ))
     };
-    let observe = json!({"op":"observe","queries":[{"kind":"state"},{"kind":"peer","peer":"u:1001"}]});
+    let observe =
+        json!({"op":"observe","queries":[{"kind":"state"},{"kind":"peer","peer":"u:1001"}]});
     let results = run(
         seeded(),
         vec![
@@ -217,9 +218,7 @@ fn seq_gates_only_the_updates_without_pts() {
             observe,
         ],
     );
-    let seen = |pts: i32, date: i32, seq: i32, phone: &str| {
-        json!([[pts, 0, date, seq], {"title":"Ann","phone":phone,"usernames":[],"emoji":null,"premium":false}])
-    };
+    let seen = |pts: i32, date: i32, seq: i32, phone: &str| json!([[pts, 0, date, seq], {"title":"Ann","phone":phone,"usernames":[],"emoji":null,"premium":false}]);
     let held = |id: &str| {
         let mut result = received("u:1001", "u:1001", id);
         result["flags"] = json!(["incomplete"]);
@@ -271,7 +270,10 @@ fn short_forms_become_messages_and_too_long_requests_a_poll() {
     ));
     let short = hex(tl(
         0x78d4dec1,
-        &[new_message(incoming(3, 1001, 1300, "short"), 13, 1), int(1300)],
+        &[
+            new_message(incoming(3, 1001, 1300, "short"), 13, 1),
+            int(1300),
+        ],
     ));
     let too_long = hex(tl(0xe317af7e, &[]));
     let results = run(

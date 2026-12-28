@@ -73,9 +73,26 @@ private func linkedTelemetryResponse(_ networkType: Int32) -> NetworkEngineRespo
     return NetworkEngineResponseInfo(timestamp: 7200, networkType: networkType, duration: 0)
 }
 
+private func linkedTelemetryTempBase() -> URL {
+    var candidates: [URL] = []
+    if let env = ProcessInfo.processInfo.environment["TMPDIR"], !env.isEmpty {
+        candidates.append(URL(fileURLWithPath: env, isDirectory: true))
+    }
+    candidates.append(URL(fileURLWithPath: "/tmp", isDirectory: true))
+    candidates.append(FileManager.default.temporaryDirectory)
+    for base in candidates {
+        let probe = base.appendingPathComponent("net-telemetry-probe-\(UUID().uuidString)")
+        if (try? Data([0]).write(to: probe, options: .atomic)) != nil {
+            try? FileManager.default.removeItem(at: probe)
+            return base
+        }
+    }
+    return candidates[0]
+}
+
 func observeLinkedNetTelemetry(_ input: [String: Any], host: OfflineAccountCase) throws -> Any {
     _ = contractLogger
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("net-telemetry-\(UUID().uuidString)")
+    let directory = linkedTelemetryTempBase().appendingPathComponent("net-telemetry-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = directory.appendingPathComponent("store")
@@ -176,6 +193,34 @@ func observeLinkedNetTelemetry(_ input: [String: Any], host: OfflineAccountCase)
                 files[name] = (try? String(contentsOf: store.appendingPathComponent(name), encoding: .utf8)) ?? NSNull()
             }
             trace.append(files)
+        case "awaitFailures":
+            let deadline = Date().addingTimeInterval(30)
+            while telemetry.pendingFailureCount < a[1] as! Int {
+                guard Date() < deadline else { throw CocoaError(.userCancelled) }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+        case "awaitFile":
+            let deadline = Date().addingTimeInterval(30)
+            while (try? String(contentsOf: store.appendingPathComponent(a[1] as! String), encoding: .utf8))?.contains(a[2] as! String) != true {
+                guard Date() < deadline else { throw CocoaError(.userCancelled) }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+        case "permissions":
+            telemetry.waitForStore()
+            try FileManager.default.setAttributes([.posixPermissions: a[2] as! Int], ofItemAtPath: store.appendingPathComponent(a[1] as! String).path)
+        case "fullDisk":
+            telemetry.waitForStore()
+            let size = try FileManager.default.attributesOfItem(atPath: store.appendingPathComponent("failures.jsonl").path)[.size] as! Int
+            var saved = rlimit()
+            getrlimit(RLIMIT_FSIZE, &saved)
+            var limited = saved
+            limited.rlim_cur = rlim_t(size + (a[2] as! Int))
+            let handler = signal(SIGXFSZ, SIG_IGN)
+            setrlimit(RLIMIT_FSIZE, &limited)
+            requests[a[1] as! String]!.completed(.failure(.init(error: MTRpcError(errorCode: 400, errorDescription: "FULL"), info: linkedTelemetryResponse(0))))
+            telemetry.waitForStore()
+            setrlimit(RLIMIT_FSIZE, &saved)
+            signal(SIGXFSZ, handler)
         case "lines":
             telemetry.waitForStore()
             let text = (try? String(contentsOf: store.appendingPathComponent("failures.jsonl"), encoding: .utf8)) ?? ""

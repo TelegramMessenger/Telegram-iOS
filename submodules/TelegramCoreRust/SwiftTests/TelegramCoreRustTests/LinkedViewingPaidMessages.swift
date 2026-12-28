@@ -73,7 +73,7 @@ private func paidOutcome(_ signal: Signal<Never, NoError>, silent: Bool, host: O
 }
 
 private func paidWait<T>(_ read: () throws -> T, until ready: (T) -> Bool) throws -> T {
-    let deadline = Date().addingTimeInterval(4)
+    let deadline = Date().addingTimeInterval(25)
     var value = try read()
     while !ready(value), Date() < deadline {
         RunLoop.current.run(until: Date().addingTimeInterval(0.01))

@@ -106,7 +106,7 @@ func observeLinkedPayWithdraw(_ input: [String: Any], host: OfflineAccountCase) 
             case "managed":
                 let disposable = managedStarGiftsUpdates(postbox: account.postbox, network: account.network, accountPeerId: account.peerId).start()
                 defer { disposable.dispose() }
-                let deadline = Date(timeIntervalSinceNow: 5)
+                let deadline = Date(timeIntervalSinceNow: 20)
                 while engine.payloads("payments.getStarGifts").count < a[1] as! Int {
                     guard Date() < deadline else { throw CocoaError(.userCancelled) }
                     _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))

@@ -274,10 +274,7 @@ fn channel_reads_views_and_available_bound_apply_without_channel_pts() {
         hex(post(400, 3, 1300, "three")),
     ]}));
     setup.push(json!({"op":"readState","peer":"c:400","value":[0,0,3,3,0]}));
-    let inbox = tl(
-        0x922e6e10,
-        &[int(0), long(400), int(2), int(1), int(100)],
-    );
+    let inbox = tl(0x922e6e10, &[int(0), long(400), int(2), int(1), int(100)]);
     let outbox = tl(0xb75f99a9, &[long(400), int(3)]);
     let views = tl(0xf226ac08, &[long(400), int(2), int(70)]);
     let available = tl(0xb23fc698, &[long(400), int(1)]);
@@ -332,7 +329,10 @@ fn a_channel_pts_hole_polls_the_difference_and_applies_it() {
         vec![
             arrived("c:400", &[5]),
             json!([[request(400, 100)]]),
-            json!([[110, null, 5], [stored(5, 1500, "five", "c:400", Some(110))]]),
+            json!([
+                [110, null, 5],
+                [stored(5, 1500, "five", "c:400", Some(110))]
+            ]),
         ]
     );
 }

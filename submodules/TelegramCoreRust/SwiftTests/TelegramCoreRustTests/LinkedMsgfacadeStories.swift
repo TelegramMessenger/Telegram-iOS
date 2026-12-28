@@ -23,7 +23,7 @@ private func msgfacadeStoriesPeer(_ fields: [String: Any]) -> Peer {
     if fields["kind"] as! String == "user" {
         var flags = UserInfoFlags()
         if fields["premium"] as? Bool == true { flags.insert(.isPremium) }
-        return TelegramUser(id: id, accessHash: .personal(id.id._internalGetInt64Value() + 1000), firstName: "User", lastName: nil, username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: flags, emojiStatus: nil, usernames: [], storiesHidden: hidden, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
+        return TelegramUser(id: id, accessHash: fields["nohash"] as? Bool == true ? nil : .personal(id.id._internalGetInt64Value() + 1000), firstName: "User", lastName: nil, username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: flags, emojiStatus: nil, usernames: [], storiesHidden: hidden, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
     }
     if fields["kind"] as! String == "group" {
         return TelegramGroup(id: id, title: "Group", photo: [], participantCount: 2, role: .member, membership: .Member, flags: [], defaultBannedRights: nil, migrationReference: nil, creationDate: 1, version: 1)

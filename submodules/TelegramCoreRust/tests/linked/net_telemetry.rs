@@ -6,6 +6,15 @@ fn run(actions: Vec<Value>) -> Vec<Value> {
     out[0].as_array().unwrap().clone()
 }
 
+fn run_with(files: Value, actions: Vec<Value>) -> Vec<Value> {
+    super::require_linked_backend();
+    let out = crate::common::batch(
+        "linked-net_telemetry",
+        &[json!({"files": files, "actions": actions})],
+    );
+    out[0].as_array().unwrap().clone()
+}
+
 #[test]
 fn configuration_switches_accept_bool_number_and_string_and_clamp_the_interval() {
     let trace = run(vec![json!(["configuration", [
@@ -638,4 +647,161 @@ fn the_watch_list_is_swept_and_capped_and_every_entry_can_stall() {
     assert_eq!(trace[2], json!([256, 7937, 8192]));
     assert_eq!(trace[3], 0);
     assert_eq!(trace[4], json!([256, 7945, 8200]));
+}
+
+#[test]
+fn only_the_latest_sixteen_uploads_count_toward_the_rate_and_a_late_answer_is_ignored() {
+    let mut actions = vec![
+        json!(["wall", 7210.0]),
+        json!(["open", {}]),
+        state(ONLINE, None, false),
+        json!(["begin", "slow", "upload.saveFilePart", "media", 2, 32768, 0]),
+        json!(["clock", 100.0]),
+        json!(["complete", "slow", 0]),
+    ];
+    for index in 0..16 {
+        let id = format!("u{index}");
+        actions.push(json!(["clock", 101.0 + 2.0 * f64::from(index)]));
+        actions.push(json!([
+            "begin",
+            id,
+            "upload.saveFilePart",
+            "media",
+            2,
+            32768,
+            0
+        ]));
+        actions.push(json!(["clock", 102.0 + 2.0 * f64::from(index)]));
+        actions.push(json!(["complete", id, 0]));
+    }
+    actions.extend([
+        begin("x", "help.getConfig", "media"),
+        json!(["fail", "x", 400, "BAD", 0]),
+        json!(["failures", ["uplink_rate", "failure"]]),
+        begin("d", "help.getConfig", "media"),
+        json!(["drop", "d"]),
+        json!(["complete", "d", 0]),
+        json!(["failures", ["failure"]]),
+        json!(["counts"]),
+    ]);
+    let trace = run(actions);
+    assert_eq!(
+        trace[0],
+        json!([
+            {"uplink_rate": 512, "failure": "slow"},
+            {"uplink_rate": 32768, "failure": "client"}
+        ])
+    );
+    assert_eq!(
+        trace[1],
+        json!([
+            {"failure": "slow"},
+            {"failure": "client"},
+            {"failure": "dropped"}
+        ])
+    );
+    assert_eq!(trace[2], json!([18, 2, 0, []]));
+}
+
+#[test]
+fn a_waiting_request_is_reported_as_stalled_by_the_scheduled_check() {
+    let trace = run(vec![
+        json!(["wall", 7210.0]),
+        json!(["open", {"stalledAfter": 1.0, "watchEvery": 1}]),
+        state(ONLINE, None, false),
+        begin("s", "help.getConfig", "media"),
+        json!(["clock", 100.0]),
+        json!(["awaitFailures", 1]),
+        json!(["failures", ["failure", "duration", "method"]]),
+    ]);
+    assert_eq!(
+        trace[0],
+        json!([{"failure": "stalled", "duration": 100, "method": "help.getConfig"}])
+    );
+}
+
+#[test]
+fn a_memory_only_recorder_counts_on_its_delayed_flush() {
+    let trace = run(vec![
+        json!(["wall", 7210.0]),
+        json!(["open", {"directory": "none"}]),
+        begin("a", "help.getConfig", "media"),
+        json!(["complete", "a", 0]),
+        json!(["sleep", 5.5]),
+        json!(["counts"]),
+        json!(["bulk", 130, "f", true, "fail"]),
+        json!(["counts"]),
+    ]);
+    assert_eq!(trace[0], json!([1, 1, 0, []]));
+    assert_eq!(trace[1], json!([131, 129, 0, ["any main 3 client=3"]]));
+}
+
+#[test]
+fn a_save_that_is_not_due_yet_is_made_once_a_minute_has_passed() {
+    let trace = run(vec![
+        json!(["wall", 7210.0]),
+        json!(["open", {}]),
+        state(ONLINE, None, false),
+        begin("a", "help.getConfig", "media"),
+        json!(["complete", "a", 0]),
+        json!(["write"]),
+        json!(["awaitFile", "state.json", "\"count\":1"]),
+        json!(["clock", 59.0]),
+        begin("b", "help.getConfig", "media"),
+        json!(["complete", "b", 0]),
+        json!(["awaitFile", "state.json", "\"count\":2"]),
+        json!(["counts"]),
+    ]);
+    assert_eq!(trace[0], json!([2, 1, 0, []]));
+}
+
+#[test]
+fn time_to_come_online_is_measured_from_the_resume_when_suspended_while_connecting() {
+    let trace = run(vec![
+        json!(["wall", 7210.0]),
+        json!(["open", {}]),
+        state([true, false, false, false], None, false),
+        json!(["clock", 1.0]),
+        json!(["suspended", true]),
+        json!(["clock", 100.0]),
+        json!(["suspended", false]),
+        json!(["clock", 103.0]),
+        state(ONLINE, None, false),
+        json!(["report", 1]),
+    ]);
+    let connection = &trace[0]["summaries"][0]["connection"];
+    assert_eq!(
+        connection["time_to_online"],
+        json!([0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0])
+    );
+    assert_eq!(connection["seconds"], json!({"connecting": 4, "online": 0}));
+}
+
+#[test]
+fn a_record_that_cannot_be_written_whole_leaves_the_file_as_it_was() {
+    let lines = "x\n".repeat(511);
+    let out = run_with(
+        json!({"failures.jsonl": lines}),
+        vec![
+            json!(["wall", 7210.0]),
+            json!(["open", {}]),
+            begin("a", "help.getConfig", "media"),
+            json!(["permissions", "failures.jsonl", 128]),
+            json!(["fail", "a", 400, "BAD", 0]),
+            json!(["permissions", "failures.jsonl", 384]),
+            json!(["lines"]),
+            begin("b", "help.getConfig", "media"),
+            json!(["fullDisk", "b", 10]),
+            json!(["lines"]),
+            json!(["files", ["failures.jsonl"]]),
+            json!(["state"]),
+        ],
+    );
+    assert_eq!(out[0], json!(512));
+    assert_eq!(out[1], json!(512));
+    let text = out[2]["failures.jsonl"].as_str().unwrap();
+    assert!(text.ends_with("}\n"), "{text}");
+    assert_eq!(text.matches("\"error\":\"BAD\"").count(), 1);
+    assert_eq!(text.matches("FULL").count(), 0);
+    assert_eq!(out[3][2], json!(2));
 }

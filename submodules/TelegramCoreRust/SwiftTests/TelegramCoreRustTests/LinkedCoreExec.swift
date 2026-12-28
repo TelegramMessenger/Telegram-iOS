@@ -365,6 +365,8 @@ final class CoreExecDriver {
             self.observations.append(syncCoreChannelTooLongTops(difference, stored: stored).sorted { $0.key < $1.key }.map { [Int($0.key), Int($0.value.id), Int($0.value.date), $0.value.stored ? 1 : 0] })
         case "seed":
             try self.seed(action[1] as! [Any])
+        case "answerAge":
+            FetchedAnswerAge.maximum = action[1] as? Double ?? FetchedAnswerAge.defaultMaximum
         case "release":
             let gate = self.gates.removeValue(forKey: action[1] as! String)!
             gate.leave()
@@ -428,6 +430,7 @@ func observeLinkedCoreExec(_ input: [String: Any], host: OfflineAccountCase) thr
 
 func runLinkedCoreExec(_ input: [String: Any], host: OfflineAccountCase, extra: @escaping (CoreExecDriver, [Any]) throws -> Bool) throws -> Any {
     var result: [Any] = []
+    defer { FetchedAnswerAge.maximum = FetchedAnswerAge.defaultMaximum }
     let previousDelay = AccountStateManager.consecutiveResetDelay
     defer { AccountStateManager.consecutiveResetDelay = previousDelay }
     AccountStateManager.consecutiveResetDelay = { n in n <= 1 ? 0.0 : 0.01 }

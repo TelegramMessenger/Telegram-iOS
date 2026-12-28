@@ -10,18 +10,7 @@ use wire::*;
 const SUITE: &str = "linked-codec_pages";
 
 fn lock(actual: &Value, expected: Value) {
-    match expected.as_str().and_then(|tag| tag.strip_prefix('@')) {
-        Some(tag) => {
-            use std::io::Write;
-            let mut file = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open("/Volumes/SnapBackSSD/Private/Caches/orca/public_macos/tests-rust-telegram-core/.core-run/focus/capture.txt")
-                .unwrap();
-            writeln!(file, "{tag} {actual}").unwrap();
-        }
-        None => assert_eq!(*actual, expected),
-    }
+    assert_eq!(*actual, expected);
 }
 
 #[test]

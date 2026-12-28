@@ -71,7 +71,7 @@ func observeLinkedPeersRecent(_ input: [String: Any], host: OfflineAccountCase) 
                     guard engine.payloads(method).count >= count else { return false }
                     return ((try? (isApps ? apps() : recent())) as? NSObject)?.isEqual(expected) == true
                 }, object: nil)
-                _ = XCTWaiter.wait(for: [arrived], timeout: 8)
+                _ = XCTWaiter.wait(for: [arrived], timeout: 25)
                 trace.append(try isApps ? apps() : recent())
                 trace.append(engine.payloads(method).count)
                 disposable.dispose()

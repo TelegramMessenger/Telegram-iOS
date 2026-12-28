@@ -100,9 +100,7 @@ fn dice() -> Value {
 #[test]
 fn a_view_timer_is_short_or_view_once_or_matches_the_first_file_duration() {
     let long = || file(vec![video(90.9)]);
-    let check = |timeout: i32, countdown: Option<i32>, media: Vec<Value>| {
-        json!({"timeout": timeout, "countdown": countdown, "media": media})
-    };
+    let check = |timeout: i32, countdown: Option<i32>, media: Vec<Value>| json!({"timeout": timeout, "countdown": countdown, "media": media});
     let out = call(json!({"viewTimers": [
         check(VIEW_ONCE, None, vec![]),
         check(60, None, vec![]),

@@ -36,6 +36,11 @@ private func linkedFillPeer(_ fields: LinkedFillFields) throws -> Peer {
         return TelegramUser(id: id, accessHash: hash, firstName: "Seed", lastName: nil, username: nil, phone: nil, photo: [],
             botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil,
             backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
+    case "botforum":
+        return TelegramUser(id: id, accessHash: hash, firstName: "Seed", lastName: nil, username: nil, phone: nil, photo: [],
+            botInfo: BotUserInfo(flags: [.hasForum], inlinePlaceholder: nil), restrictionInfo: nil, flags: [], emojiStatus: nil,
+            usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil,
+            subscriberCount: nil, verificationIconFileId: nil)
     case "group":
         return TelegramGroup(id: id, title: kind, photo: [], participantCount: 2, role: .member, membership: .Member, flags: [],
             defaultBannedRights: nil, migrationReference: nil, creationDate: 1, version: 1)

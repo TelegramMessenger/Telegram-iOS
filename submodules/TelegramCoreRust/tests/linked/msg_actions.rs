@@ -51,7 +51,6 @@ fn twe(text: &str, entities: &[B]) -> B {
     t(0x751f3146, &[s(text), v(entities)])
 }
 
-
 fn service(peer: B, id: u32, extra: u32, action: B, opt: &[(&str, B)]) -> B {
     let order: [(&str, u32); 8] = [
         ("from", 8),

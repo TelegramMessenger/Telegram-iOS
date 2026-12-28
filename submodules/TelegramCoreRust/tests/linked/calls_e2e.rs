@@ -169,6 +169,10 @@ fn settle(ms: u32) -> Value {
     json!({"op":"settle","ms":ms})
 }
 
+fn drain() -> Value {
+    json!({"op":"drain"})
+}
+
 fn sync() -> Value {
     json!({"op":"sync"})
 }
@@ -214,7 +218,7 @@ fn without_a_join_state_blocks_are_polled_from_zero_and_pushed_updates_are_ignor
         requests(POLL, 4),
         chain_update(0, &[30], 1),
         chain_update(1, &[31], 1),
-        settle(100),
+        drain(),
     ];
     let result = run(scenario(
         json!({(SEND):["BROADCAST_ERROR", updates(&[])]}),
@@ -250,11 +254,11 @@ fn polled_blocks_advance_the_offset_and_a_rejected_block_marks_the_failure() {
         chain_update(0, &[43], 5),
         logged(6),
         requests(POLL, 5),
-        settle(100),
+        drain(),
         release("one"),
         logged(7),
         requests(POLL, 8),
-        settle(100),
+        drain(),
     ];
     let result = run(scenario(
         json!({}),
@@ -320,7 +324,7 @@ fn pushed_blocks_apply_in_order_and_gaps_trigger_a_new_poll() {
         chain_update(7, &[62], 1),
         chain_update(0, &[40, 41, 42], 5),
         requests(POLL, 7),
-        settle(100),
+        drain(),
     ];
     let result = run(scenario(json!({}), json!([[], []]), actions, &[POLL]));
     assert_eq!(
@@ -359,7 +363,7 @@ fn the_state_is_created_from_the_first_accepted_key_block() {
         requests(POLL, 3),
         release("next"),
         logged(3),
-        settle(100),
+        drain(),
     ];
     let result = run(scenario(
         json!({}),
@@ -389,7 +393,7 @@ fn members_missing_from_the_server_list_are_removed_again_after_every_success() 
         begin((1, &[20]), (0, &[])),
         requests(DELETE, 2),
         requests(MEMBERS, 3),
-        settle(150),
+        drain(),
     ];
     let result = run(scenario(
         json!({
@@ -427,24 +431,24 @@ fn failed_cleanups_are_not_repeated_and_requests_while_one_runs_are_merged() {
         script(json!({"ids":[42,43,1000],"removeBlock":null})),
         sync(),
         requests(MEMBERS, 1),
-        settle(150),
+        drain(),
         begin((1, &[20]), (0, &[])),
         sync(),
         requests(MEMBERS, 2),
-        settle(150),
+        drain(),
         sync(),
         requests(MEMBERS, 3),
-        settle(150),
+        drain(),
         sync(),
         requests(MEMBERS, 4),
-        settle(150),
+        drain(),
         script(json!({"removeBlock":[8]})),
         sync(),
         requests(DELETE, 1),
-        settle(150),
+        drain(),
         json!({"op":"sync","times":3}),
         requests(MEMBERS, 7),
-        settle(150),
+        drain(),
     ];
     let result = run(scenario(
         json!({
@@ -478,23 +482,23 @@ fn a_successful_kick_is_sent_again_while_a_failed_one_is_forgotten() {
         script(json!({"removeBlock":[8]})),
         kick(43),
         requests(DELETE, 1),
-        settle(150),
+        drain(),
         sync(),
         requests(MEMBERS, 1),
-        settle(150),
+        drain(),
         kick(43),
         requests(DELETE, 2),
         kick(42),
         kick(42),
         release("kick"),
         requests(DELETE, 3),
-        settle(150),
+        drain(),
         release("first"),
         requests(MEMBERS, 2),
-        settle(150),
+        drain(),
         kick(43),
         requests(DELETE, 5),
-        settle(150),
+        drain(),
     ];
     let result = run(scenario(
         json!({
@@ -540,15 +544,15 @@ fn the_member_list_is_checked_every_ten_seconds_until_the_context_is_released() 
     let actions = vec![
         begin((1, &[20]), (0, &[])),
         requests(POLL, 2),
-        json!({"op":"requests","method":GET_CALL,"count":1,"seconds":12}),
+        requests(GET_CALL, 1),
         requests(MEMBERS, 1),
         json!({"op":"drop"}),
-        settle(200),
+        drain(),
     ];
     let released = vec![
         begin((1, &[20]), (0, &[])),
         requests(POLL, 2),
-        settle(200),
+        drain(),
         json!({"op":"drop"}),
         settle(1400),
     ];

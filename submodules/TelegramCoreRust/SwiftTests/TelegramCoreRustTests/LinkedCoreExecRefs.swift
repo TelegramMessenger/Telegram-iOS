@@ -107,6 +107,13 @@ private func refsOps() -> (CoreExecDriver, [Any]) throws -> Bool {
             driver.observations.append(try driver.transaction { transaction -> Any in
                 return transaction.getMessageHistoryThreadInfo(peerId: peerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self).map { $0.info.title as Any } ?? NSNull()
             })
+        case "waitText":
+            let peerId = coreExecPeerId(action[1])
+            let id = action[2] as! Int
+            let text = action[3] as! String
+            try driver.wait("message \(id) \(text)") {
+                (try? driver.messages(peerId).contains { $0[0] as! Int == id && $0[1] as! String == text }) == true
+            }
         case "pause":
             Thread.sleep(forTimeInterval: 0.3)
             try driver.settle()

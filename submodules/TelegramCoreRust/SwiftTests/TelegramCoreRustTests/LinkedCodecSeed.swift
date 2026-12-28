@@ -176,8 +176,10 @@ private func linkedStandalone(host: OfflineAccountCase) throws -> Any {
     TempBox.initializeShared(basePath: directory.path, processType: "linked-codec-seed", launchSpecificId: 1)
     let key = ValueBoxKey(length: 4)
     key.setInt32(0, value: 9)
+    weak var opened: Postbox?
     let run = { (write: Bool, id: Int64, useCopy: Bool) -> Signal<String, AccountTransactionError> in
-        accountTransaction(rootPath: directory.path, id: AccountRecordId(rawValue: id), encryptionParameters: encryption, isReadOnly: false, useCopy: useCopy, useCaches: false, removeDatabaseOnError: false, transaction: { _, transaction -> String in
+        accountTransaction(rootPath: directory.path, id: AccountRecordId(rawValue: id), encryptionParameters: encryption, isReadOnly: false, useCopy: useCopy, useCaches: false, removeDatabaseOnError: false, transaction: { postbox, transaction -> String in
+            opened = postbox
             if write {
                 transaction.setPreferencesEntry(key: key, value: PreferencesEntry(data: Data([1, 2])))
             }
@@ -190,6 +192,10 @@ private func linkedStandalone(host: OfflineAccountCase) throws -> Any {
             return .single("error")
         }
         values.append(try host.first(signal))
+        for _ in 0 ..< 1000 where opened != nil {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        Postbox.sharedQueue.sync {}
     }
     return values
 }

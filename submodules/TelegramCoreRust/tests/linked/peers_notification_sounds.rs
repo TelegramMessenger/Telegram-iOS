@@ -249,3 +249,71 @@ fn deleting_a_ringtone_removes_it_only_after_the_server_accepts() {
         json!([save_request(1, 1, true), save_request(1, 1, true)])
     );
 }
+
+fn redirect_reply() -> Bytes {
+    [
+        words(&[0xf18cda44, 4]),
+        blob(&[1]),
+        blob(b""),
+        blob(b""),
+        vector(&[]),
+    ]
+    .concat()
+}
+
+#[test]
+fn a_failed_sound_download_ends_quietly_and_is_requested_again() {
+    let mut case = case();
+    case.act(json!(["seed", 5, [[7, 1, true]]]));
+    case.see(json!(["ensure"]), json!("done"));
+    case.see(json!(["ensure"]), json!("done"));
+    case.see(json!(["sync", true]), json!(["answered"]));
+    case.see(json!(["cached"]), json!([5, [[7, 1]]]));
+    let requests = case.run(
+        json!({
+            (GET): [not_modified()],
+            (FILE): [redirect_reply(), redirect_reply(), redirect_reply()]
+        }),
+        &[GET, FILE],
+    );
+    assert_eq!(requests[GET], json!([list_request(5)]));
+    assert_eq!(
+        requests[FILE],
+        json!([file_request(7), file_request(7), file_request(7)])
+    );
+}
+
+#[test]
+fn an_uploaded_ringtone_goes_first_in_the_list_with_its_data_already_stored() {
+    let mut case = case();
+    case.see(json!(["upload"]), json!("generic"));
+    case.see(json!(["cached"]), Value::Null);
+    case.see(json!(["upload"]), json!("12"));
+    case.see(json!(["cached"]), json!([0, [[12, 1]]]));
+    case.see(json!(["ensure"]), json!("done"));
+    case.act(json!(["seed", 3, [[4, 1, false]]]));
+    case.see(json!(["upload"]), json!("12"));
+    case.see(json!(["cached"]), json!([3, [[12, 1], [4, null]]]));
+    let requests = case.run(
+        json!({
+            (PART): ["BAD", words(&[0x997275b5]), words(&[0x997275b5])],
+            (UPLOAD): [document(12, 1), document(12, 1)]
+        }),
+        &[UPLOAD, FILE],
+    );
+    let uploads: Vec<Bytes> = serde_json::from_value::<Vec<Bytes>>(requests[UPLOAD].clone())
+        .unwrap()
+        .into_iter()
+        .map(|request| [&request[..8], &request[16..]].concat())
+        .collect();
+    let expected = [
+        words(&[0x831a83a2, 0xf52ff27f, 1]),
+        blob(b"file.jpg"),
+        blob(b""),
+        blob(b"Ring"),
+        blob(b"audio/mpeg"),
+    ]
+    .concat();
+    assert_eq!(uploads, vec![expected.clone(), expected]);
+    assert_eq!(requests[FILE], json!([]));
+}

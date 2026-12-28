@@ -1021,6 +1021,8 @@ final class SyncReplayRun {
                 }
                 return "\(id.id) \(info.title) count=\(info.count) [\(items.joined(separator: " "))]"
             }
+        case "memberCount":
+            return syncReplayOptional((transaction.getPeerCachedData(peerId: peerId!) as? CachedChannelData)?.participantsSummary.memberCount)
         case "threadHoles":
             return transaction.getThreadIndexHoles(peerId: peerId!, threadId: (query["thread"] as! NSNumber).int64Value, namespace: Namespaces.Message.Cloud).rangeView.map { [$0.lowerBound, $0.upperBound - 1] }
         case "anchor":

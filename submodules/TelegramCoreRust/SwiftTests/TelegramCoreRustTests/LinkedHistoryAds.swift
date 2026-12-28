@@ -2,6 +2,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
+import TelegramApi
 @testable import TelegramCore
 
 private typealias LinkedAdsState = (interPostInterval: Int32?, messages: [Message], startDelay: Int32?, betweenDelay: Int32?)
@@ -60,9 +61,49 @@ private func linkedAdsMessage(_ message: Message) throws -> [Any] {
     ]
 }
 
-private func linkedAdsPump(seconds: Double, done: () -> Bool) {
+private struct LinkedAdsCachedEntry: Codable {
+    var opaqueId: Data
+    var messageType: Int32?
+    var title: String
+    var text: String
+    var textEntities: [MessageTextEntity]
+    var media: [Data]
+    var contentMedia: [Data]
+    var url: String
+    var buttonText: String
+}
+
+private struct LinkedAdsCache: Codable {
+    var timestamp: Int32
+    var interPostInterval: Int32?
+    var messages: [LinkedAdsCachedEntry]
+}
+
+private func linkedAdsCacheId(_ peerId: Int64) -> ItemCacheEntryId {
+    let key = ValueBoxKey(length: 8)
+    key.setInt64(0, value: peerId)
+    return ItemCacheEntryId(collectionId: Namespaces.CachedItemCollection.cachedAdMessageStates, key: key)
+}
+
+private func linkedAdsEntry(_ value: Any) throws -> SponsoredMessageEntry {
+    let answer = try linkedAdsRequire(Api.parse(TelegramApi.Buffer(data: try linkedAdsData(value))) as? Api.messages.SponsoredMessages)
+    guard case let .sponsoredMessages(data) = answer else { throw CocoaError(.coderReadCorrupt) }
+    return try linkedAdsRequire(sponsoredMessageEntries(data.messages, mediaPeerId: PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(1))).first)
+}
+
+private func linkedAdsPump(seconds: Double) {
     let deadline = Date().addingTimeInterval(seconds)
-    while !done() && Date() < deadline {
+    while Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
+}
+
+private func linkedAdsWait(_ condition: String, _ ready: () throws -> Bool) throws {
+    let deadline = Date().addingTimeInterval(30.0)
+    while !(try ready()) {
+        if Date() >= deadline {
+            throw NSError(domain: "linkedAdsWait", code: 1, userInfo: [NSLocalizedDescriptionKey: "timed out waiting for \(condition)"])
+        }
         RunLoop.current.run(until: Date().addingTimeInterval(0.01))
     }
 }
@@ -82,7 +123,7 @@ func observeLinkedHistoryAds(_ input: [String: Any], host: OfflineAccountCase) t
         defer {
             observers.forEach { $0.dispose() }
             contexts = [:]
-            linkedAdsPump(seconds: 0.2, done: { false })
+            linkedAdsPump(seconds: 0.2)
         }
         for action in try linkedAdsRequire(input["actions"] as? [[Any]]) {
             switch try linkedAdsRequire(action.first as? String) {
@@ -117,13 +158,41 @@ func observeLinkedHistoryAds(_ input: [String: Any], host: OfflineAccountCase) t
             case "awaitStates":
                 let collected = try linkedAdsRequire(states[action[1] as? String ?? ""])
                 let count = try linkedAdsRequire(action[2] as? Int)
-                linkedAdsPump(seconds: 5.0, done: { collected.with { $0.count } >= count })
+                try linkedAdsWait("\(count) states of \(action[1])", { collected.with { $0.count } >= count })
             case "awaitRequests":
                 let method = try linkedAdsRequire(action[1] as? String)
                 let count = try linkedAdsRequire(action[2] as? Int)
-                linkedAdsPump(seconds: 5.0, done: { engine.payloads(method).count >= count })
+                try linkedAdsWait("\(count) requests of \(method)", { engine.payloads(method).count >= count })
             case "settle":
-                linkedAdsPump(seconds: 0.5, done: { false })
+                linkedAdsPump(seconds: 0.5)
+            case "engineSeen":
+                messages.markAdAsSeen(opaqueId: try linkedAdsData(action[1]))
+            case "seed":
+                let id = linkedAdsCacheId(try linkedAdsNumber(action[1]))
+                let entries = try linkedAdsRequire(action[3] as? [[Any]]).map { entry in
+                    LinkedAdsCachedEntry(opaqueId: try linkedAdsData(entry[0]), messageType: (entry[1] as? NSNumber)?.int32Value,
+                        title: try linkedAdsRequire(entry[2] as? String), text: "body", textEntities: [], media: [], contentMedia: [],
+                        url: "https://plain", buttonText: "Open")
+                }
+                let cache = LinkedAdsCache(timestamp: Int32(Date().timeIntervalSince1970) - Int32(try linkedAdsNumber(action[2])),
+                    interPostInterval: 7, messages: entries)
+                _ = try host.first(account.postbox.transaction { transaction -> Bool in
+                    guard let entry = CodableEntry(cache) else { return false }
+                    transaction.putItemCacheEntry(id: id, entry: entry)
+                    return true
+                })
+            case "awaitCache":
+                let id = linkedAdsCacheId(try linkedAdsNumber(action[1]))
+                let expected = try linkedAdsRequire(action[2] as? [Any]).map(linkedAdsData)
+                try linkedAdsWait("cached ads \(action[2])", {
+                    try host.first(account.postbox.transaction { transaction -> Bool in
+                        transaction.retrieveItemCacheEntry(id: id)?.get(LinkedAdsCache.self)?.messages.map(\.opaqueId) == expected
+                    })
+                })
+            case "equal":
+                let entries = try linkedAdsRequire(action[1] as? [Any]).map(linkedAdsEntry)
+                let base = try linkedAdsRequire(entries.first)
+                trace.append(entries.map { base == $0 })
             case "states":
                 let collected = try linkedAdsRequire(states[action[1] as? String ?? ""]).swap([])
                 trace.append(try collected.map { state -> [Any] in

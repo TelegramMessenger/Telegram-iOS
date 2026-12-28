@@ -47,7 +47,8 @@ private final class FlowsCrypto: NSObject, EncryptionProvider {
 }
 
 func flowsArguments(_ engine: ScriptedEngine) -> NetworkInitializationArguments {
-    NetworkInitializationArguments(apiId: 1, apiHash: "fixture", languagesCategory: "", appVersion: "1", voipMaxLayer: 0, voipVersions: [], appData: .single(nil),
+    _ = FlowsOfflineProtocol.registered
+    return NetworkInitializationArguments(apiId: 1, apiHash: "fixture", languagesCategory: "", appVersion: "1", voipMaxLayer: 0, voipVersions: [], appData: .single(nil),
         externalRequestVerificationStream: .single([:]), externalRecaptchaRequestVerification: { _, _ in .single(nil) }, autolockDeadine: .single(nil),
         encryptionProvider: FlowsCrypto(), deviceModelName: nil, useBetaFeatures: false, isICloudEnabled: false, networkEngineFactory: engine)
 }
@@ -114,7 +115,26 @@ func flowsSecrets(_ value: Any, _ completes: Bool) -> Signal<[String: String], N
     return completes ? first : first |> then(.never())
 }
 
+private final class FlowsOfflineProtocol: URLProtocol {
+    static let registered: Bool = URLProtocol.registerClass(FlowsOfflineProtocol.self)
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        ["http", "https"].contains(request.url?.scheme ?? "")
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
+
+    override func stopLoading() {}
+}
+
 func observeLinkedLoginFlows(_ input: [String: Any], host: OfflineAccountCase) throws -> Any {
+    _ = FlowsOfflineProtocol.registered
     var trace: [Any] = []
     var requests: [String: [[UInt8]]] = [:]
     try host.withAccount { account, engine in

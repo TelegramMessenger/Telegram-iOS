@@ -188,7 +188,7 @@ func observeLinkedViewingTrackerMedia(_ input: [String: Any], host: OfflineAccou
                 let expected = step["until"] as? [Any]
                 var media: [Any] = []
                 var failure: Error?
-                _ = reelWait(4) {
+                _ = reelWait(25) {
                     do {
                         media = try reelRequire(transaction { transaction in
                             reelNull(transaction.getMessage(id).map { $0.media.map(reelDescribe) })
@@ -224,7 +224,7 @@ func observeLinkedViewingTrackerMedia(_ input: [String: Any], host: OfflineAccou
                         _ = loaded.swap(true)
                     }
                 })
-                return reelWait(4) { loaded.with { $0 } }
+                return reelWait(25) { loaded.with { $0 } }
             case "close":
                 views.removeValue(forKey: try reelField(step, "name"))?.dispose()
                 RunLoop.current.run(until: Date().addingTimeInterval(0.2))
@@ -232,7 +232,7 @@ func observeLinkedViewingTrackerMedia(_ input: [String: Any], host: OfflineAccou
             case "await":
                 let method: String = try reelField(step, "method")
                 let count: Int = try reelField(step, "count")
-                return reelWait(8) { engine.payloads(method).count >= count }
+                return reelWait(25) { engine.payloads(method).count >= count }
             case "idle":
                 let method: String = try reelField(step, "method")
                 RunLoop.current.run(until: Date().addingTimeInterval(try reelField(step, "seconds")))

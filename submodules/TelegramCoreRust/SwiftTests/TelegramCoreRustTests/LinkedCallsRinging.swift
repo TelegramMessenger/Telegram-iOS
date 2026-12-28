@@ -353,6 +353,18 @@ private final class SessionRun {
         _ = try host.first(manager!.ringingStates())
     }
 
+    func drain() throws {
+        for _ in 0 ..< 5 {
+            for _ in 0 ..< 2 {
+                engine.enqueue("help.getNearestDc", [.error("PROBE")])
+                _ = try host.terminal(network.request(Api.functions.help.getNearestDc()))
+            }
+            _ = try host.first(account.postbox.transaction { _ in true })
+            _ = try host.first(Signal<Bool, NoError>.single(true) |> deliverOn(Queue.mainQueue()))
+            if manager != nil { try flush() }
+        }
+    }
+
     func messageId(_ fields: SessionFields) throws -> MessageId {
         try MessageId(peerId: PeerId(sessionInt(fields["peer"])), namespace: Namespaces.Message.Cloud, id: Int32(sessionInt(fields["message"])))
     }
@@ -559,6 +571,14 @@ private final class SessionRun {
         case "release":
             let tag: String = try sessionRead(action["tag"])
             holds.removeValue(forKey: tag)?.leave()
+        case "drain":
+            try drain()
+        case "awaitNoRinging":
+            let deadline = Date(timeIntervalSinceNow: 30)
+            while try !host.first(manager!.ringingStates()).isEmpty {
+                guard Date() < deadline else { throw CocoaError(.userCancelled) }
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+            }
         case "settle":
             let done = XCTestExpectation(description: "settled")
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(try sessionInt(action["ms"])))) { done.fulfill() }

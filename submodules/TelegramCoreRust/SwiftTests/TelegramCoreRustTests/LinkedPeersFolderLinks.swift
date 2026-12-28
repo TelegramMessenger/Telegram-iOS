@@ -107,6 +107,22 @@ func observeLinkedPeersFolderLinks(_ input: [String: Any], host: OfflineAccountC
         func updates(_ folderId: Int32) throws -> ChatFolderUpdates? {
             try host.first(peers.subscribedChatFolderUpdates(folderId: folderId))
         }
+        func install(_ values: [[String: Any]]) throws {
+            let filters = values.map { fields -> ChatListFilter in
+                let id = (fields["id"] as! NSNumber).int32Value
+                if id == 0 {
+                    return .allChats
+                }
+                let data = ChatListFilterData(isShared: fields["shared"] as! Bool, hasSharedLinks: false, categories: [], excludeMuted: false,
+                    excludeRead: false, excludeArchived: false,
+                    includePeers: ChatListFilterIncludePeers(peers: (fields["include"] as! [Any]).map(linkedLinksId), pinnedPeers: []),
+                    excludePeers: [], color: nil)
+                return .filter(id: id,
+                    title: ChatFolderTitle(text: fields["title"] as! String, entities: [], enableAnimations: fields["animations"] as! Bool),
+                    emoticon: nil, data: data)
+            }
+            _ = try host.first(peers.updateChatListFiltersInteractively { _ in filters })
+        }
         for step in input["actions"] as! [[Any]] {
             switch step[0] as! String {
             case "canShare":
@@ -124,16 +140,33 @@ func observeLinkedPeersFolderLinks(_ input: [String: Any], host: OfflineAccountC
                 let id = linkedLinksId(step[1])
                 _ = try transaction { $0.updatePeerChatListInclusion(id, inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: nil, minTimestamp: 20)) }
             case "folders":
-                let filters = (step[1] as! [[String: Any]]).map { fields -> ChatListFilter in
-                    let data = ChatListFilterData(isShared: fields["shared"] as! Bool, hasSharedLinks: false, categories: [], excludeMuted: false,
-                        excludeRead: false, excludeArchived: false,
-                        includePeers: ChatListFilterIncludePeers(peers: (fields["include"] as! [Any]).map(linkedLinksId), pinnedPeers: []),
-                        excludePeers: [], color: nil)
-                    return .filter(id: (fields["id"] as! NSNumber).int32Value,
-                        title: ChatFolderTitle(text: fields["title"] as! String, entities: [], enableAnimations: fields["animations"] as! Bool),
-                        emoticon: nil, data: data)
+                try install(step[1] as! [[String: Any]])
+            case "ageUpdates":
+                _ = try transaction { tx in
+                    let _ = updateChatListFiltersState(transaction: tx) { state in
+                        var state = state
+                        state.updates = state.updates.map { ChatListFiltersState.ChatListFilterUpdates(folderId: $0.folderId, timestamp: 0, peerIds: $0.peerIds, memberCounts: $0.memberCounts) }
+                        return state
+                    }
                 }
-                _ = try host.first(peers.updateChatListFiltersInteractively { _ in filters })
+            case "joinThenInstall":
+                let result = Atomic<[Any]?>(value: nil)
+                let subscription = peers.joinChatFolderLink(slug: step[1] as! String, peerIds: []).start(next: { value in
+                    _ = result.swap(["value", [value.folderId, value.title.text, value.newChatCount] as [Any]])
+                }, error: { error in
+                    _ = result.swap(["error", String(describing: error)])
+                })
+                defer { subscription.dispose() }
+                func wait(_ timeout: TimeInterval, _ condition: @escaping () -> Bool) -> Bool {
+                    let met = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
+                    return XCTWaiter.wait(for: [met], timeout: timeout) == .completed
+                }
+                let count = (step[3] as! NSNumber).intValue
+                trace.append(wait(25) { engine.payloads("chatlists.joinChatlistInvite").count >= count })
+                trace.append(wait(1) { result.with { $0 } != nil })
+                try install(step[2] as! [[String: Any]])
+                _ = wait(25) { result.with { $0 } != nil }
+                trace.append(linkedLinksNull(result.with { $0 }))
             case "export":
                 let ids = (step[3] as! [Any]).map(linkedLinksId)
                 trace.append(try outcome(peers.exportChatFolder(filterId: (step[1] as! NSNumber).int32Value, title: step[2] as! String, peerIds: ids)) { $0.link })

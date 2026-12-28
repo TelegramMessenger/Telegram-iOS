@@ -76,6 +76,35 @@ private func linkedStickerCodec() -> LinkedCodec {
     return codec
 }
 
+private func linkedSuggestedCodec() -> LinkedCodec {
+    var codec = linkedCodable(SuggestedLocalizationEntry.self)
+    codec.probe = { value, input in
+        let value = value as! SuggestedLocalizationEntry
+        return try (input["records"] as! [String]).map { record in
+            value == (try AdaptedPostboxDecoder().decode(SuggestedLocalizationEntry.self, from: linkedData(record)))
+        }
+    }
+    return codec
+}
+
+private func linkedStoryOperations(host: OfflineAccountCase) throws -> Any {
+    var result: [Int] = []
+    try host.withAccount { account, _ in
+        result = try host.first(account.postbox.transaction { transaction -> [Int] in
+            (0 ..< 2).map { _ in
+                _internal_addSynchronizePeerStoriesOperation(peerId: PeerId(1), transaction: transaction)
+                var count = 0
+                transaction.operationLogEnumerateEntries(peerId: PeerId(1), tag: OperationLogTags.SynchronizePeerStories, { _ in
+                    count += 1
+                    return true
+                })
+                return count
+            }
+        })
+    }
+    return result
+}
+
 private func linkedStateCodecs() -> [String: LinkedCodec] {
     let file = linkedFlat(
         linkedPostbox(TelegramMediaFile.self),
@@ -107,16 +136,52 @@ private func linkedStateCodecs() -> [String: LinkedCodec] {
         "privacy": linkedCodable(ContentPrivacySettings.self).probing { (value: ContentPrivacySettings) in
             [true, false].map { linkedHex(try! AdaptedPostboxEncoder().encode(value.withUpdatedEnableSecretChatWebpagePreviews($0))) }
         },
+        "keyword": linkedPostbox(EmojiKeywordItem.self),
+        "suggested": linkedSuggestedCodec(),
+        "twoStepToken": linkedCodable(TemporaryTwoStepPasswordToken.self),
+        "currentTheme": linkedCodable(ThemeSettings.self),
+        "pollOption": linkedPostbox(TelegramMediaPollOption.self),
+        "channel": linkedPostbox(TelegramChannel.self).probing { (value: TelegramChannel) in
+            value.isEqual(TelegramUser(decoder: linkedDecoder(linkedRecord { _ in })))
+        },
         "logging": linkedCodable(LoggingSettings.self).probing { (value: LoggingSettings) in
-            [
+            let compared = [
+                value,
                 value.withUpdatedLogToFile(!value.logToFile),
                 value.withUpdatedLogToConsole(!value.logToConsole),
                 value.withUpdatedRedactSensitiveData(!value.redactSensitiveData)
-            ].map { linkedHex(try! AdaptedPostboxEncoder().encode($0)) }
+            ].map { value == $0 }
+            return [compared, [
+                value.withUpdatedLogToFile(!value.logToFile),
+                value.withUpdatedLogToConsole(!value.logToConsole),
+                value.withUpdatedRedactSensitiveData(!value.redactSensitiveData)
+            ].map { linkedHex(try! AdaptedPostboxEncoder().encode($0)) }] as [Any]
         },
         "storage": linkedCodable(RemoteStorageConfiguration.self),
-        "wallpapers": linkedCodable(WallpapersState.self)
+        "wallpapers": linkedCodable(WallpapersState.self).probing { (value: WallpapersState) in
+            [value == WallpapersState.default, linkedHex(try! AdaptedPostboxEncoder().encode(WallpapersState.default))] as [Any]
+        }
     ]
+}
+
+private func linkedMediaDrafts(_ cases: [[Any]], host: OfflineAccountCase) throws -> Any {
+    var result: [Any] = []
+    try host.withAccount { account, _ in
+        result = try host.first(account.postbox.transaction { transaction -> [Any] in
+            cases.enumerated().map { index, spec -> Any in
+                let peerId = PeerId(Int64(index + 1))
+                let draft = MediaDraftState(contentType: .audio, timestamp: (spec[0] as! NSNumber).int32Value)
+                let stored = try! AdaptedPostboxEncoder().encode(InternalChatInterfaceState(synchronizeableInputState: nil, historyScrollMessageIndex: nil, mediaDraftState: draft, opaqueData: nil))
+                transaction.setPeerChatInterfaceState(peerId, state: StoredPeerChatInterfaceState(overrideChatTimestamp: nil, historyScrollMessageIndex: nil, associatedMessageIds: [], data: stored))
+                let input = (spec[1] as? NSNumber).map { timestamp in
+                    SynchronizeableChatInputState(replySubject: nil, text: "t", entities: [], timestamp: timestamp.int32Value, textSelection: nil, messageEffectId: nil, suggestedPost: nil)
+                }
+                _internal_updateChatInputState(transaction: transaction, peerId: peerId, threadId: nil, inputState: input)
+                return transaction.getPeerChatInterfaceState(peerId)?.overrideChatTimestamp.map { $0 as Any } ?? NSNull()
+            }
+        })
+    }
+    return result
 }
 
 private func linkedUpdatedWallpapers(_ records: [String], host: OfflineAccountCase) throws -> Any {
@@ -137,6 +202,15 @@ private func linkedUpdatedWallpapers(_ records: [String], host: OfflineAccountCa
 func observeLinkedCodecStates(_ input: [String: Any], host: OfflineAccountCase) throws -> Any {
     _ = contractLogger
     initializeAccountManagement()
+    if input["stories"] != nil {
+        return try linkedStoryOperations(host: host)
+    }
+    if let index = input["versionIndex"] as? NSNumber {
+        return linkedHex(linkedRecord(PeerGroupMessageStateVersionAttribute(stateIndex: index.int32Value).encode))
+    }
+    if let cases = input["drafts"] as? [[Any]] {
+        return try linkedMediaDrafts(cases, host: host)
+    }
     if let records = input["added"] as? [String] {
         return try linkedUpdatedWallpapers(records, host: host)
     }

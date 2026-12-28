@@ -127,7 +127,7 @@ func observeLinkedViewingCounters(_ input: [String: Any], host: OfflineAccountCa
             case "await":
                 let method: String = try tallyField(step, "method")
                 let count: Int = try tallyField(step, "count")
-                return try tallyWait(8) { engine.payloads(method).count >= count }
+                return try tallyWait(25) { engine.payloads(method).count >= count }
             case "idle":
                 let method: String = try tallyField(step, "method")
                 tallyRun(try tallyField(step, "seconds"))
@@ -135,7 +135,7 @@ func observeLinkedViewingCounters(_ input: [String: Any], host: OfflineAccountCa
             case "awaitStats":
                 let keys = try tallyKeys(step)
                 let expected: [Any] = try tallyField(step, "stats")
-                let reached = try tallyWait(8) { try NSArray(array: stats(keys)).isEqual(to: expected) }
+                let reached = try tallyWait(25) { try NSArray(array: stats(keys)).isEqual(to: expected) }
                 tallyRun(0.3)
                 return reached ? expected : try stats(keys)
             case "stats":

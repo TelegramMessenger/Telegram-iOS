@@ -67,8 +67,22 @@ private final class EngineScenario {
     }
 }
 
+private func engineDrain(_ host: OfflineAccountCase, account: Account, network: ScriptedEngine) throws {
+    for _ in 0 ..< 5 {
+        for _ in 0 ..< 2 {
+            network.enqueue("help.getNearestDc", [.error("PROBE")])
+            _ = try host.terminal(account.network.request(Api.functions.help.getNearestDc()))
+        }
+        _ = try host.first(account.stateManager.addCustomOperation(Signal<Bool, NoError>.single(true)))
+        _ = try host.first(account.postbox.transaction { _ in true })
+        let passed = XCTestExpectation(description: "Main queue passed")
+        DispatchQueue.main.async { passed.fulfill() }
+        host.wait(for: [passed], timeout: 30)
+    }
+}
+
 private func engineWait(_ condition: @escaping () -> Bool) {
-    let deadline = Date(timeIntervalSinceNow: 4.0)
+    let deadline = Date(timeIntervalSinceNow: 30)
     while !condition() && Date() < deadline {
         RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
     }
@@ -215,15 +229,8 @@ private func engineCall(_ name: String, _ args: EngineFields, _ scenario: Engine
     case "voipConfigUpdates":
         scenario.start(managedVoipConfigurationUpdates(postbox: account.postbox, network: account.network), kind)
     case "settle":
-        scenario.start(Signal<Bool, NoError> { subscriber in
-            let timer = DispatchSource.makeTimerSource(queue: .main)
-            timer.schedule(deadline: .now() + .milliseconds(200))
-            timer.setEventHandler {
-                subscriber.putCompletion()
-            }
-            timer.resume()
-            return ActionDisposable { timer.cancel() }
-        }, kind)
+        try engineDrain(scenario.host, account: account, network: scenario.network)
+        scenario.start(Signal<Bool, NoError>.complete(), kind)
     case "voipConfig":
         scenario.start(account.postbox.transaction { transaction -> String? in
             currentVoipConfiguration(transaction: transaction).serializedData

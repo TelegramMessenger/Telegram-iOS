@@ -79,8 +79,14 @@ fn stored(id: i32, date: i32, body: &str) -> Value {
     json!({"id":format!("0/{id}"),"date":date,"flags":68,"text":body,"author":"c:400","thread":1,"attrs":["entities:"]})
 }
 
-fn too_long(channel: i64, pts: Option<i32>, top: Option<(i32, i32)>, message: Option<Vec<u8>>) -> Vec<u8> {
-    let flags = pts.is_some() as i32 | (top.is_some() as i32) << 1 | (message.is_some() as i32) << 2;
+fn too_long(
+    channel: i64,
+    pts: Option<i32>,
+    top: Option<(i32, i32)>,
+    message: Option<Vec<u8>>,
+) -> Vec<u8> {
+    let flags =
+        pts.is_some() as i32 | (top.is_some() as i32) << 1 | (message.is_some() as i32) << 2;
     let mut parts = vec![int(flags), long(channel)];
     parts.extend(pts.map(int));
     if let Some((id, date)) = top {
@@ -181,8 +187,18 @@ fn a_stored_carried_top_is_the_newest_message_the_notices_named() {
         vec![
             difference(
                 &[
-                    too_long(400, Some(150), Some((20, 1700)), Some(post(400, 20, 1700, "top"))),
-                    too_long(400, Some(160), Some((19, 1600)), Some(post(400, 19, 1600, "old"))),
+                    too_long(
+                        400,
+                        Some(150),
+                        Some((20, 1700)),
+                        Some(post(400, 20, 1700, "top")),
+                    ),
+                    too_long(
+                        400,
+                        Some(160),
+                        Some((19, 1600)),
+                        Some(post(400, 19, 1600, "old")),
+                    ),
                     too_long(401, None, Some((7, 1650)), None),
                     topics_reordered(401),
                 ],
@@ -210,7 +226,12 @@ fn without_a_stored_top_a_reset_channel_sorts_at_the_named_date_or_not_at_all() 
             vec![
                 difference(
                     &[
-                        too_long(400, None, Some((20, 1700)), Some(post(400, 20, 1700, "top"))),
+                        too_long(
+                            400,
+                            None,
+                            Some((20, 1700)),
+                            Some(post(400, 20, 1700, "top")),
+                        ),
                         too_long(400, None, Some((19, 1600)), None),
                     ],
                     json!({"tops":tops,"asyncResets":true}),
@@ -290,11 +311,7 @@ fn the_commit_rechecks_carried_tops_against_later_deletions_and_the_answers_age(
         json!({"tops":"store","asyncResets":true,"recheck":true,"recheckAge":1000}),
     ] {
         let dropped = run(json!({}), vec![carried(extra.clone()), posts()]);
-        assert_eq!(
-            dropped,
-            vec![json!({"newTops":[]}), json!([[]])],
-            "{extra}"
-        );
+        assert_eq!(dropped, vec![json!({"newTops":[]}), json!([[]])], "{extra}");
     }
     let untouched = run(
         json!({}),
@@ -360,10 +377,7 @@ fn a_gap_in_a_difference_resets_the_channel_without_a_pts_hint() {
             resets(),
         ],
     );
-    assert_eq!(
-        results,
-        vec![json!({}), json!([[]]), json!([["c:400 -"]])]
-    );
+    assert_eq!(results, vec![json!({}), json!([[]]), json!([["c:400 -"]])]);
 }
 
 #[test]

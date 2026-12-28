@@ -1,5 +1,6 @@
 #if RUST_REFERENCE
 import Foundation
+import NetworkPrimitives
 import Postbox
 import SwiftSignalKit
 @testable import TelegramCore
@@ -227,14 +228,50 @@ private func moreDecrypt(_ payload: Data, offset: Int) -> Any {
     return result
 }
 
+private final class MoreAckEngine: NetworkEngineFactory, NetworkEngine, NetworkEngineSession, NetworkEngineRequestService {
+    private let inner: ScriptedEngine
+    let acknowledged = Atomic<[String]>(value: [])
+
+    init(inner: ScriptedEngine) {
+        self.inner = inner
+    }
+
+    var kind: NetworkEngineKind { inner.kind }
+    var datacenterId: Int { inner.datacenterId }
+    var requestService: NetworkEngineRequestService { self }
+
+    func makeEngine(context: MTContext) -> NetworkEngine { self }
+    func makeSession(datacenterId: Int, role: NetworkEngineSessionRole, usageCalculationInfo: MTNetworkUsageCalculationInfo?, delegate: NetworkEngineSessionDelegate?) -> NetworkEngineSession { self }
+    func setPaused(_ paused: Bool) {}
+    func setOnline(_ online: Bool) {}
+    func awaitLaunchLead() {}
+    func addUpdateSink(_ sink: NetworkEngineUpdateSink) {}
+    func stop() {}
+
+    func add(_ request: NetworkEngineRequest) -> Disposable {
+        if let method = request.shortMetadata.functionName, let callback = request.acknowledged {
+            _ = acknowledged.modify { $0 + [method] }
+            callback()
+            request.progress?(0.5, 4096)
+        }
+        return inner.add(request)
+    }
+}
+
 private func moreAction(_ fields: MoreFields, account: Account, stars: StarsContext?, engine: ScriptedEngine,
     host: OfflineAccountCase) throws -> Any {
     var output: MoreFields
     switch fields["op"] as! String {
     case "batch":
         let messages = (fields["messages"] as! [MoreFields]).map(moreQueued)
+        let ackEngine = fields["ack"] as? Bool == true ? MoreAckEngine(inner: engine) : nil
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("sendmore-ack-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let network = ackEngine.map { Network.makeForTesting(engine: $0, basePath: directory.path,
+            encryptionProvider: SessionContractEncryptionProvider()) } ?? account.network
         let signal = standaloneSendEnqueueMessages(accountPeerId: account.peerId, postbox: account.postbox,
-            network: account.network, stateManager: account.stateManager, auxiliaryMethods: account.auxiliaryMethods,
+            network: network, stateManager: account.stateManager, auxiliaryMethods: account.auxiliaryMethods,
             peerId: PeerId(moreInt(fields["peer"])), threadId: (fields["thread"] as? NSNumber)?.int64Value, messages: messages)
         output = try moreObserve(signal, host: host, event: { status in
             switch status {
@@ -244,6 +281,9 @@ private func moreAction(_ fields: MoreFields, account: Account, stars: StarsCont
         }, error: { error in
             ["peer": error.peerId.toInt64(), "reason": error.reason.map { String(describing: $0) as Any } ?? NSNull()] as MoreFields
         })
+        if let ackEngine {
+            output["acknowledged"] = ackEngine.acknowledged.with { $0 }
+        }
     case "send":
         var media: StandaloneMedia?
         if let value = fields["media"] as? MoreFields {

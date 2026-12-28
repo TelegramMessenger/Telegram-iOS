@@ -348,10 +348,7 @@ fn the_core_outbox_holds_a_batch_until_a_sync_arrives_and_then_sends_it_once() {
             json!(["stop", "loop"]),
         ],
     );
-    assert_eq!(
-        out["trace"],
-        json!([0, ["requested", true], ["log", true]])
-    );
+    assert_eq!(out["trace"], json!([0, ["requested", true], ["log", true]]));
     assert_eq!(requests(&out), vec![saved(&["one", "two"])]);
 }
 

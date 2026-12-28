@@ -50,8 +50,19 @@ private func linkedPreloadNetworkState(_ name: String) throws -> AccountNetworkS
     }
 }
 
-private func linkedPreloadPump(until deadline: Date, done: () -> Bool) {
-    while !done() && Date() < deadline {
+private func linkedPreloadPump(seconds: Double) {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
+}
+
+private func linkedPreloadWait(_ condition: String, _ ready: () -> Bool) throws {
+    let deadline = Date().addingTimeInterval(30.0)
+    while !ready() {
+        if Date() >= deadline {
+            throw NSError(domain: "linkedPreloadWait", code: 1, userInfo: [NSLocalizedDescriptionKey: "timed out waiting for \(condition)"])
+        }
         RunLoop.current.run(until: Date().addingTimeInterval(0.01))
     }
 }
@@ -139,6 +150,17 @@ func observeLinkedHistoryPreload(_ input: [String: Any], host: OfflineAccountCas
                 callSessionManager: nil, shouldKeepOnlinePresence: .single(false), peerInputActivityManager: nil,
                 auxiliaryMethods: account.auxiliaryMethods, ignoresShortSentMessages: false, useLeanSyncCore: true)
         }
+        let logged = Atomic<[String]>(value: [])
+        let previousTags = Logger.shared.tapTags
+        let previousTap = Logger.shared.tap
+        Logger.shared.tapTags = ["HistoryPreload"]
+        Logger.shared.tap = { _, line in
+            _ = logged.modify { $0 + [line] }
+        }
+        defer {
+            Logger.shared.tapTags = previousTags
+            Logger.shared.tap = previousTap
+        }
         let network = ValuePromise<AccountNetworkState>(.waitingForNetwork)
         let items = ValuePromise<[ChatHistoryPreloadItem]>([])
         var manager: ChatHistoryPreloadManager? = ChatHistoryPreloadManager(postbox: account.postbox, network: account.network,
@@ -153,7 +175,7 @@ func observeLinkedHistoryPreload(_ input: [String: Any], host: OfflineAccountCas
             mediaSubscription = nil
             handles.values.forEach { $0.dispose() }
             manager = nil
-            linkedPreloadPump(until: Date().addingTimeInterval(0.2), done: { false })
+            linkedPreloadPump(seconds: 0.2)
             stateManager = nil
             if let accountManager {
                 host.drainManager(accountManager)
@@ -187,13 +209,19 @@ func observeLinkedHistoryPreload(_ input: [String: Any], host: OfflineAccountCas
             if let peer = step["answer"] {
                 held.removeValue(forKey: try linkedPreloadNumber(peer))?.leave()
             }
+            if let count = step["holes"] as? Int {
+                try linkedPreloadWait("\(count) hole updates", { logged.with { $0.filter { $0.hasPrefix("update from ") }.count } >= count })
+            }
             if let count = step["await"] as? Int {
-                linkedPreloadPump(until: Date().addingTimeInterval(5.0), done: {
-                    methods.map { engine.payloads($0).count }.reduce(0, +) >= count
+                try linkedPreloadWait("\(count) history requests", { methods.map { engine.payloads($0).count }.reduce(0, +) >= count })
+            }
+            if let expected = step["awaitMedia"] as? [[NSNumber]] {
+                try linkedPreloadWait("media \(expected)", {
+                    media.with { $0 }.map { [$0.media.index.id.peerId.toInt64(), Int64($0.media.index.id.id)] } == expected.map { $0.map(\.int64Value) }
                 })
             }
             if let milliseconds = step["settle"] as? Int {
-                linkedPreloadPump(until: Date().addingTimeInterval(Double(milliseconds) / 1000.0), done: { false })
+                linkedPreloadPump(seconds: Double(milliseconds) / 1000.0)
             }
             if step["observe"] as? Bool == true {
                 var requests: [[Any]] = []
@@ -211,6 +239,7 @@ func observeLinkedHistoryPreload(_ input: [String: Any], host: OfflineAccountCas
             }
         }
         output["observations"] = observations
+        output["logged"] = logged.with { $0 }.filter { $0.hasPrefix("update from ") }
     }
     return output
 }

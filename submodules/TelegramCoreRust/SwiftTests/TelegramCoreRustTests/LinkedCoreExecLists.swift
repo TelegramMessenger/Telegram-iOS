@@ -99,6 +99,12 @@ private func listOps() -> (CoreExecDriver, [Any]) throws -> Bool {
             try driver.wait("topic boundary \(messageId)") {
                 (try? driver.transaction { $0.getPeerThreadCombinedState(peerId: peerId)?.validIndexBoundary?.messageId }) == messageId
             }
+        case "waitChannelPts":
+            let peerId = coreExecPeerId(action[1])
+            let pts = action[2] as! Int
+            try driver.wait("channel pts \(pts)") {
+                (try? driver.transaction { ($0.getPeerChatState(peerId) as? ChannelState)?.pts }) == Int32(pts)
+            }
         case "quiet":
             Thread.sleep(forTimeInterval: 0.3)
             try driver.settle()

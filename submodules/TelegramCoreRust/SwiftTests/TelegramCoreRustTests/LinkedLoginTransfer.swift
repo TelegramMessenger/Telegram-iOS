@@ -80,7 +80,26 @@ private func transferSession(_ session: RecentAccountSession) -> [Any] {
      session.creationDate, session.activityDate, session.ip, session.country, session.region, session.flags.rawValue]
 }
 
+private final class TransferOfflineProtocol: URLProtocol {
+    static let registered: Bool = URLProtocol.registerClass(TransferOfflineProtocol.self)
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        ["http", "https"].contains(request.url?.scheme ?? "")
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
+
+    override func stopLoading() {}
+}
+
 func observeLinkedLoginTransfer(_ input: [String: Any], host: OfflineAccountCase) throws -> Any {
+    _ = TransferOfflineProtocol.registered
     var trace: [Any] = []
     var requests: [String: [[UInt8]]] = [:]
     try host.withAccount { account, engine in

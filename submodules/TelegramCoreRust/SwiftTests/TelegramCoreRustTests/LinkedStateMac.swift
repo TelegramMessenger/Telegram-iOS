@@ -46,9 +46,21 @@ private func macRow(_ value: Any?) -> Any {
 func observeLinkedStateMac(_ input: [String: Any], host: OfflineAccountCase) throws -> Any {
     var result: [String: Any] = [:]
     try host.withAccount { account, engine in
+        let held = DispatchGroup()
+        held.enter()
+        let released = Atomic<Bool>(value: false)
+        let release = {
+            if !released.swap(true) {
+                held.leave()
+            }
+        }
+        defer { release() }
         for (method, replies) in input["replies"] as! [String: [Any]] {
             engine.enqueue(method, replies.map { reply in
                 if let error = reply as? String { return .error(error) }
+                if let reply = reply as? [String: Any] {
+                    return .after(held, delay: .milliseconds(0), Data((reply["held"] as! [NSNumber]).map { $0.uint8Value }))
+                }
                 return .value(Data((reply as! [NSNumber]).map { $0.uint8Value }))
             })
         }
@@ -96,13 +108,19 @@ func observeLinkedStateMac(_ input: [String: Any], host: OfflineAccountCase) thr
                 trace.append([answer.values.map { String(decoding: $0, as: UTF8.self) }, macRow(answer.error.map { "\($0)" })] as [Any])
             case "download":
                 let answer = try macCollect(downloadAppUpdate(account: account, source: step[1] as! String,
-                    messageId: (step[2] as! NSNumber).int32Value))
+                    messageId: (step[2] as! NSNumber).int32Value) |> afterNext { value in
+                        if case .started = value {
+                            release()
+                        }
+                    })
                 var sizesMatch = true
+                var started = false
                 var finished: [Any] = []
                 for value in answer.values {
                     switch value {
                     case let .started(size):
                         sizesMatch = sizesMatch && size == (step[3] as! NSNumber).intValue
+                        started = true
                     case let .progress(_, size):
                         sizesMatch = sizesMatch && size == (step[3] as! NSNumber).intValue
                     case let .finished(path):
@@ -112,7 +130,7 @@ func observeLinkedStateMac(_ input: [String: Any], host: OfflineAccountCase) thr
                         try FileManager.default.removeItem(atPath: directory)
                     }
                 }
-                trace.append([sizesMatch, finished, macRow(answer.error.map { "\($0)" })] as [Any])
+                trace.append([sizesMatch, started, finished, macRow(answer.error.map { "\($0)" })] as [Any])
             case "store":
                 let resource = step[1] as! [Any]
                 account.postbox.mediaBox.storeResourceData(CloudDocumentMediaResource(datacenterId: 2,

@@ -262,7 +262,12 @@ fn a_thread_answer_replaces_edited_messages_keeps_the_rest_and_adds_new_ones() {
             at(FORUM, 9),
         ])]},
         "methods": METHODS,
-        "steps": [{"view": thread_view(), "await": {(REPLIES): 1}, "quiet": 0.5}],
+        "steps": [{
+            "view": thread_view(),
+            "await": {(REPLIES): 1},
+            "awaitRows": [[FORUM, 6, 1], [FORUM, 9, 0]],
+            "quiet": 0.5,
+        }],
         "watch": [FORUM],
     }));
     assert_eq!(
@@ -280,9 +285,15 @@ fn a_thread_answer_replaces_edited_messages_keeps_the_rest_and_adds_new_ones() {
     );
 }
 
-fn thread_confirmation(reply: Value) -> (Vec<Value>, Value) {
+fn thread_confirmation(reply: Value, gone: Value) -> (Vec<Value>, Value) {
     let history = slice_answer(&[at(FORUM, 7)]);
-    let step = json!({"view": thread_view(), "await": {(CONFIRM): 1}, "quiet": 0.6});
+    let step = json!({
+        "view": thread_view(),
+        "await": {(CONFIRM): 1},
+        "awaitGone": gone,
+        "awaitRows": [[FORUM, 7, 1]],
+        "quiet": 0.6,
+    });
     let actual = run(json!({
         "peers": [channel(FORUM, true)],
         "states": [[FORUM, 30, 10]],
@@ -305,19 +316,24 @@ fn a_thread_message_the_answer_leaves_out_goes_only_when_the_channel_confirms_it
         json!(not_modified()),
         json!("CHANNEL_PRIVATE"),
     ] {
-        let (sent, rows) = thread_confirmation(reply);
+        let (sent, rows) = thread_confirmation(reply, json!([]));
         assert_eq!(sent, vec![asked.clone()]);
         assert_eq!(rows, both);
     }
-    let (sent, rows) = thread_confirmation(json!(slice_answer(&[gone(FORUM, 6)])));
+    let reply = json!(slice_answer(&[gone(FORUM, 6)]));
+    let (sent, rows) = thread_confirmation(reply, json!([[FORUM, 6]]));
     assert_eq!(sent, vec![asked]);
     assert_eq!(rows, json!([seventh]));
 }
 
 fn channel_confirmation(reply: Value) -> (Vec<Value>, Value) {
     let history = channel_answer(40, &[at(NEWS, 7)]);
-    let step =
-        json!({"view": json!({"view": 1, "peer": NEWS}), "await": {(CONFIRM): 1}, "quiet": 0.6});
+    let step = json!({
+        "view": json!({"view": 1, "peer": NEWS}),
+        "await": {(CONFIRM): 1},
+        "awaitRows": [[NEWS, 7, 1]],
+        "quiet": 0.6,
+    });
     let actual = run(json!({
         "peers": [channel(NEWS, true)],
         "states": [[NEWS, 30, 10]],
@@ -365,7 +381,10 @@ fn a_tagged_post_keeps_its_tag_only_while_the_confirmation_still_carries_it() {
         {"id": 6, "text": "local 6", "pts": 30, "forwarded": [9, "s"], "version": 1},
     ]);
     let still = json!([with(kept(6), json!({"tags": URL, "forwarded": [9, "s"]}))]);
-    for (reply, rows) in [(at(NEWS, 6), untagged), (linked.bytes(), still)] {
+    for (reply, rows, written) in [
+        (at(NEWS, 6), untagged, json!([[NEWS, 6, 1]])),
+        (linked.bytes(), still, json!([])),
+    ] {
         let actual = run(json!({
             "peers": [channel(NEWS, true)],
             "states": [[NEWS, 30, 10]],
@@ -378,6 +397,7 @@ fn a_tagged_post_keeps_its_tag_only_while_the_confirmation_still_carries_it() {
             "steps": [{
                 "view": {"view": 1, "peer": NEWS, "tag": URL},
                 "await": {(CONFIRM): 1},
+                "awaitRows": written,
                 "quiet": 0.6,
             }],
             "watch": [NEWS],
@@ -468,7 +488,12 @@ fn an_unmodified_quick_reply_answer_keeps_edited_messages_as_they_are() {
         "messages": [with(quick_entry(1), json!({"edited": 950}))],
         "replies": {(QUICK): [not_modified()]},
         "methods": METHODS,
-        "steps": [{"view": quick_view(), "await": {(QUICK): 1}, "quiet": 0.5}],
+        "steps": [{
+            "view": quick_view(),
+            "await": {(QUICK): 1},
+            "awaitRows": [[SELF, 1, 1, "quick"]],
+            "quiet": 0.5,
+        }],
         "watch": [SELF],
     }));
     assert_eq!(

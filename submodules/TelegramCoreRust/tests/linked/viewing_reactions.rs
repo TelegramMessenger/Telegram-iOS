@@ -174,7 +174,10 @@ fn force_until(peer: i64, id: i64, count: usize) -> (Value, Value) {
 }
 
 fn settle(method: &str, count: usize) -> (Value, Value) {
-    (json!({"op":"settle","method":method}), json!(count))
+    (
+        json!({"op":"settle","method":method,"count":count}),
+        json!(count),
+    )
 }
 
 #[test]
@@ -355,6 +358,43 @@ fn queued_stars_add_up_and_the_forced_send_folds_them_into_the_message() {
         ],
     );
     assert_eq!(masked(&requests).0, vec![paid(FIRST, 1, 8, anonymous())]);
+}
+
+#[test]
+fn a_message_deleted_before_its_reaction_leaves_is_not_asked_about() {
+    let requests = run(
+        json!({}),
+        vec![
+            peers(false),
+            plain(FIRST, 1),
+            start("update"),
+            (
+                json!({"op":"pendThenDelete","peer":FIRST,"id":1,"method":REACT}),
+                json!(0),
+            ),
+            action(FIRST, 1, "update", false),
+        ],
+    );
+    assert_eq!(requests[REACT], json!([]));
+}
+
+#[test]
+fn a_message_deleted_after_its_stars_are_forced_out_pays_nothing() {
+    let requests = run(
+        json!({}),
+        vec![
+            peers(false),
+            plain(FIRST, 1),
+            queue(FIRST, 1, 2, Value::Null, json!("default")),
+            start("stars"),
+            (
+                json!({"op":"forceThenDelete","peer":FIRST,"id":1,"method":SEND}),
+                json!(0),
+            ),
+            action(FIRST, 1, "stars", false),
+        ],
+    );
+    assert_eq!(requests[SEND], json!([]));
 }
 
 #[test]
@@ -557,4 +597,26 @@ fn an_incomplete_recent_list_loads_one_page_at_a_time() {
     );
     let page = [words(&[0x461b3f48, 0]), input_user(FIRST), words(&[1, 50])].concat();
     assert_eq!(requests[PAGE], json!([page]));
+}
+
+#[test]
+fn stars_queued_in_a_second_chat_pay_the_first_chat_again_under_a_new_random_id() {
+    let requests = run(
+        json!({}),
+        vec![
+            peers(false),
+            plain(FIRST, 1),
+            plain(SECOND, 2),
+            queue(FIRST, 1, 5, Value::Null, json!("default")),
+            start("stars"),
+            force_until(FIRST, 1, 1),
+            queue(SECOND, 2, 3, Value::Null, json!("default")),
+            force_until(FIRST, 1, 2),
+            stop("stars"),
+        ],
+    );
+    let (bodies, ids) = masked(&requests);
+    assert_eq!(bodies[0], paid(FIRST, 1, 5, as_default()));
+    assert_eq!(bodies[1], paid(FIRST, 1, 5, as_default()));
+    assert_ne!(ids[0], ids[1]);
 }

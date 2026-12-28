@@ -58,10 +58,12 @@ private final class StateContext {
     let host: OfflineAccountCase
     let account: Account
     let engine: ScriptedEngine
-    let manager: AccountStateManager
+    var manager: AccountStateManager
     let events = Atomic<[Any]>(value: [])
     let results = Atomic<[String: [Any]]>(value: [:])
     var subscriptions: [String: Disposable] = [:]
+    var holds: [String: DispatchGroup] = [:]
+    let accountsDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("linked-acct-state-\(UUID().uuidString)")
 
     init(host: OfflineAccountCase, account: Account, engine: ScriptedEngine) {
         self.host = host
@@ -71,9 +73,12 @@ private final class StateContext {
     }
 
     func close() {
+        for group in holds.values { group.leave() }
+        holds = [:]
         for subscription in subscriptions.values { subscription.dispose() }
         subscriptions = [:]
         _ = try? host.first(account.postbox.transaction { _ in true })
+        try? FileManager.default.removeItem(at: accountsDirectory)
     }
 
     func wait(_ label: String, _ condition: () throws -> Bool) throws {
@@ -218,6 +223,17 @@ private final class StateContext {
                 watch(name, manager.hasLaunched) { [$0] }
             case "channelPolls":
                 watch(name, manager.channelPolls(peerId: PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(5)))) { [$0] }
+            case "reactionEvents":
+                watch(name, manager.reactionNotifications) { list in
+                    [list.map { entry -> [Any] in
+                        if case let .builtin(value) = entry.reaction { return [peer(entry.reactionAuthor.id), message(entry.message.id), value] }
+                        return ["other"]
+                    }]
+                }
+            case "premium":
+                manager.isPremiumUpdated = { [weak self] in self?.log(["premium"]) }
+            case "configRequested":
+                manager.updateConfigRequested = { [weak self] in self?.log(["configRequested"]) }
             case "threadCommits":
                 watch(name, manager.historyThreadCommits(peerId: account.peerId, threadId: 1)) { _ in [] }
             default:
@@ -235,6 +251,10 @@ private final class StateContext {
         default: namespace = Namespaces.Peer.CloudUser
         }
         return PeerId(namespace: namespace, id: PeerId.Id._internalFromInt64Value(id))
+    }
+
+    func channelPeerId(_ id: Int64) -> PeerId {
+        PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(id))
     }
 
     func messageId(_ step: StateFields) throws -> MessageId {
@@ -290,11 +310,100 @@ private final class StateContext {
         case "authorize":
             let peerId = account.peerId
             let pts = Int32(number(step["pts"]) ?? 1)
+            let invalidated = (step["invalid"] as? [[Any]] ?? []).map { fields in
+                AuthorizedAccountState.InvalidatedChannel(peerId: channelPeerId(number(fields[0]) ?? 0), pts: number(fields[1]).map { Int32($0) }, validityMarker: number(fields[2]) ?? 0)
+            }
             _ = try host.first(account.postbox.transaction { transaction -> Bool in
                 let inner = step["noState"] as? Bool == true ? nil : AuthorizedAccountState.State(pts: pts, qts: 0, date: 1, seq: 0)
-                transaction.setState(AuthorizedAccountState(isTestingEnvironment: true, masterDatacenterId: 2, peerId: peerId, state: inner, invalidatedChannels: []))
+                transaction.setState(AuthorizedAccountState(isTestingEnvironment: true, masterDatacenterId: 2, peerId: peerId, state: inner, invalidatedChannels: invalidated))
                 return true
             })
+        case "leanManager":
+            let accounts = AccountManager<TelegramAccountManagerTypes>(basePath: accountsDirectory.path, isTemporary: true, isReadOnly: false, useCaches: false, removeDatabaseOnError: true, accessChallenge: AccountManagerAccessChallenge(prepare: { _ in }, resolve: { current, _ in current }, finishInitialization: {}))
+            let variant: LeanSyncCoreVariant = step["oneMachine"] as? Bool == true ? .oneMachine : .core
+            manager = AccountStateManager(accountPeerId: account.peerId, accountManager: accounts, postbox: account.postbox, network: account.network, callSessionManager: nil, shouldKeepOnlinePresence: .single(false), applicationInForeground: .single(true), peerInputActivityManager: nil, auxiliaryMethods: account.auxiliaryMethods, ignoresShortSentMessages: false, syncCoreVariant: variant)
+        case "connected":
+            account.network.mockConnectionStatus = .online(proxyAddress: nil)
+        case "unauthorized":
+            _ = try host.first(account.postbox.transaction { transaction -> Bool in
+                transaction.setState(UnauthorizedAccountState(isTestingEnvironment: true, masterDatacenterId: 2, contents: .empty))
+                return true
+            })
+        case "invalidated":
+            return try host.first(account.postbox.transaction { transaction -> [[Any]] in
+                guard let state = transaction.getState() as? AuthorizedAccountState else { return [] }
+                return state.invalidatedChannels.map { [$0.peerId.id._internalGetInt64Value(), orNull($0.pts), $0.validityMarker == 0] }
+            })
+        case "appConfig":
+            let keys: [String] = try field(step, "keys")
+            _ = try host.first(account.postbox.transaction { transaction -> Bool in
+                let data = JSON.dictionary(Dictionary(uniqueKeysWithValues: keys.map { ($0, JSON.bool(true)) }))
+                transaction.setPreferencesEntry(key: PreferencesKeys.appConfiguration, value: PreferencesEntry(AppConfiguration(data: data, hash: 1)))
+                return true
+            })
+        case "hold":
+            let name: String = try field(step, "name")
+            let group = DispatchGroup()
+            group.enter()
+            holds[name] = group
+            engine.enqueue(try field(step, "method"), [.after(group, delay: .milliseconds(0), bytes(step["reply"]))])
+        case "release":
+            holds.removeValue(forKey: try field(step, "name"))?.leave()
+        case "possiblyDelivered":
+            manager.removePossiblyDeliveredMessages(uniqueIds: [try XCTUnwrap(number(step["random"])): try peerId(step)])
+            try drainManager()
+        case "seedMessage":
+            let id = try messageId(step)
+            let incoming = step["incoming"] as? Bool == true
+            let stored = StoreMessage(id: .Id(id), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: Int32(try XCTUnwrap(number(step["date"]))), flags: incoming ? [.Incoming] : [], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: incoming ? id.peerId : account.peerId, text: "seeded", attributes: [], media: [])
+            _ = try host.first(account.postbox.transaction { transaction -> Bool in
+                let _ = transaction.addMessages([stored], location: .UpperHistoryBlock)
+                return true
+            })
+        case "stored":
+            let id = try messageId(step)
+            let present: Bool = try field(step, "present")
+            try wait("message \(id.id) present \(present)") {
+                try host.first(account.postbox.transaction { $0.getMessage(id) != nil }) == present
+            }
+        case "channelState":
+            let peerId = channelPeerId(try XCTUnwrap(number(step["peer"])))
+            let pts = number(step["pts"])
+            return try host.first(account.postbox.transaction { transaction -> Any in
+                if let pts {
+                    transaction.setPeerChatState(peerId, state: ChannelState(pts: Int32(pts), invalidatedPts: nil, synchronizedUntilMessageId: nil))
+                    return NSNull()
+                }
+                return orNull((transaction.getPeerChatState(peerId) as? ChannelState)?.pts)
+            })
+        case "channelPoll":
+            record(try field(step, "name"), manager.standalonePollChannel(peerId: channelPeerId(try XCTUnwrap(number(step["peer"]))))) { _ in NSNull() }
+        case "pollOnce":
+            let signal = pollChannelOnce(accountPeerId: account.peerId, postbox: account.postbox, network: account.network, peerId: channelPeerId(try XCTUnwrap(number(step["peer"]))), stateManager: manager, delayCompletion: false)
+            record(try field(step, "name"), signal) { $0 }
+        case "cachedPhoto":
+            let resource = CloudPhotoSizeMediaResource(datacenterId: 2, photoId: try XCTUnwrap(number(step["photo"])), accessHash: 9, sizeSpec: "s", size: nil, fileReference: Data())
+            var content = Data()
+            try wait("cached photo") {
+                guard let path = account.postbox.mediaBox.completedResourcePath(resource), let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return false }
+                content = data
+                return true
+            }
+            return [UInt8](content)
+        case "fallbacks":
+            let channel = channelPeerId(5)
+            let entry = MessageHistoryHolesViewEntry(hole: .peer(MessageHistoryViewPeerHole(peerId: channel, namespace: Namespaces.Message.Cloud, threadId: nil)), direction: .range(start: MessageId(peerId: channel, namespace: Namespaces.Message.Cloud, id: 100), end: MessageId(peerId: channel, namespace: Namespaces.Message.Cloud, id: 1)), space: .everywhere, count: 10, userId: nil)
+            manager.showChatListHoles([])
+            manager.showTopicListHoles([])
+            manager.messagesRemovedContext.addIsMessagesDeletedInteractively(ids: [])
+            manager.messagesRemovedContext.addIsMessagesDeletedRemotely(ids: [])
+            try host.first(manager.fillMessageCounter(key: MessageCounterKey(peerId: channel, threadId: nil, kind: MessageCounterKind(rawValue: 1)), range: 1 ... 10))
+            let opener = try host.first(manager.fillOpenerHole(entry, occupied: true))
+            let sparse = try host.first(manager.fillSparseHole(entry))
+            try host.first(manager.historyFillEnded(entry))
+            manager.channelPolls(peerId: channel).start().dispose()
+            try drainManager()
+            return [opener == nil, sparse == nil, engine.payloads("messages.getHistory").count] as [Any]
         case "online":
             account.shouldKeepOnlinePresence.set(.single(try field(step, "value")))
         case "resetDelays":

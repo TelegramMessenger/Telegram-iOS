@@ -606,7 +606,7 @@ fn cancelling_before_the_request_is_answered_hangs_up_locally() {
         requests(REQUEST, 1),
         drop_call("o", "busy"),
         json!({"op":"release","tag":"late"}),
-        json!({"op":"settle","ms":100}),
+        json!({"op":"drain"}),
         op("state", "o"),
         op("unwatch", "o"),
         op("watch", "o"),

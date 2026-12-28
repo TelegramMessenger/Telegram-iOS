@@ -192,8 +192,8 @@ fn requests(method: &str, count: usize) -> Value {
     json!({"op":"requests","method":method,"count":count})
 }
 
-fn settle(ms: u32) -> Value {
-    json!({"op":"settle","ms":ms})
+fn drain() -> Value {
+    json!({"op":"drain"})
 }
 
 fn step(op: &str) -> Value {
@@ -353,7 +353,7 @@ fn sent_messages_appear_locally_then_adopt_the_server_identifier_and_can_be_dele
         context(false, false, 100, false),
         send(SELF, None, "one", None),
         requests(SEND, 1),
-        settle(150),
+        drain(),
         snapshot(),
         send(SELF, Some(8), "five", None),
         expect("remote", 1),
@@ -364,7 +364,7 @@ fn sent_messages_appear_locally_then_adopt_the_server_identifier_and_can_be_dele
         requests(SEND, 4),
         send(77, Some(7), "four", None),
         expect("messages", 5),
-        settle(150),
+        drain(),
         snapshot(),
         json!({"op":"minimum","value":10}),
         delete(false, 77, true),
@@ -377,7 +377,7 @@ fn sent_messages_appear_locally_then_adopt_the_server_identifier_and_can_be_dele
         delete_all(77, true),
         expect("messages", 1),
         requests(DELETE_ALL, 1),
-        settle(150),
+        drain(),
         snapshot(),
     ];
     let result = run(scenario(
@@ -460,7 +460,7 @@ fn a_live_stream_pins_paid_messages_and_ranks_the_donors() {
         snapshot(),
         pushed(&[paid(1, 42, FUTURE, 100)]),
         expect("messages", 1),
-        settle(100),
+        drain(),
         snapshot(),
         pushed(&[
             paid(2, 43, FUTURE, 500),
@@ -545,7 +545,7 @@ fn donors_beyond_the_fourth_are_dropped_unless_they_are_the_account() {
         expect("top", 5),
         pushed(&[plain(1, 42, FUTURE).bytes()]),
         expect("messages", 1),
-        settle(100),
+        drain(),
         pushed(&[paid(2, 77, FUTURE, 1)]),
         expect("messages", 2),
         snapshot(),
@@ -592,7 +592,7 @@ fn pending_stars_accumulate_until_cancelled_or_committed() {
         expect("pinned", 1),
         snapshot(),
         send_stars(40, true),
-        settle(100),
+        drain(),
         snapshot(),
         step("cancel"),
         expect("messages", 0),
@@ -672,9 +672,8 @@ fn delayed_stars_are_committed_after_five_seconds_and_lowering_the_amount_unpins
         context(false, false, 100, false),
         send_stars(3, true),
         expect("messages", 1),
-        settle(2800),
-        settle(2800),
         requests(SEND, 1),
+        drain(),
         snapshot(),
     ];
     let result = run(scenario(

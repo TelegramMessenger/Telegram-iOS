@@ -496,7 +496,7 @@ fn blockchain_members_are_listed_after_their_peers_are_known() {
         "ops":[
             ["state"],
             ["mute", 1, [false, false], null, null],
-            ["settle", 1300],
+            ["awaitCount", 4],
             ["state"],
             ["participants", [[1, "a"]]],
             ["blocks", [[2]], 2],
@@ -540,7 +540,7 @@ fn activity_ranks_expire_after_a_minute_of_silence() {
         "state":{"participants":members,"version":1},
         "ops":[
             ["state"],
-            ["settle", 10500],
+            ["awaitRanked", 1],
             ["state"]
         ]
     })]);

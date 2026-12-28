@@ -337,168 +337,6 @@ fn only_a_batch_scheduled_for_a_fixed_time_skips_the_media_transform() {
 }
 
 #[test]
-fn a_reply_to_an_ephemeral_bot_message_is_stored_as_a_local_ephemeral_send() {
-    let reply = |namespace: i32, id: i32| json!({"reply":message_id(GROUP, namespace, id)});
-    let input = json!({
-        "peers":peers(&[peer("group", GROUP, json!({})), peer("user", BOT, json!({"bot":true}))]),
-        "rows":[
-            seed(GROUP, EPHEMERAL, 1, json!({"author":BOT})),
-            seed(GROUP, EPHEMERAL, 2, json!({"author":SELF,"flags":0,
-                "attributes":[{"type":"received","receiver":BOT}]})),
-            seed(GROUP, EPHEMERAL, 3, json!({"author":1999})),
-        ],
-        "actions":[enqueue(GROUP, json!([
-            message("before", json!({})),
-            message("to bot", merged(reply(EPHEMERAL, 1), json!({"correlation":4,"attributes":[
-                {"type":"entities","entities":[{"from":0,"to":2}]},
-                {"type":"notify"}, {"type":"spoiler"}
-            ]}))),
-            message("follow up", reply(EPHEMERAL, 2)),
-            message("unknown", reply(EPHEMERAL, 3)),
-            message("after", json!({}))
-        ]))]
-    });
-    let send = |text: &str, target: i32, info: Value, extra: Value| {
-        let mut attributes = extra.as_array().unwrap().clone();
-        attributes.push(info);
-        attributes.push(json!(["ephemeral", BOT, true, 0, false]));
-        attributes.push(json!([
-            "reply",
-            [GROUP, EPHEMERAL, target],
-            null,
-            null,
-            false,
-            null
-        ]));
-        with(
-            row(EPHEMERAL, json!("local"), text, Value::Array(attributes)),
-            json!({"flags":SENDING}),
-        )
-    };
-    check(
-        input,
-        vec![json!([
-            row(LOCAL, json!(1), "before", json!([info()])),
-            send(
-                "to bot",
-                1,
-                json!(["info", 0, 4, [], null, true]),
-                json!([
-                    ["entities", [[0, 2, "bold"]]],
-                    ["MediaSpoilerMessageAttribute"]
-                ])
-            ),
-            send("follow up", 2, info(), json!([])),
-            null,
-            row(LOCAL, json!(2), "after", json!([info()])),
-        ])],
-    );
-}
-
-#[test]
-fn an_explicit_ephemeral_request_keeps_quotes_voice_consumption_and_media() {
-    let ephemeral = json!({"type":"ephemeral","bot":BOT});
-    let asked = |text: &str, changes: Value| {
-        message(text, merged(json!({"attributes":[ephemeral]}), changes))
-    };
-    let rich_media = json!({"media":[{"type":"image","id":31}]});
-    let input = json!({
-        "peers":peers(&[peer("group", GROUP, json!({})), peer("user", BOT, json!({"bot":true}))]),
-        "rows":[
-            seed(OTHER, CLOUD, 5, merged(rich_media, json!({"text":"cross","thread":3,
-                "attributes":[{"type":"entities","entities":[{"from":0,"to":2}]}]}))),
-            seed(OTHER, CLOUD, 6, json!({"text":"","attributes":[{"type":"rich","text":"page"}]})),
-        ],
-        "actions":[enqueue(GROUP, json!([
-            asked("quoted", json!({"reply":message_id(OTHER, CLOUD, 5)})),
-            asked("rich", json!({"reply":message_id(OTHER, CLOUD, 6)})),
-            asked("local", json!({"reply":message_id(GROUP, LOCAL, 9)})),
-            asked("voice", json!({"media":{"type":"file","id":41,"kind":"voice"},
-                "inline":[{"type":"file","id":42,"kind":"sticker"}]}))
-        ]))]
-    });
-    let send = |text: &str, extra: Value| {
-        let mut attributes = vec![info(), json!(["ephemeral", BOT, true, 0, false])];
-        attributes.extend(extra.as_array().unwrap().clone());
-        with(
-            row(EPHEMERAL, json!("local"), text, Value::Array(attributes)),
-            json!({"flags":SENDING}),
-        )
-    };
-    let quote = |text: &str, entities: Value, offset: Value, media: Value, rich: Value| json!({"text":text,"offset":offset,"entities":entities,"media":media,"rich":rich});
-    check(
-        input,
-        vec![json!([
-            send(
-                "quoted",
-                json!([[
-                    "reply",
-                    [OTHER, CLOUD, 5],
-                    [OTHER, CLOUD, 3],
-                    quote(
-                        "cross",
-                        json!([[0, 2, "bold"]]),
-                        Value::Null,
-                        json!(["image", 0, 31, null]),
-                        Value::Null
-                    ),
-                    false,
-                    null
-                ]])
-            ),
-            send(
-                "rich",
-                json!([[
-                    "reply",
-                    [OTHER, CLOUD, 6],
-                    null,
-                    quote("page", json!([]), json!(0), Value::Null, json!(["page"])),
-                    false,
-                    null
-                ]])
-            ),
-            send("local", json!([])),
-            with(
-                send("voice", json!([["consumable", false]])),
-                json!({"media":[["file",5,41,null]]})
-            ),
-        ])],
-    );
-}
-
-#[test]
-fn welcome_templates_are_stored_as_incoming_ephemeral_sends_from_the_chat() {
-    let input = json!({
-        "peers":peers(&[peer("group", GROUP, json!({}))]),
-        "actions":[
-            {"op":"welcome","peer":GROUP,"items":[
-                message("hello", json!({})),
-                {"kind":"forward","source":message_id(USER, CLOUD, 1)}
-            ]},
-            {"op":"welcome","peer":USER + 500,"items":[message("nobody", json!({}))]},
-        ]
-    });
-    check(
-        input,
-        vec![
-            json!([
-                with(
-                    row(
-                        WELCOME,
-                        json!("local"),
-                        "hello",
-                        json!([info(), ["ephemeral", GROUP, true, 0, true]])
-                    ),
-                    json!({"flags":SENDING | INCOMING,"author":GROUP})
-                ),
-                null
-            ]),
-            json!([null]),
-        ],
-    );
-}
-
-#[test]
 fn sending_to_a_suspicious_user_clears_the_report_panel_and_lists_the_chat() {
     let state = json!({"op":"peerState","peer":USER});
     let scheduled = message(
@@ -532,6 +370,230 @@ fn sending_to_a_suspicious_user_clears_the_report_panel_and_lists_the_chat() {
             json!([11, true]),
             json!([row(LOCAL, json!(1), "now", json!([info()]))]),
             json!([1, true]),
+        ],
+    );
+}
+
+fn content_attributes() -> Vec<Value> {
+    vec![
+        json!({"type":"entities","entities":[{"from":0,"to":2}]}),
+        json!({"type":"rich","text":"page"}),
+        json!({"type":"inlineBot","peer":BOT}),
+        json!({"type":"content"}),
+        json!({"type":"markup","rows":[[{"title":"go","action":"url"}]]}),
+        json!({"type":"context"}),
+        json!({"type":"stickers"}),
+        json!({"type":"emojiQuery"}),
+        json!({"type":"spoiler"}),
+        json!({"type":"webpage"}),
+        json!({"type":"invert"}),
+        json!({"type":"videoTime","time":4}),
+    ]
+}
+
+fn delivery_attributes() -> Vec<Value> {
+    vec![
+        json!({"type":"autoremove","timeout":15}),
+        json!({"type":"notify"}),
+        json!({"type":"options","names":true,"captions":false}),
+        json!({"type":"sendAs","peer":OTHER}),
+        json!({"type":"effect"}),
+        json!({"type":"stars","value":6}),
+        json!({"type":"suggested"}),
+    ]
+}
+
+#[test]
+fn a_copy_into_a_secret_chat_keeps_every_content_attribute_of_the_source() {
+    let secret: i64 = (3 << 32) | 40;
+    let mut attributes = content_attributes();
+    attributes.extend(delivery_attributes());
+    let input = json!({
+        "peers":peers(&[
+            peer("secret", secret, json!({"user":USER})),
+            peer("user", BOT, json!({"bot":true})),
+        ]),
+        "rows":[seed(USER, CLOUD, 5, json!({"attributes":attributes}))],
+        "actions":[enqueue(secret, json!([{"kind":"forward","source":message_id(USER, CLOUD, 5)}]))]
+    });
+    check(
+        input,
+        vec![json!([with(
+            row(
+                LOCAL,
+                json!(1),
+                "source",
+                json!([
+                    info(),
+                    ["entities", [[0, 2, "bold"]]],
+                    ["RichTextMessageAttribute"],
+                    ["inlineBot", BOT],
+                    ["OutgoingContentInfoMessageAttribute"],
+                    ["markup", [[["go", "url"]]], "p"],
+                    ["OutgoingChatContextResultMessageAttribute"],
+                    ["EmbeddedMediaStickersMessageAttribute"],
+                    ["EmojiSearchQueryMessageAttribute"],
+                    ["MediaSpoilerMessageAttribute"],
+                    ["WebpagePreviewMessageAttribute"],
+                    ["InvertMediaMessageAttribute"]
+                ])
+            ),
+            json!({"flags":null})
+        )])],
+    );
+}
+
+#[test]
+fn requested_forward_attributes_come_first_and_replace_the_source_ones() {
+    let notify = json!({"type":"notify"});
+    let spoiler = json!({"type":"spoiler"});
+    let requested = json!([
+        {"type":"rich","text":"new"},
+        {"type":"inlineBot","peer":BOT},
+        notify,
+        {"type":"sendAs","peer":OTHER},
+        spoiler,
+        {"type":"invert"},
+        {"type":"stars","value":4},
+        {"type":"reply","message":message_id(USER, CLOUD, 99)},
+        {"type":"effect"}
+    ]);
+    let source_attributes = json!([
+        {"type":"entities","entities":[{"from":0,"to":2}]},
+        {"type":"rich","text":"old"},
+        notify,
+        spoiler
+    ]);
+    let input = json!({
+        "peers":peers(&[peer("user", BOT, json!({"bot":true}))]),
+        "rows":[seed(USER, CLOUD, 5, json!({"attributes":source_attributes}))],
+        "actions":[enqueue(USER, json!([
+            {"kind":"forward","source":message_id(USER, CLOUD, 5),"attributes":requested}
+        ]))]
+    });
+    check(
+        input,
+        vec![json!([with(
+            row(
+                LOCAL,
+                json!(1),
+                "source",
+                json!([
+                    info(),
+                    ["source", [USER, CLOUD, 5]],
+                    ["RichTextMessageAttribute"],
+                    ["inlineBot", BOT],
+                    ["notify", 1],
+                    ["sendAs", OTHER],
+                    ["MediaSpoilerMessageAttribute"],
+                    ["InvertMediaMessageAttribute"],
+                    ["stars", 4],
+                    ["entities", [[0, 2, "bold"]]]
+                ])
+            ),
+            json!({"author":OTHER,"forward":[USER, null, null, 7000, null]})
+        )])],
+    );
+}
+
+#[test]
+fn the_media_transform_also_runs_beside_forwards_and_for_welcome_and_ephemeral_sends() {
+    let replaced = |namespace: i32, id: Value, attributes: Value, changes: Value| {
+        with(
+            with(
+                row(namespace, id, "pic", attributes),
+                json!({"media":[["image",0,999,"savedGif"]]}),
+            ),
+            changes,
+        )
+    };
+    let marked = json!(["info", 1, null, [], "savedGif", true]);
+    let input = json!({
+        "transform":"replace",
+        "peers":peers(&[peer("group", GROUP, json!({})), peer("user", BOT, json!({"bot":true}))]),
+        "rows":[seed(USER, CLOUD, 5, json!({}))],
+        "actions":[
+            enqueue(USER, json!([
+                {"kind":"forward","source":message_id(USER, CLOUD, 5)},
+                message("pic", picture())
+            ])),
+            {"op":"welcome","peer":GROUP,"items":[message("pic", picture())]},
+            enqueue(GROUP, json!([message("pic", merged(
+                picture(), json!({"attributes":[{"type":"ephemeral","bot":BOT}]})))])),
+        ]
+    });
+    check(
+        input,
+        vec![
+            json!([
+                with(
+                    row(
+                        LOCAL,
+                        json!(1),
+                        "source",
+                        json!([info(), ["source", [USER, CLOUD, 5]]])
+                    ),
+                    json!({"forward":[USER, null, null, 7000, null]})
+                ),
+                replaced(
+                    LOCAL,
+                    json!(2),
+                    json!([marked.clone()]),
+                    json!({"tags":257})
+                ),
+            ]),
+            json!([replaced(
+                WELCOME,
+                json!("local"),
+                json!([marked.clone(), ["ephemeral", GROUP, true, 0, true]]),
+                json!({"flags":SENDING | INCOMING,"author":GROUP})
+            )]),
+            json!([replaced(
+                EPHEMERAL,
+                json!("local"),
+                json!([marked, ["ephemeral", BOT, true, 0, false]]),
+                json!({"flags":SENDING})
+            )]),
+        ],
+    );
+}
+
+#[test]
+fn an_unknown_chat_stores_nothing_and_a_missing_forward_source_is_skipped() {
+    let missing = json!({"kind":"forward","source":message_id(USER, CLOUD, 999)});
+    let input = json!({
+        "peers":peers(&[]),
+        "actions":[
+            {"op":"local","peer":USER + 700,"items":[message("nowhere", json!({}))]},
+            enqueue(USER + 700, json!([message("nowhere", json!({}))])),
+            enqueue(USER, json!([missing, message("kept", json!({}))])),
+        ]
+    });
+    check(
+        input,
+        vec![
+            json!([]),
+            json!([null]),
+            json!([null, row(LOCAL, json!(1), "kept", json!([info()]))]),
+        ],
+    );
+}
+
+#[test]
+fn a_support_account_marks_the_chat_read_when_it_answers() {
+    let secret: i64 = (3 << 32) | 40;
+    let answer =
+        |peer: i64| json!({"op":"support","peer":peer,"items":[message("answer", json!({}))]});
+    let input = json!({
+        "peers":peers(&[peer("secret", secret, json!({"user":USER}))]),
+        "rows":[seed(USER, CLOUD, 5, json!({})), seed(secret, 2, 6, json!({}))],
+        "actions":[answer(USER), answer(secret)]
+    });
+    check(
+        input,
+        vec![
+            json!([[[CLOUD, 0, 1]], [[CLOUD, 5, 0]], 1]),
+            json!([[[2, 0, 1]], [[2, 6, 0]], 1]),
         ],
     );
 }

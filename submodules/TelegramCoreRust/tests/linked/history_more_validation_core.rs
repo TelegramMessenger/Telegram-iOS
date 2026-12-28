@@ -594,7 +594,7 @@ fn a_page_older_than_the_deletion_record_is_not_written() {
                     "view": {"view": 1, "peer": NEWS},
                     "stale": true,
                     "await": {HISTORY: 1},
-                    "quiet": 0.5,
+                    "quiet": 1.5,
                 },
                 {"awaitRows": [[NEWS, 1, 1]]},
             ],

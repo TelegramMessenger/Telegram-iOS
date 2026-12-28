@@ -285,7 +285,16 @@ fn a_channel_view_hands_its_stale_runs_to_the_history_machine() {
         },
         "methods": METHODS,
         "steps": [
-            awaiting(awaiting(view(1, NEWS), "await", json!({HISTORY: 2, CONFIRM: 1})), "quiet", json!(1.0)),
+            awaiting(
+                awaiting(
+                    awaiting(
+                        awaiting(view(1, NEWS), "await", json!({HISTORY: 2, CONFIRM: 1})),
+                        "awaitGone", json!([[NEWS, 1]]),
+                    ),
+                    "awaitPts", json!([[NEWS, 2, 20], [NEWS, 4, 20], [NEWS, 5, 20]]),
+                ),
+                "quiet", json!(1.0),
+            ),
             awaiting(view(1, NEWS), "quiet", json!(0.5)),
         ],
         "watch": [NEWS],
@@ -395,7 +404,13 @@ fn runs_longer_than_sixty_four_posts_are_cut_into_blocks_for_the_machine() {
         ]},
         "methods": METHODS,
         "steps": [
-            awaiting(awaiting(view(1, NEWS), "await", json!({HISTORY: 2})), "quiet", json!(1.0)),
+            awaiting(
+                awaiting(
+                    awaiting(view(1, NEWS), "await", json!({HISTORY: 2})),
+                    "awaitPts", json!([[NEWS, 1, 20], [NEWS, 70, 20]]),
+                ),
+                "quiet", json!(1.0),
+            ),
         ],
         "watch": [NEWS],
     }));

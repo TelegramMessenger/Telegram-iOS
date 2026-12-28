@@ -47,7 +47,12 @@ fn run(replies: Value, trace: Vec<(&str, Value)>, requests: Vec<(&str, Vec<Bytes
     super::require_linked_backend();
     let actions: Vec<&str> = trace.iter().map(|(name, _)| *name).collect();
     let methods: Vec<&str> = requests.iter().map(|(name, _)| *name).collect();
-    let input = json!({"replies":replies,"actions":actions,"methods":methods});
+    let open: Vec<&str> = trace
+        .iter()
+        .filter(|(_, events)| events.to_string().contains("\"pending\""))
+        .map(|(name, _)| *name)
+        .collect();
+    let input = json!({"replies":replies,"actions":actions,"open":open,"methods":methods});
     let expected_requests: Map<String, Value> = requests
         .iter()
         .map(|(name, payloads)| (name.to_string(), json!(payloads)))

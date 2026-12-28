@@ -785,3 +785,30 @@ fn communities_store_linked_peers_and_supplemental_settings() {
         ])
     );
 }
+
+#[test]
+fn any_full_channel_error_replaces_the_cached_data_with_an_inaccessible_record() {
+    let full = channel_full(0, 0, 41, vec![], join(&[vector(vec![]), int(1)]));
+    let out = run(
+        json!({
+            (FULL_CHANNEL): [full, "FLOOD_TEST"],
+            (PARTICIPANT): ["USER_NOT_PARTICIPANT", "USER_NOT_PARTICIPANT"]
+        }),
+        json!([
+            ["seed", [], [supergroup(41, 2)]],
+            ["fetch", CHANNEL + 41],
+            ["cache", CHANNEL + 41, ["about", "isNotAccessible"]],
+            ["fetch", CHANNEL + 41],
+            ["cache", CHANNEL + 41, ["about", "isNotAccessible"]]
+        ]),
+    );
+    assert_eq!(
+        out["results"],
+        json!([
+            true,
+            {"type": "CachedChannelData", "about": "About", "isNotAccessible": false},
+            true,
+            {"type": "CachedChannelData", "about": null, "isNotAccessible": true}
+        ])
+    );
+}

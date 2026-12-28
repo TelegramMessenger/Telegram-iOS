@@ -359,3 +359,76 @@ fn an_engine_that_cannot_tell_why_connections_drop_is_not_observed() {
         json!([["session", 3, "main", false], ["made", 3], ["noObserver"]]),
     )]);
 }
+
+#[test]
+fn a_counting_engine_counts_requests_by_method_only_after_counting_starts() {
+    super::require_linked_backend();
+    let actions = json!([
+        ["countingKind"],
+        ["countingSession", "c", 3],
+        ["take"],
+        ["pause", "c", false],
+        ["online", "c", true],
+        ["lead", "c"],
+        ["sink", "c"],
+        ["observe", "c"],
+        ["request", "a", "help.getConfig", [1, 2, 3, 4]],
+        ["add", "c", "a", false],
+        ["take"],
+        ["summary"],
+        ["take"],
+        ["startCounting"],
+        ["add", "c", "a", false],
+        ["add", "c", "a", true],
+        ["stop", "c"],
+        ["take"],
+        ["summary"],
+        ["take"]
+    ]);
+    let out = crate::common::batch("linked-net_engine", &[json!({"actions": actions})]);
+    let trace = out[0].as_array().unwrap();
+    assert_eq!(
+        trace[0],
+        json!([
+            ["kind", true],
+            ["activated"],
+            ["deactivated"],
+            ["session", 3, "main", true],
+            ["made", 3]
+        ])
+    );
+    assert_eq!(
+        trace[1],
+        json!([
+            ["paused", false],
+            ["online", true],
+            ["awaitLead"],
+            ["sink"],
+            ["observed"],
+            ["added", 0, [1, 2, 3, 4]]
+        ])
+    );
+    let summary = |index: usize| trace[index].as_array().unwrap()[0][1].as_str().unwrap();
+    assert_eq!(trace[2].as_array().unwrap().len(), 1);
+    assert!(
+        summary(2)
+            .starts_with("count summary path=- polls=0 requestsBeforeTitle=- methods= marks= p="),
+        "{}",
+        summary(2)
+    );
+    assert_eq!(
+        trace[3],
+        json!([
+            ["added", 1, [1, 2, 3, 4]],
+            ["added", 2, [1, 2, 3, 4]],
+            ["stop"]
+        ])
+    );
+    assert!(
+        summary(4).starts_with(
+            "count summary path=- polls=0 requestsBeforeTitle=2 methods=unknown:2 marks= p="
+        ),
+        "{}",
+        summary(4)
+    );
+}

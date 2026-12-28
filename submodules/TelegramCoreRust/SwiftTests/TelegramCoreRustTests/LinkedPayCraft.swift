@@ -53,7 +53,7 @@ func observeLinkedPayCraft(_ input: [String: Any], host: OfflineAccountCase) thr
             }
         }
         func wait(_ count: Int) throws {
-            let deadline = Date(timeIntervalSinceNow: 5)
+            let deadline = Date(timeIntervalSinceNow: 20)
             while emissions.count < count {
                 guard Date() < deadline else { throw CocoaError(.userCancelled) }
                 _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))

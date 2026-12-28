@@ -120,7 +120,8 @@ fn unique_gift_json_reads_legacy_prices_fees_owners_and_rarities() {
         {"type":2,"name":"c","id":8,"innerColor":1,"outerColor":2,"patternColor":3,"textColor":4,"rarityType":4},
         {"type":0,"name":"n","file":"@file","rarity":25,"crafted":true},
         {"type":3,"recipientPeerId":55,"date":12},
-        {"type":3,"sendPeerId":1000,"recipientPeerId":55,"date":13,"text":"hi","entities":[]}
+        {"type":3,"sendPeerId":1000,"recipientPeerId":55,"date":13,"text":"hi","entities":[]},
+        {"type":3,"recipientPeerId":55,"date":14,"text":"yo"}
     ]"#;
     let out = run(json!([
         [
@@ -167,7 +168,8 @@ fn unique_gift_json_reads_legacy_prices_fees_owners_and_rarities() {
         ["backdrop", "c", 8, [1, 2, 3, 4], [0, false]],
         ["model", "n", 70, [25, true], true],
         ["original", null, 55, 12, null, null],
-        ["original", 1000, 55, 13, "hi", 0]
+        ["original", 1000, 55, 13, "hi", 0],
+        ["original", null, 55, 14, "yo", null]
     ]);
     let old = unique(
         "",
@@ -178,6 +180,7 @@ fn unique_gift_json_reads_legacy_prices_fees_owners_and_rarities() {
     );
     let mut restored = old.clone();
     restored[6][5][5] = json!(0);
+    restored[6][7][5] = json!(0);
     let addressed = unique(
         "s",
         json!(["address", "EQ"]),

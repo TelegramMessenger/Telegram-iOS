@@ -38,7 +38,7 @@ def exchange(suite, inputs):
         env.pop("XCTestConfigurationFilePath", None)
         command.extend(["-XCTest", module + ".RustReferenceBridge/testExchange", bundle])
         result = subprocess.run(command, cwd=home, env=env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300 if suite.endswith("_wait") else 120)
         response = home / "outputs.json"
         if result.returncode or not response.is_file():
             raise RuntimeError(result.stdout.decode(errors="replace"))

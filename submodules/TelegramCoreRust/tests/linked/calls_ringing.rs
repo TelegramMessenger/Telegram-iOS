@@ -470,7 +470,7 @@ fn a_remote_discard_ends_the_call_from_every_incoming_state() {
             actions.extend([
                 op("accept", &name),
                 requests(ACCEPT, 2),
-                json!({"op":"settle","ms":100}),
+                json!({"op":"drain"}),
             ]);
         }
         if *id == 723 {
@@ -577,7 +577,7 @@ fn a_rejected_receipt_marks_the_call_missed_and_forgets_it() {
         op("unwatch", "a"),
         op("watch", "a"),
         update(requested(740, false, &hash())),
-        json!({"op":"settle","ms":100}),
+        json!({"op":"drain"}),
     ];
     let unwatched = vec![
         plain_op("watchRinging"),

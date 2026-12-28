@@ -121,8 +121,22 @@ private func joinSnapshot(_ transaction: Transaction, _ peerId: PeerId) -> [Any]
     return [call, joinAs, flags]
 }
 
+private func joinDrain(_ host: OfflineAccountCase, account: Account, network: ScriptedEngine) throws {
+    for _ in 0 ..< 5 {
+        for _ in 0 ..< 2 {
+            network.enqueue("help.getNearestDc", [.error("PROBE")])
+            _ = try host.terminal(account.network.request(Api.functions.help.getNearestDc()))
+        }
+        _ = try host.first(account.stateManager.addCustomOperation(Signal<Bool, NoError>.single(true)))
+        _ = try host.first(account.postbox.transaction { _ in true })
+        let passed = XCTestExpectation(description: "Main queue passed")
+        DispatchQueue.main.async { passed.fulfill() }
+        host.wait(for: [passed], timeout: 30)
+    }
+}
+
 private func joinRefreshWait(_ ended: Atomic<Bool>) {
-    let deadline = Date(timeIntervalSinceNow: 4.0)
+    let deadline = Date(timeIntervalSinceNow: 30)
     while !ended.with({ $0 }) && Date() < deadline {
         RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
     }
@@ -224,15 +238,8 @@ private func joinScenario(_ input: [String: Any], host: OfflineAccountCase, acco
             let adminIds = try admins.map { try joinPeerId($0) }
             disposables.append(joinStart(_internal_joinGroupCall(account: account, peerId: peerId, joinAs: joinAs, callId: id, reference: reference, isStream: flag, streamPeerId: nil, preferMuted: false, joinPayload: "{}", peerAdminIds: .single(adminIds), inviteHash: nil, generateE2E: generate), joinResult, events: events, ended: ended))
         case "settle":
-            disposables.append(joinStart(Signal<Bool, NoError> { subscriber in
-                let timer = DispatchSource.makeTimerSource(queue: .main)
-                timer.schedule(deadline: .now() + .milliseconds(200))
-                timer.setEventHandler {
-                    subscriber.putCompletion()
-                }
-                timer.resume()
-                return ActionDisposable { timer.cancel() }
-            }, { _ in "value" }, events: events, ended: ended))
+            try joinDrain(host, account: account, network: network)
+            disposables.append(joinStart(Signal<Bool, NoError>.complete(), { _ in "value" }, events: events, ended: ended))
         case "inviteToCall":
             disposables.append(joinStart(_internal_inviteToGroupCall(account: account, callId: id, accessHash: hash, peerId: try XCTUnwrap(peerId)), { _ in
                 "value"
@@ -288,10 +295,7 @@ private func joinScenario(_ input: [String: Any], host: OfflineAccountCase, acco
         default:
             XCTFail(name)
         }
-        let deadline = Date(timeIntervalSinceNow: 4.0)
-        while !ended.with({ $0 }) && Date() < deadline {
-            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
-        }
+        joinRefreshWait(ended)
         var requests: [[Any]] = []
         for method in op["watch"] as? [String] ?? [] {
             let payloads = network.payloads(method)

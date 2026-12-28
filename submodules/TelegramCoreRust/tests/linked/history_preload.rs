@@ -159,7 +159,7 @@ fn only_the_three_first_holes_are_filled_once_online_and_a_finished_one_admits_t
         "page": empty_page(),
         "steps": [
             {"items": [[41, 100, true, true, null], [42, 200, false, false, null], unread(43, 300),
-                [44, 400, true, false, null], unread(45, 50)], "settle": 2800, "observe": true},
+                [44, 400, true, false, null], unread(45, 50)], "holes": 5, "settle": 600, "observe": true},
             {"network": "connecting", "settle": 600, "observe": true},
             {"network": "updating", "settle": 600, "observe": true},
             {"network": "online", "await": 3, "settle": 600, "observe": true},
@@ -186,9 +186,9 @@ fn an_additional_chat_goes_first_until_its_last_handle_is_released() {
     let actual = run(json!({
         "users": [41, 42, 43, 50],
         "steps": [
-            {"items": [unread(41, 400), unread(42, 300), unread(43, 200)], "settle": 2800},
+            {"items": [unread(41, 400), unread(42, 300), unread(43, 200)], "holes": 3},
             {"add": ["first", 50], "settle": 100},
-            {"add": ["second", 50], "settle": 2800},
+            {"add": ["second", 50], "holes": 4},
             {"network": "online", "await": 3, "settle": 600, "observe": true},
             {"release": "first", "settle": 2800, "observe": true},
             {"release": "second", "await": 4, "settle": 2800, "observe": true},
@@ -216,7 +216,7 @@ fn a_listed_chat_made_additional_after_it_was_added_keeps_its_old_priority() {
         "users": [41, 42, 43, 44],
         "steps": [
             {"add": ["pin", 44], "settle": 100},
-            {"items": items, "settle": 2800},
+            {"items": items, "holes": 4},
             {"network": "online", "await": 3, "settle": 600, "observe": true},
         ],
     }));
@@ -227,7 +227,7 @@ fn a_listed_chat_made_additional_after_it_was_added_keeps_its_old_priority() {
     let late = run(json!({
         "users": [41, 42, 43, 44],
         "steps": [
-            {"items": items, "settle": 2800},
+            {"items": items, "holes": 4},
             {"add": ["pin", 44], "settle": 2800},
             {"network": "online", "await": 3, "settle": 600, "observe": true},
         ],
@@ -245,13 +245,17 @@ fn reordered(core: bool) -> Value {
         unread(43, 200),
         unread(44, 999)
     ]);
+    let mut updating = json!({"network": "updating", "settle": 1200, "observe": true});
+    if core {
+        updating["await"] = json!(3);
+    }
     run(json!({
         "core": core,
         "users": [41, 42, 43, 44, 45],
         "steps": [
-            {"items": [unread(41, 400), unread(42, 300), unread(43, 200), muted(44, 100)], "settle": 2800},
-            {"items": raised, "settle": 2800, "observe": true},
-            {"network": "updating", "settle": 1200, "observe": true},
+            {"items": [unread(41, 400), unread(42, 300), unread(43, 200), muted(44, 100)], "holes": 4},
+            {"items": raised, "holes": 5, "observe": true},
+            updating,
             {"network": "online", "await": 3, "settle": 1200, "observe": true},
             {"items": [unread(42, 300), unread(43, 200), unread(44, 999), muted(45, 1)],
                 "await": 4, "settle": 2800, "observe": true},
@@ -300,9 +304,12 @@ fn media_after_the_read_mark_is_listed_with_the_lowest_priority_chat_first() {
         "closed": [[41, 1, 20], [42, 1, 20]],
         "read": [[41, 5, 4], [42, 2, 1]],
         "steps": [
-            {"items": [unread(41, 100), muted(42, 200)], "settle": 2800, "observe": true},
+            {"items": [unread(41, 100), muted(42, 200)], "holes": 2,
+                "awaitMedia": [[42, 2], [42, 3], [41, 5], [41, 6], [41, 8]], "observe": true},
             {"network": "online", "await": 2, "settle": 600, "observe": true},
-            {"delete": [41, 6], "settle": 600, "observe": true},
+            {"items": [unread(41, 100), [42, 200, true, true, null]], "holes": 3, "observe": true},
+            {"delete": [41, 6], "awaitMedia": [[42, 2], [42, 3], [41, 5], [41, 8], [41, 9]],
+                "settle": 600, "observe": true},
         ],
     }));
     let media = json!([
@@ -314,11 +321,12 @@ fn media_after_the_read_mark_is_listed_with_the_lowest_priority_chat_first() {
     ]);
     assert_eq!(actual["observations"][0]["media"], media);
     assert_eq!(actual["observations"][1]["media"], media);
+    assert_eq!(actual["observations"][2]["media"], media);
     assert_eq!(
-        actual["observations"][2]["media"],
+        actual["observations"][3]["media"],
         json!([
-            [42, 2, false, true, false, null],
-            [42, 3, false, true, false, null],
+            [42, 2, true, true, false, null],
+            [42, 3, true, true, false, null],
             [41, 5, true, false, false, null],
             [41, 8, true, false, false, null],
             [41, 9, true, false, false, null],
@@ -333,6 +341,7 @@ fn media_after_the_read_mark_is_listed_with_the_lowest_priority_chat_first() {
                 history(42, 20, -60, MAX, 20)
             ]),
             json!([]),
+            json!([]),
         ]
     );
 }
@@ -342,9 +351,15 @@ fn a_thread_item_fills_the_threads_own_history() {
     let actual = run(json!({
         "users": [41],
         "steps": [
-            {"items": [[41, 500, false, true, 7]], "settle": 2800},
+            {"items": [[41, 500, false, true, 7]], "holes": 1},
             {"network": "online", "await": 1, "settle": 600, "observe": true},
         ],
     }));
     assert_eq!(requests(&actual), vec![json!([replies(41, 7)])]);
+    let logged = actual["logged"].as_array().unwrap();
+    assert_eq!(logged.len(), 1);
+    let line = logged[0].as_str().unwrap();
+    assert!(line.starts_with("update from nil to Optional((preloadIndex: index: Optional("));
+    assert!(line.contains(", hasUnread: true, isMuted: false, isPriority: false, hole: "));
+    assert!(line.ends_with("), isUpdated: true"));
 }

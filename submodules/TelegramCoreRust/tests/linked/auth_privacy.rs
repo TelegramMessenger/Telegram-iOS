@@ -316,17 +316,20 @@ fn global_settings_refresh_ignores_errors_and_stores_the_server_flags() {
         ["global"],
         ["stored"],
         ["global"],
+        ["stored"],
+        ["global"],
         ["stored"]
     ]);
     let stored = json!([[false, true, false, true, "premium", 10, false], null]);
     let paid = json!([[false, false, false, false, 9, 0, true], null]);
-    let trace = json!([true, [null, null], true, stored, true, paid]);
+    let open = json!([[false, false, false, false, "everybody", 0, false], null]);
+    let trace = json!([true, [null, null], true, stored, true, paid, true, open]);
     let request = words(&[0xeb2b4cf6]);
     check(vec![case(
-        json!({(GLOBAL):["GLOBAL_PRIVACY_FIXTURE", global((1 << 1) | (1 << 3) | (1 << 4) | (1 << 6), None, Some(10)), global((1 << 4) | (1 << 5) | (1 << 7), Some(9), None)]}),
+        json!({(GLOBAL):["GLOBAL_PRIVACY_FIXTURE", global((1 << 1) | (1 << 3) | (1 << 4) | (1 << 6), None, Some(10)), global((1 << 4) | (1 << 5) | (1 << 7), Some(9), None), global(0, None, None)]}),
         actions,
         trace,
-        json!({(GLOBAL):[request.clone(), request.clone(), request]}),
+        json!({(GLOBAL):vec![request; 4]}),
     )]);
 }
 
@@ -542,7 +545,7 @@ fn blocking_updates_cached_user_flags_only_after_a_reply() {
     let block = |flags: u32, peer: Bytes| [words(&[0x74cf44fe, flags]), peer].concat();
     let unblock = |flags: u32, peer: Bytes| [words(&[0xb550d328, flags]), peer].concat();
     let actions = json!([
-        ["peers", [[0, 11], [1, 22]]],
+        ["peers", [[0, 11], [1, 22], [0, 33]]],
         ["cached", [0, 11]],
         ["block", [0, 11], true],
         ["cached", [0, 11]],
@@ -561,7 +564,9 @@ fn blocking_updates_cached_user_flags_only_after_a_reply() {
         ["cached", [0, 99]],
         ["block", [0, 11], true],
         ["blockStories", [0, 11], true],
-        ["cached", [0, 11]]
+        ["cached", [0, 11]],
+        ["blockStories", [0, 33], true],
+        ["cached", [0, 33]]
     ]);
     let trace = json!([
         null,
@@ -582,13 +587,15 @@ fn blocking_updates_cached_user_flags_only_after_a_reply() {
         null,
         true,
         true,
-        [false, false]
+        [false, false],
+        true,
+        [false, true]
     ]);
     let ann = input_peer_user(11);
     let club = [words(&[0x35a95cb9]), long(22)].concat();
     check(vec![case(
         json!({
-            (BLOCK): [yes(), yes(), no(), "BLOCK_FIXTURE", "BLOCK_STORIES_FIXTURE"],
+            (BLOCK): [yes(), yes(), no(), "BLOCK_FIXTURE", "BLOCK_STORIES_FIXTURE", yes()],
             (UNBLOCK): [yes(), yes(), yes()]
         }),
         actions,
@@ -599,7 +606,8 @@ fn blocking_updates_cached_user_flags_only_after_a_reply() {
                 block(1, ann.clone()),
                 block(0, club.clone()),
                 block(0, ann.clone()),
-                block(1, ann.clone())
+                block(1, ann.clone()),
+                block(1, input_peer_user(33))
             ],
             (UNBLOCK): [unblock(0, ann.clone()), unblock(1, ann), unblock(1, club)]
         }),

@@ -111,10 +111,13 @@ fn messages(list: &[Vec<u8>]) -> Vec<u8> {
     ])
 }
 fn channel_messages(list: &[Vec<u8>]) -> Vec<u8> {
+    channel_messages_with_topics(list, &[])
+}
+fn channel_messages_with_topics(list: &[Vec<u8>], topics: &[Vec<u8>]) -> Vec<u8> {
     join(&[
         w(&[0xc776ba4e, 0, 50, list.len() as u32]),
         vector(list),
-        vector(&[]),
+        vector(topics),
         vector(&[]),
         vector(&[]),
     ])
@@ -472,7 +475,7 @@ fn a_direct_messages_topic_is_asked_as_a_saved_dialog() {
     ]);
     let answer = join(&[
         w(&[0xf83ae221]),
-        vector(&[dialog]),
+        vector(&[w_saved_dialog(), dialog]),
         vector(&[top]),
         vector(&[]),
         vector(&[user(200)]),
@@ -496,6 +499,338 @@ fn a_direct_messages_topic_is_asked_as_a_saved_dialog() {
                 w(&[0x6f6f9c96, 2, 0x27bcbbfc, a, b, 1, 0]),
                 vector(&[input_user(200)])
             ])]}),
+        ]
+    );
+}
+
+fn w_saved_dialog() -> Vec<u8> {
+    join(&[w(&[0xbd87cb6c, 0]), peer_user(200), w(&[1])])
+}
+fn reply_message(id: u32, to: u32, body: &str) -> Vec<u8> {
+    join(&[
+        w(&[0xf901a47e, (1 << 3) | (1 << 8), 0, id]),
+        peer_user(200),
+        peer_user(200),
+        w(&[0xddb5ab75, 1 << 4, to]),
+        w(&[T + 1]),
+        text(body),
+    ])
+}
+fn story_message(id: u32, story: u32) -> Vec<u8> {
+    join(&[
+        w(&[0xf901a47e, (1 << 8) | (1 << 9), 0, id]),
+        peer_user(200),
+        peer_user(200),
+        w(&[T + 1]),
+        text("s"),
+        w(&[0x68cb6283, 0]),
+        peer_user(200),
+        w(&[story]),
+    ])
+}
+fn update_list(list: &[Vec<u8>]) -> Vec<u8> {
+    join(&[
+        w(&[0x74ae4240]),
+        vector(list),
+        vector(&[user(200)]),
+        vector(&[]),
+        w(&[T + 1, 0]),
+    ])
+}
+fn new_message_at(message: Vec<u8>, pts: u32) -> Vec<u8> {
+    join(&[w(&[0x1f2b0afd]), message, w(&[pts, 1])])
+}
+fn edit_message_at(message: Vec<u8>, pts: u32) -> Vec<u8> {
+    join(&[w(&[0xe40370a3]), message, w(&[pts, 1])])
+}
+fn contact_story(id: u32) -> Vec<u8> {
+    join(&[
+        w(&[0x16a4b93c, 0, id, T, T + 86400, 0x70322949]),
+        text("1"),
+        text("a"),
+        text(""),
+        text(""),
+        w(&[0, 0]),
+    ])
+}
+fn story_answer(list: &[Vec<u8>]) -> Vec<u8> {
+    join(&[
+        w(&[0x63c3dd0a, 0, list.len() as u32]),
+        vector(list),
+        vector(&[]),
+        vector(&[user(200)]),
+    ])
+}
+fn held(bytes: Vec<u8>, gate: &str) -> Value {
+    json!({ "ok": bytes, "gate": gate })
+}
+
+#[test]
+fn an_edit_of_a_waiting_source_registers_nothing_twice_and_raises_its_visibility() {
+    let result = launched(
+        json!({ MESSAGES: [gated(messages(&[private_message(5, "target")]))] }),
+        vec![],
+        vec![
+            json!(["push", updates(new_message(reply_message(10, 5, "reply")))]),
+            json!(["wait", MESSAGES, 1]),
+            json!(["refItems"]),
+            json!([
+                "push",
+                update_list(&[edit_message_at(reply_message(10, 5, "edited"), 102)])
+            ]),
+            json!(["waitText", ALICE, 10, "edited"]),
+            json!(["refItems"]),
+            json!([
+                "push",
+                update_list(&[edit_message_at(reply_message(10, 5, "again"), 103)])
+            ]),
+            json!(["waitText", ALICE, 10, "again"]),
+            json!(["refItems"]),
+            json!(["release", "answer"]),
+            json!(["waitRefItems", 0]),
+            json!(["requests", [MESSAGES]]),
+        ],
+    );
+    assert_eq!(
+        result,
+        vec![
+            json!([[0, ALICE, ALICE, 10, 5, ALICE, false]]),
+            json!([[0, ALICE, ALICE, 10, 5, ALICE, true]]),
+            json!([[0, ALICE, ALICE, 10, 5, ALICE, true]]),
+            json!({MESSAGES: [get_messages(reply_to_ids(&[10]))]}),
+        ]
+    );
+}
+
+#[test]
+fn a_sliced_answer_stores_its_target_and_a_not_modified_one_settles_with_nothing() {
+    let slice = join(&[
+        w(&[0x5f206716, 0, 1]),
+        vector(&[private_message(8, "eight")]),
+        vector(&[]),
+        vector(&[]),
+        vector(&[user(200)]),
+    ]);
+    let result = launched(
+        json!({ MESSAGES: [ok(slice), ok(w(&[0x74535f21, 0]))] }),
+        vec![],
+        vec![
+            json!(["seedRefs", [[1, ALICE, ALICE, 1, 8, ALICE, false]]]),
+            json!(["waitRefItems", 0]),
+            json!(["seedRefs", [[1, ALICE, ALICE, 1, 9, ALICE, false]]]),
+            json!(["waitRefItems", 0]),
+            json!(["messages", ALICE]),
+            json!(["requests", [MESSAGES]]),
+        ],
+    );
+    assert_eq!(
+        result,
+        vec![
+            json!([[8, "eight", T, 68, 0]]),
+            json!({MESSAGES: [get_messages(message_ids(&[8])), get_messages(message_ids(&[9]))]}),
+        ]
+    );
+}
+
+#[test]
+fn channels_stories_and_topics_of_unusable_peers_wait_without_a_request() {
+    let result = launched(
+        json!({}),
+        vec![json!(["channel", [2, 600], {"noHash": true}])],
+        vec![
+            json!([
+                "seedRefs",
+                [
+                    [1, [2, 600], [2, 600], 1, 9, [2, 600], false],
+                    [2, [0, 778], ALICE, 1, 3, [0, 778], false]
+                ]
+            ]),
+            json!(["seedThreadInfos", [[[2, 999], 7, false]]]),
+            json!(["pause"]),
+            json!(["refItems"]),
+            json!(["threadInfos"]),
+            json!(["requests", [CHANNEL_MESSAGES, STORIES, TOPICS_BY_ID]]),
+        ],
+    );
+    assert_eq!(
+        result,
+        vec![
+            json!([
+                [1, [2, 600], [2, 600], 1, 9, [2, 600], false],
+                [2, [0, 778], ALICE, 1, 3, [0, 778], false]
+            ]),
+            json!([[[2, 999], 7, false]]),
+            json!({CHANNEL_MESSAGES: [], STORIES: [], TOPICS_BY_ID: []}),
+        ]
+    );
+}
+
+#[test]
+fn a_channel_answer_stores_the_topic_of_its_target_with_the_message() {
+    let target = join(&[
+        w(&[0xf901a47e, (1 << 3) | (1 << 14), 0, 9]),
+        peer_channel(300),
+        w(&[0xddb5ab75, (1 << 3) | (1 << 4), 7, T]),
+        text("in topic"),
+    ]);
+    let answer = channel_messages_with_topics(&[target], &[forum_topic(7, "seven")]);
+    let result = launched(
+        json!({ CHANNEL_MESSAGES: [ok(answer)] }),
+        vec![json!(["megagroup", CHANNEL, {"pts": 50, "forum": true}])],
+        vec![
+            json!(["seedRefs", [[1, CHANNEL, CHANNEL, 1, 9, CHANNEL, false]]]),
+            json!(["waitRefItems", 0]),
+            json!(["messages", CHANNEL]),
+            json!(["threadTitle", CHANNEL, 7]),
+            json!(["requests", [CHANNEL_MESSAGES]]),
+        ],
+    );
+    assert_eq!(
+        result,
+        vec![
+            json!([[9, "in topic", T, 68, 0]]),
+            json!("seven"),
+            json!({CHANNEL_MESSAGES: [get_channel_messages(message_ids(&[9]))]}),
+        ]
+    );
+}
+
+#[test]
+fn a_stored_or_known_missing_story_is_not_registered_again() {
+    let stories = story_answer(&[w(&[0x51e6ee4f, 3]), contact_story(4)]);
+    let result = launched(
+        json!({ STORIES: [ok(stories)] }),
+        vec![],
+        vec![
+            json!([
+                "seedRefs",
+                [
+                    [2, ALICE, ALICE, 1, 3, ALICE, false],
+                    [2, ALICE, ALICE, 1, 4, ALICE, false]
+                ]
+            ]),
+            json!(["waitRefItems", 0]),
+            json!([
+                "push",
+                update_list(&[
+                    new_message_at(story_message(10, 3), 101),
+                    new_message_at(story_message(11, 4), 102)
+                ])
+            ]),
+            json!(["waitText", ALICE, 11, "s"]),
+            json!(["refItems"]),
+            json!(["requests", [STORIES]]),
+        ],
+    );
+    assert_eq!(
+        result,
+        vec![
+            json!([]),
+            json!({STORIES: [join(&[w(&[0x5774ca74]), input_user(200), ints(&[3, 4])])]}),
+        ]
+    );
+}
+
+#[test]
+fn a_source_keeps_loading_until_its_last_reference_settles() {
+    let message = join(&[
+        w(&[0xf901a47e, (1 << 3) | (1 << 8) | (1 << 9), 0, 10]),
+        peer_user(200),
+        peer_user(200),
+        w(&[0xddb5ab75, 1 << 4, 5]),
+        w(&[T + 1]),
+        text("both"),
+        w(&[0x68cb6283, 0]),
+        peer_user(200),
+        w(&[3]),
+    ]);
+    let result = launched(
+        json!({
+            MESSAGES: [ok(messages(&[private_message(5, "target")]))],
+            STORIES: [held(story_answer(&[contact_story(3)]), "story")]
+        }),
+        vec![],
+        vec![
+            json!(["references"]),
+            json!(["push", updates(new_message(message))]),
+            json!(["wait", STORIES, 1]),
+            json!(["waitRefItems", 1]),
+            json!(["refItems"]),
+            json!(["loading", ALICE, 10]),
+            json!(["release", "story"]),
+            json!(["waitRefItems", 0]),
+            json!(["pause"]),
+            json!(["loading", ALICE, 10]),
+        ],
+    );
+    assert_eq!(
+        result,
+        vec![
+            json!([[2, ALICE, ALICE, 10, 3, ALICE, false]]),
+            json!(true),
+            json!(false),
+        ]
+    );
+}
+
+#[test]
+fn an_answer_too_old_to_store_is_asked_again() {
+    let answer = messages(&[private_message(8, "eight")]);
+    let result = launched(
+        json!({ MESSAGES: [held(answer.clone(), "old"), held(answer, "fresh")] }),
+        vec![],
+        vec![
+            json!(["answerAge", -1.0]),
+            json!(["seedRefs", [[1, ALICE, ALICE, 1, 8, ALICE, false]]]),
+            json!(["wait", MESSAGES, 1]),
+            json!(["release", "old"]),
+            json!(["wait", MESSAGES, 2]),
+            json!(["messages", ALICE]),
+            json!(["refItems"]),
+            json!(["answerAge", null]),
+            json!(["release", "fresh"]),
+            json!(["waitRefItems", 0]),
+            json!(["messages", ALICE]),
+        ],
+    );
+    assert_eq!(
+        result,
+        vec![
+            json!([]),
+            json!([[1, ALICE, ALICE, 1, 8, ALICE, false]]),
+            json!([[8, "eight", T, 68, 0]]),
+        ]
+    );
+}
+
+#[test]
+fn a_source_deleted_or_edited_in_its_own_batch_registers_at_most_once() {
+    let delete = join(&[w(&[0xa20db0e5]), ints(&[10]), w(&[102, 1])]);
+    let result = launched(
+        json!({ MESSAGES: [gated(messages(&[private_message(6, "six")]))] }),
+        vec![],
+        vec![
+            json!([
+                "push",
+                update_list(&[
+                    new_message_at(reply_message(10, 5, "gone"), 101),
+                    delete,
+                    new_message_at(reply_message(11, 6, "new"), 103),
+                    edit_message_at(reply_message(11, 6, "edited"), 104)
+                ])
+            ]),
+            json!(["wait", MESSAGES, 1]),
+            json!(["refItems"]),
+            json!(["release", "answer"]),
+            json!(["waitRefItems", 0]),
+            json!(["requests", [MESSAGES]]),
+        ],
+    );
+    assert_eq!(
+        result,
+        vec![
+            json!([[0, ALICE, ALICE, 11, 6, ALICE, false]]),
+            json!({MESSAGES: [get_messages(reply_to_ids(&[11]))]}),
         ]
     );
 }

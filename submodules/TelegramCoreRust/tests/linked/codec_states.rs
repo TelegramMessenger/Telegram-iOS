@@ -336,9 +336,12 @@ fn logging_settings_redact_unless_told_otherwise() {
     assert_eq!(
         out["probe"][0],
         json!([
-            hex(&logging(1, 0, 1)),
-            hex(&logging(0, 1, 1)),
-            hex(&logging(0, 0, 0))
+            [true, false, false, false],
+            [
+                hex(&logging(1, 0, 1)),
+                hex(&logging(0, 1, 1)),
+                hex(&logging(0, 0, 0))
+            ]
         ])
     );
 }
@@ -371,8 +374,10 @@ fn wallpapers(items: &[&[u8]]) -> Rec {
 #[test]
 fn wallpaper_lists_nest_each_wallpaper_as_data() {
     let both = wallpapers(&[&color(), &emoticon()]);
-    let out = run("wallpapers", &[both.clone(), vec![]], &["bytes"]);
+    let out = run("wallpapers", &[both.clone(), vec![]], &["bytes", "probe"]);
     assert_eq!(out["bytes"], json!([hex(&both), null]));
+    let none = hex(&vec![("wallpapers", ia(&[]))]);
+    assert_eq!(out["probe"], json!([[false, none], null]));
 }
 
 #[test]
@@ -384,5 +389,141 @@ fn updating_wallpapers_appends_to_the_stored_list() {
             root("WallpapersState", wallpapers(&[&color()])),
             root("WallpapersState", wallpapers(&[&color(), &emoticon()]))
         ])
+    );
+}
+
+#[test]
+fn emoji_keywords_compare_their_place_word_and_keys() {
+    let keyword = vec![
+        ("i.n", i(1)),
+        ("i.i", l(2)),
+        ("c", l(3)),
+        ("k", s("k")),
+        ("e", sa(&["e"])),
+        ("s", da(&[&[4]])),
+    ];
+    let records = [
+        keyword.clone(),
+        keyword.clone(),
+        with(&keyword, "i.n", i(5)),
+        with(&keyword, "c", l(5)),
+        with(&keyword, "k", s("x")),
+        with(&keyword, "e", sa(&[])),
+        with(&keyword, "s", da(&[])),
+    ];
+    let out = run("keyword", &records, &["bytes", "matrix"]);
+    assert_eq!(out["bytes"], hexes(&records));
+    assert_eq!(
+        out["matrix"],
+        json!(["1100000", "1100000", "0010000", "0001000", "0000100", "0000010", "0000001"])
+    );
+}
+
+#[test]
+fn a_chat_is_dated_by_the_later_of_its_text_and_media_drafts() {
+    let out = call(json!({"drafts": [[20, 10], [10, 20], [15, 15], [30, null]]}));
+    assert_eq!(out, json!([20, 20, 15, 30]));
+}
+
+#[test]
+fn suggested_languages_compare_code_and_seen_state() {
+    let entry = |code: &str, seen: i32| vec![("lc", s(code)), ("s", i(seen))];
+    let records = [
+        entry("de", 0),
+        entry("de", 0),
+        entry("fr", 0),
+        entry("de", 1),
+    ];
+    let out = run("suggested", &records, &["bytes", "probe"]);
+    assert_eq!(out["bytes"], hexes(&records));
+    assert_eq!(out["probe"][0], json!([true, true, false, false]));
+}
+
+#[test]
+fn password_tokens_compare_token_expiry_and_biometrics() {
+    let token = |bytes: &[u8], until: i32, biometrics: i32| {
+        vec![("t", d(bytes)), ("d", i(until)), ("b", i(biometrics))]
+    };
+    let records = [
+        token(&[1], 5, 0),
+        token(&[1], 5, 0),
+        token(&[2], 5, 0),
+        token(&[1], 6, 0),
+        token(&[1], 5, 1),
+    ];
+    let out = run("twoStepToken", &records, &["bytes", "matrix"]);
+    assert_eq!(out["bytes"], hexes(&records));
+    assert_eq!(
+        out["matrix"],
+        json!(["11000", "11000", "00100", "00010", "00001"])
+    );
+}
+
+fn chosen_theme(slug: &str) -> Rec {
+    let theme = vec![
+        ("id", l(1)),
+        ("accessHash", l(2)),
+        ("slug", s(slug)),
+        ("emoticon", s("e")),
+        ("title", s("t")),
+        ("file", V::Nil),
+        ("isCreator", i(1)),
+        ("isDefault", i(0)),
+        ("installCount", i(5)),
+    ];
+    vec![("t", o("TelegramThemeNativeCodable", theme))]
+}
+
+#[test]
+fn the_current_theme_is_compared_by_its_content() {
+    let records = [
+        vec![],
+        vec![("t", V::Nil)],
+        chosen_theme("s"),
+        chosen_theme("s"),
+        chosen_theme("x"),
+    ];
+    let out = run("currentTheme", &records, &["matrix"]);
+    assert_eq!(
+        out["matrix"],
+        json!(["11000", "11000", "00110", "00110", "00001"])
+    );
+}
+
+#[test]
+fn poll_options_differ_by_their_attached_media() {
+    let option = |media: V| {
+        vec![
+            ("t", s("a")),
+            ("et", oa(vec![])),
+            ("i", d(&[1])),
+            ("md", media),
+            ("d", V::Nil),
+            ("ab", V::Nil),
+        ]
+    };
+    let image = |id: i64| option(o("TelegramMediaImage", image_record(id)));
+    let records = [image(1), image(1), image(2), option(V::Nil)];
+    let out = run("pollOption", &records, &["bytes", "matrix"]);
+    assert_eq!(out["bytes"], hexes(&records));
+    assert_eq!(out["matrix"], json!(["1100", "1100", "0010", "0001"]));
+}
+
+#[test]
+fn a_channel_never_equals_another_kind_of_peer() {
+    let out = run("channel", &[vec![]], &["probe"]);
+    assert_eq!(out["probe"], json!([false]));
+}
+
+#[test]
+fn a_peer_keeps_one_pending_story_synchronization() {
+    assert_eq!(call(json!({"stories":true})), json!([1, 1]));
+}
+
+#[test]
+fn a_group_state_version_stores_its_index() {
+    assert_eq!(
+        call(json!({"versionIndex":5})),
+        hex(&vec![("p", i(5))]).as_str()
     );
 }

@@ -431,8 +431,17 @@ fn answers_too_old_to_store_or_failed_write_nothing() {
         ]},
         "methods": METHODS,
         "steps": [
-            awaiting(awaiting(view(1, NEWS), "stale", json!(true)), "quiet", json!(0.3)),
-            awaiting(view(2, QUIET), "quiet", json!(0.3)),
+            awaiting(
+                awaiting(
+                    awaiting(view(1, NEWS), "stale", json!(true)),
+                    "await", json!({(HISTORY): 1}),
+                ),
+                "quiet", json!(1.5),
+            ),
+            awaiting(
+                awaiting(view(2, QUIET), "await", json!({(HISTORY): 2})),
+                "quiet", json!(0.3),
+            ),
         ],
         "watch": [NEWS, QUIET],
     }));

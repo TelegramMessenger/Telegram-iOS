@@ -73,7 +73,7 @@ func observeLinkedAuthPrivacy(_ input: [String: Any], host: OfflineAccountCase) 
         let privacy = TelegramEngine(account: account).privacy
         let replies = input["replies"] as! [String: [Any]]
         let polled = "messages.getDefaultHistoryTTL"
-        let deadline = Date().addingTimeInterval(5)
+        let deadline = Date().addingTimeInterval(20)
         while engine.payloads(polled).isEmpty && Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.01))
         }

@@ -3,8 +3,25 @@ import Foundation
 import XCTest
 @testable import TelegramCore
 
+final class OfflineWebProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool {
+        ["http", "https"].contains(request.url?.scheme?.lowercased() ?? "")
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
+
+    override func stopLoading() {}
+}
+
 final class RustReferenceBridge: OfflineAccountCase {
     func testExchange() throws {
+        URLProtocol.registerClass(OfflineWebProtocol.self)
         let env = ProcessInfo.processInfo.environment
         guard let path = env["TELEGRAM_CORE_EXCHANGE"], let suite = env["TELEGRAM_CORE_SUITE"] else {
             throw CocoaError(.fileReadNoSuchFile)
@@ -16,6 +33,198 @@ final class RustReferenceBridge: OfflineAccountCase {
         }
         let observe: ([String: Any]) throws -> Any
         switch suite {
+        case "linked-r8_account": observe = { try observeLinkedR8Account($0, host: self) }
+        case "linked-z9_transcription": observe = { try observeLinkedZ9Transcription($0, host: self) }
+        case "linked-z8d_secureid_text": observe = { try observeLinkedZ8dSecureidText($0, host: self) }
+        case "linked-z8d_secret_keys": observe = { try observeLinkedZ8dSecretKeys($0, host: self) }
+        case "linked-z8c_sticker_attached": observe = { try observeLinkedZ8cStickerAttached($0, host: self) }
+        case "linked-z8b_wallet_payments": observe = { try observeLinkedZ8bWalletPayments($0, host: self) }
+        case "linked-z8b_secureid_import": observe = { try observeLinkedZ8bSecureidImport($0, host: self) }
+        case "linked-z8b_resources_mac": observe = { try observeLinkedZ8bResourcesMac($0, host: self) }
+        case "linked-z8_web_forum": observe = { try observeLinkedZ8WebForum($0, host: self) }
+        case "linked-z8_stickers": observe = { try observeLinkedZ8Stickers($0, host: self) }
+        case "linked-z8_media_key": observe = { try observeLinkedZ8MediaKey($0, host: self) }
+        case "linked-z8_device_preview": observe = { try observeLinkedZ8DevicePreview($0, host: self) }
+        case "linked-z8_cloud_tokens": observe = { try observeLinkedZ8CloudTokens($0, host: self) }
+        case "linked-z8_acct_data_contacts": observe = { try observeLinkedZ8AcctDataContacts($0, host: self) }
+        case "linked-z8_account_runtime": observe = { try observeLinkedZ8AccountRuntime($0, host: self) }
+        case "linked-z8_account_notices": observe = { try observeLinkedZ8AccountNotices($0, host: self) }
+        case "linked-z7d_messages_data": observe = { try observeLinkedZ7dMessagesData($0, host: self) }
+        case "linked-z7_peers_b": observe = { try observeLinkedZ7PeersB($0, host: self) }
+        case "linked-z7_peers_a": observe = { try observeLinkedZ7PeersA($0, host: self) }
+        case "linked-z7_filters": observe = { try observeLinkedZ7Filters($0, host: self) }
+        case "linked-z7_calls": observe = { try observeLinkedZ7Calls($0, host: self) }
+        case "linked-z7_bot_info": observe = { try observeLinkedZ7BotInfo($0, host: self) }
+        case "linked-z6_postbox_codecs": observe = { try observeLinkedZ6PostboxCodecs($0, host: self) }
+        case "linked-z6_codecs": observe = observeLinkedZ6Codecs
+        case "linked-z5t_values": observe = observeLinkedZ5tValues
+        case "linked-z5t_eviction": observe = { try observeLinkedZ5tEviction($0, host: self) }
+        case "linked-z5t_clocks": observe = observeLinkedZ5tClocks
+        case "linked-z5s_sim_released": observe = { try observeLinkedZ5sSimReleased($0, host: self) }
+        case "linked-z5s_sim_debug": observe = { try observeLinkedZ5sSimDebug($0, host: self) }
+        case "linked-z5n_simbind": observe = { try observeLinkedZ5nSimBind($0, host: self) }
+        case "linked-z5n_revalidate": observe = { try observeLinkedZ5nRevalidate($0, host: self) }
+        case "linked-z5n_misc": observe = { try observeLinkedZ5nMisc($0, host: self) }
+        case "linked-z5n_fetch": observe = { try observeLinkedZ5nFetch($0, host: self) }
+        case "linked-z5m_upload": observe = { try observeLinkedZ5mUpload($0, host: self) }
+        case "linked-z5m_shaped": observe = { try observeLinkedZ5mShaped($0, host: self) }
+        case "linked-z5m_manager": observe = { try observeLinkedZ5mManager($0, host: self) }
+        case "linked-z5m_fetch": observe = { try observeLinkedZ5mFetch($0, host: self) }
+        case "linked-z5m_backup": observe = { try observeLinkedZ5mBackup($0, host: self) }
+        case "linked-z5_uploaded_content": observe = { try observeLinkedZ5UploadedContent($0, host: self) }
+        case "linked-z5_standalone": observe = { try observeLinkedZ5Standalone($0, host: self) }
+        case "linked-z5_enqueue_edit": observe = { try observeLinkedZ5EnqueueEdit($0, host: self) }
+        case "linked-z4b_release": observe = { try observeLinkedZ4bRelease($0, host: self) }
+        case "linked-z4b_edges": observe = { try observeLinkedZ4bEdges($0, host: self) }
+        case "linked-z4_stories_threads": observe = { try observeLinkedZ4StoriesThreads($0, host: self) }
+        case "linked-z4_sparse": observe = { try observeLinkedZ4Sparse($0, host: self) }
+        case "linked-z4_read_pin_load": observe = { try observeLinkedZ4ReadPinLoad($0, host: self) }
+        case "linked-z4_msg_edges": observe = { try observeLinkedZ4MsgEdges($0, host: self) }
+        case "linked-z4_live_counters": observe = { try observeLinkedZ4LiveCounters($0, host: self) }
+        case "linked-z4_ephemeral_consume": observe = { try observeLinkedZ4EphemeralConsume($0, host: self) }
+        case "linked-z4_engine_misc": observe = { try observeLinkedZ4EngineMisc($0, host: self) }
+        case "linked-z3e_transcription_wait": observe = { try observeLinkedZ3eTranscriptionWait($0, host: self) }
+        case "linked-z3e_telemetry_wait": observe = { try observeLinkedZ3eTelemetryWait($0, host: self) }
+        case "linked-z3e_stories_wait": observe = { try observeLinkedZ3eStoriesWait($0, host: self) }
+        case "linked-z3e_contacts_wait": observe = { try observeLinkedZ3eContactsWait($0, host: self) }
+        case "linked-z3e_contacts": observe = { try observeLinkedZ3eContacts($0, host: self) }
+        case "linked-z3e_conference": observe = { try observeLinkedZ3eConference($0, host: self) }
+        case "linked-z3e_calls": observe = { try observeLinkedZ3eCalls($0, host: self) }
+        case "linked-z3c_released": observe = { try observeLinkedZ3cReleased($0, host: self) }
+        case "linked-z3b_state": observe = { try observeLinkedZ3bState($0, host: self) }
+        case "linked-z3b_ops": observe = { try observeLinkedZ3bOps($0, host: self) }
+        case "linked-z3b_managers": observe = { try observeLinkedZ3bManagers($0, host: self) }
+        case "linked-z3b_history": observe = { try observeLinkedZ3bHistory($0, host: self) }
+        case "linked-z3a_validation": observe = { try observeLinkedZ3aValidation($0, host: self) }
+        case "linked-z3a_state_mgr": observe = { try observeLinkedZ3aStateMgr($0, host: self) }
+        case "linked-z3a_secret_ops": observe = { try observeLinkedZ3aSecretOps($0, host: self) }
+        case "linked-z3a_read_state": observe = { try observeLinkedZ3aReadState($0, host: self) }
+        case "linked-z3a_pending": observe = { try observeLinkedZ3aPending($0, host: self) }
+        case "linked-z3a_managed_ops": observe = { try observeLinkedZ3aManagedOps($0, host: self) }
+        case "linked-z3a_holes": observe = { try observeLinkedZ3aHoles($0, host: self) }
+        case "linked-z3a_calls_contacts": observe = { try observeLinkedZ3aCallsContacts($0, host: self) }
+        case "linked-z3a_boost_tasks": observe = { try observeLinkedZ3aBoostTasks($0, host: self) }
+        case "linked-z2_resolve": observe = { try observeLinkedZ2Resolve($0, host: self) }
+        case "linked-z2_replay_state": observe = { try observeLinkedZ2ReplayState($0, host: self) }
+        case "linked-z2_replay_messages": observe = { try observeLinkedZ2ReplayMessages($0, host: self) }
+        case "linked-z2_interp_peers": observe = { try observeLinkedZ2InterpPeers($0, host: self) }
+        case "linked-z2_interp_channels": observe = { try observeLinkedZ2InterpChannels($0, host: self) }
+        case "linked-z1_host_gaps": observe = { try observeLinkedZ1HostGaps($0, host: self) }
+        case "linked-z1_exec_refs": observe = { try observeLinkedZ1ExecRefs($0, host: self) }
+        case "linked-z1_exec_misc": observe = { try observeLinkedZ1ExecMisc($0, host: self) }
+        case "linked-z1_exec_lists": observe = { try observeLinkedZ1ExecLists($0, host: self) }
+        case "linked-z1_exec_history": observe = { try observeLinkedZ1ExecHistory($0, host: self) }
+        case "linked-z1_exec_chan_acct": observe = { try observeLinkedZ1ExecChanAcct($0, host: self) }
+        case "linked-r9_leftovers": observe = observeLinkedR9Leftovers
+        case "linked-r8_values": observe = { try observeLinkedR8Values($0, host: self) }
+        case "linked-r8_release": observe = { try observeLinkedR8Release($0, host: self) }
+        case "linked-r7_viewing": observe = { try observeLinkedR7Viewing($0, host: self) }
+        case "linked-r7_peers": observe = { try observeLinkedR7Peers($0, host: self) }
+        case "linked-r7_folders": observe = { try observeLinkedR7Folders($0, host: self) }
+        case "linked-r7_calls": observe = { try observeLinkedR7Calls($0, host: self) }
+        case "linked-r5_secret_prime": observe = { try observeLinkedR5SecretPrime($0, host: self) }
+        case "linked-r5_review": observe = { try observeLinkedR5Review($0, host: self) }
+        case "linked-r2_replay": observe = { try observeLinkedR2Replay($0, host: self) }
+        case "linked-r2_release": observe = { try observeLinkedR2Release($0, host: self) }
+        case "linked-r2_operations": observe = { try observeLinkedR2Operations($0, host: self) }
+        case "linked-r2_history": observe = { try observeLinkedR2History($0, host: self) }
+        case "linked-r1b_host2": observe = { try observeLinkedR1bHost2($0, host: self) }
+        case "linked-r1a_teardown": observe = { try observeLinkedR1aTeardown($0, host: self) }
+        case "linked-r1a_released": observe = { try observeLinkedR1aReleased($0, host: self) }
+        case "linked-r1a_exec": observe = { try observeLinkedR1aExec($0, host: self) }
+        case "linked-viewmore_threads": observe = { try observeLinkedViewmoreThreads($0, host: self) }
+        case "linked-viewmore_released": observe = { try observeLinkedViewmoreReleased($0, host: self) }
+        case "linked-viewmore_refresh": observe = { try observeLinkedViewmoreRefresh($0, host: self) }
+        case "linked-viewmore_polling": observe = { try observeLinkedViewmorePolling($0, host: self) }
+        case "linked-viewmore_calls": observe = { try observeLinkedViewmoreCalls($0, host: self) }
+        case "linked-viewing_tracker_feed": observe = { try observeLinkedViewingTrackerFeed($0, host: self) }
+        case "linked-syncmore_threads": observe = { try observeLinkedSyncmoreThreads($0, host: self) }
+        case "linked-syncmore_snapshot": observe = { try observeLinkedSyncmoreSnapshot($0, host: self) }
+        case "linked-syncmore_coordinator": observe = { try observeLinkedSyncmoreCoordinator($0, host: self) }
+        case "linked-sync_replay_settings": observe = { try observeLinkedSyncReplaySettings($0, host: self) }
+        case "linked-sync_replay_resets": observe = { try observeLinkedSyncReplayResets($0, host: self) }
+        case "linked-sync_replay_recovery": observe = { try observeLinkedSyncReplayRecovery($0, host: self) }
+        case "linked-sync_replay_holes": observe = { try observeLinkedSyncReplayHoles($0, host: self) }
+        case "linked-story_more_viewers": observe = { try observeLinkedStoryMoreViewers($0, host: self) }
+        case "linked-story_more_state": observe = { try observeLinkedStoryMoreState($0, host: self) }
+        case "linked-story_more_previews": observe = { try observeLinkedStoryMorePreviews($0, host: self) }
+        case "linked-story_more_lists": observe = { try observeLinkedStoryMoreLists($0, host: self) }
+        case "linked-statemore_timeline": observe = observeLinkedStatemoreTimeline
+        case "linked-statemore_tally": observe = { try observeLinkedStatemoreTally($0, host: self) }
+        case "linked-statemore_premium": observe = { try observeLinkedStatemorePremium($0, host: self) }
+        case "linked-statemore_outbox": observe = { try observeLinkedStatemoreOutbox($0, host: self) }
+        case "linked-statemore_merge": observe = { try observeLinkedStatemoreMerge($0, host: self) }
+        case "linked-statemore_hub": observe = { try observeLinkedStatemoreHub($0, host: self) }
+        case "linked-statemore_fetch": observe = { try observeLinkedStatemoreFetch($0, host: self) }
+        case "linked-statemore_drafts": observe = { try observeLinkedStatemoreDrafts($0, host: self) }
+        case "linked-statemore_confirm": observe = { try observeLinkedStatemoreConfirm($0, host: self) }
+        case "linked-sendmore_webpage": observe = { try observeLinkedSendmoreWebpage($0, host: self) }
+        case "linked-sendmore_single": observe = { try observeLinkedSendmoreSingle($0, host: self) }
+        case "linked-sendmore_secret": observe = { try observeLinkedSendmoreSecret($0, host: self) }
+        case "linked-sendmore_reply": observe = { try observeLinkedSendmoreReply($0, host: self) }
+        case "linked-sendmore_ephemeral": observe = { try observeLinkedSendmoreEphemeral($0, host: self) }
+        case "linked-restmore_replay": observe = { try observeLinkedRestmoreReplay($0, host: self) }
+        case "linked-restmore_preupload": observe = { try observeLinkedRestmorePreupload($0, host: self) }
+        case "linked-restmore_fills": observe = { try observeLinkedRestmoreFills($0, host: self) }
+        case "linked-pendmore_secret": observe = { try observeLinkedPendmoreSecret($0, host: self) }
+        case "linked-pendmore_media": observe = { try observeLinkedPendmoreMedia($0, host: self) }
+        case "linked-pendmore_events": observe = { try observeLinkedPendmoreEvents($0, host: self) }
+        case "linked-pendmore_apply": observe = { try observeLinkedPendmoreApply($0, host: self) }
+        case "linked-pending_send_manager_topic": observe = { try observeLinkedPendingSendManagerTopic($0, host: self) }
+        case "linked-pending_send_manager_outcomes": observe = { try observeLinkedPendingSendManagerOutcomes($0, host: self) }
+        case "linked-pending_send_manager_flow": observe = { try observeLinkedPendingSendManagerFlow($0, host: self) }
+        case "linked-pending_send_manager": observe = { try observeLinkedPendingSendManager($0, host: self) }
+        case "linked-pending_send_content": observe = { try observeLinkedPendingSendContent($0, host: self) }
+        case "linked-peersmore_photos": observe = { try observeLinkedPeersmorePhotos($0, host: self) }
+        case "linked-pay_resale_released": observe = { try observeLinkedPayResaleReleased($0, host: self) }
+        case "linked-pay_profile_released": observe = { try observeLinkedPayProfileReleased($0, host: self) }
+        case "linked-pay_password": observe = { try observeLinkedPayPassword($0, host: self) }
+        case "linked-netmore_upload": observe = { try observeLinkedNetmoreUpload($0, host: self) }
+        case "linked-netmore_revalidate": observe = { try observeLinkedNetmoreRevalidate($0, host: self) }
+        case "linked-netmore_manager": observe = { try observeLinkedNetmoreManager($0, host: self) }
+        case "linked-netmore_legacy": observe = { try observeLinkedNetmoreLegacy($0, host: self) }
+        case "linked-netmore_fetch": observe = { try observeLinkedNetmoreFetch($0, host: self) }
+        case "linked-net_misc": observe = { try observeLinkedNetMisc($0, host: self) }
+        case "linked-net_gate": observe = observeLinkedNetGate
+        case "linked-net_backup": observe = observeLinkedNetBackup
+        case "linked-msgmore_web_view": observe = { try observeLinkedMsgmoreWebView($0, host: self) }
+        case "linked-msgmore_translate": observe = { try observeLinkedMsgmoreTranslate($0, host: self) }
+        case "linked-msgmore_search_pages": observe = { try observeLinkedMsgmoreSearchPages($0, host: self) }
+        case "linked-msgmore_search": observe = { try observeLinkedMsgmoreSearch($0, host: self) }
+        case "linked-msglast_values": observe = observeLinkedMsglastValues
+        case "linked-msglast_sparse": observe = { try observeLinkedMsglastSparse($0, host: self) }
+        case "linked-msglast_ephemeral": observe = { try observeLinkedMsglastEphemeral($0, host: self) }
+        case "linked-msglast_attach": observe = { try observeLinkedMsglastAttach($0, host: self) }
+        case "linked-msgfacade_text": observe = { try observeLinkedMsgfacadeText($0, host: self) }
+        case "linked-msgfacade_storyops": observe = { try observeLinkedMsgfacadeStoryops($0, host: self) }
+        case "linked-msgfacade_send": observe = { try observeLinkedMsgfacadeSend($0, host: self) }
+        case "linked-msgfacade_bots": observe = { try observeLinkedMsgfacadeBots($0, host: self) }
+        case "linked-msgfacade_ai": observe = { try observeLinkedMsgfacadeAi($0, host: self) }
+        case "linked-laste_sim": observe = { try observeLinkedLasteSim($0, host: self) }
+        case "linked-laste_crash": observe = { try observeLinkedLasteCrash($0, host: self) }
+        case "linked-lastb_account": observe = { try observeLinkedLastbAccount($0, host: self) }
+        case "linked-lasta_preupload": observe = { try observeLinkedLastaPreupload($0, host: self) }
+        case "linked-history_reset": observe = { try observeLinkedHistoryReset($0, host: self) }
+        case "linked-history_more_fill": observe = { try observeLinkedHistoryMoreFill($0, host: self) }
+        case "linked-history_more_chat_list": observe = { try observeLinkedHistoryMoreChatList($0, host: self) }
+        case "linked-history_fill": observe = { try observeLinkedHistoryFill($0, host: self) }
+        case "linked-enginemore_storage": observe = { try observeLinkedEnginemoreStorage($0, host: self) }
+        case "linked-enginemore_residue": observe = { try observeLinkedEnginemoreResidue($0, host: self) }
+        case "linked-enginemore_import": observe = { try observeLinkedEnginemoreImport($0, host: self) }
+        case "linked-engine_small_replies": observe = { try observeLinkedEngineSmallReplies($0, host: self) }
+        case "linked-engine_small_flows": observe = { try observeLinkedEngineSmallFlows($0, host: self) }
+        case "linked-engine_peer_values": observe = { try observeLinkedEnginePeerValues($0, host: self) }
+        case "linked-engine_notify_settings": observe = { try observeLinkedEngineNotifySettings($0, host: self) }
+        case "linked-engine_invite_edges": observe = { try observeLinkedEngineInviteEdges($0, host: self) }
+        case "linked-engine_group_settings": observe = { try observeLinkedEngineGroupSettings($0, host: self) }
+        case "linked-engine_data_views": observe = { try observeLinkedEngineDataViews($0, host: self) }
+        case "linked-engine_bot_edits": observe = { try observeLinkedEngineBotEdits($0, host: self) }
+        case "linked-core_chan_batch": observe = { try observeLinkedCoreChanBatch($0, host: self) }
+        case "linked-core_chan": observe = { try observeLinkedCoreChan($0, host: self) }
+        case "linked-botweb_threads": observe = { try observeLinkedBotwebThreads($0, host: self) }
+        case "linked-botweb_opens": observe = { try observeLinkedBotwebOpens($0, host: self) }
+        case "linked-acct_sync": observe = { try observeLinkedAcctSync($0, host: self) }
+        case "linked-acct_lean": observe = { try observeLinkedAcctLean($0, host: self) }
         case "linked-wallet_tonconnect": observe = { try observeLinkedWalletTonconnect($0, host: self) }
         case "linked-wallet_pending": observe = { try observeLinkedWalletPending($0, host: self) }
         case "linked-wallet_history": observe = { try observeLinkedWalletHistory($0, host: self) }
@@ -538,7 +747,7 @@ final class RustReferenceBridge: OfflineAccountCase {
         }
         let observations = try inputs.map(observe)
         let output = try JSONSerialization.data(withJSONObject: observations)
-        try output.write(to: folder.appendingPathComponent("outputs.json"), options: .atomic)
+        try output.write(to: folder.appendingPathComponent("outputs.json"))
     }
 }
 #endif

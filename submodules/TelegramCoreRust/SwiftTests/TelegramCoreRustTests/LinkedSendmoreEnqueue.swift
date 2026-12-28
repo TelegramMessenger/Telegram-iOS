@@ -448,6 +448,45 @@ private func eqRows(_ account: Account, host: OfflineAccountCase, ids: [MessageI
     return rows.map(eqOptional)
 }
 
+private func eqReadRow(_ transaction: Transaction, _ peer: PeerId) -> [Any] {
+    (transaction.getCombinedPeerReadState(peer)?.states ?? []).map { namespace, state -> [Any] in
+        switch state {
+        case let .idBased(incoming, _, _, count, _): return [namespace, incoming, count]
+        case let .indexBased(incoming, _, count, _): return [namespace, incoming.id.id, count]
+        }
+    }
+}
+
+private func eqSupport(_ fields: EqFields, account: Account, host: OfflineAccountCase) throws -> Any {
+    let peer = eqPeer(fields["peer"])
+    let items = (fields["items"] as! [EqFields]).map(eqItem)
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("sendmore-support-\(UUID().uuidString)")
+    let accounts = AccountManager<TelegramAccountManagerTypes>(basePath: directory.path, isTemporary: true, isReadOnly: false,
+        useCaches: false, removeDatabaseOnError: true,
+        accessChallenge: AccountManagerAccessChallenge(prepare: { _ in }, resolve: { current, _ in current }, finishInitialization: {}))
+    var support: Account? = Account(accountManager: accounts, id: AccountRecordId(rawValue: 2), basePath: account.basePath,
+        testingEnvironment: true, postbox: account.postbox, network: account.network, networkArguments: account.networkArguments,
+        peerId: account.peerId, auxiliaryMethods: account.auxiliaryMethods, supplementary: true, isSupportUser: true)
+    defer {
+        support = nil
+        host.drainManager(accounts)
+        try? FileManager.default.removeItem(at: directory)
+    }
+    return try host.first(account.postbox.transaction { transaction -> [Any] in
+        if peer.namespace == Namespaces.Peer.SecretChat {
+            transaction.resetIncomingReadStates([peer: [Namespaces.Message.SecretIncoming: .indexBased(
+                maxIncomingReadIndex: MessageIndex.lowerBound(peerId: peer), maxOutgoingReadIndex: MessageIndex.lowerBound(peerId: peer),
+                count: 1, markedUnread: false)]])
+        } else {
+            transaction.resetIncomingReadStates([peer: [Namespaces.Message.Cloud: .idBased(
+                maxIncomingReadId: 0, maxOutgoingReadId: 0, maxKnownId: 0, count: 1, markedUnread: false)]])
+        }
+        let before = eqReadRow(transaction, peer)
+        let ids = enqueueMessages(transaction: transaction, account: support!, peerId: peer, messages: items.map { (false, $0) })
+        return [before, eqReadRow(transaction, peer), ids.count]
+    })
+}
+
 private func eqAction(_ fields: EqFields, account: Account, host: OfflineAccountCase) throws -> Any {
     switch fields["op"] as! String {
     case "enqueue", "welcome":
@@ -468,6 +507,8 @@ private func eqAction(_ fields: EqFields, account: Account, host: OfflineAccount
                 disableAutoremove: disable, transformGroupingKeysWithPeerId: rekey)
         })
         return try eqRows(account, host: host, ids: ids)
+    case "support":
+        return try eqSupport(fields, account: account, host: host)
     case "resend":
         return try host.terminal(resendMessages(account: account, messageIds: (fields["ids"] as! [EqFields]).map(eqId)))
     case "dump":

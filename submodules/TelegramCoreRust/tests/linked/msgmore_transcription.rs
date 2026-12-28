@@ -63,7 +63,8 @@ fn attribute(found: Value) -> Value {
 fn check(replies: Value, actions: Value, trace: Value, requests: Value) {
     super::require_linked_backend();
     let methods: Vec<_> = requests.as_object().unwrap().keys().collect();
-    let input = json!({"users": [31, 32], "replies": replies, "actions": actions, "methods": methods});
+    let input =
+        json!({"users": [31, 32], "replies": replies, "actions": actions, "methods": methods});
     assert_eq!(
         crate::common::batch("linked-msgmore_transcription", &[input]),
         vec![json!({"trace": trace, "requests": requests})]

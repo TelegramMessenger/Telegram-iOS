@@ -290,7 +290,13 @@ fn every_answer_shape_updates_adds_and_confirms_posts() {
         },
         "methods": METHODS,
         "steps": [
-            awaiting(awaiting(view(1, NEWS), "await", json!({(CONFIRM): 1})), "quiet", json!(0.3)),
+            awaiting(
+                awaiting(
+                    awaiting(view(1, NEWS), "await", json!({(CONFIRM): 1})),
+                    "awaitRows", json!([[NEWS, 6, 1], [NEWS, 8, 0]]),
+                ),
+                "quiet", json!(0.3),
+            ),
             awaiting(view(2, QUIET), "awaitGone", json!([[QUIET, 6]])),
         ],
         "watch": [NEWS, QUIET],
@@ -315,11 +321,11 @@ fn a_dropped_view_forgets_its_batches_and_asks_again() {
         "replies": {(HISTORY): ["CHANNEL_PRIVATE", "CHANNEL_PRIVATE", "CHANNEL_PRIVATE", not_modified()]},
         "methods": METHODS,
         "steps": [
-            awaiting(view(1, NEWS), "quiet", json!(0.2)),
+            awaiting(awaiting(view(1, NEWS), "await", json!({(HISTORY): 1})), "quiet", json!(0.2)),
             {"drop": 1},
-            awaiting(view(1, NEWS), "quiet", json!(0.2)),
+            awaiting(awaiting(view(1, NEWS), "await", json!({(HISTORY): 2})), "quiet", json!(0.2)),
             {"view": {"view": 1, "peer": NEWS, "custom": true}},
-            awaiting(view(1, NEWS), "quiet", json!(0.2)),
+            awaiting(awaiting(view(1, NEWS), "await", json!({(HISTORY): 3})), "quiet", json!(0.2)),
             {"view": {"view": 1, "peer": NEWS, "tag": 1 << 6}},
             awaiting(view(1, NEWS), "awaitPts", json!([[NEWS, 6, 30]])),
         ],
@@ -364,7 +370,10 @@ fn a_thread_view_validates_with_replies_and_never_asks_the_same_posts_again() {
         "steps": [
             awaiting(thread(1, NEWS), "awaitGone", json!([[NEWS, 6]])),
             awaiting(thread(1, NEWS), "quiet", json!(1.2)),
-            awaiting(tag_thread, "quiet", json!(0.3)),
+            awaiting(
+                awaiting(tag_thread, "await", json!({(SEARCH): 1})),
+                "quiet", json!(0.3),
+            ),
         ],
         "watch": [NEWS, QUIET],
     }));
@@ -466,7 +475,13 @@ fn quick_reply_messages_are_checked_per_shortcut_and_left_alone_when_unmodified(
         "methods": [QUICK],
         "steps": [
             quick(3, json!(null)),
-            awaiting(quick(1, json!(7)), "quiet", json!(0.3)),
+            awaiting(
+                awaiting(
+                    awaiting(quick(1, json!(7)), "await", json!({(QUICK): 1})),
+                    "awaitRows", json!([[SELF, 1, 1, "quick"], [SELF, 2, 1, "quick"]]),
+                ),
+                "quiet", json!(0.3),
+            ),
             quick(1, json!(7)),
             quick(2, json!(7)),
         ],

@@ -124,8 +124,25 @@ private func e2eSpin(_ host: OfflineAccountCase, milliseconds: Int) throws {
     _ = try host.terminal(signal)
 }
 
-private func e2eWait(_ host: OfflineAccountCase, seconds: Double, _ condition: @escaping () -> Bool) {
-    let deadline = Date(timeIntervalSinceNow: seconds)
+private func e2eMain(_ host: OfflineAccountCase) {
+    let passed = XCTestExpectation(description: "Main queue passed")
+    DispatchQueue.main.async { passed.fulfill() }
+    host.wait(for: [passed], timeout: 30)
+}
+
+private func e2eDrain(_ host: OfflineAccountCase, account: Account, engine: ScriptedEngine) throws {
+    for _ in 0 ..< 5 {
+        for _ in 0 ..< 2 {
+            engine.enqueue("help.getNearestDc", [.error("PROBE")])
+            _ = try host.terminal(account.network.request(Api.functions.help.getNearestDc()))
+        }
+        _ = try host.first(account.postbox.transaction { _ in true })
+        e2eMain(host)
+    }
+}
+
+private func e2eWait(_ condition: @escaping () -> Bool) {
+    let deadline = Date(timeIntervalSinceNow: 30)
     while !condition() && Date() < deadline {
         RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
     }
@@ -213,22 +230,23 @@ func observeLinkedCallsE2e(_ input: [String: Any], host: OfflineAccountCase) thr
                 try XCTUnwrap(holds.removeValue(forKey: tag)).leave()
             case "drop":
                 context = nil
+            case "drain":
+                try e2eDrain(host, account: account, engine: engine)
             case "settle":
                 try e2eSpin(host, milliseconds: Int(try e2eInt(action["ms"])))
             case "log":
                 let count = Int(try e2eInt(action["count"]))
-                e2eWait(host, seconds: 4.0) { script.log.count >= count }
+                e2eWait { script.log.count >= count }
             case "requests":
                 let method: String = try e2eRead(action["method"])
                 let count = Int(try e2eInt(action["count"]))
-                let seconds = (action["seconds"] as? NSNumber)?.doubleValue ?? 4.0
-                e2eWait(host, seconds: seconds) { engine.payloads(method).count >= count }
+                e2eWait { engine.payloads(method).count >= count }
             default:
                 XCTFail("Unknown operation \(op)")
             }
-            try e2eSpin(host, milliseconds: 1)
+            e2eMain(host)
         }
-        try e2eSpin(host, milliseconds: 100)
+        try e2eDrain(host, account: account, engine: engine)
         let methods: [String] = try e2eRead(input["methods"])
         var payloads: E2EFields = [:]
         for method in methods {
@@ -236,7 +254,7 @@ func observeLinkedCallsE2e(_ input: [String: Any], host: OfflineAccountCase) thr
         }
         output = ["log": script.log, "hashes": hashes, "participants": participants, "failed": failed, "payloads": payloads]
         context = nil
-        try e2eSpin(host, milliseconds: 10)
+        e2eMain(host)
     }
     return output
 }

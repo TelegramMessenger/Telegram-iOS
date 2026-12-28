@@ -180,14 +180,26 @@ func observeLinkedViewingTrackerChats(_ input: [String: Any], host: OfflineAccou
                 }
             case "seen":
                 let id = try deskId(step)
-                return try transaction { transaction in
-                    guard let message = transaction.getMessage(id) else { return NSNull() }
-                    let mention = message.attributes.compactMap { $0 as? ConsumablePersonalMentionMessageAttribute }.first
-                    let reaction = message.attributes.compactMap { $0 as? ReactionsMessageAttribute }.first
-                    return ["mention": deskNull(mention.map { [$0.consumed, $0.pending] as [Any] }),
-                        "unseen": deskNull(reaction?.hasUnseen),
-                        "queued": transaction.getPendingMessageAction(type: .consumeUnseenPersonalMessage, id: id) != nil] as DeskFields
+                let expected: DeskFields = try deskField(step, "until")
+                let read: () throws -> Any = {
+                    try transaction { transaction in
+                        guard let message = transaction.getMessage(id) else { return NSNull() }
+                        let mention = message.attributes.compactMap { $0 as? ConsumablePersonalMentionMessageAttribute }.first
+                        let reaction = message.attributes.compactMap { $0 as? ReactionsMessageAttribute }.first
+                        return ["mention": deskNull(mention.map { [$0.consumed, $0.pending] as [Any] }),
+                            "unseen": deskNull(reaction?.hasUnseen),
+                            "queued": transaction.getPendingMessageAction(type: .consumeUnseenPersonalMessage, id: id) != nil] as DeskFields
+                    }
                 }
+                var observed = try read()
+                var failure: Error?
+                _ = deskWait(25) {
+                    if (observed as? DeskFields).map({ NSDictionary(dictionary: $0).isEqual(to: expected) }) ?? false { return true }
+                    do { observed = try read() } catch { failure = error }
+                    return failure != nil
+                }
+                if let failure { throw failure }
+                return observed
             case "allMentions":
                 tracker.updateMarkAllMentionsSeen(peerId: try deskPeer(step), threadId: nil)
                 settle()
@@ -206,7 +218,7 @@ func observeLinkedViewingTrackerChats(_ input: [String: Any], host: OfflineAccou
                 let loaded = Atomic<Bool>(value: false)
                 let signal = tracker.peerView(try deskPeer(step), updateData: try deskField(step, "update"))
                 subscriptions[name] = signal.start(next: { _ in _ = loaded.swap(true) })
-                return deskWait(4) { loaded.with { $0 } }
+                return deskWait(25) { loaded.with { $0 } }
             case "force":
                 tracker.forceUpdateCachedPeerData(peerId: try deskPeer(step))
                 return NSNull()
@@ -220,7 +232,7 @@ func observeLinkedViewingTrackerChats(_ input: [String: Any], host: OfflineAccou
             case "await":
                 let method: String = try deskField(step, "method")
                 let count: Int = try deskField(step, "count")
-                return deskWait(8) { engine.payloads(method).count >= count }
+                return deskWait(25) { engine.payloads(method).count >= count }
             case "idle":
                 let method: String = try deskField(step, "method")
                 RunLoop.current.run(until: Date().addingTimeInterval(try deskField(step, "seconds")))
@@ -241,7 +253,7 @@ func observeLinkedViewingTrackerChats(_ input: [String: Any], host: OfflineAccou
                 let items = Atomic<Int?>(value: nil)
                 let signal = emoji ? tracker.featuredEmojiPacks() : tracker.featuredStickerPacks()
                 subscriptions[name] = signal.start(next: { packs in _ = items.swap(packs.count) })
-                _ = deskWait(4) { items.with { $0 } != nil }
+                _ = deskWait(25) { items.with { $0 } != nil }
                 return deskNull(items.with { $0 })
             case "chats":
                 let name: String = try deskField(step, "name")
@@ -253,7 +265,7 @@ func observeLinkedViewingTrackerChats(_ input: [String: Any], host: OfflineAccou
                     ? tracker.aroundChatListView(groupId: .root, index: ChatListIndex.absoluteUpperBound, count: 20, shouldLoadCanMessagePeer: premium)
                     : tracker.tailChatListView(groupId: .root, count: 20, shouldLoadCanMessagePeer: premium)
                 subscriptions[name] = signal.start(next: { view, _ in _ = entries.swap(deskEntries(view)) })
-                _ = deskWait(4) { entries.with { $0.map { NSArray(array: $0).isEqual(to: expected) } ?? false } }
+                _ = deskWait(25) { entries.with { $0.map { NSArray(array: $0).isEqual(to: expected) } ?? false } }
                 return deskNull(entries.with { $0 })
             case "extracted":
                 let values: [[Bool]] = try deskField(step, "values")
@@ -272,7 +284,7 @@ func observeLinkedViewingTrackerChats(_ input: [String: Any], host: OfflineAccou
                 let loaded = Atomic<Bool>(value: false)
                 let signal = tracker.callListView(type: .all, index: MessageIndex.absoluteUpperBound(), count: 20)
                 subscriptions[name] = signal.start(next: { _ in _ = loaded.swap(true) })
-                return deskWait(4) { loaded.with { $0 } }
+                return deskWait(25) { loaded.with { $0 } }
             case "history":
                 let name: String = try deskField(step, "name")
                 let loaded = Atomic<Bool>(value: false)
@@ -280,7 +292,7 @@ func observeLinkedViewingTrackerChats(_ input: [String: Any], host: OfflineAccou
                 let signal = tracker.aroundMessageHistoryViewForLocation(location, index: .upperBound, anchorIndex: .upperBound, count: 40,
                     trackHoles: false, fixedCombinedReadStates: nil)
                 subscriptions[name] = signal.start(next: { _ in _ = loaded.swap(true) })
-                return deskWait(4) { loaded.with { $0 } }
+                return deskWait(25) { loaded.with { $0 } }
             case "forgotten":
                 settle()
                 return forgotten.with { $0 }

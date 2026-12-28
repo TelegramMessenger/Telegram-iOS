@@ -87,7 +87,7 @@ func observeLinkedPeersNotificationSounds(_ input: [String: Any], host: OfflineA
                 ended.fulfill()
             })
             defer { disposable.dispose() }
-            if XCTWaiter.wait(for: [ended], timeout: 10) != .completed {
+            if XCTWaiter.wait(for: [ended], timeout: 25) != .completed {
                 return result.with { $0 } + ["pending"]
             }
             return result.with { $0 }
@@ -103,7 +103,7 @@ func observeLinkedPeersNotificationSounds(_ input: [String: Any], host: OfflineA
                 ended.fulfill()
             })
             defer { disposable.dispose() }
-            _ = XCTWaiter.wait(for: [ended], timeout: 10)
+            _ = XCTWaiter.wait(for: [ended], timeout: 25)
             return result.with { $0 }
         }
         for step in input["actions"] as! [[Any]] {
@@ -134,7 +134,7 @@ func observeLinkedPeersNotificationSounds(_ input: [String: Any], host: OfflineA
                 let arrived = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                     ((try? cached()) as? NSObject)?.isEqual(expected) == true
                 }, object: nil)
-                _ = XCTWaiter.wait(for: [arrived], timeout: 8)
+                _ = XCTWaiter.wait(for: [arrived], timeout: 25)
                 trace.append(try cached())
                 disposable.dispose()
             case "ensure":

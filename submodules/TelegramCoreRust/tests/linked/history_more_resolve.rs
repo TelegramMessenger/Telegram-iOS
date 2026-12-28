@@ -336,3 +336,153 @@ fn core_bounds_replace_the_offsets_of_saved_history_and_reaction_searches() {
         ])
     );
 }
+
+#[test]
+fn a_tag_search_of_a_posts_comments_scopes_to_the_post() {
+    let search = [
+        words(&[0x29ee847a, 1 << 1]),
+        input(NEWS),
+        words(&[0, 7, 0x56e9f0e4, 0, 0]),
+        ints(&[31, 0, 20, 31, 10, 0, 0]),
+    ]
+    .concat();
+    let actual = run(json!({
+        "kind": "request",
+        "cases": [{"peer": NEWS, "thread": 7, "fromChannel": true, "count": 20,
+            "direction": ["range", 30, 10], "space": ["tag", 1], "method": SEARCH}],
+    }));
+    assert_eq!(
+        actual["cases"],
+        json!([{"built": true, "implicit": false, "range": [10, 30], "sent": [search]}])
+    );
+}
+
+const DIALOG_LIST: &str = "messages.getDialogs";
+const PINNED: &str = "messages.getPinnedDialogs";
+
+fn list_dialog(peer_id: i64, top: u32) -> Bytes {
+    [
+        words(&[0xfc89f7f3, 0]),
+        peer(peer_id),
+        words(&[top, top, 0, 0, 0, 0, 0, 0x99622c0c, 0]),
+    ]
+    .concat()
+}
+
+fn list_folder() -> Bytes {
+    [
+        words(&[0x71bd134c, 0, 0xff544e65, 0, 1]),
+        text("Archive"),
+        peer(41),
+        words(&[9, 3, 0, 12, 0]),
+    ]
+    .concat()
+}
+
+fn list_body(dialogs: &[Bytes], users: &[i64]) -> Bytes {
+    [
+        vector(dialogs),
+        vector(&[]),
+        vector(&[]),
+        vector(&users.iter().map(|id| user(*id)).collect::<Vec<_>>()),
+    ]
+    .concat()
+}
+
+fn all_dialogs(dialogs: &[Bytes], users: &[i64]) -> Bytes {
+    [
+        words(&[0x2dfdd993, 0]),
+        vector(dialogs),
+        vector(&[]),
+        vector(&[]),
+        vector(&users.iter().map(|id| user(*id)).collect::<Vec<_>>()),
+    ]
+    .concat()
+}
+
+fn pinned_dialogs(dialogs: &[Bytes], users: &[i64]) -> Bytes {
+    [
+        words(&[0xa749f3e5, 0]),
+        list_body(dialogs, users),
+        words(&[0xa56c2a3e, 1, 2, 3, 4, 0]),
+    ]
+    .concat()
+}
+
+fn list_request() -> Bytes {
+    words(&[0xa0f4cb4f, 2, 0, 0, 0, 0x7f3b18ea, 100, 0, 0])
+}
+
+fn page_case(retries: bool, replies: Value) -> Value {
+    run(json!({
+        "kind": "page",
+        "retries": retries,
+        "replies": replies,
+        "methods": [PINNED, DIALOG_LIST],
+    }))
+}
+
+#[test]
+fn a_single_attempt_page_treats_a_frozen_pinned_answer_as_missing_and_fails_on_other_errors() {
+    let dialogs = all_dialogs(&[list_dialog(41, 9)], &[41]);
+    let frozen = page_case(
+        false,
+        json!({(PINNED): ["FROZEN_METHOD_INVALID"], (DIALOG_LIST): [dialogs]}),
+    );
+    assert_eq!(
+        frozen["page"],
+        json!({"chats": [41], "pinned": null, "summaries": [], "groups": []})
+    );
+    assert_eq!(
+        frozen["requests"],
+        json!({(PINNED): [words(&[0xd6b94df2, 0])], (DIALOG_LIST): [list_request()]})
+    );
+    let broken = page_case(
+        false,
+        json!({(PINNED): ["PINNED_DIALOGS_TOO_MUCH"], (DIALOG_LIST): [dialogs]}),
+    );
+    assert_eq!(broken["page"], json!({"error": "PINNED_DIALOGS_TOO_MUCH"}));
+}
+
+#[test]
+fn a_pinned_archive_entry_gives_its_summary_and_the_archive_is_fetched_too() {
+    let actual = page_case(
+        true,
+        json!({
+            (PINNED): [pinned_dialogs(&[list_dialog(42, 8), list_folder()], &[42])],
+            (DIALOG_LIST): [
+                all_dialogs(&[list_dialog(41, 9)], &[41]),
+                all_dialogs(&[list_dialog(43, 7)], &[43]),
+            ],
+        }),
+    );
+    assert_eq!(
+        actual["page"],
+        json!({"chats": [41, 42], "pinned": [42], "summaries": [[1, 12, 3]], "groups": [[43, 1]]})
+    );
+    assert_eq!(
+        actual["requests"][DIALOG_LIST],
+        json!([
+            list_request(),
+            words(&[0xa0f4cb4f, 2, 1, 0, 0, 0x7f3b18ea, 32, 0, 0])
+        ])
+    );
+}
+
+#[test]
+fn a_page_waits_for_the_authorized_state_before_it_asks() {
+    let actual = run(json!({
+        "kind": "page",
+        "authorizeLater": true,
+        "replies": {
+            (PINNED): [pinned_dialogs(&[], &[])],
+            (DIALOG_LIST): [all_dialogs(&[], &[])],
+        },
+        "methods": [PINNED, DIALOG_LIST],
+    }));
+    assert_eq!(actual["before"], json!({"finished": false, "requests": 0}));
+    assert_eq!(
+        actual["page"],
+        json!({"chats": [], "pinned": [], "summaries": [], "groups": []})
+    );
+}

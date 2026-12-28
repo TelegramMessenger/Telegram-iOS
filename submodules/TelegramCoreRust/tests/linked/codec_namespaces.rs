@@ -65,10 +65,7 @@ fn message_tags_and_operation_tags_keep_their_bits() {
     assert_eq!(tags["actions"], json!([0, 1, 2, 3, 4, 5, 6]));
     assert_eq!(tags["counters"], json!([8, 16, 32, 128, 256, 440]));
     assert_eq!(tags["legacy"], json!([1, 2, 4]));
-    assert_eq!(
-        tags["operations"],
-        raw(&(0..28).collect::<Vec<u32>>())
-    );
+    assert_eq!(tags["operations"], raw(&(0..28).collect::<Vec<u32>>()));
     assert_eq!(tags["holes"], raw(&[0, 1, 2]));
     assert_eq!(tags["peers"], raw(&[0, 1, 2, 3, 7]));
     assert_eq!(tags["archive"], json!({"group": 1}));
@@ -79,8 +76,8 @@ fn message_tags_and_operation_tags_keep_their_bits() {
 fn preference_keys_are_big_endian_numbers() {
     let out = dump(json!(77));
     let plain = [
-        0, 51, 3, 4, 8, 9, 10, 11, 12, 13, 14, 15, 16, 23, 19, 49, 50, 53, 54, 55, 20, 22, 24,
-        26, 27, 28, 29, 30, 31, 32, 33, 35, 37, 38, 39, 40, 41, 46, 47, 48, 52, 57, 58, 59, 60,
+        0, 51, 3, 4, 8, 9, 10, 11, 12, 13, 14, 15, 16, 23, 19, 49, 50, 53, 54, 55, 20, 22, 24, 26,
+        27, 28, 29, 30, 31, 32, 33, 35, 37, 38, 39, 40, 41, 46, 47, 48, 52, 57, 58, 59, 60,
     ];
     assert_eq!(out["preferences"]["plain"], json!(plain.map(key).to_vec()));
     assert_eq!(
@@ -122,11 +119,7 @@ fn a_bot_biometrics_key_gives_its_peer_back() {
         (key(39), Value::Null),
     ];
     for (input, expected) in cases {
-        assert_eq!(
-            call(json!({ "biometricsKey": input })),
-            expected,
-            "{input}"
-        );
+        assert_eq!(call(json!({ "biometricsKey": input })), expected, "{input}");
     }
 }
 
@@ -134,8 +127,5 @@ fn a_bot_biometrics_key_gives_its_peer_back() {
 fn legacy_counter_tags_iterate_their_set_bits_below_the_sign() {
     let out = call(json!({"legacy": [5, 0, 7, 1073741824, i32::MIN, -1]}));
     let every: Vec<i32> = (0..31).map(|x| 1 << x).collect();
-    assert_eq!(
-        out,
-        json!([[1, 4], [], [1, 2, 4], [1073741824], [], every])
-    );
+    assert_eq!(out, json!([[1, 4], [], [1, 2, 4], [1073741824], [], every]));
 }

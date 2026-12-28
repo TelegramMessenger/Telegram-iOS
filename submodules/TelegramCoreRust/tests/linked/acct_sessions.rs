@@ -442,7 +442,10 @@ fn app_group_upgrade_of_an_unusable_path_leaves_it_untouched() {
 fn a_standalone_manager_is_built_only_for_a_readable_authorized_database() {
     let manager = json!({"peer":77,"dc":4,"timers":false});
     run(vec![
-        (json!({"op":"standalone","name":"empty","id":80}), Value::Null),
+        (
+            json!({"op":"standalone","name":"empty","id":80}),
+            Value::Null,
+        ),
         done(json!({"op":"seed","id":81,"state":"unauthorized","dc":2})),
         (
             json!({"op":"standalone","name":"login","id":81}),
@@ -469,9 +472,7 @@ fn a_standalone_manager_is_built_only_for_a_readable_authorized_database() {
             json!({"op":"standalone","name":"core","id":82,"variant":1}),
             manager,
         ),
-        done(
-            json!({"op":"seed","id":83,"state":"authorized","dc":2,"peer":78,"otherKey":true}),
-        ),
+        done(json!({"op":"seed","id":83,"state":"authorized","dc":2,"peer":78,"otherKey":true})),
         (
             json!({"op":"standalone","name":"locked","id":83}),
             Value::Null,
@@ -481,9 +482,7 @@ fn a_standalone_manager_is_built_only_for_a_readable_authorized_database() {
 
 #[test]
 fn only_the_newest_keychain_of_an_account_reads_and_writes_its_entries() {
-    let keychain = |action: &str, value: i64| {
-        json!({"op":"keychain","name":"first","action":action,"value":value})
-    };
+    let keychain = |action: &str, value: i64| json!({"op":"keychain","name":"first","action":action,"value":value});
     run(vec![
         done(json!({"op":"seed","id":84,"state":"authorized","dc":2,"peer":79})),
         (

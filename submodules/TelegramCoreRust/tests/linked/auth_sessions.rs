@@ -385,3 +385,105 @@ fn session_reviews_expire_by_configured_age_and_are_removed_on_confirm_or_termin
     );
     check(vec![defaults, configured, acting]);
 }
+
+#[test]
+fn a_new_authorization_update_reloads_the_sessions_and_released_terminations_complete() {
+    let one = session(0, "current", 24);
+    let two = session(11, "eleven", 24);
+    let first = authorizations(7, vec![authorization(0, 0, "current")]);
+    let second = authorizations(
+        7,
+        vec![
+            authorization(0, 0, "current"),
+            authorization(0, 11, "eleven"),
+        ],
+    );
+    let held = |bytes: Bytes| json!({ "held": bytes });
+    let reset = [words(&[0xdf77f3bc]), long(11)].concat();
+    let change = [words(&[0x40f48462, 1]), long(11), no()].concat();
+    check(vec![case(
+        json!({
+            (LIST): [first.clone(), second, first],
+            (RESET): [held(yes())],
+            (RESET_ALL): [held(yes())],
+            (CHANGE): ["SECRET_FIXTURE"]
+        }),
+        json!([
+            ["open"],
+            ["state"],
+            ["authorization", 11],
+            ["requested", LIST, 2],
+            ["state"],
+            ["secret", 11, true],
+            ["releasedRemove", 11],
+            ["open"],
+            ["state"],
+            ["releasedRemoveOther"]
+        ]),
+        json!([
+            [[one], 7],
+            [[one, two], 7],
+            "generic",
+            "ok",
+            [[one], 7],
+            "ok"
+        ]),
+        json!({
+            (LIST): vec![words(&[0xe320c158]); 3],
+            (RESET): [reset],
+            (RESET_ALL): [words(&[0x9fab0d1a])],
+            (CHANGE): [change]
+        }),
+    )]);
+}
+
+#[test]
+fn web_session_states_compare_sessions_field_by_field_and_bots_by_identity() {
+    let listed = |tag: &str| {
+        [
+            words(&[0xed56c9fc]),
+            vector(vec![web(1, 21, tag)]),
+            vector(vec![user(21, "Alpha bot")]),
+        ]
+        .concat()
+    };
+    let bots_only = [
+        words(&[0xed56c9fc]),
+        vector(vec![]),
+        vector(vec![user(21, "Alpha bot")]),
+    ]
+    .concat();
+    check(vec![case(
+        json!({
+            (WEB): [listed("alpha"), listed("alpha"), listed("beta"), bots_only],
+            (WEB_RESET_ALL): [yes(), yes()]
+        }),
+        json!([
+            ["openWeb"],
+            ["rememberWeb"],
+            ["loadWeb"],
+            ["compareWeb"],
+            ["loadWeb"],
+            ["compareWeb"],
+            ["loadWeb"],
+            ["webState"],
+            ["removeAllWeb"],
+            ["webState"],
+            ["removeAllWeb"],
+            ["webState"]
+        ]),
+        json!([
+            [true, true],
+            [false, false],
+            [[], [[21, "Alpha bot"]]],
+            true,
+            [[], []],
+            true,
+            [[], []]
+        ]),
+        json!({
+            (WEB): vec![words(&[0x182e6d6f]); 4],
+            (WEB_RESET_ALL): vec![words(&[0x682d2594]); 2]
+        }),
+    )]);
+}

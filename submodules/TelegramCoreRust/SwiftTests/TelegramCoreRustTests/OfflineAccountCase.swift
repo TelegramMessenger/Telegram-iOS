@@ -170,7 +170,8 @@ class OfflineAccountCase: XCTestCase {
     func withAccount(_ body: (Account, ScriptedEngine) throws -> Void) throws {
         _ = contractLogger
         initializeAccountManagement()
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("account-contracts-\(UUID().uuidString)")
+        let tempRoot = ProcessInfo.processInfo.environment["TMPDIR"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory
+        let directory = tempRoot.appendingPathComponent("account-contracts-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let encryption = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: try XCTUnwrap(.init(data: Data(count: 32))), salt: try XCTUnwrap(.init(data: Data(count: 16))))

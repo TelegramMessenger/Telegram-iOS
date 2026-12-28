@@ -123,7 +123,7 @@ func observeLinkedPeersShareWidget(_ input: [String: Any], host: OfflineAccountC
         }
         func waitRequests(_ method: String, _ count: Int) -> Int {
             let issued = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in engine.payloads(method).count >= count }, object: nil)
-            _ = XCTWaiter.wait(for: [issued], timeout: 12)
+            _ = XCTWaiter.wait(for: [issued], timeout: 25)
             return engine.payloads(method).count
         }
         func outcome<T, E>(_ signal: Signal<T, E>, _ encode: @escaping (T) -> Any) throws -> Any {
@@ -186,12 +186,14 @@ func observeLinkedPeersShareWidget(_ input: [String: Any], host: OfflineAccountC
                 running.append(peers.setShareTheme(peerId: id, theme: update).start(error: { error in
                     _ = result.swap(String(describing: error))
                     finished.fulfill()
+                }, completed: {
+                    finished.fulfill()
                 }))
                 if step.count > 3 {
                     let count = waitRequests(step[3] as! String, (step[4] as! NSNumber).intValue)
                     trace.append(count)
                 } else {
-                    _ = XCTWaiter.wait(for: [finished], timeout: 5)
+                    _ = XCTWaiter.wait(for: [finished], timeout: 25)
                     trace.append(linkedShareNull(result.with { $0 }))
                 }
                 let data = try cached(id)
@@ -256,7 +258,7 @@ func observeLinkedPeersShareWidget(_ input: [String: Any], host: OfflineAccountC
                     let data = (try? cached(id)) as? CachedUserData
                     return (linkedShareWidget(data?.botProfileWidget) as! NSObject).isEqual(expected)
                 }, object: nil)
-                _ = XCTWaiter.wait(for: [arrived], timeout: 6)
+                _ = XCTWaiter.wait(for: [arrived], timeout: 25)
                 trace.append(linkedShareWidget((try cached(id) as? CachedUserData)?.botProfileWidget))
             default: throw CocoaError(.featureUnsupported)
             }

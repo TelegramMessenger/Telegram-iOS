@@ -18,6 +18,10 @@ For the macOS reference or a candidate implementing audio file transcription, al
 
 The linked target replays the supported ordinary records from 59 suites. Each suite pins its record count. The explicit filters in `tests/linked.rs` identify operations still requiring an extracted reference, such as simulated login-key sealing failures. The files under `tests/linked/` add Rust-defined scenarios independent of the fixture directories. Use byte arrays for input text that must preserve a leading U+FEFF because Foundation's JSON reader can strip it. The poll option test sends literal UTF-8 bytes and expects the decoded string to retain the marker.
 
+Suites whose name ends in `_wait` sit through real delays of up to two minutes in production code. Their timeout is 300 seconds instead of 120. The simulator runs standalone, without system services such as the file type database, so a test must not depend on them.
+
+Some bindings observe the Swift code through reflection, replaced system methods or log lines. A candidate has to return the same observations for those suites in its own way.
+
 For a simulator build, add `--@build_bazel_rules_swift//swift:per_module_swiftcopt=@@//submodules/TelegramCoreRust:TelegramCoreRustTestsLib=-DRUST_REFERENCE` to the instrumented Bazel build. Use the resulting simulator bundle, set `TELEGRAM_CORE_SIMULATOR` to an existing simulator UDID and set `TELEGRAM_CORE_PROFILES` to a fresh empty worktree-local directory. Run the same Cargo command with `-- --test-threads=1`. Merge only the raw profiles from that directory using llvm-profdata, export LCOV from that bundle using llvm-cov and run the following commands.
 
 ```sh
@@ -39,6 +43,8 @@ TELEGRAM_CORE_CANDIDATE=/absolute/path/to/adapter cargo test --locked
 ```
 
 The files in `tests/` group explicit inputs, calls and expected results by domain. `tests/common/mod.rs` selects either the pinned Swift probes or an executable implementing the protocol below. `tests/corpus.rs` also replays ordinary JSONL cases and adds the optimized fallbacks in release mode. Cargo also checks failure objects when a candidate is selected. Use the Python runner for isolated crashes, strict protocol checks and repeated execution. The Cargo target contains no replacement implementation. The Rust tests can run against a candidate without Xcode.
+
+[Unreachable lines](Roadmap/unreachable.csv) gives a reason for every line the simulator run does not hit. [Suspected problems](Roadmap/FINDINGS.md) lists behavior that the tests pin but that looks wrong.
 
 See the [roadmap](Roadmap/README.md) for the source inventory, work assignments and acceptance criteria. A green replay covers only the selected operations. See [Rust-only gaps](Roadmap/rust-gaps.csv) for the independently measured linked Rust batch.
 

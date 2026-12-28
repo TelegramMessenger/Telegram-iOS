@@ -409,12 +409,7 @@ fn fact_checks_are_pending_until_their_text_is_loaded() {
     );
     let out = run(
         "factCheck",
-        &[
-            pending.clone(),
-            full.clone(),
-            bare,
-            fact(vec![], 7),
-        ],
+        &[pending.clone(), full.clone(), bare, fact(vec![], 7)],
         &["bytes"],
     );
     assert_eq!(
@@ -472,7 +467,11 @@ fn summaries_are_looked_up_by_language() {
     assert_eq!(
         probe,
         json!([
-            [hex(&captioned_text("short")), hex(&captioned_text("kurz")), null],
+            [
+                hex(&captioned_text("short")),
+                hex(&captioned_text("kurz")),
+                null
+            ],
             [null, null, null],
             [null, null, null]
         ])
@@ -542,10 +541,7 @@ fn translations_keep_extra_texts_solution_and_page() {
         ("text", s("hallo")),
         ("entities", oa(vec![entity()])),
         ("toLang", s("de")),
-        (
-            "additional",
-            oa(vec![("Additional", captioned_text("ja"))]),
-        ),
+        ("additional", oa(vec![("Additional", captioned_text("ja"))])),
         ("pollSolution", extra("weil")),
         ("ipage", o("InstantPage", page(vec![said("a")]))),
     ];
@@ -589,7 +585,10 @@ fn rich_text_messages_reference_users_and_emoji_of_both_pages() {
     let alone = stored(V::Nil);
     let probe = recoded(
         "richText",
-        &[(with_full.clone(), with_full.clone()), (alone.clone(), alone.clone())],
+        &[
+            (with_full.clone(), with_full.clone()),
+            (alone.clone(), alone.clone()),
+        ],
     );
     assert_eq!(
         probe,
@@ -603,7 +602,11 @@ fn rich_text_messages_reference_users_and_emoji_of_both_pages() {
         &with_full,
         &[
             alone,
-            with(&with_full, "instantPage", o("InstantPage", page(vec![said("x")]))),
+            with(
+                &with_full,
+                "instantPage",
+                o("InstantPage", page(vec![said("x")])),
+            ),
         ],
     );
 }
@@ -726,7 +729,10 @@ fn api_rich_messages_keep_direction_completeness_and_users() {
     ];
     assert_eq!(out["attribute"], json!(hex(&attribute)));
     assert_eq!(out["groups"], json!([]));
-    assert_eq!(out["input"], json!(input_message(17, &["a"], Some(&[5, 6]))));
+    assert_eq!(
+        out["input"],
+        json!(input_message(17, &["a"], Some(&[5, 6])))
+    );
 }
 
 #[test]

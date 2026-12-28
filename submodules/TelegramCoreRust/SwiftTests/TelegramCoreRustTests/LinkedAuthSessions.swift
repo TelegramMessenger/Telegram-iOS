@@ -2,6 +2,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
+import TelegramApi
 @testable import TelegramCore
 
 private func sessionValue(_ s: RecentAccountSession) -> Any {
@@ -22,9 +23,17 @@ func observeLinkedAuthSessions(_ input: [String: Any], host: OfflineAccountCase)
     try host.withAccount { account, engine in
         let privacy = TelegramEngine(account: account).privacy
         let replies = input["replies"] as! [String: [Any]]
+        var held: [String: DispatchGroup] = [:]
+        defer { held.values.forEach { $0.leave() } }
         for (method, values) in replies {
             engine.enqueue(method, values.map { value in
                 if let error = value as? String { return .error(error) }
+                if let fields = value as? [String: [UInt8]] {
+                    let group = DispatchGroup()
+                    group.enter()
+                    held[method] = group
+                    return .after(group, delay: .milliseconds(0), Data(fields["held"]!))
+                }
                 if let error = value as? [Any], let code = error.first as? Int32, error.count == 2, let text = error[1] as? String {
                     return .rpcError(code, text)
                 }
@@ -46,6 +55,27 @@ func observeLinkedAuthSessions(_ input: [String: Any], host: OfflineAccountCase)
         func session(_ hash: Any) throws -> RecentAccountSession {
             let state = try host.first(active!.state |> filter { !$0.isLoadingMore })
             return state.sessions.first(where: { $0.hash == hash as! Int64 }) ?? addedSession(hash as! Int64, 0)
+        }
+        var remembered: WebSessionsContextState?
+        func spin(until done: () -> Bool) throws {
+            let deadline = Date(timeIntervalSinceNow: 20)
+            while !done() {
+                guard Date() < deadline else { throw CocoaError(.userCancelled) }
+                _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
+            }
+        }
+        func released(_ method: String, _ start: (@escaping (String) -> Void) -> Disposable) throws -> String {
+            let ended = Atomic<[String]>(value: [])
+            let running = start { value in _ = ended.modify { $0 + [value] } }
+            defer { running.dispose() }
+            try spin { !engine.payloads(method).isEmpty }
+            active = nil
+            var drained = false
+            DispatchQueue.main.async { drained = true }
+            try spin { drained }
+            held.removeValue(forKey: method)!.leave()
+            try spin { ended.with { !$0.isEmpty } }
+            return ended.with { $0.joined(separator: " ") }
         }
         for a in input["actions"] as! [[Any]] {
             switch a[0] as! String {
@@ -90,6 +120,24 @@ func observeLinkedAuthSessions(_ input: [String: Any], host: OfflineAccountCase)
             case "cleanup": trace.append(try outcome(privacy.cleanupSessionReviews()))
             case "confirm": trace.append(try outcome(privacy.confirmNewSessionReview(id: a[1] as! Int64)))
             case "terminate": trace.append(try outcome(privacy.terminateAnotherSession(id: a[1] as! Int64)))
+            case "authorization":
+                _ = try host.first(account.postbox.transaction { tx in
+                    tx.setState(AuthorizedAccountState(isTestingEnvironment: true, masterDatacenterId: 2, peerId: account.peerId, state: .init(pts: 1, qts: 0, date: 1, seq: 0), invalidatedChannels: []))
+                })
+                account.stateManager.addUpdateGroups([.withDate(updates: [.updateServiceNotification(.init(flags: 2, inboxDate: 100, type: "auth\(a[1] as! Int64)_100", message: "login", media: .messageMediaEmpty, entities: []))], date: 2, users: [], chats: [])])
+            case "requested": try spin { engine.payloads(a[1] as! String).count >= a[2] as! Int }
+            case "releasedRemove":
+                trace.append(try released("account.resetAuthorization") { end in
+                    active!.remove(hash: a[1] as! Int64).start(error: { end(String(describing: $0)) }, completed: { end("ok") })
+                })
+            case "releasedRemoveOther":
+                trace.append(try released("auth.resetAuthorizations") { end in
+                    active!.removeOther().start(error: { end(String(describing: $0)) }, completed: { end("ok") })
+                })
+            case "rememberWeb": remembered = try host.first(web!.state |> filter { !$0.isLoadingMore })
+            case "compareWeb":
+                let state = try host.first(web!.state |> filter { !$0.isLoadingMore })
+                trace.append([state.sessions == remembered!.sessions, state == remembered!])
             default: throw CocoaError(.featureUnsupported)
             }
         }

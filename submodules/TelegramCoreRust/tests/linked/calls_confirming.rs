@@ -386,7 +386,7 @@ fn a_call_that_cannot_be_confirmed_is_abandoned() {
         }
         actions.push(watched(&name, if index == 2 || index == 5 { 4 } else { 5 }));
     }
-    actions.push(json!({"op":"settle","ms":200}));
+    actions.push(json!({"op":"drain"}));
     let result = run(standard(
         json!({(DH):vec![dh();6],(REQUEST):replies,(CONFIRM):confirms,(DISCARD):vec![updates(&[]);4]}),
         actions,
@@ -656,7 +656,7 @@ fn an_incoming_shared_secret_is_padded_or_cut_to_two_hundred_fifty_six_bytes() {
                     op("watch", "c"),
                     op("accept", "c"),
                     requests(ACCEPT, 1),
-                    json!({"op":"settle","ms":100}),
+                    json!({"op":"drain"}),
                     update(confirmed.bytes()),
                     wait("c", "active"),
                 ],
