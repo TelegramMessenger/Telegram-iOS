@@ -263,6 +263,9 @@ private func sessionReply(_ value: Any, holds: inout [String: DispatchGroup]) th
             let group = DispatchGroup()
             group.enter()
             holds[tag] = group
+            if fields["value"] == nil {
+                return try .gatedError(group, Int32(sessionInt(fields["code"])), sessionRead(fields["text"]))
+            }
             return try .after(group, delay: .milliseconds(0), sessionData(fields["value"]))
         }
         return try .rpcError(Int32(sessionInt(fields["code"])), sessionRead(fields["text"]))
@@ -288,10 +291,58 @@ private func sessionWait(_ host: OfflineAccountCase, _ condition: @escaping () -
     _ = try host.terminal(signal)
 }
 
+private func sessionRPC(_ method: String?) -> String? {
+    switch method {
+    case "messages.getDhConfig", "phone.requestCall", "phone.confirmCall", "phone.discardCall", "help.getNearestDc": return method
+    default: return nil
+    }
+}
+
+private final class SessionEvents {
+    private let lock = NSLock()
+    private var rows: [[Any]] = []
+    private let start = DispatchTime.now().uptimeNanoseconds
+
+    @discardableResult func record(_ kind: String, _ fields: [Any] = []) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        let sequence = rows.count
+        rows.append([sequence, (DispatchTime.now().uptimeNanoseconds - start) / 1_000, Thread.isMainThread, kind, fields])
+        return sequence
+    }
+
+    var snapshot: [[Any]] {
+        lock.lock()
+        defer { lock.unlock() }
+        return rows
+    }
+
+    func published(_ session: CallSession, watch: Int) -> Int {
+        let state: String
+        switch session.state {
+        case .ringing: state = "ringing"
+        case .accepting: state = "accepting"
+        case let .requesting(ringing): state = ringing ? "requesting.ringing" : "requesting"
+        case .active: state = "active"
+        case .switchedToConference: state = "switched"
+        case .dropping: state = "dropping"
+        case .terminated: state = "terminated"
+        }
+        return record("watch.enter", [watch, state, session.stableId != nil])
+    }
+
+    func reportFailure() {
+        if let data = try? JSONSerialization.data(withJSONObject: snapshot) {
+            FileHandle.standardError.write(Data("CALL_ISOLATION ".utf8) + data + Data([10]))
+        }
+    }
+}
+
 private final class SessionRun {
     let host: OfflineAccountCase
     let account: Account
-    let engine = ScriptedEngine()
+    let engine: ScriptedEngine
+    let events: SessionEvents?
     let crypto = SessionCrypto()
     let network: Network
     var manager: CallSessionManager?
@@ -303,12 +354,19 @@ private final class SessionRun {
     let ringing = Atomic<[[SessionFields]]>(value: [])
     let signals = Atomic<[String: [[[UInt8]]]]>(value: [:])
     let updates = Atomic<[[UInt8]]>(value: [])
+    private let discardDelivered = DispatchSemaphore(value: 0)
     var listeners: [String: Disposable] = [:]
     var trace: [Any] = []
 
-    init(input: SessionFields, account: Account, directory: String, host: OfflineAccountCase) throws {
+    init(input: SessionFields, account: Account, directory: String, host: OfflineAccountCase, events: SessionEvents?) throws {
         self.host = host
         self.account = account
+        self.events = events
+        self.engine = ScriptedEngine(observeRequest: events.map { events in
+            { request in
+                if let method = sessionRPC(request.shortMetadata.functionName) { events.record("rpc", [method]) }
+            }
+        })
         self.network = Network.makeForTesting(engine: engine, basePath: directory, encryptionProvider: crypto)
         self.network.context.keychain = SessionKeychain()
         let powers: [[Any]] = try sessionRead(input["powers"])
@@ -319,12 +377,18 @@ private final class SessionRun {
             engine.enqueue(method, try values.map { try sessionReply($0, holds: &holds) })
         }
         let updates = self.updates
+        let discardDelivered = self.discardDelivered
+        let deliveryEngine = self.engine
+        let pause = holds["discard"] != nil
         self.manager = try CallSessionManager(postbox: account.postbox, network: network, accountPeerId: account.peerId,
             maxLayer: Int32(sessionInt(input["maxLayer"])), versions: sessionVersions(input["versions"]), addUpdates: { value in
                 let buffer = TelegramApi.Buffer()
                 value.serialize(buffer, true)
                 let bytes = [UInt8](buffer.makeData())
                 _ = updates.modify { $0 + [bytes] }
+                if pause {
+                    deliveryEngine.afterDelivery { discardDelivered.signal() }
+                }
             })
     }
 
@@ -354,13 +418,17 @@ private final class SessionRun {
     }
 
     func drain() throws {
-        for _ in 0 ..< 5 {
-            for _ in 0 ..< 2 {
+        for round in 0 ..< 5 {
+            for probe in 0 ..< 2 {
                 engine.enqueue("help.getNearestDc", [.error("PROBE")])
+                events?.record("drain.rpc", [round, probe])
                 _ = try host.terminal(network.request(Api.functions.help.getNearestDc()))
             }
+            events?.record("drain.postbox", [round])
             _ = try host.first(account.postbox.transaction { _ in true })
+            events?.record("drain.main", [round])
             _ = try host.first(Signal<Bool, NoError>.single(true) |> deliverOn(Queue.mainQueue()))
+            events?.record("drain.manager", [round])
             if manager != nil { try flush() }
         }
     }
@@ -396,9 +464,17 @@ private final class SessionRun {
         })
     }
 
-    func perform(_ action: SessionFields) throws {
+    func perform(_ action: SessionFields, index: Int) throws {
         let manager = self.manager
         let op: String = try sessionRead(action["op"])
+        let phase: String
+        switch op {
+        case "watch", "request", "watched", "await", "update", "requests", "drop", "release", "drain": phase = op
+        default: phase = "other"
+        }
+        events?.record("action.begin", [index, phase])
+        var completed = false
+        defer { events?.record(completed ? "action.end" : "action.failed", [index, phase]) }
         switch op {
         case "name":
             let name: String = try sessionRead(action["id"])
@@ -407,16 +483,45 @@ private final class SessionRun {
             } else {
                 register(name, try CallSessionManager.getStableIncomingUUID(peerId: sessionInt(action["peerKey"]), messageId: Int32(sessionInt(action["message"]))))
             }
+        case "pauseDrop":
+            let events = self.events
+            let name: String = try sessionRead(action["id"])
+            let tag: String = try sessionRead(action["tag"])
+            guard let gate = holds.removeValue(forKey: tag) else { throw CocoaError(.coderInvalidValue) }
+            let discardDelivered = self.discardDelivered
+            let manager = self.manager!
+            let released = Atomic(value: false)
+            listeners["pause/" + name] = manager.callState(internalId: try id(action)).start(next: { [weak manager] session in
+                if case .dropping = session.state, !released.swap(true) {
+                    events?.record("pause.enter")
+                    gate.leave()
+                    let deadline = DispatchTime.now() + 20
+                    guard discardDelivered.wait(timeout: deadline) == .success else { return XCTFail("discard reply was not delivered") }
+                    events?.record("discard.delivered")
+                    let checkpoint = DispatchSemaphore(value: 0)
+                    let probe = manager?.ringingStates().start(next: { _ in checkpoint.signal() })
+                    defer { probe?.dispose() }
+                    guard checkpoint.wait(timeout: deadline) == .success else { return XCTFail("manager checkpoint timed out") }
+                    events?.record("pause.exit")
+                }
+            })
+
+            try flush()
         case "watch":
             let name: String = try sessionRead(action["id"])
             let id = try self.id(action)
             let watches = self.watches
             let names = self.namesBox
+            let events = self.events
             listeners["watch/" + name] = manager!.callState(internalId: id).start(next: { session in
+                let publication = events?.published(session, watch: index)
                 let value = sessionValue(session, names: names.with { $0 })
                 _ = watches.modify { current in
                     var current = current
                     current[name, default: []].append(value)
+                    if let publication = publication {
+                        events?.record("watch.append", [index, publication, current[name, default: []].count])
+                    }
                     return current
                 }
             })
@@ -449,6 +554,7 @@ private final class SessionRun {
             let name: String = try sessionRead(action["id"])
             let count = try Int(sessionInt(action["count"]))
             let watches = self.watches
+            events?.record("wait.watch", [count, watches.with { $0[name]?.count ?? 0 }])
             try sessionWait(host) { watches.with { $0[name]?.count ?? 0 } >= count }
         case "reference":
             let parsed = Api.parse(TelegramApi.Buffer(data: try sessionData(action["call"])))
@@ -472,6 +578,9 @@ private final class SessionRun {
             let method: String = try sessionRead(action["method"])
             let count = try Int(sessionInt(action["count"]))
             let engine = self.engine
+            if let events = events, let method = sessionRPC(method) {
+                events.record("wait.rpc", [method, count, engine.payloads(method).count])
+            }
             try sessionWait(host) { engine.payloads(method).count >= count }
         case "awaitUpdates":
             let count = try Int(sessionInt(action["count"]))
@@ -486,8 +595,10 @@ private final class SessionRun {
             let parsed = Api.parse(TelegramApi.Buffer(data: try sessionData(action["call"])))
             let call = try XCTUnwrap(parsed as? Api.PhoneCall)
             let names = self.names
+            let events = self.events
             let signal = Signal<Any, NoError> { subscriber in
                 manager!.updateSession(call, completion: { result in
+                    events?.record("update.complete", [index])
                     let value: Any
                     if let result = result {
                         value = ["ringing": sessionRinging([result.0], names: names), "session": sessionValue(result.1, names: names)] as SessionFields
@@ -591,6 +702,7 @@ private final class SessionRun {
         default:
             throw CocoaError(.featureUnsupported)
         }
+        completed = true
     }
 
     func result(methods: [String]) -> SessionFields {
@@ -605,17 +717,29 @@ private final class SessionRun {
 }
 
 func linkedCallSessionScenario(_ input: [String: Any], host: OfflineAccountCase) throws -> Any {
+    let env = ProcessInfo.processInfo.environment
+    let capture = input["callIsolation"] as? Bool == true ||
+        (env["TELEGRAM_CORE_SUITE"] == "linked-calls_confirming" && env["TELEGRAM_CORE_CALL_ISOLATION"] == "1")
+    let events = capture ? SessionEvents() : nil
     var result: SessionFields = [:]
-    try host.withAccount { account, _ in
-        let users: [NSNumber] = try sessionRead(input["users"])
-        if !users.isEmpty { try host.seedUsers(users.map { $0.int64Value }, in: account) }
-        let run = try SessionRun(input: input, account: account, directory: account.basePath, host: host)
-        let actions: [SessionFields] = try sessionRead(input["actions"])
-        for action in actions {
-            try run.perform(action)
+    do {
+        let caseOrdinal = (input["callIsolationCase"] as? Int).flatMap { (0 ..< 6).contains($0) ? [$0] : nil }
+        events?.record("account.open", caseOrdinal ?? [])
+        try host.withAccount { account, _ in
+            events?.record("account.seed")
+            let users: [NSNumber] = try sessionRead(input["users"])
+            if !users.isEmpty { try host.seedUsers(users.map { $0.int64Value }, in: account) }
+            let run = try SessionRun(input: input, account: account, directory: account.basePath, host: host, events: events)
+            let actions: [SessionFields] = try sessionRead(input["actions"])
+            for (index, action) in actions.enumerated() { try run.perform(action, index: index) }
+            result = run.result(methods: try sessionRead(input["methods"]))
+            events?.record("account.cleanup")
         }
-        result = run.result(methods: try sessionRead(input["methods"]))
+    } catch {
+        events?.reportFailure()
+        throw error
     }
+    if let events = events { result["callEvents"] = events.snapshot }
     return result
 }
 

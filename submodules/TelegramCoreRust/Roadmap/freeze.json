@@ -1,0 +1,9 @@
+{
+  "inputs": "46d514b9acf0a43ebcaf50767d0d2e29ced06e9238f29a673f25f20626332d3f",
+  "linked": "584edcf8be4bcc384e0143bcad3553efa13cd337e0ca91bc14752937b6298e6f",
+  "debug": "67e5d64b155c7c415d16ce7091cee973615b2904c8ebe06e90bcf54e37274ff4",
+  "release": "004904bdfaacf1aed0732c854108aed5a28dab308072e0ed76f26579b1eae8e3",
+  "generated": {
+    "Sources/State/Core/SwiftPMGenerated/SyncCoreBindings.swift": "8f8221a8beabe9beb601e5afa679eacab8c21df3b7e32a1ae35d9bad66c3bb96"
+  }
+}

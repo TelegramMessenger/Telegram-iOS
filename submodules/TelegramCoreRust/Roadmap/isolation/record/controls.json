@@ -1,0 +1,36 @@
+{
+  "create": {
+    "changed-field": 101,
+    "unchanged": 0,
+    "wire-length": 101
+  },
+  "folders": {
+    "double-pull": 101,
+    "early-pull": 101,
+    "late-cleanup": 101,
+    "lost-pull": 101,
+    "missed-cleanup": 101,
+    "stale-entry": 101,
+    "unchanged": 0,
+    "unseen-pull": 101
+  },
+  "gated": {
+    "drop-state": 101,
+    "duplicate-discard": 101,
+    "missing-confirm": 101,
+    "reorder": 101,
+    "unchanged": 0
+  },
+  "tl": {
+    "tl-field": 101,
+    "tl-header": 101,
+    "tl-padding": 101,
+    "unchanged": 0
+  },
+  "width": {
+    "padded-export": 101,
+    "trim-direct": 101,
+    "trim-significant": 101,
+    "unchanged": 0
+  }
+}

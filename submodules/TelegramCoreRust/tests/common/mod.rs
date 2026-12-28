@@ -85,5 +85,19 @@ pub fn batch(suite: &str, inputs: &[Value]) -> Vec<Value> {
         .map(|line| serde_json::from_str(line).expect("one JSON result per line"))
         .collect();
     assert_eq!(results.len(), inputs.len(), "{suite} response count");
+    if let Some(root) = std::env::var_os("TELEGRAM_CORE_OBSERVATIONS") {
+        let thread = std::thread::current();
+        let name = thread.name().expect("named contract");
+        let target = module_path!().split("::").next().unwrap();
+        let directory = PathBuf::from(root).join(target);
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(directory.join(name.replace("::", ".")))
+            .unwrap();
+        serde_json::to_writer(&mut file, &(suite, inputs, &results)).unwrap();
+        writeln!(file).unwrap();
+    }
     results
 }

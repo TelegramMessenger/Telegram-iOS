@@ -1,0 +1,775 @@
+{
+  "binary_sha256": "aa2f3aea4d19239a7bc54733f2fe1b96e1c8f25627d2ba036ab02cd82c8ea627",
+  "combined_lines": {
+    "generated_files": 43,
+    "omitted": [
+      "ApiUtils/EncryptedMediaResource.swift",
+      "MacOS/GroupReturnAndLeft.swift",
+      "State/Sync/DifferenceOutcome.swift",
+      "SyncCore/SyncCore_TelegramMediaResource.swift",
+      "TelegramEngine/Messages/FeedHistory.swift",
+      "TelegramEngine/Peers/OpaqueChatState.swift",
+      "TelegramEngine/Stickers/InlineStickers.swift",
+      "TelegramEngine/Utils/TempBox.swift",
+      "Utils/StringFormat.swift"
+    ],
+    "sha256": "2b44c562b1942016bfc68af435c94e52dfba78eb24336ca5f5c4bb83161ddfef",
+    "summary": {
+      "coverage_percent": 98.9767,
+      "covered": 201484,
+      "instrumented": 203567,
+      "instrumented_files": 856,
+      "source_files": 865,
+      "uncovered": 2083
+    },
+    "untrusted_counters": [
+      {
+        "counter": "18446744073709551602",
+        "line": 107,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 108,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 109,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift"
+      },
+      {
+        "counter": "18446744073709551614",
+        "line": 132,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551614",
+        "line": 133,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551614",
+        "line": 134,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551568",
+        "line": 158,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551568",
+        "line": 159,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551568",
+        "line": 160,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1505,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1506,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1508,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1509,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1510,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1511,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1516,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1517,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1518,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1519,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1520,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709550481",
+        "line": 41,
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709550481",
+        "line": 42,
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709551461",
+        "line": 59,
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709551461",
+        "line": 60,
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 119,
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 120,
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 121,
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 122,
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 123,
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 124,
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 125,
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 158,
+        "profile": "traps.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 159,
+        "profile": "traps.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 160,
+        "profile": "traps.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      }
+    ]
+  },
+  "failures": [
+    [
+      "ordinary",
+      "exit",
+      101
+    ],
+    [
+      "ordinary",
+      "messages_ads::an_empty_or_failed_answer_leaves_the_cached_ads_published",
+      "FAILED"
+    ],
+    [
+      "ordinary",
+      "z4_engine_misc::polls_callback_password_and_misc_edges",
+      "FAILED"
+    ],
+    [
+      "ordinary",
+      "z4_engine_misc::polls_callback_password_and_misc_edges",
+      "[Errno 2] No such file or directory: 'ordinary/observations/linked/z4_engine_misc.polls_callback_password_and_misc_edges'"
+    ]
+  ],
+  "idle": {
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "--no-fail-fast",
+      "--features",
+      "linked",
+      "--test",
+      "linked",
+      "--",
+      "--exact",
+      "netmore_manager::idle_worker_expires_while_a_busy_target_retains_its_worker"
+    ],
+    "exit": 0,
+    "index_sha256": "da8a732135cc49b560ab066460df318eac75beb16eecfc880e354eb9e8e665aa",
+    "log_sha256": "73ffb6d0e10a74c097b75cca60a76d3544ee046a2b135c192270795315074941",
+    "min_bytes": 11650792,
+    "profiles": 1,
+    "ranges": []
+  },
+  "ordinary": {
+    "ads": {
+      "counts": {
+        "empty": [
+          2
+        ],
+        "failed": [
+          2
+        ],
+        "first": [
+          2
+        ]
+      },
+      "requests": 3
+    },
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "--no-fail-fast",
+      "--features",
+      "linked",
+      "--test",
+      "linked",
+      "--test",
+      "composer",
+      "--test",
+      "reply_record",
+      "--test",
+      "secret_state",
+      "--test",
+      "suggested_post",
+      "--test",
+      "transcription",
+      "--",
+      "--test-threads=5",
+      "--skip",
+      "_traps::",
+      "--skip",
+      "netmore_manager::idle_worker_expires_while_a_busy_target_retains_its_worker"
+    ],
+    "errors": [
+      [
+        "linked-z4_engine_misc",
+        1,
+        true
+      ]
+    ],
+    "exit": 101,
+    "folder": [
+      {
+        "after": [
+          "pull"
+        ],
+        "before": [
+          "foreign"
+        ],
+        "completedInTime": true,
+        "core": false,
+        "coreIdle": false,
+        "differenceRequests": 0,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      {
+        "after": [
+          "pull"
+        ],
+        "before": [
+          "foreign"
+        ],
+        "completedInTime": true,
+        "core": true,
+        "coreIdle": true,
+        "differenceRequests": 1,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      }
+    ],
+    "index_sha256": "25e46c3ad2c5718a2bb0c474164e6c0856e99221ccb8aadc338836b10d5809a3",
+    "locations": [
+      "tests/linked/messages_ads.rs:252:5:",
+      "tests/common/mod.rs:73:9:",
+      "SwiftTests/TelegramCoreRustTests/LinkedZ4EngineMisc.swift:347: error: -[TelegramCoreRustTests.RustReferenceBridge testExchange]"
+    ],
+    "log_sha256": "bec4c4cc3d99e3de71d4c940ee95de45a6ec39000f7e2c861d69b89d50892dfe",
+    "min_bytes": 11650792,
+    "profiles": 5180,
+    "ranges": [
+      {
+        "bytes": 11665408,
+        "continuous": true,
+        "exit": -5,
+        "fatal": true,
+        "hits": {
+          "1561": 1,
+          "1562": 1
+        },
+        "name": "tmp2dtx0dj1-15409.profraw",
+        "replies": {
+          "messages.sendMultiMedia": [
+            "FILE_REFERENCE_EXPIRED",
+            "FILE_REFERENCE_EXPIRED"
+          ]
+        },
+        "response": false,
+        "sha256": "0fe3f2b4824ce34821c68170ba0f6b0f830abaf7b4083c966176a3127445b371",
+        "suite": "linked-laste_crash"
+      },
+      {
+        "bytes": 11665408,
+        "continuous": true,
+        "exit": 0,
+        "fatal": false,
+        "name": "tmphivz7on3-15415.profraw",
+        "replies": {
+          "messages.sendMultiMedia": [
+            "FILE_REFERENCE_INVALID",
+            "FILE_REFERENCE_INVALID"
+          ]
+        },
+        "response": true,
+        "sha256": "3019ce2032027bd3dfd465ae9d8bf045ebbd1d31eede800b04d0531017217d3f",
+        "suite": "linked-laste_crash"
+      },
+      {
+        "bytes": 11665408,
+        "continuous": true,
+        "exit": -5,
+        "fatal": true,
+        "hits": {
+          "1561": 1,
+          "1562": 1
+        },
+        "name": "tmpty0re2gf-15404.profraw",
+        "replies": {
+          "messages.forwardMessages": [
+            "FILE_REFERENCE_EXPIRED",
+            "FILE_REFERENCE_EXPIRED"
+          ]
+        },
+        "response": false,
+        "sha256": "cea21864623f436e07171a037d27a1b57c57832d3cde3412835125c68d326963",
+        "suite": "linked-laste_crash"
+      },
+      {
+        "bytes": 11665408,
+        "continuous": true,
+        "exit": 0,
+        "fatal": false,
+        "name": "tmpuuwq5e1v-15426.profraw",
+        "replies": {
+          "messages.forwardMessages": [
+            "FILE_REFERENCE_INVALID",
+            "FILE_REFERENCE_INVALID"
+          ]
+        },
+        "response": true,
+        "sha256": "50b43b137786c4034c0b96f5b91b610f4aa9fce3766970bab01a2fe765a9f98b",
+        "suite": "linked-laste_crash"
+      }
+    ]
+  },
+  "ordinary_lines": {
+    "generated_files": 43,
+    "omitted": [
+      "ApiUtils/EncryptedMediaResource.swift",
+      "MacOS/GroupReturnAndLeft.swift",
+      "State/Sync/DifferenceOutcome.swift",
+      "SyncCore/SyncCore_TelegramMediaResource.swift",
+      "TelegramEngine/Messages/FeedHistory.swift",
+      "TelegramEngine/Peers/OpaqueChatState.swift",
+      "TelegramEngine/Stickers/InlineStickers.swift",
+      "TelegramEngine/Utils/TempBox.swift",
+      "Utils/StringFormat.swift"
+    ],
+    "sha256": "f6b075f17128d85690ebc2162ff563c7acfd0d63bfc543fdc16745692c724fee",
+    "summary": {
+      "coverage_percent": 98.7085,
+      "covered": 200938,
+      "instrumented": 203567,
+      "instrumented_files": 856,
+      "source_files": 865,
+      "uncovered": 2629
+    },
+    "untrusted_counters": [
+      {
+        "counter": "18446744073709551602",
+        "line": 107,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 108,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 109,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift"
+      },
+      {
+        "counter": "18446744073709551614",
+        "line": 132,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551614",
+        "line": 133,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551614",
+        "line": 134,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551568",
+        "line": 158,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551568",
+        "line": 159,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551568",
+        "line": 160,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1505,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1506,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1508,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1509,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1510,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1511,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1516,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1517,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1518,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1519,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 1520,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709550481",
+        "line": 41,
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709550481",
+        "line": 42,
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709551461",
+        "line": 59,
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709551461",
+        "line": 60,
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 119,
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 120,
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 121,
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 122,
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 123,
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 124,
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift"
+      },
+      {
+        "counter": "18446744073709551602",
+        "line": 125,
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift"
+      }
+    ]
+  },
+  "range-traps": {
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "--no-fail-fast",
+      "--features",
+      "linked",
+      "--test",
+      "linked",
+      "--",
+      "--show-output",
+      "--test-threads=1",
+      "laste_crash::"
+    ],
+    "exit": 0,
+    "index_sha256": "7fa927119ec37a902eeddf8c1661fc08ebb44430f8917c53fc7dd447ee64ea70",
+    "log_sha256": "e5bbe7070413c351cfa651b282d0e3cb707f0b6beaeec2da66530ffac491ad00",
+    "min_bytes": 11665408,
+    "profiles": 4,
+    "ranges": [
+      {
+        "bytes": 11665408,
+        "continuous": true,
+        "exit": 0,
+        "fatal": false,
+        "name": "tmp_g5kcl8e-72268.profraw",
+        "replies": {
+          "messages.sendMultiMedia": [
+            "FILE_REFERENCE_INVALID",
+            "FILE_REFERENCE_INVALID"
+          ]
+        },
+        "response": true,
+        "sha256": "d98cb22909cb9909a5d5e02aa78cfdae329970ade7d9ec2479ef3ea7ab08351e",
+        "suite": "linked-laste_crash"
+      },
+      {
+        "bytes": 11665408,
+        "continuous": true,
+        "exit": -5,
+        "fatal": true,
+        "hits": {
+          "1561": 1,
+          "1562": 1
+        },
+        "name": "tmpfmlo6jnu-72116.profraw",
+        "replies": {
+          "messages.sendMultiMedia": [
+            "FILE_REFERENCE_EXPIRED",
+            "FILE_REFERENCE_EXPIRED"
+          ]
+        },
+        "response": false,
+        "sha256": "875baea07ada55929fc8e8248fe4251edee6893b7eac48c77dd7e5e95a711c16",
+        "suite": "linked-laste_crash"
+      },
+      {
+        "bytes": 11665408,
+        "continuous": true,
+        "exit": 0,
+        "fatal": false,
+        "name": "tmpkdkfxh9o-72353.profraw",
+        "replies": {
+          "messages.forwardMessages": [
+            "FILE_REFERENCE_INVALID",
+            "FILE_REFERENCE_INVALID"
+          ]
+        },
+        "response": true,
+        "sha256": "80b030683f76ca3780052b64d0a662ccaac13f944d8dc51fa7bbfd8940f170f8",
+        "suite": "linked-laste_crash"
+      },
+      {
+        "bytes": 11665408,
+        "continuous": true,
+        "exit": -5,
+        "fatal": true,
+        "hits": {
+          "1561": 1,
+          "1562": 1
+        },
+        "name": "tmpyvcjq9od-72024.profraw",
+        "replies": {
+          "messages.forwardMessages": [
+            "FILE_REFERENCE_EXPIRED",
+            "FILE_REFERENCE_EXPIRED"
+          ]
+        },
+        "response": false,
+        "sha256": "fb8d808677eec6aebd9aaf2dacaa8afcb53c2ec5cc853caad04989602b8b7a41",
+        "suite": "linked-laste_crash"
+      }
+    ]
+  },
+  "traps": {
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "--no-fail-fast",
+      "--features",
+      "linked",
+      "--test",
+      "linked",
+      "--",
+      "--test-threads=1",
+      "_traps::"
+    ],
+    "exit": 0,
+    "index_sha256": "51b388707b083653d3bab5c039ba62f7a60680845d7e154f6c530f72213a93d7",
+    "log_sha256": "d56bc1b9200a17bcf7c563c354c4b57ff1f2a2ffd98bf0faa73ab644c0116901",
+    "min_bytes": 11665408,
+    "profiles": 322,
+    "ranges": []
+  }
+}

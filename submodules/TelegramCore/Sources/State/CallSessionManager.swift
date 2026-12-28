@@ -370,6 +370,7 @@ private final class CallSessionContext {
     var isVideoPossible: Bool
     var state: CallSessionInternalState
     let subscribers = Bag<(CallSession) -> Void>()
+    var pendingPublications: [(session: CallSession, subscribers: [(CallSession) -> Void])] = []
     var signalingReceiver: (([Data]) -> Void)?
     
     let signalingDisposables = DisposableSet()
@@ -530,6 +531,7 @@ public struct CallSessionManagerImplementationVersion: Hashable {
 
 private final class CallSessionManagerContext {
     private let queue: Queue
+    private let deferredReplyQueue: Queue
     private let postbox: Postbox
     private let network: Network
     private let accountPeerId: PeerId
@@ -551,6 +553,7 @@ private final class CallSessionManagerContext {
 
     init(queue: Queue, postbox: Postbox, network: Network, accountPeerId: PeerId, maxLayer: Int32, versions: [CallSessionManagerImplementationVersion], addUpdates: @escaping (Api.Updates) -> Void) {
         self.queue = queue
+        self.deferredReplyQueue = Queue(queue: queue.queue)
         self.postbox = postbox
         self.network = network
         self.accountPeerId = accountPeerId
@@ -726,14 +729,20 @@ private final class CallSessionManagerContext {
     private func contextUpdated(internalId: CallSessionInternalId) {
         if let context = self.contexts[internalId] {
             let session = CallSession(id: internalId, stableId: context.state.stableId, isOutgoing: context.isOutgoing, type: context.type, state: CallSessionState(context), isVideoPossible: context.isVideoPossible)
-            for subscriber in context.subscribers.copyItems() {
-                subscriber(session)
+            let subscribers = context.subscribers.copyItems() + (self.futureContextSubscribers[internalId]?.copyItems() ?? [])
+            context.pendingPublications.append((session, subscribers))
+            guard context.pendingPublications.count == 1 else {
+                return
             }
-            if let futureSubscribers = self.futureContextSubscribers[internalId] {
-                for subscriber in futureSubscribers.copyItems() {
-                    subscriber(session)
+            var index = 0
+            while index < context.pendingPublications.count {
+                let publication = context.pendingPublications[index]
+                for subscriber in publication.subscribers {
+                    subscriber(publication.session)
                 }
+                index += 1
             }
+            context.pendingPublications.removeAll(keepingCapacity: true)
         }
     }
     
@@ -908,7 +917,7 @@ private final class CallSessionManagerContext {
                     mappedReason = .ended(.switchedToConference(slug: slug))
                 }
                 context.state = .dropping(reason: mappedReason, disposable: (dropCallSession(network: self.network, addUpdates: self.addUpdates, stableId: id, accessHash: accessHash, isVideo: isVideo, reason: reason)
-                |> deliverOn(self.queue)).start(next: { [weak self] reportRating, sendDebugLogs in
+                |> deliverOn(self.deferredReplyQueue)).start(next: { [weak self] reportRating, sendDebugLogs in
                     if let strongSelf = self {
                         if let context = strongSelf.contexts[internalId] {
                             context.state = .terminated(id: id, accessHash: accessHash,  reason: mappedReason, reportRating: reportRating, sendDebugLogs: sendDebugLogs)
@@ -960,7 +969,7 @@ private final class CallSessionManagerContext {
             if let (id, accessHash) = dropData {
                 self.contextIdByStableId.removeValue(forKey: id)
                 context.state = .dropping(reason: .ended(.switchedToConference(slug: slug)), disposable: (dropCallSession(network: self.network, addUpdates: self.addUpdates, stableId: id, accessHash: accessHash, isVideo: isVideo, reason: .switchToConference(slug: slug))
-                |> deliverOn(self.queue)).start(next: { [weak self] reportRating, sendDebugLogs in
+                |> deliverOn(self.deferredReplyQueue)).start(next: { [weak self] reportRating, sendDebugLogs in
                     if let strongSelf = self {
                         if let context = strongSelf.contexts[internalId] {
                             context.state = .switchedToConference(slug: slug)
@@ -1119,7 +1128,7 @@ private final class CallSessionManagerContext {
                                     
                                     let keyVisualHash = MTSha256(key + gA)
                                     
-                                    context.state = .confirming(id: id, accessHash: accessHash, key: key, keyId: keyId, keyVisualHash: keyVisualHash, disposable: (confirmCallSession(network: self.network, stableId: id, accessHash: accessHash, gA: gA, keyFingerprint: keyId, maxLayer: self.maxLayer, versions: selectedVersions) |> deliverOnMainQueue).start(next: { [weak self] updatedCall in
+                                    context.state = .confirming(id: id, accessHash: accessHash, key: key, keyId: keyId, keyVisualHash: keyVisualHash, disposable: (confirmCallSession(network: self.network, stableId: id, accessHash: accessHash, gA: gA, keyFingerprint: keyId, maxLayer: self.maxLayer, versions: selectedVersions) |> deliverOn(self.deferredReplyQueue)).start(next: { [weak self] updatedCall in
                                         if let strongSelf = self, let context = strongSelf.contexts[internalId], case .confirming = context.state {
                                             if let updatedCall = updatedCall {
                                                 strongSelf.updateSession(updatedCall, completion: { _ in })

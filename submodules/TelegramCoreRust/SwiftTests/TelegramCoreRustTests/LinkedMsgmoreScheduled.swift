@@ -44,6 +44,9 @@ func observeLinkedMsgmoreScheduled(_ input: [String: Any], host: OfflineAccountC
     var trace: [Any] = []
     var requests: [String: [[UInt8]]] = [:]
     try host.withAccount { account, engine in
+        let sentIds = Atomic<[[MessageId]]>(value: [])
+        let sentSubscription = MetaDisposable()
+        defer { sentSubscription.dispose() }
         let peers = try (input["peers"] as! [[String: Any]]).map(scheduledPeer)
         _ = try host.first(account.postbox.transaction { transaction in
             updatePeersCustom(transaction: transaction, peers: peers, update: { _, updated in updated })
@@ -58,6 +61,21 @@ func observeLinkedMsgmoreScheduled(_ input: [String: Any], host: OfflineAccountC
         }
         for action in input["actions"] as! [[Any]] {
             switch action[0] as! String {
+            case "startSync":
+                let peerId = scheduledPeerId(action[1])
+                let pts = (action[2] as! NSNumber).int32Value
+                let date = (action[3] as! NSNumber).int32Value
+                try host.first(account.postbox.transaction { transaction in
+                    let state = AuthorizedAccountState.State(pts: pts, qts: 0, date: date, seq: 0)
+                    transaction.setState(AuthorizedAccountState(isTestingEnvironment: true, masterDatacenterId: 2, peerId: account.peerId, state: state, invalidatedChannels: []))
+                    transaction.updatePeerChatListInclusion(peerId, inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: nil, minTimestamp: nil))
+                    transaction.updateCurrentPeerNotificationSettings([peerId: TelegramPeerNotificationSettings.defaultSettings])
+                })
+                sentSubscription.set(account.stateManager.sentScheduledMessageIds.start(next: { ids in
+                    sentIds.modify { $0 + [ids.sorted()] }
+                }))
+                account.stateManager.reset()
+                _ = try host.first(account.stateManager.pollStateUpdateCompletion())
             case "message":
                 let id = scheduledMessageId(action[1])
                 var media: [Media] = []
@@ -77,6 +95,14 @@ func observeLinkedMsgmoreScheduled(_ input: [String: Any], host: OfflineAccountC
             case "sendNow":
                 let ids = (action[1] as! [Any]).map(scheduledMessageId)
                 trace.append(try host.terminal(TelegramEngine(account: account).messages.sendScheduledMessagesNow(messageIds: ids)))
+            case "sentIds":
+                _ = try host.first(account.stateManager.pollStateUpdateCompletion())
+                trace.append(sentIds.swap([]).map { batch in
+                    batch.map { id -> [Any] in
+                        let peer: [Any] = [id.peerId.namespace._internalGetInt32Value(), id.peerId.id._internalGetInt64Value()]
+                        return [peer, id.namespace, id.id]
+                    }
+                })
             case "run":
                 let key = PostboxViewKey.pendingMessageActions(type: .sendScheduledMessageImmediately)
                 let disposable = managedApplyPendingScheduledMessagesActions(postbox: account.postbox, network: account.network, stateManager: account.stateManager).start()
@@ -110,6 +136,15 @@ func observeLinkedMsgmoreScheduled(_ input: [String: Any], host: OfflineAccountC
                     }
                 })
                 trace.append(stored)
+            case "rows":
+                let ids = (action[1] as! [Any]).map(scheduledMessageId)
+                let rows = try host.first(account.postbox.transaction { transaction in
+                    ids.map { id -> Any in
+                        guard let message = transaction.getMessage(id) else { return NSNull() }
+                        return [message.text, message.timestamp, message.flags.contains(.WasScheduled)] as [Any]
+                    }
+                })
+                trace.append(rows)
             case "files":
                 account.postbox.mediaBox.dataQueue.sync {}
                 trace.append((action[1] as! [NSNumber]).map { account.postbox.mediaBox.completedResourcePath(scheduledResource($0.int64Value)) != nil })

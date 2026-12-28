@@ -1,0 +1,718 @@
+{
+  "web::missing_suggestion_peer_preserves_the_first_reply_for_a_valid_peer": {
+    "exit": 0,
+    "source": "TelegramEngine/Messages/BotWebView.swift",
+    "log_sha256": "10a72ed25eb531bad0f5b7c13d46568bf9a7d5915a874080f791ebb4e98e4f3c",
+    "trace": [
+      "linked-web_views",
+      [
+        {
+          "actions": [
+            {
+              "op": "suggestions",
+              "peer": 99,
+              "sort": "date"
+            },
+            {
+              "op": "suggestionState"
+            },
+            {
+              "op": "suggestions",
+              "peer": 12,
+              "sort": "revenue"
+            },
+            {
+              "op": "suggestionState"
+            }
+          ],
+          "replies": {
+            "messages.prolongWebView": [],
+            "payments.getSuggestedStarRefBots": [
+              [
+                89,
+                216,
+                213,
+                180,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                21,
+                196,
+                181,
+                28,
+                1,
+                0,
+                0,
+                0,
+                242,
+                102,
+                12,
+                221,
+                0,
+                0,
+                0,
+                0,
+                11,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                190,
+                0,
+                0,
+                0,
+                21,
+                196,
+                181,
+                28,
+                0,
+                0,
+                0,
+                0
+              ]
+            ]
+          },
+          "users": [
+            11,
+            12
+          ]
+        }
+      ],
+      [
+        {
+          "requests": {
+            "messages.prolongWebView": [],
+            "payments.getSuggestedStarRefBots": [
+              [
+                247,
+                72,
+                107,
+                13,
+                1,
+                0,
+                0,
+                0,
+                76,
+                165,
+                232,
+                221,
+                12,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                244,
+                3,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                100,
+                0,
+                0,
+                0
+              ]
+            ]
+          },
+          "trace": [
+            [
+              [],
+              0,
+              null
+            ],
+            [
+              [
+                [
+                  11,
+                  190,
+                  null,
+                  null,
+                  null,
+                  null
+                ]
+              ],
+              1,
+              null
+            ]
+          ]
+        }
+      ]
+    ],
+    "counters": {
+      "1279": 1
+    }
+  },
+  "calls::resetting_links_keeps_the_context_alive_through_a_second_server_update": {
+    "exit": 0,
+    "source": "TelegramEngine/Calls/GroupCalls.swift",
+    "log_sha256": "3efb6241bb44a1c8b93fcb53b01b9d92bf5a29be723ef1917cc265bbd94e4a4b",
+    "trace": [
+      "linked-call_context",
+      [
+        {
+          "actions": [
+            {
+              "op": "resetLinks"
+            },
+            {
+              "count": 1,
+              "method": "phone.toggleGroupCallSettings",
+              "op": "waitRequests"
+            },
+            {
+              "mute": {
+                "canUnmute": false,
+                "mutedByYou": true
+              },
+              "op": "mute",
+              "peer": 8,
+              "volume": 100
+            },
+            {
+              "fields": [
+                "participants",
+                "version"
+              ],
+              "members": [
+                "source",
+                "volume",
+                "mute"
+              ],
+              "op": "state",
+              "wait": {
+                "version": 6
+              }
+            }
+          ],
+          "hash": 94,
+          "id": 83,
+          "methods": [
+            "phone.editGroupCallParticipant",
+            "phone.getGroupCall",
+            "phone.getGroupParticipants",
+            "phone.toggleGroupCallSettings"
+          ],
+          "myPeer": 7,
+          "peer": null,
+          "replies": {
+            "phone.editGroupCallParticipant": [
+              [
+                64,
+                66,
+                174,
+                116,
+                21,
+                196,
+                181,
+                28,
+                1,
+                0,
+                0,
+                0,
+                78,
+                219,
+                235,
+                242,
+                15,
+                132,
+                170,
+                216,
+                83,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                94,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                21,
+                196,
+                181,
+                28,
+                1,
+                0,
+                0,
+                0,
+                172,
+                199,
+                61,
+                42,
+                129,
+                2,
+                0,
+                0,
+                34,
+                23,
+                81,
+                89,
+                8,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                80,
+                0,
+                0,
+                0,
+                123,
+                3,
+                0,
+                0,
+                220,
+                0,
+                0,
+                0,
+                6,
+                0,
+                0,
+                0,
+                21,
+                196,
+                181,
+                28,
+                0,
+                0,
+                0,
+                0,
+                21,
+                196,
+                181,
+                28,
+                0,
+                0,
+                0,
+                0,
+                32,
+                28,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            ],
+            "phone.toggleGroupCallSettings": [
+              [
+                64,
+                66,
+                174,
+                116,
+                21,
+                196,
+                181,
+                28,
+                0,
+                0,
+                0,
+                0,
+                21,
+                196,
+                181,
+                28,
+                0,
+                0,
+                0,
+                0,
+                21,
+                196,
+                181,
+                28,
+                0,
+                0,
+                0,
+                0,
+                32,
+                28,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            ]
+          },
+          "state": {
+            "admins": [],
+            "ascending": true,
+            "count": 1,
+            "creator": true,
+            "defaultMute": {
+              "canChange": true,
+              "muted": false
+            },
+            "messages": {
+              "canChange": true,
+              "enabled": true,
+              "price": 12
+            },
+            "offset": "p1",
+            "participants": [
+              {
+                "hand": false,
+                "join": 80,
+                "joinedVideo": false,
+                "peer": 8,
+                "source": 800
+              }
+            ],
+            "recording": 34,
+            "schedule": 65,
+            "sendAs": 7,
+            "stars": 12,
+            "stream": false,
+            "subscribed": false,
+            "title": "Forum",
+            "version": 5,
+            "video": true,
+            "videoLimit": 4
+          },
+          "users": [
+            8
+          ]
+        }
+      ],
+      [
+        {
+          "events": [],
+          "payloads": {
+            "phone.editGroupCallParticipant": [
+              [
+                191,
+                58,
+                39,
+                165,
+                3,
+                0,
+                0,
+                0,
+                15,
+                132,
+                170,
+                216,
+                83,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                94,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                76,
+                165,
+                232,
+                221,
+                8,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                240,
+                3,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                181,
+                117,
+                114,
+                153,
+                100,
+                0,
+                0,
+                0
+              ]
+            ],
+            "phone.getGroupCall": [],
+            "phone.getGroupParticipants": [],
+            "phone.toggleGroupCallSettings": [
+              [
+                242,
+                146,
+                67,
+                151,
+                2,
+                0,
+                0,
+                0,
+                15,
+                132,
+                170,
+                216,
+                83,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                94,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            ]
+          },
+          "states": [],
+          "trace": [
+            true,
+            {
+              "participants": [
+                {
+                  "mute": [
+                    false,
+                    true
+                  ],
+                  "source": 891,
+                  "volume": 220
+                }
+              ],
+              "version": 6
+            }
+          ]
+        }
+      ]
+    ],
+    "counters": {
+      "2690": 1,
+      "2692": 1,
+      "2693": 1,
+      "2694": 1
+    }
+  },
+  "feed::a_failed_write_preserves_a_later_multi_selection_and_order": {
+    "exit": 0,
+    "source": "TelegramEngine/Feed/FeedInterests.swift",
+    "log_sha256": "3f9ad61584a6b0535ee3e113c19ee1e26f123dac8451e80572e15a23acd2fc3b",
+    "trace": [
+      "linked-feed_settings",
+      [
+        {
+          "actions": [
+            [
+              "enqueue",
+              "feed.getInterestCategories",
+              [
+                [
+                  160,
+                  47,
+                  182,
+                  236,
+                  21,
+                  196,
+                  181,
+                  28,
+                  0,
+                  0,
+                  0,
+                  0,
+                  21,
+                  196,
+                  181,
+                  28,
+                  1,
+                  0,
+                  0,
+                  0,
+                  4,
+                  0,
+                  0,
+                  0
+                ]
+              ]
+            ],
+            [
+              "enqueue",
+              "feed.setInterestCategories",
+              [
+                "FIXTURE_REFUSED",
+                [
+                  181,
+                  117,
+                  114,
+                  153
+                ]
+              ]
+            ],
+            [
+              "refreshInterests"
+            ],
+            [
+              "interests"
+            ],
+            [
+              "setInterestsLater",
+              [
+                1,
+                2
+              ]
+            ],
+            [
+              "setInterests",
+              [
+                2,
+                1
+              ]
+            ],
+            [
+              "outcome"
+            ],
+            [
+              "interests"
+            ],
+            [
+              "requests",
+              "feed.getInterestCategories"
+            ],
+            [
+              "requests",
+              "feed.setInterestCategories"
+            ]
+          ]
+        }
+      ],
+      [
+        {
+          "requests": {
+            "feed.getInterestCategories": [
+              [
+                186,
+                29,
+                122,
+                186,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            ],
+            "feed.setInterestCategories": [
+              [
+                220,
+                88,
+                41,
+                159,
+                21,
+                196,
+                181,
+                28,
+                2,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                2,
+                0,
+                0,
+                0
+              ],
+              [
+                220,
+                88,
+                41,
+                159,
+                21,
+                196,
+                181,
+                28,
+                2,
+                0,
+                0,
+                0,
+                2,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0
+              ]
+            ]
+          },
+          "trace": [
+            [
+              "done"
+            ],
+            [
+              [],
+              [
+                4
+              ]
+            ],
+            [
+              "done"
+            ],
+            [
+              "error:generic"
+            ],
+            [
+              [],
+              [
+                2,
+                1
+              ]
+            ]
+          ]
+        }
+      ]
+    ],
+    "counters": {
+      "71": 1
+    }
+  }
+}

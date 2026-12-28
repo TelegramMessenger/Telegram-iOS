@@ -196,7 +196,51 @@ func observeLinkedFolders(_ input: [String: Any], host: OfflineAccountCase) thro
                 return .value(Data(bytes))
             })
         }
-        result["trace"] = try actions.map { try linkedFolderAction($0, account: account, host: host) }
+        let subscriptions = DisposableSet()
+        let visible = Atomic<[[ChatListFilter]]>(value: [])
+        let syncLog = Atomic<[[Bool?]]>(value: [])
+        var hideOwners: [String: Disposable] = [:]
+        defer {
+            subscriptions.dispose()
+            for owner in hideOwners.values { owner.dispose() }
+        }
+        result["trace"] = try actions.map { action -> Any in
+            let operation: String = try linkedFolderField(action["op"])
+            switch operation {
+            case "watchFilterVisibility":
+                subscriptions.add(TelegramEngine.Peers(account: account).updatedChatListFilters().start(next: { filters in
+                    _ = visible.modify { $0 + [filters] }
+                }))
+                subscriptions.add(account.postbox.mergedOperationLogView(tag: OperationLogTags.SynchronizeChatListFilters, limit: 10).start(next: { view in
+                    let entries = view.entries.map { ($0.contents as? SynchronizeChatListFiltersOperation)?.isPull }
+                    _ = syncLog.modify { $0 + [entries] }
+                }))
+                return NSNull()
+            case "hideFilter":
+                let owner: String = try linkedFolderField(action["owner"])
+                let id: Int32 = try linkedFolderField(action["id"])
+                guard hideOwners[owner] == nil else { throw CocoaError(.fileReadCorruptFile) }
+                hideOwners[owner] = account.viewTracker.addHiddenChatListFilterIds([id])
+                return NSNull()
+            case "disposeFilterHide":
+                let owner: String = try linkedFolderField(action["owner"])
+                guard let disposable = hideOwners.removeValue(forKey: owner) else { throw CocoaError(.fileReadCorruptFile) }
+                disposable.dispose()
+                _ = try host.first(Signal<Void, NoError> { subscriber in
+                    DispatchQueue.main.async {
+                        subscriber.putNext(())
+                        subscriber.putCompletion()
+                    }
+                    return EmptyDisposable
+                })
+                return NSNull()
+            case "filterVisibilityEvents":
+                _ = try host.first(account.postbox.transaction { _ in true })
+                return ["visible": try linkedFolderJSON(visible.swap([])), "syncLog": try linkedFolderJSON(syncLog.swap([]))] as LinkedFolderFields
+            default:
+                return try linkedFolderAction(action, account: account, host: host)
+            }
+        }
         result["requests"] = Dictionary(uniqueKeysWithValues: methods.map { method in
             (method, engine.payloads(method).map { Array($0) })
         })

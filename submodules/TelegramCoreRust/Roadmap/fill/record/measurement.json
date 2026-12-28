@@ -1,0 +1,771 @@
+{
+  "ordinary": {
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "--no-fail-fast",
+      "--features",
+      "linked",
+      "--test",
+      "linked",
+      "--test",
+      "composer",
+      "--test",
+      "reply_record",
+      "--test",
+      "secret_state",
+      "--test",
+      "suggested_post",
+      "--test",
+      "transcription",
+      "--",
+      "--test-threads=5",
+      "--skip",
+      "_traps::",
+      "--skip",
+      "netmore_manager::idle_worker_expires_while_a_busy_target_retains_its_worker"
+    ],
+    "exit": 101,
+    "index_sha256": "4957db9efb2d611358af87f14e7424e1ed4fc53ab1efc9d8f9ce17920ce77e48",
+    "profiles": 5180,
+    "min_bytes": 11647528,
+    "log_sha256": "f271e2decfe9d1db3534d25d333e409cd313ee51a88a98faeb5d15ee06ad76ce",
+    "ranges": [
+      {
+        "suite": "linked-laste_crash",
+        "continuous": true,
+        "exit": 0,
+        "response": true,
+        "replies": {
+          "messages.forwardMessages": [
+            "FILE_REFERENCE_INVALID",
+            "FILE_REFERENCE_INVALID"
+          ]
+        },
+        "fatal": false,
+        "name": "tmpe04mm6uc-83398.profraw",
+        "bytes": 11665408,
+        "sha256": "547df75da1b8583ccc14e590b9cf5cbb4caee20e2f6951589e32520b8c3842ac"
+      },
+      {
+        "suite": "linked-laste_crash",
+        "continuous": true,
+        "exit": -5,
+        "response": false,
+        "replies": {
+          "messages.forwardMessages": [
+            "FILE_REFERENCE_EXPIRED",
+            "FILE_REFERENCE_EXPIRED"
+          ]
+        },
+        "fatal": true,
+        "name": "tmpei5b00o7-83294.profraw",
+        "bytes": 11665408,
+        "sha256": "224e74709b6ff1aa13041a2ac7e0505c8d9a87e5ba1fe1263a6e882a59b6af2b",
+        "hits": {
+          "1561": 1,
+          "1562": 1
+        }
+      },
+      {
+        "suite": "linked-laste_crash",
+        "continuous": true,
+        "exit": -5,
+        "response": false,
+        "replies": {
+          "messages.sendMultiMedia": [
+            "FILE_REFERENCE_EXPIRED",
+            "FILE_REFERENCE_EXPIRED"
+          ]
+        },
+        "fatal": true,
+        "name": "tmpp5krn9fm-83339.profraw",
+        "bytes": 11665408,
+        "sha256": "c00ac61ef03086b41c8dc667536420407a96720542b888b52e2942e1a2a1068c",
+        "hits": {
+          "1561": 1,
+          "1562": 1
+        }
+      },
+      {
+        "suite": "linked-laste_crash",
+        "continuous": true,
+        "exit": 0,
+        "response": true,
+        "replies": {
+          "messages.sendMultiMedia": [
+            "FILE_REFERENCE_INVALID",
+            "FILE_REFERENCE_INVALID"
+          ]
+        },
+        "fatal": false,
+        "name": "tmps6c_p60t-83342.profraw",
+        "bytes": 11665408,
+        "sha256": "cc443e0c01839caff4867ad67bf41de3a265738fe038b03e4fa607a2d69f2c6e"
+      }
+    ],
+    "errors": [
+      [
+        "tmpc41f0oos-63554.profraw",
+        {
+          "suite": "linked-calls_confirming",
+          "continuous": false,
+          "exit": 1,
+          "response": false
+        }
+      ],
+      [
+        "tmpw1goz47i-26745.profraw",
+        {
+          "suite": "linked-r7_folders",
+          "continuous": false,
+          "exit": 1,
+          "response": true
+        }
+      ]
+    ],
+    "details": [
+      "---- calls_confirming::a_call_that_cannot_be_confirmed_is_abandoned stdout ----",
+      "thread 'calls_confirming::a_call_that_cannot_be_confirmed_is_abandoned' (20296136) panicked at tests/common/mod.rs:73:9:",
+      "SwiftTests/TelegramCoreRustTests/OfflineAccountCase.swift:175: error: -[TelegramCoreRustTests.RustReferenceBridge testExchange] : Asynchronous wait failed: Exceeded timeout of 20 seconds, with unfulfilled expectations: \"Signal ended\".",
+      "SwiftTests/TelegramCoreRustTests/LinkedCallsRinging.swift:288: error: -[TelegramCoreRustTests.RustReferenceBridge testExchange] : XCTUnwrap failed: expected non-nil value of type \"Bool\"",
+      "---- r7_folders::foreign_entry_in_the_folder_log_is_dropped_before_the_pull stdout ----",
+      "thread 'r7_folders::foreign_entry_in_the_folder_log_is_dropped_before_the_pull' (20602291) panicked at tests/common/mod.rs:73:9:",
+      "SwiftTests/TelegramCoreRustTests/LinkedR7Folders.swift:12: error: -[TelegramCoreRustTests.RustReferenceBridge testExchange] : XCTAssertTrue failed",
+      "---- secret_out_lifecycle::creating_a_secret_chat_sends_the_public_value_of_the_stored_secret stdout ----",
+      "thread 'secret_out_lifecycle::creating_a_secret_chat_sends_the_public_value_of_the_stored_secret' (20615779) panicked at tests/linked/secret_out_lifecycle.rs:238:5:",
+      "left: messages.requestEncryption field length 255 bytes",
+      "right: messages.requestEncryption field length 256 bytes"
+    ],
+    "partial": {
+      "r7_folders::foreign_entry_in_the_folder_log_is_dropped_before_the_pull": "[\"linked-r7_folders\",[{\"core\":false,\"difference\":[56,161,117,93,0,241,83,101,10,0,0,0]}],[{\"before\":[\"foreign\"],\"core\":false,\"foreignLeft\":0,\"pulls\":1}]]\n"
+    },
+    "events": [
+      [
+        122417318174458,
+        "start failed"
+      ],
+      [
+        122417318193500,
+        "wait failed"
+      ],
+      [
+        122417327646916,
+        "request"
+      ],
+      [
+        122417329417000,
+        "callback failed"
+      ],
+      [
+        122417329518291,
+        "finished failed 1 1"
+      ],
+      [
+        122417329625458,
+        "start again"
+      ],
+      [
+        122417332812291,
+        "pause 1 20.0"
+      ],
+      [
+        122437335413958,
+        "expired 1"
+      ],
+      [
+        122437335438333,
+        "request"
+      ],
+      [
+        122438374771541,
+        "wait again"
+      ],
+      [
+        122438376957875,
+        "callback again"
+      ],
+      [
+        122438377038125,
+        "finished again 1 2"
+      ]
+    ],
+    "redacted": {
+      "secret_out_lifecycle::creating_a_secret_chat_sends_the_public_value_of_the_stored_secret": {
+        "original_trace_sha256": "d747cd29124a431a98cb2aad1f3c7f6fb1c59893e212bfaf3612c163dc32ab4c",
+        "previous_measurement_sha256": "01dbe4f146a9d1fc564b702fa2dc6b69495e521f86cf547fb8dc46bbf76d2ddb",
+        "stored_bytes": 256,
+        "actual_wire_bytes": 255,
+        "expected_wire_bytes": 256
+      }
+    }
+  },
+  "traps": {
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "--no-fail-fast",
+      "--features",
+      "linked",
+      "--test",
+      "linked",
+      "--",
+      "--test-threads=1",
+      "_traps::"
+    ],
+    "exit": 0,
+    "index_sha256": "7bec8671bf2a91e6582a790d1bf51ed9416ca05b52648109e0b6104e07bba2c5",
+    "profiles": 322,
+    "min_bytes": 11665408,
+    "log_sha256": "124563fa198d3626f068a0a70a7790d4697fdc7ab750c65ab3e878d4835112a3",
+    "ranges": []
+  },
+  "idle": {
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "--no-fail-fast",
+      "--features",
+      "linked",
+      "--test",
+      "linked",
+      "--",
+      "--exact",
+      "netmore_manager::idle_worker_expires_while_a_busy_target_retains_its_worker"
+    ],
+    "exit": 0,
+    "index_sha256": "f007e5e5acc727047bdcdd08bb445bb5944f7dd22517dfe145f1fbc0a81c43ec",
+    "profiles": 1,
+    "min_bytes": 11647528,
+    "log_sha256": "354b10788aaddd62df424a907b5625eedae027a13fe919b8103345b40d0e9cd9",
+    "ranges": []
+  },
+  "range-traps": {
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "--no-fail-fast",
+      "--features",
+      "linked",
+      "--test",
+      "linked",
+      "--",
+      "--show-output",
+      "--test-threads=1",
+      "laste_crash::"
+    ],
+    "exit": 0,
+    "index_sha256": "db31640ed0e3ca248cdeb21d3cefcdc77f8b87c072862f276b56f437462c7032",
+    "profiles": 4,
+    "min_bytes": 11665408,
+    "log_sha256": "5b5124e5bf6632936f658ea3fb163b5ac50c8a07681c2eca6c8a8ca8d92fcd61",
+    "ranges": [
+      {
+        "suite": "linked-laste_crash",
+        "continuous": true,
+        "exit": -5,
+        "response": false,
+        "replies": {
+          "messages.sendMultiMedia": [
+            "FILE_REFERENCE_EXPIRED",
+            "FILE_REFERENCE_EXPIRED"
+          ]
+        },
+        "fatal": true,
+        "name": "tmpchvobqmc-60414.profraw",
+        "bytes": 11665408,
+        "sha256": "b4a9b7bfcff2037d99db3cdf1d068b56686dd89a9418548e4de719447a2834f8",
+        "hits": {
+          "1561": 1,
+          "1562": 1
+        }
+      },
+      {
+        "suite": "linked-laste_crash",
+        "continuous": true,
+        "exit": 0,
+        "response": true,
+        "replies": {
+          "messages.forwardMessages": [
+            "FILE_REFERENCE_INVALID",
+            "FILE_REFERENCE_INVALID"
+          ]
+        },
+        "fatal": false,
+        "name": "tmpd5getwv3-60425.profraw",
+        "bytes": 11665408,
+        "sha256": "57c051a4765591ae7076303af915847771041d7b92188db7294f4662f384edfa"
+      },
+      {
+        "suite": "linked-laste_crash",
+        "continuous": true,
+        "exit": 0,
+        "response": true,
+        "replies": {
+          "messages.sendMultiMedia": [
+            "FILE_REFERENCE_INVALID",
+            "FILE_REFERENCE_INVALID"
+          ]
+        },
+        "fatal": false,
+        "name": "tmpk3ubxy_1-60420.profraw",
+        "bytes": 11665408,
+        "sha256": "2bef3f5fda46da32b76577f8e62accd94b754a66509605f24795932d553a26e5"
+      },
+      {
+        "suite": "linked-laste_crash",
+        "continuous": true,
+        "exit": -5,
+        "response": false,
+        "replies": {
+          "messages.forwardMessages": [
+            "FILE_REFERENCE_EXPIRED",
+            "FILE_REFERENCE_EXPIRED"
+          ]
+        },
+        "fatal": true,
+        "name": "tmpr5_8r6ed-60406.profraw",
+        "bytes": 11665408,
+        "sha256": "a86ebb2dd476b024dbc3522d59af5fdbe1d088fbfc087140ab4b0c9aae5d90b6",
+        "hits": {
+          "1561": 1,
+          "1562": 1
+        }
+      }
+    ]
+  },
+  "failures": [
+    [
+      "ordinary",
+      "exit",
+      101
+    ],
+    [
+      "ordinary",
+      "calls_confirming::a_call_that_cannot_be_confirmed_is_abandoned",
+      "FAILED"
+    ],
+    [
+      "ordinary",
+      "calls_confirming::a_call_that_cannot_be_confirmed_is_abandoned",
+      "[Errno 2] No such file or directory: 'ordinary/observations/linked/calls_confirming.a_call_that_cannot_be_confirmed_is_abandoned'"
+    ],
+    [
+      "ordinary",
+      "r7_folders::foreign_entry_in_the_folder_log_is_dropped_before_the_pull",
+      "FAILED"
+    ],
+    [
+      "ordinary",
+      "secret_out_lifecycle::creating_a_secret_chat_sends_the_public_value_of_the_stored_secret",
+      "FAILED"
+    ],
+    [
+      "ordinary",
+      "tmpc41f0oos-63554.profraw",
+      "linked-calls_confirming",
+      1
+    ],
+    [
+      "ordinary",
+      "tmpw1goz47i-26745.profraw",
+      "linked-r7_folders",
+      1
+    ]
+  ],
+  "binary": "e76bfff44eaf469a410bb3dc89859c4b23d48fc6acd6ea2493b2f837c898d024",
+  "ordinary_lines": {
+    "summary": {
+      "source_files": 865,
+      "instrumented_files": 856,
+      "instrumented": 203567,
+      "covered": 200950,
+      "uncovered": 2617,
+      "coverage_percent": 98.7144
+    },
+    "omitted": [
+      "ApiUtils/EncryptedMediaResource.swift",
+      "MacOS/GroupReturnAndLeft.swift",
+      "State/Sync/DifferenceOutcome.swift",
+      "SyncCore/SyncCore_TelegramMediaResource.swift",
+      "TelegramEngine/Messages/FeedHistory.swift",
+      "TelegramEngine/Peers/OpaqueChatState.swift",
+      "TelegramEngine/Stickers/InlineStickers.swift",
+      "TelegramEngine/Utils/TempBox.swift",
+      "Utils/StringFormat.swift"
+    ],
+    "untrusted_counters": [
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift",
+        "line": 107,
+        "counter": "18446744073709551615"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift",
+        "line": 108,
+        "counter": "18446744073709551615"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift",
+        "line": 109,
+        "counter": "18446744073709551615"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/MediaBox.swift",
+        "line": 2476,
+        "counter": "18446744073709551614"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/MediaBox.swift",
+        "line": 2477,
+        "counter": "18446744073709551614"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/MediaBox.swift",
+        "line": 2478,
+        "counter": "18446744073709551614"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift",
+        "line": 158,
+        "counter": "18446744073709551579"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift",
+        "line": 159,
+        "counter": "18446744073709551579"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift",
+        "line": 160,
+        "counter": "18446744073709551579"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift",
+        "line": 41,
+        "counter": "18446744073709550340"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift",
+        "line": 42,
+        "counter": "18446744073709550340"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift",
+        "line": 59,
+        "counter": "18446744073709551454"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift",
+        "line": 60,
+        "counter": "18446744073709551454"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/QueueLocalObject.swift",
+        "line": 53,
+        "counter": "18446744073709551615"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/QueueLocalObject.swift",
+        "line": 54,
+        "counter": "18446744073709551615"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/QueueLocalObject.swift",
+        "line": 55,
+        "counter": "18446744073709551615"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift",
+        "line": 119,
+        "counter": "18446744073709551603"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift",
+        "line": 120,
+        "counter": "18446744073709551603"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift",
+        "line": 121,
+        "counter": "18446744073709551603"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift",
+        "line": 122,
+        "counter": "18446744073709551603"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift",
+        "line": 123,
+        "counter": "18446744073709551603"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift",
+        "line": 124,
+        "counter": "18446744073709551603"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift",
+        "line": 125,
+        "counter": "18446744073709551603"
+      }
+    ],
+    "generated_files": 43,
+    "sha256": "5f0b71d1f94e8f4f8ab3125cc48c959d2d8f761950f9ec8e71417d76e26814b2"
+  },
+  "combined_lines": {
+    "summary": {
+      "source_files": 865,
+      "instrumented_files": 856,
+      "instrumented": 203567,
+      "covered": 201495,
+      "uncovered": 2072,
+      "coverage_percent": 98.9822
+    },
+    "omitted": [
+      "ApiUtils/EncryptedMediaResource.swift",
+      "MacOS/GroupReturnAndLeft.swift",
+      "State/Sync/DifferenceOutcome.swift",
+      "SyncCore/SyncCore_TelegramMediaResource.swift",
+      "TelegramEngine/Messages/FeedHistory.swift",
+      "TelegramEngine/Peers/OpaqueChatState.swift",
+      "TelegramEngine/Stickers/InlineStickers.swift",
+      "TelegramEngine/Utils/TempBox.swift",
+      "Utils/StringFormat.swift"
+    ],
+    "untrusted_counters": [
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift",
+        "line": 107,
+        "counter": "18446744073709551615"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift",
+        "line": 108,
+        "counter": "18446744073709551615"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift",
+        "line": 109,
+        "counter": "18446744073709551615"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/MediaBox.swift",
+        "line": 2476,
+        "counter": "18446744073709551614"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/MediaBox.swift",
+        "line": 2477,
+        "counter": "18446744073709551614"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/MediaBox.swift",
+        "line": 2478,
+        "counter": "18446744073709551614"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift",
+        "line": 158,
+        "counter": "18446744073709551579"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift",
+        "line": 159,
+        "counter": "18446744073709551579"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift",
+        "line": 160,
+        "counter": "18446744073709551579"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift",
+        "line": 41,
+        "counter": "18446744073709550340"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift",
+        "line": 42,
+        "counter": "18446744073709550340"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift",
+        "line": 59,
+        "counter": "18446744073709551454"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift",
+        "line": 60,
+        "counter": "18446744073709551454"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/QueueLocalObject.swift",
+        "line": 53,
+        "counter": "18446744073709551615"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/QueueLocalObject.swift",
+        "line": 54,
+        "counter": "18446744073709551615"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/QueueLocalObject.swift",
+        "line": 55,
+        "counter": "18446744073709551615"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift",
+        "line": 119,
+        "counter": "18446744073709551603"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift",
+        "line": 120,
+        "counter": "18446744073709551603"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift",
+        "line": 121,
+        "counter": "18446744073709551603"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift",
+        "line": 122,
+        "counter": "18446744073709551603"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift",
+        "line": 123,
+        "counter": "18446744073709551603"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift",
+        "line": 124,
+        "counter": "18446744073709551603"
+      },
+      {
+        "profile": "ordinary.lcov",
+        "source": "Utils/Log.swift",
+        "line": 125,
+        "counter": "18446744073709551603"
+      },
+      {
+        "profile": "traps.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift",
+        "line": 158,
+        "counter": "18446744073709551609"
+      },
+      {
+        "profile": "traps.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift",
+        "line": 159,
+        "counter": "18446744073709551609"
+      },
+      {
+        "profile": "traps.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift",
+        "line": 160,
+        "counter": "18446744073709551609"
+      },
+      {
+        "profile": "traps.lcov",
+        "source": "Utils/Log.swift",
+        "line": 119,
+        "counter": "18446744073709551613"
+      },
+      {
+        "profile": "traps.lcov",
+        "source": "Utils/Log.swift",
+        "line": 120,
+        "counter": "18446744073709551613"
+      },
+      {
+        "profile": "traps.lcov",
+        "source": "Utils/Log.swift",
+        "line": 121,
+        "counter": "18446744073709551613"
+      },
+      {
+        "profile": "traps.lcov",
+        "source": "Utils/Log.swift",
+        "line": 122,
+        "counter": "18446744073709551613"
+      },
+      {
+        "profile": "traps.lcov",
+        "source": "Utils/Log.swift",
+        "line": 123,
+        "counter": "18446744073709551613"
+      },
+      {
+        "profile": "traps.lcov",
+        "source": "Utils/Log.swift",
+        "line": 124,
+        "counter": "18446744073709551613"
+      },
+      {
+        "profile": "traps.lcov",
+        "source": "Utils/Log.swift",
+        "line": 125,
+        "counter": "18446744073709551613"
+      }
+    ],
+    "generated_files": 43,
+    "sha256": "3ba39252fd92a29e6d3dc6ca466cf51b8de875ce5383abc536b883a192530e20"
+  }
+}

@@ -1,0 +1,711 @@
+{
+  "before": "61a26e8852d8596b8e390083fafcbc2e69d05d7a920221e1825bd537e2dc17ac",
+  "bundle": "cc7feb38f8b7dd99cd616e0c2e1f49e683b13a2faeb894cdd017e48fc148e14d",
+  "controls": {
+    "ads": {
+      "blank": 101,
+      "bytes": 101,
+      "dispatch": 101,
+      "late": 101,
+      "unchanged": 0
+    },
+    "both": {
+      "drop-state": 101,
+      "duplicate-discard": 101,
+      "missing-confirm": 101,
+      "reorder": 101,
+      "unchanged": 0
+    },
+    "callback": {
+      "answer": 101,
+      "delivered": 101,
+      "registered": 101,
+      "toast": 101,
+      "unchanged": 0
+    },
+    "cleaned": {
+      "early-pull": 101,
+      "lost-pull": 101,
+      "missed-cleanup": 101,
+      "unchanged": 0
+    }
+  },
+  "fixed": {
+    "control-0-0-ads": {
+      "exit": 0,
+      "log": "4b10859114ffec880b8fb7f6cabbb76ebb2be03b5e3390d5816b4314afccd902"
+    },
+    "control-0-1-callback": {
+      "exit": 0,
+      "log": "df6b81b0fcbf5da2c1a41172d9656c357c4809c27e6415cc53652fed23f520db"
+    },
+    "control-0-2-both": {
+      "exit": 0,
+      "log": "ad58b8a9be09b0cf49c88df4ec9c2a8fe5e702d9cdd35e6417cd4091a9736175"
+    },
+    "control-0-3-discard": {
+      "exit": 0,
+      "log": "6326f66b0481b610115f656351b4f8b05f14efaf5bee2632552af1b45c8773c0"
+    },
+    "control-0-4-cleaned": {
+      "exit": 0,
+      "log": "ce89d38b0009f008ddc3146d480e86ad05a1a2e5997e21e7b413d644209e0a9c"
+    },
+    "control-0-5-queued": {
+      "exit": 0,
+      "log": "99a58d8a9b0c99e36b6096d46cb64bc6e8357c0d100d9d6b280316b1a6f0c07f"
+    },
+    "focus-0-0-slow": {
+      "events": [
+        "requesting",
+        "requesting",
+        "requesting.ringing",
+        "pause.enter",
+        "discard.delivered",
+        "pause.exit",
+        "dropping",
+        "terminated"
+      ],
+      "exit": 0,
+      "log": "9141746666b73955215860f51f951f0d4b16127fb9ec84155046db7dbd76e251"
+    },
+    "focus-0-1-coalesced": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "5ff57ed120112fbb62275e663817739ef1b7a857be1a199d33edb83b4ffb5712"
+    },
+    "focus-0-2-auto": {
+      "exit": 0,
+      "log": "e83980dd658058e64ccaa322192e27469afd15b70cb0c43fa5cef6b98711e858"
+    },
+    "focus-0-3-misc": {
+      "exit": 0,
+      "log": "e8e46a20a29a039806098f081d389f7cb1e455750daf9f0d959d7aa7c73a4a30"
+    },
+    "focus-0-4-folder": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "6943af5f5d9b7bbf705239024282287babd7887c2f64bb0d324bc95a3ea3bb5d"
+    },
+    "focus-0-5-original": {
+      "exit": 0,
+      "log": "fa2b3e869757c0345b415af0402a45f443f5f1e75560b95ba639245e26033aea"
+    },
+    "focus-0-6-events": {
+      "exit": 0,
+      "log": "ed33dc57add698ea596684fa62e0a59c5beeb43080ecd4729df8b68f9a7de1bb"
+    },
+    "focus-0-7-fresh": {
+      "exit": 0,
+      "log": "887b572f87f1eb323f19cdfcf5d8a885c90b59f5fcb0e7e9a686e0a20298289f"
+    },
+    "focus-1-0-slow": {
+      "events": [
+        "requesting",
+        "requesting",
+        "requesting.ringing",
+        "pause.enter",
+        "discard.delivered",
+        "pause.exit",
+        "dropping",
+        "terminated"
+      ],
+      "exit": 0,
+      "log": "ae4e0de6c8b4dfe355a0a6038b545580251e51fee1e22f6a68a67b32180621c0"
+    },
+    "focus-1-1-coalesced": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "f16b9ed366a4a0d140bb67b55ef4a19933a207655a4928d8e771fe66e3a11bd1"
+    },
+    "focus-1-2-auto": {
+      "exit": 0,
+      "log": "a6d31ffeae51906edfd9b5a62f071cd7e4a8abaac3c73b8a3923da0f78a26cf6"
+    },
+    "focus-1-3-misc": {
+      "exit": 0,
+      "log": "7ea984b6b2037794e39517de47e961696d2e840a0a7d6a7c2507bb6ed11c68ae"
+    },
+    "focus-1-4-folder": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "0c806de219d9259574a6cb3abd1e861f729f7a6d7f6c75200c9e9d2b2ef3b8fd"
+    },
+    "focus-1-5-original": {
+      "exit": 0,
+      "log": "98eae3caa7c528d3a9231dec562c06f10632f9f6b59e1b57af1785e5af9224e3"
+    },
+    "focus-1-6-events": {
+      "exit": 0,
+      "log": "1a008a3e310369d7916bd25e4caf1843e18d962d76f1c1ef74a3fd891898131e"
+    },
+    "focus-1-7-fresh": {
+      "exit": 0,
+      "log": "d3a673e7a5c24bfd33d5f72d9a909fa0a1d3228477519b340e9b64635a8a7be2"
+    },
+    "focus-1-8-ads": {
+      "exit": 0,
+      "log": "e4dda56f36aa1b3e39ee3a06664f00e67c43feb3c595bed4e96b1c9ddeb6090c"
+    },
+    "focus-1-9-callback": {
+      "exit": 0,
+      "log": "1de096048448af70c87127acaf15051ed5e9541caa7de71c7c1db1eb3d3d12e4"
+    },
+    "focus-2-0-slow": {
+      "events": [
+        "requesting",
+        "requesting",
+        "requesting.ringing",
+        "pause.enter",
+        "discard.delivered",
+        "pause.exit",
+        "dropping",
+        "terminated"
+      ],
+      "exit": 0,
+      "log": "f25b0bd990cb8870ffe4fb724bd92941e7ca329c66ee5f42f988c7ae79c26e98"
+    },
+    "focus-2-1-coalesced": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "5ff57ed120112fbb62275e663817739ef1b7a857be1a199d33edb83b4ffb5712"
+    },
+    "focus-2-2-auto": {
+      "exit": 0,
+      "log": "c13d7ce853f61a56a0f85109dc0c12a4e12764edf5e014dcb7404f261996231b"
+    },
+    "focus-2-3-misc": {
+      "exit": 0,
+      "log": "3eb69b37080474a9aebe13cf3fb91497ec3a30b1e0d27cb45b43ce73c82cea53"
+    },
+    "focus-2-4-folder": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "84beb5108e9a04537d68539270d0b55fab5ca91f7c7c11aa328fdebf00f6cdd2"
+    },
+    "focus-2-5-original": {
+      "exit": 0,
+      "log": "79b1bbd1460d202200dfb2e7a6525255f481809f9e8640f98f742420687d154d"
+    },
+    "focus-2-6-events": {
+      "exit": 0,
+      "log": "a55a2572bde380b2c8512ce8cf5c89e641934c63fb748e2ca4db834a2b2ec7d2"
+    },
+    "focus-2-7-fresh": {
+      "exit": 0,
+      "log": "f30bd37e74ca1e57fb39812a046ce351f47549fb6060843948cf1f2619bacdff"
+    },
+    "focus-2-8-both": {
+      "exit": 0,
+      "log": "dc4fd2a70acc6337ba26e1edc8a9949c81597b6c6caf00b701d86446ea78e40b"
+    },
+    "focus-2-9-discard": {
+      "exit": 0,
+      "log": "e3f55b8c8084e72a34fd945f2a09eafb34a32eb125c0a20a2a3b9f3d0782f7fb"
+    },
+    "stress-0-both": {
+      "exit": 0,
+      "log": "12d719bdd03858ab8488f8865b178c6dcfdda7a451c85a8a5aac61eec1601477"
+    },
+    "stress-0-coalesced": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "69a725775a3892eff2b0114516f23e70c52a5c25d24ffbd7a71016618a81ee40"
+    },
+    "stress-0-events": {
+      "exit": 0,
+      "log": "8b83c8d7dc6253a715ac259bff3aa020c7d38a9a6bc30b53082ae494b5162e90"
+    },
+    "stress-0-folder": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "871a956841f62f240b5308154ecb7fd744b88924e1f09c3e48cf1e013dc489af"
+    },
+    "stress-0-original": {
+      "exit": 0,
+      "log": "709fbb976161f88f6167d0935ba8370df78eb10d5a44decc3f0d1fbe337cdfec"
+    },
+    "stress-0-slow": {
+      "events": [
+        "requesting",
+        "requesting",
+        "requesting.ringing",
+        "pause.enter",
+        "discard.delivered",
+        "pause.exit",
+        "dropping",
+        "terminated"
+      ],
+      "exit": 0,
+      "log": "552c26c7856171c9c056cc4e1f0eafd6b429799de51596f42bf9ee28ece61ec1"
+    },
+    "stress-1-both": {
+      "exit": 0,
+      "log": "b7002791f2b9ad58908ebdd39e97eb6b9fb46d78674f4ae572d1a2c949422fbe"
+    },
+    "stress-1-coalesced": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "5b7566bcddda87ed715edea1dbfcae819a5411298f483e032342a4ac103aaeeb"
+    },
+    "stress-1-events": {
+      "exit": 0,
+      "log": "2d27e9de9b1d38a72455f509fa65cabc2d99e60dee82cf6d0b200a6b976ef362"
+    },
+    "stress-1-folder": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "62a2a80197d5d2e60e4973e8945e798548be25d81e1ffbb012ce9c7c539060ee"
+    },
+    "stress-1-original": {
+      "exit": 0,
+      "log": "f454121df576aeec5710d65909b2216079e26b675de19035a1d51c6e8aad90d9"
+    },
+    "stress-1-slow": {
+      "events": [
+        "requesting",
+        "requesting",
+        "requesting.ringing",
+        "pause.enter",
+        "discard.delivered",
+        "pause.exit",
+        "dropping",
+        "terminated"
+      ],
+      "exit": 0,
+      "log": "fffbdb5b64fde6e2ff2fae4c691ecd01cc673bb1fb2ebb70f7d52c4266ea0311"
+    },
+    "stress-2-both": {
+      "exit": 0,
+      "log": "a3828b490c88d4710459b6942f0af4cfbe9107e6a697369f6eed3673c321693b"
+    },
+    "stress-2-coalesced": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "3b50b5e63491689f567c0a1287cdc36723e5a47ed6df4a37a913097c1967516f"
+    },
+    "stress-2-events": {
+      "exit": 0,
+      "log": "95358e1dd629b73ed078767712905fe002adce7f8d07434a6cd90aff9ab247ff"
+    },
+    "stress-2-folder": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "559b3716a01a32677492ab86c91a6631704f77161268f8c02bd5e1b947ef4d97"
+    },
+    "stress-2-original": {
+      "exit": 0,
+      "log": "98eae3caa7c528d3a9231dec562c06f10632f9f6b59e1b57af1785e5af9224e3"
+    },
+    "stress-2-slow": {
+      "events": [
+        "requesting",
+        "requesting",
+        "requesting.ringing",
+        "pause.enter",
+        "discard.delivered",
+        "pause.exit",
+        "dropping",
+        "terminated"
+      ],
+      "exit": 0,
+      "log": "552c26c7856171c9c056cc4e1f0eafd6b429799de51596f42bf9ee28ece61ec1"
+    },
+    "stress-3-both": {
+      "exit": 0,
+      "log": "8da6ee3a5b49ae8870553602b12e4055cd67e85218fc4eab95395ed24d953cdf"
+    },
+    "stress-3-coalesced": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "5b7566bcddda87ed715edea1dbfcae819a5411298f483e032342a4ac103aaeeb"
+    },
+    "stress-3-events": {
+      "exit": 0,
+      "log": "f4b989302c188d1ef77a6b6b0273db48621d35b525aa7de5bf08959108657e27"
+    },
+    "stress-3-folder": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "d4ed2b007418294b1ee953e0c851e8ef656f10bb7e9d4711fa063a7b322bb02a"
+    },
+    "stress-3-original": {
+      "exit": 0,
+      "log": "4c8d68b6b31b0545fda15245476db533f09dcfef75ba4fff716a7568a2b69af1"
+    },
+    "stress-3-slow": {
+      "events": [
+        "requesting",
+        "requesting",
+        "requesting.ringing",
+        "pause.enter",
+        "discard.delivered",
+        "pause.exit",
+        "dropping",
+        "terminated"
+      ],
+      "exit": 0,
+      "log": "af0fd7c99011e0158a9eb38699fdf00207135eb1b6a0df688cdc87ef1a9e28d9"
+    },
+    "stress-4-both": {
+      "exit": 0,
+      "log": "9ee899ba39347b47152d03c6057ab0358e10bc7f141d39017719e56fc39f166a"
+    },
+    "stress-4-coalesced": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "4daafe84d4bea8650ddd0feead0075d378762946b4e605911186f1de2013112d"
+    },
+    "stress-4-events": {
+      "exit": 0,
+      "log": "5427def323383d12f323c3b4fd8a004a1ddb7964be88fd9d2e60b9de05b5f1b5"
+    },
+    "stress-4-folder": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "1d9a82ce1b3b780b3609aa94d922c0bd073058632fbf66e48c128a72614cf2a6"
+    },
+    "stress-4-original": {
+      "exit": 0,
+      "log": "4c8d68b6b31b0545fda15245476db533f09dcfef75ba4fff716a7568a2b69af1"
+    },
+    "stress-4-slow": {
+      "events": [
+        "requesting",
+        "requesting",
+        "requesting.ringing",
+        "pause.enter",
+        "discard.delivered",
+        "pause.exit",
+        "dropping",
+        "terminated"
+      ],
+      "exit": 0,
+      "log": "6ffd9eda400da36b0204a54f6bca7b655e6070c7fd34ac9972431abd922eecd9"
+    }
+  },
+  "inputs": "fbe42609348198abf171a9cdfefb5994657efd529cea3f419240acc7dfeb4471",
+  "neighbor_exit": 0,
+  "neighbor_log": "ec5c2303f2140dafb59c3101a34fc4b53ec7b844c9bcb3f8130b2712c4ec9f07",
+  "neighbors": {
+    "calls_accepting::a_confirmation_update_is_verified_before_the_call_becomes_active": "ok",
+    "calls_accepting::an_immediate_accept_answer_activates_without_checking_the_fingerprint": "ok",
+    "calls_accepting::an_incoming_video_call_rings_is_confirmed_and_hangs_up_with_server_options": "ok",
+    "calls_accepting::an_unsafe_own_public_value_never_reaches_the_server": "ok",
+    "calls_accepting::dropping_while_accepting_or_awaiting_confirmation_aborts": "ok",
+    "calls_accepting::every_rejected_accept_answer_abandons_the_call_as_hung_up": "ok",
+    "calls_confirming::a_call_that_cannot_be_confirmed_is_abandoned": "ok",
+    "calls_confirming::a_remote_discard_ends_an_outgoing_call_that_is_still_ringing": "ok",
+    "calls_confirming::an_incoming_shared_secret_is_padded_or_cut_to_two_hundred_fifty_six_bytes": "ok",
+    "calls_confirming::an_unusable_answer_disconnects_the_requested_call": "ok",
+    "calls_confirming::reusing_an_identifier_leaves_the_old_call_mapped_to_the_new_request": "ok",
+    "calls_confirming::shared_secrets_are_padded_or_cut_to_two_hundred_fifty_six_bytes": "ok",
+    "calls_dialing::an_outgoing_call_rings_is_confirmed_and_is_disconnected_by_a_repeated_answer": "ok",
+    "calls_dialing::an_unsafe_outgoing_public_value_fails_before_requesting": "ok",
+    "calls_dialing::cancelling_before_the_request_is_answered_hangs_up_locally": "ok",
+    "calls_dialing::dropping_an_unanswered_call_reports_it_as_missed_unless_disconnected": "ok",
+    "calls_dialing::request_answers_and_errors_map_to_their_session_states": "ok",
+    "calls_invites::a_pushed_invitation_gives_up_silently_five_seconds_after_no_message_arrives": "ok",
+    "calls_invites::a_pushed_invitation_whose_message_is_stored_disappears_without_notice": "ok",
+    "calls_invites::a_stored_conference_invitation_rings_until_the_message_says_it_is_over": "ok",
+    "calls_invites::an_invitation_without_its_message_starts_ringing_when_the_message_arrives": "ok",
+    "calls_invites::declining_an_invitation_reports_it_and_applies_the_answer": "ok",
+    "calls_invites::finished_missed_and_unrelated_messages_never_ring": "ok",
+    "calls_lifecycle::call_lifecycle_writes_the_cached_call_of_channels_and_groups": "ok",
+    "calls_lifecycle::conference_invitations_return_the_service_message_or_explain_the_refusal": "ok",
+    "calls_lifecycle::invitations_identities_and_inline_refreshes_handle_non_user_peers": "ok",
+    "calls_lifecycle::key_pairs_compare_by_identifier_and_the_exact_public_key": "ok",
+    "calls_lifecycle::stopping_a_call_clears_the_cached_call_and_the_voice_chat_flags": "ok",
+    "calls_ringing::a_rejected_receipt_marks_the_call_missed_and_forgets_it": "ok",
+    "calls_ringing::a_remote_discard_ends_the_call_from_every_incoming_state": "ok",
+    "calls_ringing::an_accepted_update_for_an_incoming_call_disconnects_it": "ok",
+    "calls_ringing::declining_a_ringing_call_maps_each_reason_and_the_current_call_type": "ok",
+    "calls_ringing::dropping_every_call_discards_each_ringing_one": "ok",
+    "calls_ringing::signaling_data_waits_for_a_receiver_and_is_delivered_in_order": "ok",
+    "calls_switching::a_conference_that_cannot_be_created_disconnects_the_call": "ok",
+    "calls_switching::a_remote_migration_reports_the_conference_slug": "ok",
+    "calls_switching::an_active_call_moves_into_a_conference_exactly_once": "ok",
+    "calls_switching::group_call_references_and_termination_reasons_compare_by_value": "ok",
+    "calls_switching::hanging_up_while_the_conference_is_being_created_wins_over_the_switch": "ok",
+    "calls_switching::only_an_active_call_can_start_a_conference": "ok",
+    "calls_updates::a_notification_call_update_is_applied_plain_or_gzipped": "ok",
+    "calls_updates::discarded_group_calls_clear_only_the_matching_active_call": "ok",
+    "calls_updates::group_call_updates_store_the_active_call_and_publish_the_call_state": "ok",
+    "calls_updates::participant_updates_parse_mute_video_and_status_flags": "ok",
+    "calls_updates::phone_call_updates_ring_and_deliver_signaling_data": "ok",
+    "folders::exports_persist_remote_titles_and_keep_secret_peers_local_to_the_wire": "ok",
+    "folders::featured_codec_migrates_legacy_titles_and_normalizes_seen_flags": "ok",
+    "folders::featured_refresh_preserves_seen_state_and_only_the_legacy_fetch_clears_on_error": "ok",
+    "folders::listing_imports_groups_and_link_edits_distinguish_omitted_and_empty_fields": "ok",
+    "folders::polling_stores_raw_membership_and_hiding_clears_only_the_targeted_folder": "ok",
+    "folders::postbox_filter_edits_prune_obsolete_updates_without_changing_remote_filters": "ok",
+    "folders::regular_shared_default_and_deleted_filters_have_distinct_remote_shapes": "ok",
+    "folders::synchronization_tracks_acknowledged_edits_and_retries_only_the_failed_change": "ok",
+    "folders::typed_titles_migrate_legacy_text_and_keep_required_peer_lists": "ok",
+    "folders::updated_filters_restore_the_latest_title_only_after_both_hide_owners_dispose": "ok",
+    "peers_filter_sync::folder_sync_resolves_referenced_peers_pushes_local_edits_and_restarts_superseded_runs": "ok",
+    "peersmore_filters::a_merge_keeps_local_edits_and_takes_server_additions_removals_and_order": "ok",
+    "peersmore_filters::a_refused_folder_list_writes_nothing_and_a_transient_update_error_is_sent_again": "ok",
+    "peersmore_filters::an_answered_reorder_leaves_the_stored_base_order_until_the_whole_sync_ends": "ok",
+    "peersmore_filters::answered_deletion_reorder_and_tag_calls_move_the_stored_base": "ok",
+    "peersmore_filters::enabling_tags_colours_folders_and_queues_one_sync": "ok",
+    "peersmore_filters::failed_deletion_reorder_and_tag_calls_leave_the_stored_base_for_a_retry": "ok",
+    "peersmore_filters::pinned_chats_without_a_list_entry_are_fetched_with_their_dialogs": "ok",
+    "peersmore_filters::server_filters_keep_only_addressable_peers_and_every_category_bit": "ok",
+    "peersmore_filters::suggested_folders_are_stored_from_a_single_answer_and_kept_on_errors": "ok",
+    "r7_calls::call_log_is_not_uploaded_when_the_compressed_copy_cannot_be_written": "ok",
+    "r7_calls::conference_message_that_cannot_be_encoded_is_sent_unencrypted": "ok",
+    "r7_calls::duplicate_random_id_gives_the_server_id_to_different_copies_that_delete_independently": "ok",
+    "r7_calls::incoming_message_is_dropped_when_the_context_is_released_while_it_is_stored": "ok",
+    "r7_calls::mute_change_made_while_removing_a_pending_one_is_replaced_by_the_outer_change": "ok",
+    "r7_calls::participant_update_is_dropped_when_the_context_is_released_before_peers_load": "ok",
+    "r7_calls::send_and_delete_all_make_no_request_when_released_before_the_peer_loads": "ok",
+    "r7_folders::foreign_entry_in_the_folder_log_is_dropped_before_the_pull": "ok",
+    "z7_filters::chat_folder_updates_returns_nil_when_matching_folder_is_absent": "ok",
+    "z7_filters::generate_chat_list_filter_id_retries_until_remaining_slot": "ok",
+    "z7_filters::request_chat_list_filters_handles_self_empty_and_from_message_input_peers": "ok",
+    "z7_filters::sync_reorders_remote_base_with_unlisted_tiebreaker_and_retries_transient_update": "ok"
+  },
+  "old": {
+    "coalesced-0": {
+      "exit": 101,
+      "folder": {
+        "completedInTime": false,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": null,
+        "pullQueued": true,
+        "pulls": 0
+      },
+      "log": "7974b56cc84fc13e5efcef6df44921bdb44f5ad9f3b32056a7892d08893e11ad"
+    },
+    "coalesced-1": {
+      "exit": 101,
+      "folder": {
+        "completedInTime": false,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": null,
+        "pullQueued": true,
+        "pulls": 0
+      },
+      "log": "887ea4784aeece57409ef3eb75b76c6aa266fdf5623d3fbaff7709977625f586"
+    },
+    "coalesced-2": {
+      "exit": 101,
+      "folder": {
+        "completedInTime": false,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": null,
+        "pullQueued": true,
+        "pulls": 0
+      },
+      "log": "1fa358fef132108c07ede5756dee23719cc2fe6002a54ca54072594588b478a3"
+    },
+    "folder-0": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "b6a80d4a055032f5301db881b1940763a7be75bfcaa89830aa7f4801d81baa9e"
+    },
+    "folder-1": {
+      "exit": 0,
+      "folder": {
+        "completedInTime": true,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": false,
+        "pullQueued": true,
+        "pulls": 1
+      },
+      "log": "f21e2a6736b7c94d55438c72fb08f625cda1523b1055a45655159a0b3f0493bb"
+    },
+    "folder-2": {
+      "exit": 101,
+      "folder": {
+        "completedInTime": false,
+        "foreignCleaned": true,
+        "foreignLeft": 0,
+        "foreignPresentAtFirstPull": null,
+        "pullQueued": true,
+        "pulls": 0
+      },
+      "log": "0be15e8c43efcbc162ba0d08549e5f706a3e3c4d0090c6a6c8989d71d9b88d48"
+    },
+    "slow-0": {
+      "events": [
+        "requesting",
+        "requesting",
+        "requesting.ringing",
+        "pause.enter",
+        "discard.delivered",
+        "terminated",
+        "pause.exit",
+        "dropping"
+      ],
+      "exit": 101,
+      "log": "2af8a7d3a276e7b01591d32afbaee6bd861fec323fe1cc5662a45eddf90a6dd3"
+    },
+    "slow-1": {
+      "events": [
+        "requesting",
+        "requesting",
+        "requesting.ringing",
+        "pause.enter",
+        "terminated",
+        "discard.delivered",
+        "pause.exit",
+        "dropping"
+      ],
+      "exit": 101,
+      "log": "30b25dc8fb14bcf5b8fe2f63257e2234e99257c40ff31a1731671d25a16581eb"
+    },
+    "slow-2": {
+      "events": [
+        "requesting",
+        "requesting",
+        "requesting.ringing",
+        "pause.enter",
+        "discard.delivered",
+        "terminated",
+        "pause.exit",
+        "dropping"
+      ],
+      "exit": 101,
+      "log": "54862da800ce4d8f0396c3c7b4f68804e2a3472891b349319e948e75f04f7c02"
+    }
+  },
+  "old_bundle": "dcd4d0ac20af689e4bab80e5ef6d98f7df1ac58f758f2994887d8695273b2d3b",
+  "old_probe": "703027f7b6ca33cde79cab9a7d227db003774692ebf5c47bb05e4569aff173cc",
+  "probe": "5100088ad4cc65a33d3cab32743d0f621e590717724a35040e8940045336f370",
+  "replay": {
+    "coalesced-0": 101,
+    "coalesced-1": 101,
+    "coalesced-2": 101,
+    "folder-0": 0,
+    "folder-1": 0,
+    "folder-2": 101,
+    "slow-0": 101,
+    "slow-1": 101,
+    "slow-2": 101
+  }
+}

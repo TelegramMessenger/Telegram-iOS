@@ -878,3 +878,164 @@ fn channel_lookup_before_replay_hashless_peer_without_pushed_chat_sends_nothing(
 fn channel_lookup_before_replay_usable_peer_without_pushed_chat_fetches_from_one() {
     channel_lookup_before_account_replay(ChannelLookupPeer::Usable, false);
 }
+
+#[test]
+fn a_stored_hash_takes_priority_and_an_unrelated_push_cannot_supply_one() {
+    let channel = 2000;
+    let peer = json!([2, channel]);
+    let alternate = 0x1_0000_0042_i64;
+    for (stored, pushed_id, expected) in [
+        (true, channel, Some(1_i64)),
+        (false, channel, Some(alternate)),
+        (false, channel + 1, None),
+    ] {
+        let seed = if stored {
+            json!([["channel", peer, {"unlisted": true}]])
+        } else {
+            json!([])
+        };
+        let mut chat = channel_chat(pushed_id);
+        chat[20..28].copy_from_slice(&alternate.to_le_bytes());
+        let push = updates(&[update_new(post(1, channel, "u"), 5)], &[], &[chat]);
+        let mut calls = Vec::new();
+        let mut replies = Vec::new();
+        if let Some(hash) = expected {
+            let mut request = channel_request(channel, 1);
+            request[20..28].copy_from_slice(&hash.to_le_bytes());
+            calls.push(request);
+            replies.push(ok(page(
+                8,
+                30,
+                &[post(1, channel, "from-difference")],
+                &[channel_chat(channel)],
+                &[],
+            )));
+        }
+        let actual = launched(
+            seed,
+            json!({CHANNEL_DIFF: replies}),
+            json!([
+                [
+                    "holdAccount",
+                    [
+                        ["push", push],
+                        ["drainChannel"],
+                        ["requests", [CHANNEL_DIFF]],
+                        ["channelChatState", peer],
+                        ["messages", peer]
+                    ]
+                ],
+                ["settle"],
+                ["requests", [CHANNEL_DIFF]],
+                ["channelChatState", peer],
+                ["messages", peer]
+            ]),
+        );
+        let observations = if expected.is_some() {
+            vec![
+                json!({CHANNEL_DIFF: calls}),
+                json!([8, null]),
+                json!([message(1, "from-difference")]),
+            ]
+        } else {
+            vec![json!({CHANNEL_DIFF: []}), Value::Null, json!([])]
+        };
+        assert_eq!(
+            actual,
+            [observations.clone(), observations].concat(),
+            "stored={stored}, pushed={pushed_id}"
+        );
+    }
+}
+
+#[test]
+fn exclusion_discards_only_the_pushed_peer_that_started_the_request() {
+    let channel = 2000;
+    let peer = json!([2, channel]);
+    let push = |hash: i64, id: u32| {
+        let mut chat = channel_chat(channel);
+        chat[20..28].copy_from_slice(&hash.to_le_bytes());
+        json!([
+            "push",
+            updates(&[update_new(post(id, channel, "u"), 4 + id)], &[], &[chat])
+        ])
+    };
+    for newer in [None, Some(0x1_0000_0042_i64), Some(1_i64)] {
+        let mut held = vec![
+            push(1, 1),
+            json!(["wait", CHANNEL_DIFF, 1]),
+            json!(["pushedPeer", peer]),
+        ];
+        let mut expected = vec![json!([0, 1])];
+        if let Some(hash) = newer {
+            held.extend([push(hash, 2), json!(["pushedPeer", peer, 0])]);
+            expected.push(json!([1, hash]));
+        }
+        held.extend([
+            json!(["release", "old"]),
+            json!(["drainChannel"]),
+            json!(["pushedPeer", peer]),
+            json!(["channelPeer", peer]),
+            json!(["requests", [CHANNEL_DIFF]]),
+        ]);
+        expected.extend([
+            newer.map_or(Value::Null, |hash| json!([1, hash])),
+            json!([false, null]),
+            json!({CHANNEL_DIFF: [channel_request(channel, 1)]}),
+        ]);
+        let actual = launched(
+            json!([]),
+            json!({CHANNEL_DIFF: [{"error": [400, "CHANNEL_PRIVATE"], "gate": "old"}]}),
+            json!([["holdAccount", held], ["settle"]]),
+        );
+        assert_eq!(actual, expected, "newer={newer:?}");
+    }
+}
+
+#[test]
+fn retry_uses_the_newly_stored_hash_while_the_pushed_peer_is_still_cached() {
+    let channel = 2000;
+    let peer = json!([2, channel]);
+    let alternate = 0x1_0000_0042_i64;
+    let mut chat = channel_chat(channel);
+    chat[20..28].copy_from_slice(&alternate.to_le_bytes());
+    let push = updates(&[update_new(post(1, channel, "u"), 5)], &[], &[chat]);
+    let mut first = channel_request(channel, 1);
+    first[20..28].copy_from_slice(&alternate.to_le_bytes());
+    let stored = channel_request(channel, 1);
+    let answer = page(
+        8,
+        30,
+        &[post(1, channel, "from-difference")],
+        &[channel_chat(channel)],
+        &[],
+    );
+    let actual = launched(
+        json!([]),
+        json!({CHANNEL_DIFF: [{"error": [500, "BOOM"], "gate": "retry"}, gated(answer, "answer")]}),
+        json!([["holdAccount", [
+            ["push", push], ["wait", CHANNEL_DIFF, 1],
+            ["pushedPeer", peer], ["channelPeer", peer],
+            ["seed", ["channel", peer, {"unlisted": true}]],
+            ["release", "retry"], ["wait", CHANNEL_DIFF, 2],
+            ["pushedPeer", peer], ["channelPeer", peer], ["requests", [CHANNEL_DIFF]],
+            ["release", "answer"], ["drainChannel"],
+            ["pushedPeer", peer], ["channelChatState", peer], ["messages", peer]
+        ]], ["settle"], ["requests", [CHANNEL_DIFF]]]),
+    );
+    let requests = json!({CHANNEL_DIFF: [first, stored]});
+    assert_eq!(
+        actual,
+        vec![
+            json!([0, alternate]),
+            json!([false, null]),
+            json!([0, alternate]),
+            json!([true, 1]),
+            requests.clone(),
+            Value::Null,
+            json!([8, null]),
+            json!([message(1, "from-difference")]),
+            requests,
+        ]
+    );
+}

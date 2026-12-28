@@ -1,0 +1,97 @@
+{
+  "binary_sha256": "641b1d0ee2b58e798688a5d25c7cdf21786b01da97c470b3c17f7c9710d63c97",
+  "rust": "\nrunning 3 tests\ntest applied_state_before_reporter_inputs_neither_sends_nor_starts_a_report ... ok\ntest missing_message_on_delete_clears_only_the_due_timer ... ok\ntest missing_message_on_media_clear_keeps_the_next_timer ... ok\n\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.33s\n\n",
+  "delete": {
+    "input": {
+      "id": 42,
+      "sibling": 43,
+      "siblingTimestamp": 2147483647,
+      "tag": 0,
+      "timestamp": 100
+    },
+    "observed": [
+      false,
+      [
+        0,
+        42,
+        100
+      ],
+      [
+        0,
+        43,
+        2147483647
+      ],
+      false
+    ],
+    "source": "State/ManagedAutoremoveMessageOperations.swift",
+    "counters": {
+      "118": 1,
+      "119": 1,
+      "120": 1
+    },
+    "log_sha256": "ecdcc15ee12562f60478810bf257485b1f559122f6ec82483d37c69157ff38ff"
+  },
+  "clear": {
+    "input": {
+      "id": 42,
+      "sibling": 43,
+      "siblingTimestamp": 2147483647,
+      "tag": 1,
+      "timestamp": 100
+    },
+    "observed": [
+      false,
+      [
+        1,
+        42,
+        100
+      ],
+      [
+        1,
+        43,
+        2147483647
+      ],
+      false
+    ],
+    "source": "State/ManagedAutoremoveMessageOperations.swift",
+    "counters": {
+      "118": 1,
+      "119": 1,
+      "120": 1
+    },
+    "log_sha256": "8a383085db4b18a674b114c9c9eed50a4a0ed2665bb35eff326051e79b76e099"
+  },
+  "reporter": {
+    "input": {
+      "actions": [
+        "apply",
+        "foreground",
+        "foreground",
+        "apply"
+      ]
+    },
+    "observed": [
+      [
+        false,
+        0
+      ],
+      [
+        false,
+        0
+      ],
+      [
+        false,
+        0
+      ],
+      [
+        false,
+        0
+      ]
+    ],
+    "source": "Network/SimBindReporter.swift",
+    "counters": {
+      "186": 2
+    },
+    "log_sha256": "b234a7f4f928e8fb9536b632742571d15a6c0f14f01eb94bfe9b30892d64c024"
+  }
+}

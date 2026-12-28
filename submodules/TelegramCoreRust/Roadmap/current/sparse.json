@@ -1,0 +1,1062 @@
+{
+  "ordinary": {
+    "failure": "LinkedZ4Sparse.swift:193: error: -[TelegramCoreRustTests.RustReferenceBridge testExchange] : Asynchronous wait failed: Exceeded timeout of 20 seconds, with unfulfilled expectations: \"Expect predicate `BLOCKPREDICATE(0x7c31c90d20)`\".",
+    "log_sha256": "da6a860861e524a223b52960f9bd01e14da1bbc7e27030dfcc327f5895ce1a0e",
+    "status": "FAILED",
+    "test": "z4_sparse::lean_core_keeps_placeholders_when_fill_closes_nothing"
+  },
+  "sparse-checks-run": {
+    "log_sha256": "8ad130039eaeec8ccc9e849d614accd1f016602ebc2bbd4df17bc6c5b58e99db",
+    "result": "ok",
+    "test": "sparse.gated_sparse_failure_then_empty_response",
+    "trace": [
+      "linked-z4_sparse",
+      [
+        {
+          "actions": [
+            {
+              "count": 1,
+              "method": "updates.getDifference",
+              "op": "requested"
+            },
+            {
+              "focus": null,
+              "op": "list",
+              "peer": 41,
+              "tags": 1
+            },
+            {
+              "count": 1,
+              "method": "messages.getSearchResultsPositions",
+              "op": "requested"
+            },
+            {
+              "gate": "positions",
+              "op": "release"
+            },
+            {
+              "op": "state",
+              "when": {
+                "total": 2
+              }
+            },
+            {
+              "id": 60,
+              "name": "failed",
+              "op": "fill",
+              "peer": 41
+            },
+            {
+              "count": 1,
+              "method": "messages.search",
+              "op": "requested"
+            },
+            {
+              "count": 1,
+              "name": "failed",
+              "op": "completed"
+            },
+            {
+              "id": 60,
+              "name": "again",
+              "op": "fill",
+              "peer": 41
+            },
+            {
+              "count": 2,
+              "method": "messages.search",
+              "op": "requested"
+            },
+            {
+              "name": "failed",
+              "op": "completions"
+            },
+            {
+              "name": "again",
+              "op": "completions"
+            },
+            {
+              "gate": "empty",
+              "op": "release"
+            },
+            {
+              "count": 1,
+              "name": "again",
+              "op": "completed"
+            },
+            {
+              "op": "state",
+              "when": {
+                "total": 0
+              }
+            },
+            {
+              "name": "failed",
+              "op": "completions"
+            },
+            {
+              "name": "again",
+              "op": "completions"
+            }
+          ],
+          "channel": 8589934655,
+          "close": [
+            41
+          ],
+          "core": true,
+          "group": 4294967368,
+          "methods": [
+            "messages.search",
+            "messages.getSearchResultsPositions"
+          ],
+          "replies": {
+            "messages.getSearchResultsPositions": [
+              {
+                "data": [
+                  175,
+                  43,
+                  178,
+                  83,
+                  2,
+                  0,
+                  0,
+                  0,
+                  21,
+                  196,
+                  181,
+                  28,
+                  2,
+                  0,
+                  0,
+                  0,
+                  103,
+                  139,
+                  100,
+                  127,
+                  60,
+                  0,
+                  0,
+                  0,
+                  88,
+                  2,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  103,
+                  139,
+                  100,
+                  127,
+                  30,
+                  0,
+                  0,
+                  0,
+                  44,
+                  1,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0
+                ],
+                "gate": "positions"
+              }
+            ],
+            "messages.search": [
+              "CHANNEL_PRIVATE",
+              {
+                "data": [
+                  33,
+                  95,
+                  83,
+                  116,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "gate": "empty"
+              }
+            ],
+            "updates.getDifference": [
+              [
+                56,
+                161,
+                117,
+                93,
+                32,
+                28,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            ]
+          },
+          "routes": {}
+        }
+      ],
+      [
+        {
+          "rpc": {
+            "messages.getSearchResultsPositions": [
+              [
+                16,
+                47,
+                127,
+                156,
+                0,
+                0,
+                0,
+                0,
+                76,
+                165,
+                232,
+                221,
+                41,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                17,
+                4,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                228,
+                240,
+                233,
+                86,
+                0,
+                0,
+                0,
+                0,
+                232,
+                3,
+                0,
+                0
+              ]
+            ],
+            "messages.search": [
+              [
+                122,
+                132,
+                238,
+                41,
+                0,
+                0,
+                0,
+                0,
+                76,
+                165,
+                232,
+                221,
+                41,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                17,
+                4,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                228,
+                240,
+                233,
+                86,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                61,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                100,
+                0,
+                0,
+                0,
+                61,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              [
+                122,
+                132,
+                238,
+                41,
+                0,
+                0,
+                0,
+                0,
+                76,
+                165,
+                232,
+                221,
+                41,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                17,
+                4,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                228,
+                240,
+                233,
+                86,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                61,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                100,
+                0,
+                0,
+                0,
+                61,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            ]
+          },
+          "trace": [
+            {
+              "items": [
+                [
+                  0,
+                  60
+                ],
+                [
+                  1,
+                  30
+                ]
+              ],
+              "loading": false,
+              "total": 2
+            },
+            1,
+            1,
+            0,
+            1,
+            {
+              "items": [],
+              "loading": false,
+              "total": 0
+            },
+            1,
+            1
+          ]
+        }
+      ]
+    ]
+  },
+  "sparse-concurrent": {
+    "log_sha256": "16c34bc404738194c89ed56a6eaeb7537f7625fe54e3da3e08aaaff79b866312",
+    "result": "ok",
+    "test": "sparse.concurrent_sparse_fill_completes_only_the_duplicate_while_held",
+    "trace": [
+      "linked-z4_sparse",
+      [
+        {
+          "actions": [
+            {
+              "count": 1,
+              "method": "updates.getDifference",
+              "op": "requested"
+            },
+            {
+              "focus": null,
+              "op": "list",
+              "peer": 41,
+              "tags": 1
+            },
+            {
+              "op": "state",
+              "when": {
+                "total": 2
+              }
+            },
+            {
+              "id": 60,
+              "name": "original",
+              "op": "fill",
+              "peer": 41
+            },
+            {
+              "count": 1,
+              "method": "messages.search",
+              "op": "requested"
+            },
+            {
+              "id": 60,
+              "name": "duplicate",
+              "op": "fill",
+              "peer": 41
+            },
+            {
+              "count": 1,
+              "name": "duplicate",
+              "op": "completed"
+            },
+            {
+              "name": "original",
+              "op": "completions"
+            },
+            {
+              "op": "state",
+              "when": {
+                "total": 2
+              }
+            },
+            {
+              "gate": "empty",
+              "op": "release"
+            },
+            {
+              "count": 1,
+              "name": "original",
+              "op": "completed"
+            },
+            {
+              "op": "state",
+              "when": {
+                "total": 0
+              }
+            },
+            {
+              "name": "original",
+              "op": "completions"
+            },
+            {
+              "name": "duplicate",
+              "op": "completions"
+            }
+          ],
+          "channel": 8589934655,
+          "close": [
+            41
+          ],
+          "core": true,
+          "group": 4294967368,
+          "methods": [
+            "messages.search"
+          ],
+          "replies": {
+            "messages.getSearchResultsPositions": [
+              [
+                175,
+                43,
+                178,
+                83,
+                2,
+                0,
+                0,
+                0,
+                21,
+                196,
+                181,
+                28,
+                2,
+                0,
+                0,
+                0,
+                103,
+                139,
+                100,
+                127,
+                60,
+                0,
+                0,
+                0,
+                88,
+                2,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                103,
+                139,
+                100,
+                127,
+                30,
+                0,
+                0,
+                0,
+                44,
+                1,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0
+              ]
+            ],
+            "messages.search": [
+              {
+                "data": [
+                  33,
+                  95,
+                  83,
+                  116,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "gate": "empty"
+              }
+            ],
+            "updates.getDifference": [
+              [
+                56,
+                161,
+                117,
+                93,
+                32,
+                28,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            ]
+          },
+          "routes": {}
+        }
+      ],
+      [
+        {
+          "rpc": {
+            "messages.search": [
+              [
+                122,
+                132,
+                238,
+                41,
+                0,
+                0,
+                0,
+                0,
+                76,
+                165,
+                232,
+                221,
+                41,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                17,
+                4,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                228,
+                240,
+                233,
+                86,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                61,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                100,
+                0,
+                0,
+                0,
+                61,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            ]
+          },
+          "trace": [
+            {
+              "items": [
+                [
+                  0,
+                  60
+                ],
+                [
+                  1,
+                  30
+                ]
+              ],
+              "loading": false,
+              "total": 2
+            },
+            1,
+            0,
+            {
+              "items": [
+                [
+                  0,
+                  60
+                ],
+                [
+                  1,
+                  30
+                ]
+              ],
+              "loading": false,
+              "total": 2
+            },
+            1,
+            {
+              "items": [],
+              "loading": false,
+              "total": 0
+            },
+            1,
+            1
+          ]
+        }
+      ]
+    ]
+  },
+  "sparse-diagnostic": {
+    "log_sha256": "037aee7287b1df18384aa7b671f6abda049396f50a8c39f94f314177f69d1443",
+    "result": "ok",
+    "test": "z4_sparse.lean_core_keeps_placeholders_when_fill_closes_nothing",
+    "trace": [
+      "linked-z4_sparse",
+      [
+        {
+          "actions": [
+            {
+              "focus": null,
+              "op": "list",
+              "peer": 41,
+              "tags": 1
+            },
+            {
+              "op": "state",
+              "when": {
+                "total": 2
+              }
+            },
+            {
+              "id": 60,
+              "name": "failed",
+              "op": "fill",
+              "peer": 41
+            },
+            {
+              "count": 1,
+              "name": "failed",
+              "op": "completed"
+            },
+            {
+              "id": 60,
+              "name": "again",
+              "op": "fill",
+              "peer": 41
+            },
+            {
+              "count": 1,
+              "name": "again",
+              "op": "completed"
+            },
+            {
+              "op": "state",
+              "when": {
+                "anyLoading": true
+              }
+            }
+          ],
+          "channel": 8589934655,
+          "close": [
+            41
+          ],
+          "core": true,
+          "group": 4294967368,
+          "methods": [
+            "messages.search"
+          ],
+          "replies": {
+            "messages.getSearchResultsPositions": [
+              [
+                175,
+                43,
+                178,
+                83,
+                2,
+                0,
+                0,
+                0,
+                21,
+                196,
+                181,
+                28,
+                2,
+                0,
+                0,
+                0,
+                103,
+                139,
+                100,
+                127,
+                60,
+                0,
+                0,
+                0,
+                88,
+                2,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                103,
+                139,
+                100,
+                127,
+                30,
+                0,
+                0,
+                0,
+                44,
+                1,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0
+              ]
+            ],
+            "messages.search": [
+              "CHANNEL_PRIVATE",
+              [
+                33,
+                95,
+                83,
+                116,
+                0,
+                0,
+                0,
+                0
+              ]
+            ],
+            "updates.getDifference": [
+              [
+                56,
+                161,
+                117,
+                93,
+                32,
+                28,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            ]
+          },
+          "routes": {}
+        }
+      ],
+      [
+        {
+          "rpc": {
+            "messages.search": [
+              [
+                122,
+                132,
+                238,
+                41,
+                0,
+                0,
+                0,
+                0,
+                76,
+                165,
+                232,
+                221,
+                41,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                17,
+                4,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                228,
+                240,
+                233,
+                86,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                61,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                100,
+                0,
+                0,
+                0,
+                61,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              [
+                122,
+                132,
+                238,
+                41,
+                0,
+                0,
+                0,
+                0,
+                76,
+                165,
+                232,
+                221,
+                41,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                17,
+                4,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                228,
+                240,
+                233,
+                86,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                61,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                100,
+                0,
+                0,
+                0,
+                61,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            ]
+          },
+          "trace": [
+            {
+              "items": [
+                [
+                  0,
+                  60
+                ],
+                [
+                  1,
+                  30
+                ]
+              ],
+              "loading": false,
+              "total": 2
+            },
+            1,
+            1,
+            {
+              "items": [],
+              "loading": false,
+              "total": 0
+            }
+          ]
+        }
+      ]
+    ]
+  }
+}

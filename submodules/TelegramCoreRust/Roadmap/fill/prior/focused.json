@@ -1,0 +1,1347 @@
+{
+  "poll-0": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 1,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        53083,
+        "wait failed"
+      ],
+      [
+        88780791,
+        "request"
+      ],
+      [
+        90403500,
+        "callback failed"
+      ],
+      [
+        1035083833,
+        "finished failed 1 1"
+      ],
+      [
+        1035106458,
+        "start again"
+      ],
+      [
+        1035147375,
+        "wait again"
+      ],
+      [
+        20090958333,
+        "request"
+      ],
+      [
+        20091573416,
+        "callback again"
+      ],
+      [
+        22567928958,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 101
+  },
+  "poll-1": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        4053625,
+        "wait failed"
+      ],
+      [
+        30371833,
+        "request"
+      ],
+      [
+        30974292,
+        "callback failed"
+      ],
+      [
+        1044483542,
+        "finished failed 1 1"
+      ],
+      [
+        1044506125,
+        "start again"
+      ],
+      [
+        1044549833,
+        "wait again"
+      ],
+      [
+        20031635750,
+        "request"
+      ],
+      [
+        20032383583,
+        "callback again"
+      ],
+      [
+        20088220292,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 0
+  },
+  "poll-2": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        83041,
+        "wait failed"
+      ],
+      [
+        17769500,
+        "request"
+      ],
+      [
+        18460041,
+        "callback failed"
+      ],
+      [
+        1041494291,
+        "finished failed 1 1"
+      ],
+      [
+        1041512625,
+        "start again"
+      ],
+      [
+        1041545166,
+        "wait again"
+      ],
+      [
+        20021784291,
+        "request"
+      ],
+      [
+        20022496625,
+        "callback again"
+      ],
+      [
+        20108044125,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 0
+  },
+  "poll-3": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        67375,
+        "wait failed"
+      ],
+      [
+        46853083,
+        "request"
+      ],
+      [
+        47449958,
+        "callback failed"
+      ],
+      [
+        1036226583,
+        "finished failed 1 1"
+      ],
+      [
+        1036248125,
+        "start again"
+      ],
+      [
+        1036284042,
+        "wait again"
+      ],
+      [
+        20049941375,
+        "request"
+      ],
+      [
+        20050867250,
+        "callback again"
+      ],
+      [
+        21039536417,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 0
+  },
+  "poll-4": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        104834,
+        "wait failed"
+      ],
+      [
+        17229542,
+        "request"
+      ],
+      [
+        17577000,
+        "callback failed"
+      ],
+      [
+        1034775334,
+        "finished failed 1 1"
+      ],
+      [
+        1034799375,
+        "start again"
+      ],
+      [
+        1034845417,
+        "wait again"
+      ],
+      [
+        20022656209,
+        "request"
+      ],
+      [
+        20024905959,
+        "callback again"
+      ],
+      [
+        20075786084,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 0
+  },
+  "signal-0": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 1,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        15458,
+        "wait failed"
+      ],
+      [
+        1718792,
+        "request"
+      ],
+      [
+        2947125,
+        "callback failed"
+      ],
+      [
+        3044250,
+        "finished failed 1 1"
+      ],
+      [
+        3060167,
+        "start again"
+      ],
+      [
+        3097208,
+        "wait again"
+      ],
+      [
+        20203176000,
+        "request"
+      ],
+      [
+        20203976292,
+        "callback again"
+      ],
+      [
+        36092413292,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 101
+  },
+  "signal-1": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 1,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        13250,
+        "wait failed"
+      ],
+      [
+        693250,
+        "request"
+      ],
+      [
+        842375,
+        "callback failed"
+      ],
+      [
+        874083,
+        "finished failed 1 1"
+      ],
+      [
+        880083,
+        "start again"
+      ],
+      [
+        930625,
+        "wait again"
+      ],
+      [
+        20203107250,
+        "request"
+      ],
+      [
+        20204164792,
+        "callback again"
+      ],
+      [
+        35875182083,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 101
+  },
+  "signal-2": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 1,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        12417,
+        "wait failed"
+      ],
+      [
+        3432000,
+        "request"
+      ],
+      [
+        3729375,
+        "callback failed"
+      ],
+      [
+        3822417,
+        "finished failed 1 1"
+      ],
+      [
+        3846250,
+        "start again"
+      ],
+      [
+        3942125,
+        "wait again"
+      ],
+      [
+        20025448667,
+        "request"
+      ],
+      [
+        20026413792,
+        "callback again"
+      ],
+      [
+        36158784792,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 101
+  },
+  "signal-3": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 1,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        26459,
+        "wait failed"
+      ],
+      [
+        1996209,
+        "request"
+      ],
+      [
+        2186542,
+        "callback failed"
+      ],
+      [
+        3142959,
+        "finished failed 1 1"
+      ],
+      [
+        3158167,
+        "start again"
+      ],
+      [
+        3233667,
+        "wait again"
+      ],
+      [
+        20203037584,
+        "request"
+      ],
+      [
+        20204165459,
+        "callback again"
+      ],
+      [
+        36013556584,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 101
+  },
+  "signal-4": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 1,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        53125,
+        "wait failed"
+      ],
+      [
+        1289833,
+        "request"
+      ],
+      [
+        1450958,
+        "callback failed"
+      ],
+      [
+        1499041,
+        "finished failed 1 1"
+      ],
+      [
+        1505458,
+        "start again"
+      ],
+      [
+        1577333,
+        "wait again"
+      ],
+      [
+        20165380333,
+        "request"
+      ],
+      [
+        20166168375,
+        "callback again"
+      ],
+      [
+        36060082416,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 101
+  },
+  "round1-0": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        14208,
+        "wait failed"
+      ],
+      [
+        3232917,
+        "request"
+      ],
+      [
+        4726833,
+        "callback failed"
+      ],
+      [
+        5441917,
+        "finished failed 1 1"
+      ],
+      [
+        6051375,
+        "start again"
+      ],
+      [
+        6374292,
+        "pause 1 20.0"
+      ],
+      [
+        20005665875,
+        "request"
+      ],
+      [
+        20006438542,
+        "callback again"
+      ],
+      [
+        20060214875,
+        "expired 1"
+      ],
+      [
+        20060455875,
+        "wait again"
+      ],
+      [
+        20060523542,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 101
+  },
+  "round1-1": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        19583,
+        "wait failed"
+      ],
+      [
+        1719083,
+        "request"
+      ],
+      [
+        1861250,
+        "callback failed"
+      ],
+      [
+        2578041,
+        "finished failed 1 1"
+      ],
+      [
+        3542250,
+        "start again"
+      ],
+      [
+        4003125,
+        "pause 1 20.0"
+      ],
+      [
+        20006565750,
+        "expired 1"
+      ],
+      [
+        20006714916,
+        "wait again"
+      ],
+      [
+        20006758291,
+        "request"
+      ],
+      [
+        20007875416,
+        "callback again"
+      ],
+      [
+        20008027875,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 0
+  },
+  "round1-2": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        21875,
+        "wait failed"
+      ],
+      [
+        1001583,
+        "request"
+      ],
+      [
+        1110333,
+        "callback failed"
+      ],
+      [
+        1396875,
+        "finished failed 1 1"
+      ],
+      [
+        1469333,
+        "start again"
+      ],
+      [
+        1862792,
+        "pause 1 20.0"
+      ],
+      [
+        20012184750,
+        "request"
+      ],
+      [
+        20013603292,
+        "expired 1"
+      ],
+      [
+        20026334708,
+        "wait again"
+      ],
+      [
+        20027422500,
+        "callback again"
+      ],
+      [
+        20027644125,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 0
+  },
+  "round1-3": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        11416,
+        "wait failed"
+      ],
+      [
+        7892750,
+        "request"
+      ],
+      [
+        8362250,
+        "callback failed"
+      ],
+      [
+        9364250,
+        "finished failed 1 1"
+      ],
+      [
+        11088250,
+        "start again"
+      ],
+      [
+        11535958,
+        "pause 1 20.0"
+      ],
+      [
+        20013821750,
+        "expired 1"
+      ],
+      [
+        20013934500,
+        "wait again"
+      ],
+      [
+        20013950125,
+        "request"
+      ],
+      [
+        20014805375,
+        "callback again"
+      ],
+      [
+        20014843916,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 0
+  },
+  "round1-4": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        12167,
+        "wait failed"
+      ],
+      [
+        7295417,
+        "request"
+      ],
+      [
+        8290084,
+        "callback failed"
+      ],
+      [
+        9031417,
+        "finished failed 1 1"
+      ],
+      [
+        12435542,
+        "start again"
+      ],
+      [
+        12755584,
+        "pause 1 20.0"
+      ],
+      [
+        20009111959,
+        "request"
+      ],
+      [
+        20009916834,
+        "callback again"
+      ],
+      [
+        20054267375,
+        "expired 1"
+      ],
+      [
+        20054382250,
+        "wait again"
+      ],
+      [
+        20054442250,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 101
+  },
+  "round2-0": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        18292,
+        "wait failed"
+      ],
+      [
+        2843959,
+        "request"
+      ],
+      [
+        3291875,
+        "callback failed"
+      ],
+      [
+        3351292,
+        "finished failed 1 1"
+      ],
+      [
+        3498459,
+        "start again"
+      ],
+      [
+        4096000,
+        "pause 1 20.0"
+      ],
+      [
+        20009262875,
+        "expired 1"
+      ],
+      [
+        20009358625,
+        "wait again"
+      ],
+      [
+        20017194500,
+        "request"
+      ],
+      [
+        20018587709,
+        "callback again"
+      ],
+      [
+        20018683959,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 0
+  },
+  "round2-1": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        25458,
+        "wait failed"
+      ],
+      [
+        10973166,
+        "request"
+      ],
+      [
+        11216333,
+        "callback failed"
+      ],
+      [
+        11418833,
+        "finished failed 1 1"
+      ],
+      [
+        11677125,
+        "start again"
+      ],
+      [
+        12492583,
+        "pause 1 20.0"
+      ],
+      [
+        20015166208,
+        "expired 1"
+      ],
+      [
+        20015349416,
+        "wait again"
+      ],
+      [
+        20022589500,
+        "request"
+      ],
+      [
+        20023963583,
+        "callback again"
+      ],
+      [
+        20024037291,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 0
+  },
+  "round2-2": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        40833,
+        "wait failed"
+      ],
+      [
+        2187541,
+        "request"
+      ],
+      [
+        2353958,
+        "callback failed"
+      ],
+      [
+        2415833,
+        "finished failed 1 1"
+      ],
+      [
+        2510750,
+        "start again"
+      ],
+      [
+        3134291,
+        "pause 1 20.0"
+      ],
+      [
+        20005102583,
+        "expired 1"
+      ],
+      [
+        20005275416,
+        "wait again"
+      ],
+      [
+        20010361791,
+        "request"
+      ],
+      [
+        20011451541,
+        "callback again"
+      ],
+      [
+        20011509500,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 0
+  },
+  "round2-3": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        29416,
+        "wait failed"
+      ],
+      [
+        4640750,
+        "request"
+      ],
+      [
+        5599875,
+        "callback failed"
+      ],
+      [
+        6779916,
+        "finished failed 1 1"
+      ],
+      [
+        6933791,
+        "start again"
+      ],
+      [
+        7554833,
+        "pause 1 20.0"
+      ],
+      [
+        20010223708,
+        "expired 1"
+      ],
+      [
+        20010479916,
+        "wait again"
+      ],
+      [
+        20013962166,
+        "request"
+      ],
+      [
+        20015529250,
+        "callback again"
+      ],
+      [
+        20015783375,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 0
+  },
+  "round2-4": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        13542,
+        "wait failed"
+      ],
+      [
+        16684125,
+        "request"
+      ],
+      [
+        18550417,
+        "callback failed"
+      ],
+      [
+        19420875,
+        "finished failed 1 1"
+      ],
+      [
+        20034125,
+        "start again"
+      ],
+      [
+        24574875,
+        "pause 1 20.0"
+      ],
+      [
+        20031793625,
+        "request"
+      ],
+      [
+        20032963334,
+        "callback again"
+      ],
+      [
+        20033795667,
+        "expired 1"
+      ],
+      [
+        20034329375,
+        "wait again"
+      ],
+      [
+        20034387375,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 101
+  },
+  "round3-0": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        38167,
+        "wait failed"
+      ],
+      [
+        22894375,
+        "request"
+      ],
+      [
+        24598042,
+        "callback failed"
+      ],
+      [
+        27089250,
+        "finished failed 1 1"
+      ],
+      [
+        27412500,
+        "start again"
+      ],
+      [
+        28139625,
+        "pause 1 20.0"
+      ],
+      [
+        20033093709,
+        "request"
+      ],
+      [
+        20033985334,
+        "callback again"
+      ],
+      [
+        20048125834,
+        "expired 1"
+      ],
+      [
+        20048792000,
+        "wait again"
+      ],
+      [
+        20048861250,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 101
+  },
+  "round3-1": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        19459,
+        "wait failed"
+      ],
+      [
+        4970667,
+        "request"
+      ],
+      [
+        5706125,
+        "callback failed"
+      ],
+      [
+        8580792,
+        "finished failed 1 1"
+      ],
+      [
+        13326875,
+        "start again"
+      ],
+      [
+        14015250,
+        "pause 1 20.0"
+      ],
+      [
+        20010726542,
+        "request"
+      ],
+      [
+        20015517667,
+        "callback again"
+      ],
+      [
+        20092778709,
+        "expired 1"
+      ],
+      [
+        20092953792,
+        "wait again"
+      ],
+      [
+        20093017584,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 101
+  },
+  "round3-2": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        19583,
+        "wait failed"
+      ],
+      [
+        39283000,
+        "request"
+      ],
+      [
+        39519917,
+        "callback failed"
+      ],
+      [
+        44474917,
+        "finished failed 1 1"
+      ],
+      [
+        73670458,
+        "start again"
+      ],
+      [
+        74444875,
+        "pause 1 20.0"
+      ],
+      [
+        20045224792,
+        "request"
+      ],
+      [
+        20047148542,
+        "callback again"
+      ],
+      [
+        20130270375,
+        "expired 1"
+      ],
+      [
+        20130379167,
+        "wait again"
+      ],
+      [
+        20130430583,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 101
+  },
+  "round3-3": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        30292,
+        "wait failed"
+      ],
+      [
+        4698333,
+        "request"
+      ],
+      [
+        4916208,
+        "callback failed"
+      ],
+      [
+        7035375,
+        "finished failed 1 1"
+      ],
+      [
+        8718792,
+        "start again"
+      ],
+      [
+        9699542,
+        "pause 1 20.0"
+      ],
+      [
+        20005874792,
+        "request"
+      ],
+      [
+        20006975708,
+        "callback again"
+      ],
+      [
+        20018583833,
+        "expired 1"
+      ],
+      [
+        20018732000,
+        "wait again"
+      ],
+      [
+        20018842583,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 101
+  },
+  "round3-4": {
+    "suite": "linked-z4_sparse",
+    "continuous": false,
+    "exit": 0,
+    "response": true,
+    "events": [
+      [
+        0,
+        "start failed"
+      ],
+      [
+        22958,
+        "wait failed"
+      ],
+      [
+        8144291,
+        "request"
+      ],
+      [
+        9259125,
+        "callback failed"
+      ],
+      [
+        15618875,
+        "finished failed 1 1"
+      ],
+      [
+        24161208,
+        "start again"
+      ],
+      [
+        25643375,
+        "pause 1 20.0"
+      ],
+      [
+        20013530125,
+        "request"
+      ],
+      [
+        20016312375,
+        "callback again"
+      ],
+      [
+        20070542958,
+        "expired 1"
+      ],
+      [
+        20070751458,
+        "wait again"
+      ],
+      [
+        20071051000,
+        "finished again 1 2"
+      ]
+    ],
+    "exit_rust": 101
+  }
+}

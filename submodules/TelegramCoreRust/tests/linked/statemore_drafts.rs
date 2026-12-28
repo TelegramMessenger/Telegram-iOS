@@ -204,6 +204,91 @@ fn a_fetched_draft_replaces_a_local_one_only_when_strictly_newer() {
     );
 }
 
+fn check_fetched_drafts_after_interface_clear(thread: Option<i64>, sibling: i64) {
+    let set_interface = |message: Option<&str>| {
+        json!({
+            "op": "setInterface", "peer": CHANNEL, "thread": thread,
+            "opaque": [0, 255, 72, 128], "scroll": [17, 90], "media": [1, 150],
+            "text": message, "timestamp": 100
+        })
+    };
+    let observe = |op: &str| json!({"op":op,"peer":CHANNEL,"thread":thread});
+    let sibling_state = || json!({"op":"state","peer":CHANNEL,"thread":sibling});
+    let fetch = |message: &str, offset: i32| {
+        json!({"op":"apply","peer":CHANNEL,"thread":thread,"text":message,"clearOffset":offset})
+    };
+    let out = run(vec![
+        json!({"op":"seedDraftChannel","peer":CHANNEL,"accessHash":2042}),
+        json!({"op":"apply","peer":CHANNEL,"thread":sibling,"draft":plain("sibling", 70)}),
+        json!({"op":"apply","peer":CHANNEL,"thread":thread,"draft":plain("local", 100)}),
+        set_interface(Some("local")),
+        observe("interface"),
+        sibling_state(),
+        set_interface(None),
+        observe("drainClearUpload"),
+        observe("captureClear"),
+        fetch("equal timestamp", 0),
+        observe("interface"),
+        sibling_state(),
+        fetch("newer timestamp", 1),
+        observe("interface"),
+        sibling_state(),
+        json!({"op":"saveDraftRequests"}),
+    ]);
+    let cleared_at = out[5]["clearedAt"]
+        .as_i64()
+        .expect("clearing the local draft must persist a timestamp");
+    assert!(cleared_at > 150 && cleared_at < i64::from(i32::MAX));
+    let body = |message: &str, date: i64| json!([null, ["text", message, []], date, null, null]);
+    let interface = |draft: Value, cleared_at: Option<i64>, override_timestamp: i64| {
+        json!({
+            "draft": draft,
+            "clearedAt": cleared_at,
+            "overrideTimestamp": override_timestamp,
+            "opaque": [0, 255, 72, 128],
+            "scroll": [CHANNEL, 0, 17, 90],
+            "storedScroll": [CHANNEL, 0, 17, 90],
+            "media": [1, 150],
+            "uploads": []
+        })
+    };
+    let sibling = json!([[body("sibling", 70), null, 70], null]);
+    let cleared = interface(Value::Null, Some(cleared_at), 150);
+    let clear_upload = [
+        words(&[0xad0f_a15c, thread.is_some() as u32, 0x27bc_bbfc]),
+        long(42),
+        long(2042),
+        text(""),
+    ]
+    .concat();
+    assert_eq!(
+        out,
+        json!([
+            true,
+            interface(body("local", 100), None, 150),
+            sibling,
+            true,
+            true,
+            cleared,
+            cleared,
+            sibling,
+            interface(body("newer timestamp", cleared_at + 1), None, cleared_at + 1),
+            sibling,
+            [clear_upload]
+        ])
+    );
+}
+
+#[test]
+fn a_chat_interface_clear_rejects_an_equal_fetched_draft() {
+    check_fetched_drafts_after_interface_clear(None, 6);
+}
+
+#[test]
+fn a_topic_interface_clear_rejects_an_equal_fetched_draft() {
+    check_fetched_drafts_after_interface_clear(Some(5), 6);
+}
+
 #[test]
 fn a_fetched_dialog_list_stores_each_chats_composer_style_even_without_a_draft() {
     let style = |flags: u32, language: &str| [words(&[0xa82101f0, flags]), text(language)].concat();

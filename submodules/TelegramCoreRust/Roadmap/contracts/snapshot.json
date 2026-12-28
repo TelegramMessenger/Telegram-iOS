@@ -1,0 +1,31 @@
+{
+  "before": {
+    "SwiftTests/TelegramCoreRustTests/AdAndPinNetworkContracts.swift": "1381dbc3a420f619bdcf98e6157ddc04a0d90de3af3414e1fe91f8eb26a93845",
+    "SwiftTests/TelegramCoreRustTests/LinkedFolders.swift": "27ac95aa6129c9bdbcf30145244f9cc474d3f917f3721942430ee5d7e03b4070",
+    "SwiftTests/TelegramCoreRustTests/LinkedMsgmoreScheduled.swift": "781e649d34a9244d91a7007e573a145a050fe650037f8de2aea41d598f44d6bc",
+    "SwiftTests/TelegramCoreRustTests/LinkedPendingSendUpdates.swift": "af750a0b9ab5399f5fa60e98fd7f8b0b2671170b644665967d42224df643c021",
+    "SwiftTests/TelegramCoreRustTests/LinkedStatemoreDrafts.swift": "df32db953e8f0dca4ed09a0bd0ff46a381e7d6534d3984300313d1a2d7091025",
+    "tests/linked/folders.rs": "8988de6556fa4227236acc91bcf7fa0661755f81e000e98ff295527e310c21d6",
+    "tests/linked/msgmore_scheduled.rs": "de6461b7b6d3806f802c67a2fd7e011690ca47388ef6919ef7ec5592196265f7",
+    "tests/linked/pending_send_updates.rs": "00d428a7326df51ece56606e6e682e187b5ece41f4f09dc256d606563001d735",
+    "tests/linked/pins.rs": "c314f75ad9047897f5a159c0598d097c0d6ddc76e9cc46ab190165ea4c44a83c",
+    "tests/linked/statemore_drafts.rs": "c5a3996763a6ccc8e5c86b58ac7af3722b5628004f209919d6ddf332ef9e3c41"
+  },
+  "inputs": "61a26e8852d8596b8e390083fafcbc2e69d05d7a920221e1825bd537e2dc17ac",
+  "linked": "0d465b6000f71ce46cf06b9e79f26c81eb2806f83c6707e904503a68210c6fb5",
+  "added": [
+    "linked/folders::updated_filters_restore_the_latest_title_only_after_both_hide_owners_dispose",
+    "linked/msgmore_scheduled::send_now_replays_the_cloud_row_and_scheduled_delete_mapping",
+    "linked/pending_send_updates::ordinary_edit_applies_once_and_refusal_keeps_server_version",
+    "linked/pins::nonempty_pin_reply_pins_target_in_public_message_view",
+    "linked/pins::nonempty_unpin_reply_clears_target_in_public_message_view",
+    "linked/statemore_drafts::a_chat_interface_clear_rejects_an_equal_fetched_draft",
+    "linked/statemore_drafts::a_topic_interface_clear_rejects_an_equal_fetched_draft"
+  ],
+  "bounded": {
+    "snapshot.json": "52c6d5887b9c477f8d3b2a1def67441f42fe1b7a9e77a667183aef6eb5eeb719",
+    "initial.json": "47c69bc2170381232a6bcf00cdc59a003437d72f4c01d1eafa64c41762238cc0",
+    "final.json": "594ac495d7c6b1dc43bea5ea9a10a416f5f28390cbc79c486ea75b932d5c5801",
+    "publication.json": "aa5ccb637d9e22995ebabcd6308b7cbaceb89fa5d7349dabb9a51db8d1383407"
+  }
+}

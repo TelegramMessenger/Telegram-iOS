@@ -1,0 +1,13 @@
+{
+  "inputs": "18ef360abb4189cab49fbfb46bf4719618e8f4ff769b9f30d6ed026f92c9b5c9",
+  "linked": "584edcf8be4bcc384e0143bcad3553efa13cd337e0ca91bc14752937b6298e6f",
+  "before": {
+    "SwiftTests/TelegramCoreRustTests/LinkedZ4Sparse.swift": "8f4c340295ea62fcb35d0c6e9b2b9273a72826135a9ffe8962ec285a6ee92c9f",
+    "linked.py": "d4239d765c778ad564b228e1ecbb7b620a6c1bc397a39180b15b9bbc5d040fa2",
+    "tests/linked/z4_sparse.rs": "23e24162938c88480ac8b1912dd4d51653c015fee4770ddec0c0e1d59afb30c8"
+  },
+  "controls": {
+    "diagnose.rs": "dce805a0949f3e56be496b06b055932fa0c03057f5c707a1d625be1345743f8f",
+    "focus.py": "3c4b8b3f5dfbeb6ff5f3f1fe0e3ffd7098f8489e579be66ebecf2e3937c17cea"
+  }
+}

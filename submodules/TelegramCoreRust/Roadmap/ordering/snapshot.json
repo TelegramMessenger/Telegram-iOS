@@ -1,0 +1,9 @@
+{
+  "before": {
+    "Roadmap/files.csv": "813553ef033d14dba6b5b249e355f23990fd1ad1a3ed91807d8f4494f46e1fd4",
+    "SwiftTests/TelegramCoreRustTests/LinkedCallsRinging.swift": "537cc2109e51fa9c6c2d834d6a92156716bf15a6b1b47c95699d5cb36ebbf12a",
+    "SwiftTests/TelegramCoreRustTests/OfflineAccountCase.swift": "b23d4be2de57ba6d602b3fe5e47e1148deac0858f3c1be6340f18f35a97fe228"
+  },
+  "inputs": "fbe42609348198abf171a9cdfefb5994657efd529cea3f419240acc7dfeb4471",
+  "linked": "0d465b6000f71ce46cf06b9e79f26c81eb2806f83c6707e904503a68210c6fb5"
+}

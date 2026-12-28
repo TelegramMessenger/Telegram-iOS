@@ -444,6 +444,72 @@ fn synchronization_tracks_acknowledged_edits_and_retries_only_the_failed_change(
     )]);
 }
 
+#[test]
+fn updated_filters_restore_the_latest_title_only_after_both_hide_owners_dispose() {
+    let original = filter(31, title("Original", None, true));
+    let renamed = filter(31, title("Latest title", Some(6), false));
+    let retained = filter(32, title("Retained", None, true));
+    let before = json!([all_chats(), original, retained]);
+    let after = json!([all_chats(), renamed, retained]);
+    let hidden = json!([all_chats(), retained]);
+    let before_state = state(before.clone(), Some(&before), true, Some(false));
+    let after_state = state(after.clone(), Some(&before), true, Some(false));
+    let silent = json!({"visible": [], "syncLog": []});
+
+    let cases = [
+        ("dispose the first owner first", ["first", "second"]),
+        ("dispose the second owner first", ["second", "first"]),
+    ]
+    .into_iter()
+    .map(|(name, [first_disposal, last_disposal])| {
+        (
+            name,
+            account(
+                &[],
+                json!({}),
+                &[GET, UPDATE, ORDER, TAGS],
+                vec![
+                    json!({"op": "seedState", "state": before_state}),
+                    json!({"op": "requestSync", "pull": true}),
+                    op("watchFilterVisibility"),
+                    op("filterVisibilityEvents"),
+                    json!({"op": "hideFilter", "owner": "first", "id": 31}),
+                    op("filterVisibilityEvents"),
+                    op("state"),
+                    op("operations"),
+                    json!({"op": "hideFilter", "owner": "second", "id": 31}),
+                    op("filterVisibilityEvents"),
+                    op("filters"),
+                    op("state"),
+                    op("operations"),
+                    replace(after.clone()),
+                    op("filterVisibilityEvents"),
+                    op("state"),
+                    json!({"op": "disposeFilterHide", "owner": first_disposal}),
+                    op("filterVisibilityEvents"),
+                    op("info"),
+                    op("state"),
+                    op("operations"),
+                    json!({"op": "disposeFilterHide", "owner": last_disposal}),
+                    op("filterVisibilityEvents"),
+                    op("state"),
+                    op("operations"),
+                ],
+            ),
+            json!({"trace": [
+                true, true, null, {"visible": [before], "syncLog": [[true]]},
+                null, {"visible": [hidden], "syncLog": []}, before_state, [true],
+                null, silent, before, before_state, [true],
+                after, {"visible": [], "syncLog": [[false]]}, after_state,
+                null, silent, {"filters": after, "synchronized": true}, after_state, [false],
+                null, {"visible": [after], "syncLog": []}, after_state, [false]
+            ], "requests": {(GET): [], (UPDATE): [], (ORDER): [], (TAGS): []}}),
+        )
+    })
+    .collect();
+    check(cases);
+}
+
 fn featured_filter(name: Value, description: &str, categories: u32, read: u32) -> Value {
     json!({"titleWithEntities": name, "description": description, "categories": categories,
            "excludeMuted": 0, "excludeRead": read, "excludeArchived": 0, "includePeers": [], "pinnedPeers": [], "excludePeers": []})

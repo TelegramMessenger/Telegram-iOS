@@ -1,0 +1,305 @@
+[
+  {
+    "id": 0,
+    "exit": 0,
+    "log_sha256": "e6db69eab31578ccd14f26a0c3384d2d3614e3a5754763f669091f84f0ce17fe",
+    "trace_sha256": "1a24285f5cbba5684ef8e17efad2457feebf3a537a2c61964fce6647e82fbc9a",
+    "watch": [
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": null,
+        "state": [
+          "requesting",
+          false
+        ],
+        "video": false,
+        "videoPossible": false
+      },
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": 640,
+        "state": [
+          "requesting",
+          false
+        ],
+        "video": false,
+        "videoPossible": false
+      },
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": 640,
+        "state": [
+          "requesting",
+          true
+        ],
+        "video": false,
+        "videoPossible": false
+      },
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": null,
+        "state": [
+          "dropping",
+          "hungUp"
+        ],
+        "video": false,
+        "videoPossible": false
+      },
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": 640,
+        "state": [
+          "terminated",
+          [
+            640,
+            740
+          ],
+          "hungUp",
+          0
+        ],
+        "video": false,
+        "videoPossible": false
+      }
+    ],
+    "requests": {
+      "phone.confirmCall": 6,
+      "phone.discardCall": 4
+    }
+  },
+  {
+    "id": 1,
+    "exit": 101,
+    "log_sha256": "b2de38e58aea4d0388369b40bc25abfec0b4309d107bb5e07628e6405b5b08cb",
+    "error": [
+      "thread 'calls_confirming::a_call_that_cannot_be_confirmed_is_abandoned' (20321053) panicked at tests/common/mod.rs:73:9:",
+      "SwiftTests/TelegramCoreRustTests/OfflineAccountCase.swift:175: error: -[TelegramCoreRustTests.RustReferenceBridge testExchange] : Asynchronous wait failed: Exceeded timeout of 20 seconds, with unfulfilled expectations: \"Signal ended\".",
+      "SwiftTests/TelegramCoreRustTests/LinkedCallsRinging.swift:288: error: -[TelegramCoreRustTests.RustReferenceBridge testExchange] : XCTUnwrap failed: expected non-nil value of type \"Bool\""
+    ]
+  },
+  {
+    "id": 2,
+    "exit": 0,
+    "log_sha256": "e6db69eab31578ccd14f26a0c3384d2d3614e3a5754763f669091f84f0ce17fe",
+    "trace_sha256": "1a24285f5cbba5684ef8e17efad2457feebf3a537a2c61964fce6647e82fbc9a",
+    "watch": [
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": null,
+        "state": [
+          "requesting",
+          false
+        ],
+        "video": false,
+        "videoPossible": false
+      },
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": 640,
+        "state": [
+          "requesting",
+          false
+        ],
+        "video": false,
+        "videoPossible": false
+      },
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": 640,
+        "state": [
+          "requesting",
+          true
+        ],
+        "video": false,
+        "videoPossible": false
+      },
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": null,
+        "state": [
+          "dropping",
+          "hungUp"
+        ],
+        "video": false,
+        "videoPossible": false
+      },
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": 640,
+        "state": [
+          "terminated",
+          [
+            640,
+            740
+          ],
+          "hungUp",
+          0
+        ],
+        "video": false,
+        "videoPossible": false
+      }
+    ],
+    "requests": {
+      "phone.confirmCall": 6,
+      "phone.discardCall": 4
+    }
+  },
+  {
+    "id": 3,
+    "exit": 101,
+    "log_sha256": "73477a089d62586def41cf755e11e99edba92e23e7cb0fc33b2faa3a08221fe9",
+    "trace_sha256": "ded6940ab05cd3e8ef75ca888cf7d74f1cc75322c02b22825223eff07664cafb",
+    "watch": [
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": null,
+        "state": [
+          "requesting",
+          false
+        ],
+        "video": false,
+        "videoPossible": false
+      },
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": 640,
+        "state": [
+          "requesting",
+          false
+        ],
+        "video": false,
+        "videoPossible": false
+      },
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": null,
+        "state": [
+          "dropping",
+          "hungUp"
+        ],
+        "video": false,
+        "videoPossible": false
+      },
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": 640,
+        "state": [
+          "requesting",
+          true
+        ],
+        "video": false,
+        "videoPossible": false
+      },
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": 640,
+        "state": [
+          "terminated",
+          [
+            640,
+            740
+          ],
+          "hungUp",
+          0
+        ],
+        "video": false,
+        "videoPossible": false
+      }
+    ],
+    "requests": {
+      "phone.confirmCall": 6,
+      "phone.discardCall": 4
+    },
+    "error": [
+      "thread 'calls_confirming::a_call_that_cannot_be_confirmed_is_abandoned' (20321051) panicked at tests/linked/calls_confirming.rs:407:9:",
+      "left: Object {\"id\": String(\"0\"), \"outgoing\": Bool(true), \"stable\": Null, \"state\": Array [String(\"dropping\"), String(\"hungUp\")], \"video\": Bool(false), \"videoPossible\": Bool(false)}",
+      "right: Object {\"id\": String(\"0\"), \"outgoing\": Bool(true), \"stable\": Number(640), \"state\": Array [String(\"requesting\"), Bool(true)], \"video\": Bool(false), \"videoPossible\": Bool(false)}"
+    ]
+  },
+  {
+    "id": 4,
+    "exit": 0,
+    "log_sha256": "f414bf9d6f757c507dd66996b3a7583a0355ad76208a2219cd74ab08dd009c88",
+    "trace_sha256": "1a24285f5cbba5684ef8e17efad2457feebf3a537a2c61964fce6647e82fbc9a",
+    "watch": [
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": null,
+        "state": [
+          "requesting",
+          false
+        ],
+        "video": false,
+        "videoPossible": false
+      },
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": 640,
+        "state": [
+          "requesting",
+          false
+        ],
+        "video": false,
+        "videoPossible": false
+      },
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": 640,
+        "state": [
+          "requesting",
+          true
+        ],
+        "video": false,
+        "videoPossible": false
+      },
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": null,
+        "state": [
+          "dropping",
+          "hungUp"
+        ],
+        "video": false,
+        "videoPossible": false
+      },
+      {
+        "id": "0",
+        "outgoing": true,
+        "stable": 640,
+        "state": [
+          "terminated",
+          [
+            640,
+            740
+          ],
+          "hungUp",
+          0
+        ],
+        "video": false,
+        "videoPossible": false
+      }
+    ],
+    "requests": {
+      "phone.confirmCall": 6,
+      "phone.discardCall": 4
+    }
+  }
+]

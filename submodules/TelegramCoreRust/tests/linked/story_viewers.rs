@@ -393,9 +393,10 @@ fn repeated_loads_while_in_flight_issue_one_request_and_a_failed_tail_keeps_the_
         false,
     );
     let inputs = [
-        json!({"gates":{(VIEWS):{"index":0,"delay":1}},"replies":{(VIEWS):[head,"STORY_ID_INVALID"]},
+        json!({"gates":{(VIEWS):{"index":0}},"replies":{(VIEWS):[head,"STORY_ID_INVALID"]},
             "actions":[users(&[OWNER]),begin("main",OWNER,"contacts","recent",None,None),observe("main",0,None),
-                load("main"),load("main"),{"op":"release","method":VIEWS},observe("main",2,Some("tail")),
+                load("main"),load("main"),{"op":"payloads","method":VIEWS},
+                {"op":"release","method":VIEWS},observe("main",2,Some("tail")),
                 load("main"),observe("main",2,None),load("main"),
             ],
         }),
@@ -407,8 +408,50 @@ fn repeated_loads_while_in_flight_issue_one_request_and_a_failed_tail_keeps_the_
     assert_eq!(
         batch("linked-story_viewers", &inputs),
         vec![json!({
-            "trace":[state(100,13,None,&[]),state(2,2,Some("tail"),&rows),state(2,2,None,&rows)],
+            "trace":[state(100,13,None,&[]),[view_request(1,None,"")],state(2,2,Some("tail"),&rows),state(2,2,None,&rows)],
             "requests":{(VIEWS):[view_request(1,None,""),view_request(1,None,"tail")]},
+        })]
+    );
+}
+
+#[test]
+fn a_held_viewer_page_blocks_only_its_own_list_and_merges_once_when_released() {
+    super::require_linked_backend();
+    let head = page(
+        &[view_row(41, 81, Some(stars()), 0)],
+        4,
+        2,
+        Some("next"),
+        false,
+    );
+    let tail = view_page(&[view_row(42, 82, Some(heart()), 0)]);
+    let search = view_page(&[view_row(43, 83, None, 0)]);
+    let payloads = json!({"op":"payloads","method":VIEWS});
+    let input = json!({
+        "gates":{(VIEWS):{"index":1}},"replies":{(VIEWS):[head,tail,search]},
+        "actions":[users(&[OWNER]),root("main"),observe("main",1,Some("next")),
+            load("main"),load("main"),payloads,
+            begin("search",OWNER,"everyone","recent",Some("other"),None),observe("search",1,None),
+            observe("main",1,Some("next")),load("main"),payloads,
+            {"op":"release","method":VIEWS},observe("main",2,None),observe("search",1,None),
+            load("main"),load("search"),payloads],
+    });
+    let first = plain(41, 81, json!(["stars"]));
+    let second = plain(42, 82, json!(["builtin", "❤"]));
+    let search = plain(43, 83, Value::Null);
+    let paged = state(4, 2, Some("next"), std::slice::from_ref(&first));
+    let searched = state(1, 0, None, &[search]);
+    let pending = [view_request(0, None, ""), view_request(0, None, "next")];
+    let all = [
+        pending[0].clone(),
+        pending[1].clone(),
+        view_request(2, Some("other"), ""),
+    ];
+    assert_eq!(
+        batch("linked-story_viewers", &[input]),
+        vec![json!({
+            "trace":[paged,pending,searched,paged,all,state(2,2,None,&[first,second]),searched,all],
+            "requests":{(VIEWS):all},
         })]
     );
 }

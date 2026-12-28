@@ -36,7 +36,8 @@ def run(suite, inputs, traps=False):
         if profiles:
             output = Path(profiles).resolve()
             output.mkdir(parents=True, exist_ok=True)
-            child["LLVM_PROFILE_FILE"] = str(output / (home.name + ("-%c%p.profraw" if traps else "-%p.profraw")))
+            continuous = traps or (not simulator and suite == "linked-laste_crash")
+            child["LLVM_PROFILE_FILE"] = str(output / (home.name + ("-%c%p.profraw" if continuous else "-%p.profraw")))
         if simulator:
             env.update({"SIMCTL_CHILD_" + key: value for key, value in child.items()})
             command = [developer / "usr/bin/simctl", "spawn", "-s", simulator,
@@ -52,6 +53,17 @@ def run(suite, inputs, traps=False):
         result = subprocess.run(command, cwd=home, env=env, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1320 if suite == "linked-netmore_idle_wait" else 300 if suite.endswith("_wait") else 120)
         response = home / "outputs.json"
+        if profiles and not simulator:
+            index = output.parent / "profile-index"
+            index.mkdir(exist_ok=True)
+            entry = dict(suite=suite, continuous=continuous, exit=result.returncode, response=response.is_file())
+            if suite == "linked-laste_crash":
+                entry.update(replies=inputs[0]["replies"], fatal=b"Fatal error: Range requires lowerBound <= upperBound" in result.stdout)
+            if b"Z4SP " in result.stdout:
+                entry["events"] = [line[5:] for line in result.stdout.decode(errors="replace").splitlines() if line.startswith("Z4SP ")]
+            pending = index / (home.name + ".tmp")
+            pending.write_text(json.dumps(entry))
+            pending.rename(pending.with_suffix(".json"))
         if traps:
             text = result.stdout.decode(errors="replace")
             found = TRAP.search(text)

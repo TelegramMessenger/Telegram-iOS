@@ -1,0 +1,26 @@
+{
+  "laste_crash::a_single_forward_refused_with_an_unindexed_expired_file_reference_traps": {
+    "log_sha256": "fc504b2eaf8926181cf847e3fe87a9c1c6acf85a0845015a1c51d41aa7ecae18",
+    "raw_bytes": 11665408,
+    "raw_sha256": "60f3fd421ddf42b7ffd3833c72841b93ad6c037ace8d7724169c64079306ded8",
+    "location": "State/PendingMessageManager.swift",
+    "counters": {
+      "1561": 1,
+      "1562": 1
+    },
+    "exit": 0,
+    "diagnostic": "Fatal error: Range requires lowerBound <= upperBound"
+  },
+  "laste_crash::an_album_refused_with_an_unindexed_expired_file_reference_traps": {
+    "log_sha256": "9d42e395fcd4c27c9d83c84bc8ea1e01aac28b5e13943f7604b591900d62d661",
+    "raw_bytes": 11665408,
+    "raw_sha256": "8119738d6b30df39ea0c306bf4040b6d4d7a8e0dcb2f1a5303c221e8d90e60b9",
+    "location": "State/PendingMessageManager.swift",
+    "counters": {
+      "1561": 1,
+      "1562": 1
+    },
+    "exit": 0,
+    "diagnostic": "Fatal error: Range requires lowerBound <= upperBound"
+  }
+}

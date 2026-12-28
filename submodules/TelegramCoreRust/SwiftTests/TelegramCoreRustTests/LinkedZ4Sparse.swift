@@ -53,10 +53,13 @@ private func z4SpWait(_ state: Signal<SparseMessageList.State, NoError>, _ when:
 }
 
 private final class Z4SpFill {
-    var completions = 0
+    let count = Atomic<Int>(value: 0)
+    let delivered = XCTestExpectation(description: "sparse fill")
+    var completions: Int { count.with { $0 } }
 }
 
 func observeLinkedZ4Sparse(_ input: [String: Any], host: OfflineAccountCase) throws -> Any {
+    func event(_ name: String) { print("Z4SP \(DispatchTime.now().uptimeNanoseconds) \(name)") }
     var trace: [Any] = []
     var payloads: [String: [[UInt8]]] = [:]
     let maximum = FetchedAnswerAge.maximum
@@ -101,7 +104,13 @@ func observeLinkedZ4Sparse(_ input: [String: Any], host: OfflineAccountCase) thr
             return .value(Data(value as! [UInt8]))
         }
         for (method, values) in input["replies"] as! [String: [Any]] {
-            network.enqueue(method, values.map(reply))
+            if method == "messages.search", input["core"] as? Bool == true {
+                var replies = values.map(reply)
+                network.route(method) { _ in
+                    event("request")
+                    return replies.isEmpty ? .error("UNEXPECTED_REQUEST") : replies.removeFirst()
+                }
+            } else { network.enqueue(method, values.map(reply)) }
         }
         for (method, entries) in input["routes"] as! [String: [[String: Any]]] {
             let matches = Dictionary(uniqueKeysWithValues: entries.map { (Data($0["request"] as! [UInt8]), reply($0["reply"]!)) })
@@ -182,16 +191,37 @@ func observeLinkedZ4Sparse(_ input: [String: Any], host: OfflineAccountCase) thr
                 trace.append(try z4SpWait(state, action["when"] as! [String: Any], host: host))
             case "fill":
                 let fill = Z4SpFill()
-                fills[action["name"] as! String] = fill
+                let name = action["name"] as! String
+                fills[name] = fill
+                event("start " + name)
                 list!.loadHole(anchor: z4SpId(action["peer"], action["id"]), direction: .around) {
-                    fill.completions += 1
+                    event("callback " + name)
+                    if fill.count.modify({ $0 + 1 }) == 1 { fill.delivered.fulfill() }
                 }
-            case "completed":
-                let fill = fills[action["name"] as! String]!
+            case "completed", "predicateCompleted":
+                let name = action["name"] as! String
+                let fill = fills[name]!
                 let count = action["count"] as! Int
-                let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in fill.completions >= count }, object: nil)
+                let predicate = action["op"] as! String == "predicateCompleted" || count != 1
+                let expectation = predicate ? XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in fill.completions >= count }, object: nil) : fill.delivered
+                event("wait " + name)
                 host.wait(for: [expectation], timeout: 20)
+                event("finished \(name) \(fill.completions) \(network.payloads("messages.search").count)")
                 trace.append(fill.completions)
+            case "historyPause":
+                let local = try XCTUnwrap(Mirror(reflecting: current.stateManager!).descendant("impl") as? QueueLocalObject<AccountStateManager.Impl>)
+                func timers() -> [UInt64: SwiftSignalKit.Timer]? {
+                    local.syncWith { Mirror(reflecting: $0.core!).descendant("historyTimers") as? [UInt64: SwiftSignalKit.Timer] }
+                }
+                let active = try XCTUnwrap(timers())
+                let timer = try XCTUnwrap(active.first)
+                let interval = try XCTUnwrap(Mirror(reflecting: timer.value).descendant("timeout") as? Double)
+                event("pause \(timer.key) \(interval)")
+                trace.append([active.count, Int(interval * 1000), network.payloads("messages.search").count])
+                let expired = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in timers()?[timer.key] == nil }, object: nil)
+                host.wait(for: [expired], timeout: (action["millis"] as! Double) / 1000 + 20)
+                event("expired \(timer.key)")
+                trace.append(try XCTUnwrap(timers()).count)
             case "completions":
                 trace.append(fills[action["name"] as! String]!.completions)
             case "requested":

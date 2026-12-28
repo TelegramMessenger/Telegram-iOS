@@ -4,6 +4,8 @@ This package contains tests only. The Swift implementation remains in the siblin
 
 See [LeanSyncCoreRust](../LeanSyncCoreRust/README.md) for the Lean decision core and [measured results](Roadmap/RESULTS.md) for both packages.
 
+See [current verification](Roadmap/current-verification.md) for the strict source and Rust evidence checks, [controlled concurrency results](Roadmap/current-concurrency.md) for the two channel credentials and search timing, and [historical gap reconciliation](Roadmap/current-gaps.csv) for the original 2,063 misses and nine files without counters. The historical line totals are separate from behavioral readiness.
+
 ## Run Rust tests against the compiled module
 
 All new behavior expectations belong in Rust. The linked bridge receives only inputs and returns observations. Keep expected values, ordering and failure decisions out of the Swift bridge. Existing XCTest suites remain a separate characterization baseline. A Swift-only assertion still needs a Rust contract before it can count toward the rewrite.

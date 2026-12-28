@@ -400,22 +400,37 @@ fn lean_core_keeps_placeholders_when_fill_closes_nothing() {
             state(json!({"total": 2})),
             fill("failed", USER, 60),
             completed("failed", 1),
+            state(json!({"anyLoading": true})),
             fill("again", USER, 60),
+            completions("again"),
+            json!({"op": "historyPause", "millis": 20000}),
+            requested(SEARCH, 2),
+            completions("failed"),
+            completions("again"),
+            release("retry"),
             completed("again", 1),
             state(json!({"anyLoading": true})),
+            completions("failed"),
+            completions("again"),
         ],
         json!({
             "updates.getDifference": [words(&[0x5d75a138, 7200, 0])],
             (POSITIONS): [positions(2, &[(60, 600, 0), (30, 300, 1)])],
-            (SEARCH): ["CHANNEL_PRIVATE", words(&[0x74535f21, 0])]
+            (SEARCH): ["CHANNEL_PRIVATE", held("retry", words(&[0x74535f21, 0]))]
         }),
     );
     core_input["core"] = json!(true);
+    core_input["methods"] = json!([SEARCH, POSITIONS]);
     let core_out = run(core_input);
+    let query = search_request(user_input(), 1, 60);
+    assert_eq!(
+        core_out["rpc"],
+        json!({(SEARCH): [query, query], (POSITIONS): [positions_request(user_input())]})
+    );
     let kept = listing(2, json!([[0, 60], [1, 30]]));
     assert_eq!(
         core_out["trace"],
-        json!([kept, 1, 1, listing(0, json!([]))])
+        json!([kept, 1, kept, 0, [1, 20000, 1], 0, 1, 0, 1, listing(0, json!([])), 1, 1])
     );
 }
 

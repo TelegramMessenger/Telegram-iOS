@@ -74,6 +74,7 @@ final class CoreExecDriver {
     var subscriptions: [Disposable] = []
     private var gates: [String: DispatchGroup] = [:]
     var observations: [Any] = []
+    var channelSnapshots: [Peer] = []
     var extra: (CoreExecDriver, [Any]) throws -> Bool = { _, _ in false }
     var barriers: [Atomic<[[Int64]]?>] = []
     var channelPollLogs: [Atomic<[Int]>] = []
@@ -125,6 +126,12 @@ final class CoreExecDriver {
 
     private func reply(_ value: [String: Any]) -> ScriptedEngine.Reply {
         if let error = value["error"] as? [Any] {
+            if let name = value["gate"] as? String {
+                let group = DispatchGroup()
+                group.enter()
+                self.gates[name] = group
+                return .gatedError(group, Int32(error[0] as! Int), error[1] as! String)
+            }
             return .rpcError(Int32(error[0] as! Int), error[1] as! String)
         }
         let data = coreExecBytes(value["ok"]!)

@@ -1,0 +1,16 @@
+{
+  "before": {
+    "SwiftTests/TelegramCoreRustTests/LinkedCallsRinging.swift": "9425a3201421d24b519ea7f8306fe955f09ac63a3333d6250fcbfa846218b497",
+    "SwiftTests/TelegramCoreRustTests/LinkedMessagesAds.swift": "a7821273797091df3fa6e8d4d427d5a9962265aec64bae22566170cb365e0e14",
+    "SwiftTests/TelegramCoreRustTests/LinkedR7Folders.swift": "d72e64638b847472d7817f075b12ac3714a40ef7af0deebe18ef3b6e41537a81",
+    "SwiftTests/TelegramCoreRustTests/LinkedZ4EngineMisc.swift": "1769f706b955b17d2057f8758879a3156af79530f9a69a62f1953d2a8215b7db"
+  },
+  "inputs": "4f9f1cb63c414d86d1b8dd54a930bffe7856b632d1bd9ed9b627703761d6644d",
+  "linked": "584edcf8be4bcc384e0143bcad3553efa13cd337e0ca91bc14752937b6298e6f",
+  "supplemental": {
+    "ads.rs": "fc47d366558a93f53096e23fc9edf5de5bfb6769c5ed24c0c7517f8d56700e35",
+    "callback.rs": "952c74132c1fcb3a452e16fd59a88bf96d3ab8d79c83154ec6f0dd00fb9357d1",
+    "folders.rs": "37af0d30b07f5558a47048e4eb0e62f0bf2a7cf3080220ae3ddf717c6add7656",
+    "probes.rs": "992fff47b7fb4a776c95f3586c495d30a2023a1bebeeae80eb7b3bc4d235316b"
+  }
+}

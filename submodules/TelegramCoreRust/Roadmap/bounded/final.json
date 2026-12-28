@@ -1,0 +1,488 @@
+{
+  "inputs": {
+    "before": {
+      "SwiftTests/TelegramCoreRustTests/LinkedCallsRinging.swift": "9425a3201421d24b519ea7f8306fe955f09ac63a3333d6250fcbfa846218b497",
+      "SwiftTests/TelegramCoreRustTests/LinkedMessagesAds.swift": "a7821273797091df3fa6e8d4d427d5a9962265aec64bae22566170cb365e0e14",
+      "SwiftTests/TelegramCoreRustTests/LinkedR7Folders.swift": "d72e64638b847472d7817f075b12ac3714a40ef7af0deebe18ef3b6e41537a81",
+      "SwiftTests/TelegramCoreRustTests/LinkedZ4EngineMisc.swift": "1769f706b955b17d2057f8758879a3156af79530f9a69a62f1953d2a8215b7db"
+    },
+    "inputs": "4f9f1cb63c414d86d1b8dd54a930bffe7856b632d1bd9ed9b627703761d6644d",
+    "linked": "584edcf8be4bcc384e0143bcad3553efa13cd337e0ca91bc14752937b6298e6f",
+    "supplemental": {
+      "ads.rs": "fc47d366558a93f53096e23fc9edf5de5bfb6769c5ed24c0c7517f8d56700e35",
+      "callback.rs": "952c74132c1fcb3a452e16fd59a88bf96d3ab8d79c83154ec6f0dd00fb9357d1",
+      "folders.rs": "37af0d30b07f5558a47048e4eb0e62f0bf2a7cf3080220ae3ddf717c6add7656",
+      "probes.rs": "992fff47b7fb4a776c95f3586c495d30a2023a1bebeeae80eb7b3bc4d235316b"
+    }
+  },
+  "binary": "5100088ad4cc65a33d3cab32743d0f621e590717724a35040e8940045336f370",
+  "results": [
+    {
+      "schedule": "control-0-0-ads",
+      "exit": 0,
+      "log": "475f30f731f83f904a6591d36529eeb458c93f1f6b892ded1a44ffc14919c9e4",
+      "timeline": [
+        [
+          "subscribe",
+          "first"
+        ],
+        [
+          "emit",
+          "first",
+          1
+        ],
+        [
+          "activate",
+          "first"
+        ],
+        [
+          "request",
+          "messages.getSponsoredMessages"
+        ],
+        [
+          "emit",
+          "first",
+          2
+        ],
+        [
+          "drained",
+          "first"
+        ],
+        [
+          "subscribe",
+          "firstLate"
+        ],
+        [
+          "emit",
+          "firstLate",
+          1
+        ],
+        [
+          "subscribe",
+          "empty"
+        ],
+        [
+          "emit",
+          "empty",
+          1
+        ],
+        [
+          "activate",
+          "empty"
+        ],
+        [
+          "request",
+          "messages.getSponsoredMessages"
+        ],
+        [
+          "drained",
+          "empty"
+        ],
+        [
+          "subscribe",
+          "emptyLate"
+        ],
+        [
+          "emit",
+          "emptyLate",
+          1
+        ],
+        [
+          "subscribe",
+          "failed"
+        ],
+        [
+          "emit",
+          "failed",
+          1
+        ],
+        [
+          "activate",
+          "failed"
+        ],
+        [
+          "request",
+          "messages.getSponsoredMessages"
+        ],
+        [
+          "drained",
+          "failed"
+        ],
+        [
+          "subscribe",
+          "failedLate"
+        ],
+        [
+          "emit",
+          "failedLate",
+          1
+        ],
+        [
+          "subscribe",
+          "fresh"
+        ],
+        [
+          "emit",
+          "fresh",
+          1
+        ],
+        [
+          "drained",
+          "fresh"
+        ]
+      ]
+    },
+    {
+      "schedule": "control-0-1-callback",
+      "exit": 0,
+      "log": "b4f341106e36febb06212853ae979b677552f2a70ef9de47f1f394f33dbd111f"
+    },
+    {
+      "schedule": "control-0-2-both",
+      "exit": 0,
+      "log": "d86b12c5b6122feb11432b6c6cbd293e79f1414f6f73f0d28633c2cae0784ead"
+    },
+    {
+      "schedule": "control-0-3-discard",
+      "exit": 0,
+      "log": "3e180e7ffc6c5c82ad7e400029fdce578d1ab2b7049ed8eb3ccefbb257508613"
+    },
+    {
+      "schedule": "control-0-4-cleaned",
+      "exit": 0,
+      "log": "4c1016450a74e0e74b7bb0a5f4263c380960593c557165cd32e6fe11f1e474af"
+    },
+    {
+      "schedule": "control-0-5-queued",
+      "exit": 0,
+      "log": "1b80b9691c0d0fd8c350f02b49b7225d907f8e8e555d7ec76f9df84f667b76a7"
+    },
+    {
+      "schedule": "focus-0-0-slow",
+      "exit": 101,
+      "log": "eaac0fa90d602393922c447548fc2e8bda912a0aebf5d4bb4af8f80bfe8164ed",
+      "states": [
+        "requesting",
+        "requesting",
+        "requesting.ringing",
+        "terminated",
+        "dropping"
+      ]
+    },
+    {
+      "schedule": "focus-0-1-coalesced",
+      "exit": 101,
+      "log": "cc4b4686b248f761c2bdba291c7d25e25fbb4c7c16821db2a6d4ca7adb1585a9",
+      "folder": {
+        "beforeOutboxRead": [
+          "foreign",
+          "pull"
+        ],
+        "after": [],
+        "pulls": 0,
+        "completedInTime": false
+      }
+    },
+    {
+      "schedule": "focus-0-2-auto",
+      "exit": 0,
+      "log": "0c5a40c71b98d23e80e86b0e4cb698390abdb1eaea60584016006a00c44abb3a"
+    },
+    {
+      "schedule": "focus-0-3-misc",
+      "exit": 0,
+      "log": "bf31c0c77065b33d3857df2558e7ad3b1403128c303f96d0dbff4c53f53c5220"
+    },
+    {
+      "schedule": "focus-0-4-folder",
+      "exit": 101,
+      "log": "560c1027d8bafe039923a4140f9fe2d80b705d7ef1d3cd26ec1c4a57692c6f20"
+    },
+    {
+      "schedule": "focus-0-5-original",
+      "exit": 0,
+      "log": "e772d8edc8e055e7b90111502f2de456d93fd552105bcf31ef1e77aa50408627"
+    },
+    {
+      "schedule": "focus-0-6-events",
+      "exit": 0,
+      "log": "8e4397bad4e78dacc607bab37f00770ca643c4a21055bdce78c8aedf99f9d9e4"
+    },
+    {
+      "schedule": "focus-0-7-fresh",
+      "exit": 0,
+      "log": "1656af6bba0f8424dda141de5785406c4028cccc808c76778791280ece5868fe"
+    },
+    {
+      "schedule": "focus-1-0-slow",
+      "exit": 101,
+      "log": "d700bfc4c3bdbf912ab4294d8d1fcae91e21670add6b4619078df31af0ca048d",
+      "states": [
+        "requesting",
+        "requesting",
+        "requesting.ringing",
+        "terminated",
+        "dropping"
+      ]
+    },
+    {
+      "schedule": "focus-1-1-coalesced",
+      "exit": 101,
+      "log": "b5237ddc1a26174a6942fdfdf46a4d935fbf950869ffcaca3d701bd2beee37c4",
+      "folder": {
+        "beforeOutboxRead": [
+          "foreign",
+          "pull"
+        ],
+        "after": [],
+        "pulls": 0,
+        "completedInTime": false
+      }
+    },
+    {
+      "schedule": "focus-1-2-auto",
+      "exit": 0,
+      "log": "ee72ffbd1578a220baf48fd1841de48201c993d100e3fe109faea6caf431f772"
+    },
+    {
+      "schedule": "focus-1-3-misc",
+      "exit": 0,
+      "log": "6b6a982b41ecb6d92b73314291833260ef6c8c66dbfdb866e4eeebbeeefff748"
+    },
+    {
+      "schedule": "focus-1-4-folder",
+      "exit": 0,
+      "log": "92468bf2a67bd3c02f82465dd50db4ca2730992b45cfd386376b8e7de310fd04"
+    },
+    {
+      "schedule": "focus-1-5-original",
+      "exit": 0,
+      "log": "0fb98e65a69898746221fb4abaf5b8361d8cb896812a63c02428de503d704687"
+    },
+    {
+      "schedule": "focus-1-6-events",
+      "exit": 0,
+      "log": "a2ee154792e602c7cb33bdfae5659af83e792bb5807fcb1af91c39b393e5fed8"
+    },
+    {
+      "schedule": "focus-1-7-fresh",
+      "exit": 0,
+      "log": "25317682652f37e085c018f9ddfb66480cc949e2e874867cd128af2b755ecb97"
+    },
+    {
+      "schedule": "focus-1-8-ads",
+      "exit": 0,
+      "log": "37e8e7a10fd2ec6c01e1a12adc67aaf25f70547ff60bbb2480fd2447aa586d20",
+      "timeline": [
+        [
+          "subscribe",
+          "first"
+        ],
+        [
+          "emit",
+          "first",
+          1
+        ],
+        [
+          "activate",
+          "first"
+        ],
+        [
+          "request",
+          "messages.getSponsoredMessages"
+        ],
+        [
+          "emit",
+          "first",
+          2
+        ],
+        [
+          "drained",
+          "first"
+        ],
+        [
+          "subscribe",
+          "firstLate"
+        ],
+        [
+          "emit",
+          "firstLate",
+          1
+        ],
+        [
+          "subscribe",
+          "empty"
+        ],
+        [
+          "emit",
+          "empty",
+          1
+        ],
+        [
+          "activate",
+          "empty"
+        ],
+        [
+          "request",
+          "messages.getSponsoredMessages"
+        ],
+        [
+          "drained",
+          "empty"
+        ],
+        [
+          "subscribe",
+          "emptyLate"
+        ],
+        [
+          "emit",
+          "emptyLate",
+          1
+        ],
+        [
+          "subscribe",
+          "failed"
+        ],
+        [
+          "emit",
+          "failed",
+          1
+        ],
+        [
+          "activate",
+          "failed"
+        ],
+        [
+          "request",
+          "messages.getSponsoredMessages"
+        ],
+        [
+          "drained",
+          "failed"
+        ],
+        [
+          "subscribe",
+          "failedLate"
+        ],
+        [
+          "emit",
+          "failedLate",
+          1
+        ],
+        [
+          "subscribe",
+          "fresh"
+        ],
+        [
+          "emit",
+          "fresh",
+          1
+        ],
+        [
+          "drained",
+          "fresh"
+        ]
+      ]
+    },
+    {
+      "schedule": "focus-1-9-callback",
+      "exit": 0,
+      "log": "7f84e4e9ddaea30c47737dac9e075289aaf69a0a57a654940939c93190e75e80"
+    },
+    {
+      "schedule": "focus-2-0-slow",
+      "exit": 101,
+      "log": "964c6dfa2fd8557b7d595ad8f735aaa3b6c0278d33f6d79231456cd1b6da805a",
+      "states": [
+        "requesting",
+        "requesting",
+        "requesting.ringing",
+        "terminated",
+        "dropping"
+      ]
+    },
+    {
+      "schedule": "focus-2-1-coalesced",
+      "exit": 101,
+      "log": "9689c2883847a736cf6c13eb44653ef6ed4f2b192c2811a6dbbce692dc8cba6f",
+      "folder": {
+        "beforeOutboxRead": [
+          "foreign",
+          "pull"
+        ],
+        "after": [],
+        "pulls": 0,
+        "completedInTime": false
+      }
+    },
+    {
+      "schedule": "focus-2-2-auto",
+      "exit": 0,
+      "log": "9abb5fec00c4bdd61f7deb4124b394918c8ff61902670301f3485510d4ab6b21"
+    },
+    {
+      "schedule": "focus-2-3-misc",
+      "exit": 0,
+      "log": "7d291cc7d2a6bb2ca9da2cdaabd9de8e69c917d8c5e51cf53424e18b3cbd3b99"
+    },
+    {
+      "schedule": "focus-2-4-folder",
+      "exit": 0,
+      "log": "92468bf2a67bd3c02f82465dd50db4ca2730992b45cfd386376b8e7de310fd04"
+    },
+    {
+      "schedule": "focus-2-5-original",
+      "exit": 0,
+      "log": "7c2db515f57fad11124e140f06e2c516f68ae01935d556a084f0484793778607"
+    },
+    {
+      "schedule": "focus-2-6-events",
+      "exit": 0,
+      "log": "f685bbd857488fdac1b59e7b7dc30f94fc0fe02171f06f01a8377ab249435382"
+    },
+    {
+      "schedule": "focus-2-7-fresh",
+      "exit": 0,
+      "log": "80ffedb7951fe2337e1f71fcbac847856d59893173fed45bbcae7f26ed13d615"
+    },
+    {
+      "schedule": "focus-2-8-both",
+      "exit": 0,
+      "log": "1070b3c57494ff5a5ed8f8539bb8644162d9a08f8efc8b4eeaa4954de8c01234"
+    },
+    {
+      "schedule": "focus-2-9-discard",
+      "exit": 0,
+      "log": "bdb22d8a4e9791c8adc86b0e32c32de608c5360586ebdd921eb4668bcc156745"
+    }
+  ],
+  "controls": {
+    "ads": {
+      "unchanged": 0,
+      "blank": 101,
+      "late": 101,
+      "dispatch": 101,
+      "bytes": 101
+    },
+    "callback": {
+      "unchanged": 0,
+      "registered": 101,
+      "delivered": 101,
+      "toast": 101,
+      "answer": 101
+    },
+    "both": {
+      "unchanged": 0,
+      "reorder": 101,
+      "drop-state": 101,
+      "missing-confirm": 101,
+      "duplicate-discard": 101
+    },
+    "cleaned": {
+      "unchanged": 0,
+      "missed-cleanup": 101,
+      "lost-pull": 101,
+      "early-pull": 101
+    }
+  }
+}

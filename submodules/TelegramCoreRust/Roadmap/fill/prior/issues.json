@@ -1,0 +1,112 @@
+{
+  "poll-0": {
+    "reason": [
+      "Asynchronous wait failed: Exceeded timeout of 20 seconds, with unfulfilled expectations: \"Expect predicate `"
+    ],
+    "sha256": "3b380f1f17089e0ff57aac284ddb475b1ee7acd62e04b87813b1f5cbcb2ef1a6"
+  },
+  "signal-0": {
+    "reason": [
+      "Asynchronous wait failed: Exceeded timeout of 20 seconds, with unfulfilled expectations: \"Expect predicate `"
+    ],
+    "sha256": "89a1792fa77c92e8172822d05739b75414e857984e48cb32a163e61c6da474d3"
+  },
+  "signal-1": {
+    "reason": [
+      "Asynchronous wait failed: Exceeded timeout of 20 seconds, with unfulfilled expectations: \"Expect predicate `"
+    ],
+    "sha256": "53381e0d2991d9880b28d6e9d4bac4662da3baffcd0b7ee7ea7d48e7b2f9ebe5"
+  },
+  "signal-2": {
+    "reason": [
+      "Asynchronous wait failed: Exceeded timeout of 20 seconds, with unfulfilled expectations: \"Expect predicate `"
+    ],
+    "sha256": "aff9f9ac2f88994d55199ffec8df25192af63431eed5b4789d77e79320afb0c3"
+  },
+  "signal-3": {
+    "reason": [
+      "Asynchronous wait failed: Exceeded timeout of 20 seconds, with unfulfilled expectations: \"Expect predicate `"
+    ],
+    "sha256": "acb66e595356587b2772765c7164c17d85758d03a78aa3a0b18ff925f3d2841e"
+  },
+  "signal-4": {
+    "reason": [
+      "Asynchronous wait failed: Exceeded timeout of 20 seconds, with unfulfilled expectations: \"Expect predicate `"
+    ],
+    "sha256": "fa383eebdc8b4a732feb1b02b78f4ddee0399dca441b521fe8d076000e83ec63"
+  },
+  "round1-0": {
+    "reason": [
+      "left: Array [Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(1), Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(0), Array [Number(1), Number(20000), Number(1)], Number(1), Number(1), Object {\"items\": Array [], \"loading\": Bool(false), \"total\": Number(0)}, Number(1), Number(1)]",
+      "right: Array [Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(1), Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(0), Array [Number(1), Number(20000), Number(1)], Number(0), Number(1), Object {\"items\": Array [], \"loading\": Bool(false), \"total\": Number(0)}, Number(1), Number(1)]"
+    ],
+    "sha256": "927ad6fbdf14b4f612d372d51174b2bf0a6927b5e861c76302d73c12cddf4470"
+  },
+  "round1-4": {
+    "reason": [
+      "left: Array [Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(1), Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(0), Array [Number(1), Number(20000), Number(1)], Number(1), Number(1), Object {\"items\": Array [], \"loading\": Bool(false), \"total\": Number(0)}, Number(1), Number(1)]",
+      "right: Array [Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(1), Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(0), Array [Number(1), Number(20000), Number(1)], Number(0), Number(1), Object {\"items\": Array [], \"loading\": Bool(false), \"total\": Number(0)}, Number(1), Number(1)]"
+    ],
+    "sha256": "8d7b80e80c9fc70b5e657ccb0020eaca3b1afe26c836925372c8464998490772"
+  },
+  "round2-4": {
+    "reason": [
+      "left: Array [Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(1), Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(0), Array [Number(1), Number(20000), Number(1)], Number(1), Number(1), Object {\"items\": Array [], \"loading\": Bool(false), \"total\": Number(0)}, Number(1), Number(1)]",
+      "right: Array [Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(1), Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(0), Array [Number(1), Number(20000), Number(1)], Number(0), Number(1), Object {\"items\": Array [], \"loading\": Bool(false), \"total\": Number(0)}, Number(1), Number(1)]"
+    ],
+    "sha256": "77cc48c51d04e2f4aa8e75ab51aaf77d26ac5be9a06ef5ad04b3f05992096204"
+  },
+  "round3-0": {
+    "reason": [
+      "left: Array [Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(1), Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(0), Array [Number(1), Number(20000), Number(1)], Number(1), Number(1), Object {\"items\": Array [], \"loading\": Bool(false), \"total\": Number(0)}, Number(1), Number(1)]",
+      "right: Array [Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(1), Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(0), Array [Number(1), Number(20000), Number(1)], Number(0), Number(1), Object {\"items\": Array [], \"loading\": Bool(false), \"total\": Number(0)}, Number(1), Number(1)]"
+    ],
+    "sha256": "345c947125eaa7f428f335a2d6b75404a7245bb0f587c3c89a1ccb4544e6a66a"
+  },
+  "round3-1": {
+    "reason": [
+      "left: Array [Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(1), Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(0), Array [Number(1), Number(20000), Number(1)], Number(1), Number(1), Object {\"items\": Array [], \"loading\": Bool(false), \"total\": Number(0)}, Number(1), Number(1)]",
+      "right: Array [Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(1), Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(0), Array [Number(1), Number(20000), Number(1)], Number(0), Number(1), Object {\"items\": Array [], \"loading\": Bool(false), \"total\": Number(0)}, Number(1), Number(1)]"
+    ],
+    "sha256": "0e774ef720decef5ee75a9bb64a7d38d0d2466d1be2b296948076e73f1608a24"
+  },
+  "round3-2": {
+    "reason": [
+      "left: Array [Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(1), Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(0), Array [Number(1), Number(20000), Number(1)], Number(1), Number(1), Object {\"items\": Array [], \"loading\": Bool(false), \"total\": Number(0)}, Number(1), Number(1)]",
+      "right: Array [Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(1), Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(0), Array [Number(1), Number(20000), Number(1)], Number(0), Number(1), Object {\"items\": Array [], \"loading\": Bool(false), \"total\": Number(0)}, Number(1), Number(1)]"
+    ],
+    "sha256": "6cbc2283fd5ea835a2e925d3e54ac8ed82179790f48a839904e8b9dc955422ff"
+  },
+  "round3-3": {
+    "reason": [
+      "left: Array [Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(1), Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(0), Array [Number(1), Number(20000), Number(1)], Number(1), Number(1), Object {\"items\": Array [], \"loading\": Bool(false), \"total\": Number(0)}, Number(1), Number(1)]",
+      "right: Array [Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(1), Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(0), Array [Number(1), Number(20000), Number(1)], Number(0), Number(1), Object {\"items\": Array [], \"loading\": Bool(false), \"total\": Number(0)}, Number(1), Number(1)]"
+    ],
+    "sha256": "749dfc67171bd6cefa27a4b30b7f4f08cc0b3c95326e5da0ea77144285e25793"
+  },
+  "round3-4": {
+    "reason": [
+      "left: Array [Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(1), Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(0), Array [Number(1), Number(20000), Number(1)], Number(1), Number(1), Object {\"items\": Array [], \"loading\": Bool(false), \"total\": Number(0)}, Number(1), Number(1)]",
+      "right: Array [Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(1), Object {\"items\": Array [Array [Number(0), Number(60)], Array [Number(1), Number(30)]], \"loading\": Bool(false), \"total\": Number(2)}, Number(0), Array [Number(1), Number(20000), Number(1)], Number(0), Number(1), Object {\"items\": Array [], \"loading\": Bool(false), \"total\": Number(0)}, Number(1), Number(1)]"
+    ],
+    "sha256": "899f85e920bdb3635ed5068c4b8cc2f33ae043f94dc746aa35cbcb2cda77a057"
+  },
+  "ordinary": {
+    "stopped": true,
+    "ok": 504,
+    "failed": 0,
+    "sha256": "56eaa52c60902d510a50609432f4fc5bc652f48fe7d0ad847bfd64c4fad47529"
+  },
+  "traps": {
+    "stopped": true,
+    "ok": 25,
+    "failed": 0,
+    "sha256": "3913c240213888bf9527e6ebb9a24e7029e34fb1f26d74b3268748d635a42274"
+  },
+  "idle": {
+    "stopped": true,
+    "ok": 0,
+    "failed": 0,
+    "sha256": "fc6213b6ea334c926bb23a9d0cfcf5e372221e39451d27f51b81eb71b4afd2b6"
+  }
+}

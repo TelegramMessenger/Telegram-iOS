@@ -1672,12 +1672,17 @@ func managedChatListFilters(postbox: Postbox, network: Network, accountPeerId: P
             let _ = postbox.transaction({ transaction in
                 requestChatListFiltersSync(transaction: transaction, isPull: true)
             }).start()
-            let disposable = syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .chatListFilters, runner: SyncCoreOutboxRunner(pick: .oldest, isPull: { contents in
+            let disposable = syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .chatListFilters, runner: SyncCoreOutboxRunner(pick: .all, isPull: { contents in
                 return (contents as? SynchronizeChatListFiltersOperation)?.isPull == true
-            }, run: { transaction, entries, _, attempt in
-                guard let operation = entries.first?.contents as? SynchronizeChatListFiltersOperation else {
+            }, run: { transaction, entries, carried, attempt in
+                let syncEntries = entries.filter { $0.contents is SynchronizeChatListFiltersOperation }
+                guard let operation = syncEntries.first?.contents as? SynchronizeChatListFiltersOperation else {
                     return .complete()
                 }
+                for entry in entries where !(entry.contents is SynchronizeChatListFiltersOperation) {
+                    let _ = transaction.operationLogRemoveEntry(peerId: entry.peerId, tag: OperationLogTags.SynchronizeChatListFilters, tagLocalIndex: entry.tagLocalIndex)
+                }
+                carried.narrow(to: syncEntries.map(\.tagLocalIndex))
                 return synchronizeChatListFilters(transaction: transaction, accountPeerId: accountPeerId, postbox: postbox, network: network, operation: operation, channelStates: .channelMachine(stateManager), once: attempt)
                 |> map { _ -> Void in
                 }

@@ -1,5 +1,21 @@
 # TelegramCore reference results
 
+## Controlled event ordering at 3c1574a8b6
+
+[Focused verification](bounded/README.md) passed 27 of 34 launches. Three subscribers observed call termination before dropping and four folder checks lost a queued pull. Twelve independent sponsored-message checks passed and 15 altered observations were rejected. The strict verifier reports the seven failures. The previous full run remains separate.
+
+## Isolated schedules at 3c1574a8b6
+
+[The latest linked run](isolation/README.md) recorded 4,418 of 4,420 passes. Independent schedules reproduced missing call states, a call crash and lost folder pulls. Exact TL checks confirmed a fixture width error. The strict gate remains red.
+
+## Linked follow-up at 3c1574a8b6
+
+[The follow-up](fill/README.md) records 4,417 of 4,420 linked passes. Both sparse completions passed and all 5,503 raw profiles were nonempty. The strict gate rejects call confirmation, folder-log cleanup and secret-chat creation failures.
+
+## Earlier run at 3c1574a8b6
+
+[Current results and evidence](current-results.md) record 4,419 of 4,420 linked passes, all three eight-thread stress rounds, both standalone configurations and the focused simulator run. Behavioral sign-off remains blocked. The following results describe earlier revisions.
+
 ## Story reaction delivery fix
 
 The [controlled schedules](concurrency.md#story-reaction-delivery-fix) reproduced a fast read losing its value when completion overtook delivery on the list queue. Both original reaction tests and the new ordering test passed ten focused rounds, **30/30**. The [three eight-thread rounds](story-reaction-fix.csv) passed **126/126**, including all 41 prior tests and the new contract each round.

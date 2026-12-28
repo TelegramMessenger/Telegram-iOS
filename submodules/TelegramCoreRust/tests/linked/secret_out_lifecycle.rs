@@ -197,6 +197,11 @@ fn power_of_three(exponent: &[u8]) -> Bytes {
     value.iter().rev().flat_map(|x| x.to_be_bytes()).collect()
 }
 
+fn provider_bytes(field: &[u8]) -> &[u8] {
+    let first = field.iter().position(|byte| *byte != 0).unwrap_or(field.len());
+    &field[first..]
+}
+
 fn create(peer: i64) -> Value {
     json!({"do":"create","peer":peer})
 }
@@ -232,7 +237,7 @@ fn creating_a_secret_chat_sends_the_public_value_of_the_stored_secret() {
         long(77),
         long(1077),
         raw(&random_id),
-        tl_bytes(&public),
+        tl_bytes(provider_bytes(&public)),
     ]
     .concat();
     assert_eq!(

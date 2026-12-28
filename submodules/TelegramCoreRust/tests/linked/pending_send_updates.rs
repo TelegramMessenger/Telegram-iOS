@@ -212,3 +212,95 @@ fn account_manager_sends_real_edit_requests() {
     assert_eq!(results[1]["errors"], json!([]));
     assert_eq!(results[1]["calls"], json!(0));
 }
+
+fn words(values: &[u32]) -> Vec<u8> {
+    values.iter().flat_map(|value| value.to_le_bytes()).collect()
+}
+
+fn wire_string(text: &str) -> Vec<u8> {
+    assert!(text.len() < 254);
+    let mut bytes = vec![text.len() as u8];
+    bytes.extend_from_slice(text.as_bytes());
+    bytes.resize(bytes.len().next_multiple_of(4), 0);
+    bytes
+}
+
+fn edit_request(id: u32, text: &str, entity_count: u32, disable_url_preview: bool) -> Vec<u8> {
+    let flags = (1 << 11) | (1 << 3) | (u32::from(disable_url_preview) << 1);
+    let entities: Vec<_> = (0..entity_count)
+        .flat_map(|offset| words(&[0xbd610bc9, offset, 1]))
+        .collect();
+    [
+        words(&[0x56a3cbbd, flags, 0xdde8a54c, 1301, 0, 2301, 0, id]),
+        wire_string(text),
+        words(&[0x1cb5c415, entity_count]),
+        entities,
+    ]
+    .concat()
+}
+
+fn edit_updates(id: u32, text: &str) -> Vec<u8> {
+    let message_flags = (1 << 8) | (1 << 7) | (1 << 1);
+    [
+        words(&[0x74ae4240, 0x1cb5c415, 1, 0xe40370a3]),
+        words(&[0xf901a47e, message_flags, 0, id]),
+        words(&[0x59511722, 1000, 0, 0x59511722, 1301, 0, 7000]),
+        wire_string(text),
+        words(&[0x1cb5c415, 1, 0x826f8b60, 7, 4]),
+        words(&[1, 1, 0x1cb5c415, 0, 0x1cb5c415, 0, 7100, 0]),
+    ]
+    .concat()
+}
+
+#[test]
+fn ordinary_edit_applies_once_and_refusal_keeps_server_version() {
+    let id = 5;
+    let draft = "draft edit";
+    let server = "server edit";
+    let refused = "refused edit";
+    let results = batch(vec![json!({
+        "account": [
+            {"op":"store", "id":id},
+            {"op":"observeEdit", "id":id, "text":draft, "entities":1, "disableUrlPreview":true,
+                "reply":edit_updates(id, server)},
+            {"op":"observeEdit", "id":id, "text":refused, "entities":2, "reply":"MESSAGE_TOO_LONG"}
+        ],
+        "replies": {}
+    })]);
+
+    let stored_server = json!([server, [["Italic", 7, 11]], 1]);
+    assert_eq!(
+        results[0],
+        json!({
+            "trace": [
+                {
+                    "events": [
+                        values(vec![]),
+                        values(vec![json!([id, draft, 0, "keep", 1, false, true, null])]),
+                        values(vec![]),
+                        ["completion", "applied"]
+                    ],
+                    "before": ["original", [], 0],
+                    "after": stored_server,
+                    "settled": [],
+                    "payloads": [edit_request(id, draft, 1, true)]
+                },
+                {
+                    "events": [
+                        values(vec![]),
+                        values(vec![json!([id, refused, 0, "keep", 2, false, false, null])]),
+                        values(vec![]),
+                        ["completion", "failed textTooLong"]
+                    ],
+                    "before": stored_server,
+                    "after": stored_server,
+                    "settled": [],
+                    "payloads": [edit_request(id, refused, 2, false)]
+                }
+            ],
+            "errors": [[id, "textTooLong"]],
+            "calls": 0,
+            "requests": 2
+        })
+    );
+}

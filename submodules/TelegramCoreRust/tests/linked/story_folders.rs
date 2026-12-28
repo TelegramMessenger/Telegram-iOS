@@ -14,6 +14,7 @@ const UNSUPPORTED_MEDIA: u32 = 1_232_696_171;
 const PLACEHOLDER: u32 = 760_939_481;
 const PRIVACY: u32 = 361_551_060;
 const CREATE: &str = "stories.createAlbum";
+const UPDATE: &str = "stories.updateAlbum";
 
 fn field(key: &str, kind: u8, payload: &[u8]) -> Vec<u8> {
     let mut bytes = vec![u8::try_from(key.len()).unwrap()];
@@ -714,4 +715,97 @@ fn a_folder_created_outside_a_list_is_appended_to_the_cached_folders() {
     ]
     .concat();
     assert_eq!(trace[5], json!([request, request]));
+}
+
+#[test]
+fn dropping_the_folder_list_during_a_rename_keeps_the_write_and_suppresses_its_callback() {
+    let before = head(&[Item::new(1)], &[1], 1, &[(3, "Old"), (4, "Keep")]);
+    let after = head(&[Item::new(1)], &[1], 1, &[(3, "Server title"), (4, "Keep")]);
+    let packet = [
+        words(&[0x5e52_59b6, 1]),
+        input_user(),
+        words(&[3]),
+        tl_string("Requested title"),
+    ]
+    .concat();
+    let reply = [words(&[0x9325_705a, 0, 3]), tl_string("Server title")].concat();
+    for release in [false, true] {
+        let trace = run(vec![
+            json!(["users", [7]]),
+            put(&main_key(), &before),
+            json!(["renameWithGatedReply", 3, "Requested title", reply, release, main_key()]),
+        ]);
+        let callbacks = if release { json!([]) } else { json!([true]) };
+        assert_eq!(
+            trace,
+            vec![json!({
+                "ownerWhileGated": !release,
+                "callbacksWhileGated": [],
+                "callbacks": callbacks,
+                "before": before,
+                "after": after,
+                "requests": [packet],
+            })],
+            "release = {release}"
+        );
+    }
+}
+
+#[test]
+fn album_order_validates_locally_and_only_a_matching_reply_invalidates_the_album_cache() {
+    let main = head(&[Item::new(1)], &[1], 1, &[(3, "Album"), (4, "Keep")]);
+    let album = head(&[Item::new(1), Item::new(2)], &[], 2, &[]);
+    let sibling = head(&[Item::new(3)], &[], 1, &[]);
+    let keys = [main_key(), album_key(0, 3), album_key(0, 4)];
+    let packet = [
+        words(&[0x5e52_59b6, 8]),
+        input_user(),
+        words(&[3, 0x1cb5_c415, 2, 2, 1]),
+    ]
+    .concat();
+    let reply = |id| [words(&[0x9325_705a, 0, id]), tl_string("Album")].concat();
+    let mut actions = vec![
+        json!(["users", [7]]),
+        put(&keys[0], &main),
+        put(&keys[1], &album),
+        put(&keys[2], &sibling),
+        json!(["open", "profile", false, null]),
+        json!(["open", "invalid", false, 0]),
+        json!(["open", "overflow", false, 2_147_483_648_i64]),
+        json!(["open", "album", false, 3]),
+        json!(["enqueue", UPDATE, [reply(4), reply(3)]]),
+    ];
+    let original_cache = json!([main, album, sibling]);
+    let mut expected = Vec::new();
+    for (context, ids, success) in [
+        ("profile", &[2, 1][..], false),
+        ("invalid", &[2, 1][..], false),
+        ("overflow", &[2, 1][..], false),
+        ("album", &[2, 0, 1][..], false),
+        ("album", &[][..], true),
+    ] {
+        actions.extend([
+            json!(["orderItems", context, ids]),
+            json!(["read", keys]),
+            json!(["payloads", UPDATE]),
+        ]);
+        expected.extend([json!(success), original_cache.clone(), json!([])]);
+    }
+    actions.extend([
+        json!(["orderItems", "album", [2, 2, 1]]),
+        json!(["read", keys]),
+        json!(["payloads", UPDATE]),
+        json!(["orderItems", "album", [2, 2, 1]]),
+        json!(["read", keys]),
+        json!(["payloads", UPDATE]),
+    ]);
+    expected.extend([
+        json!(false),
+        original_cache,
+        json!([packet]),
+        json!(true),
+        json!([main, null, sibling]),
+        json!([packet, packet]),
+    ]);
+    assert_eq!(run(actions), expected);
 }

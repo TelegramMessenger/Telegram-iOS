@@ -64,6 +64,7 @@ def cargo_rows(path, listing):
 def execution(discovery, logs):
     discovered = cargo_rows(discovery, True)
     passed = set()
+    failed = []
     for log in logs:
         outcomes = cargo_rows(log, False)
         print(log.name, dict(Counter(outcomes.values())))
@@ -71,10 +72,15 @@ def execution(discovery, logs):
             if key not in discovered:
                 raise ValueError((log, key))
             if result == "ok":
+                if key in passed:
+                    raise ValueError(("duplicate execution", log, key))
                 passed.add(key)
             else:
+                failed.append((log.name, key, result))
                 print(log.name, key, result)
     print(f"Distinct passes: {len(passed)}/{len(discovered)}")
+    if failed:
+        raise ValueError(failed)
     if discovered.keys() - passed:
         raise ValueError(sorted(discovered.keys() - passed))
 

@@ -117,6 +117,53 @@ private func linkedStoryFoldersPause(_ seconds: Double) {
     }
 }
 
+private func linkedStoryFoldersRenameWithGatedReply(
+    id: Int64, title: String, reply: Data, release: Bool, cacheId: ItemCacheEntryId,
+    account: Account, network: ScriptedEngine, host: OfflineAccountCase
+) throws -> LinkedStoryFoldersFields {
+    let method = "stories.updateAlbum"
+    let before = try host.first(account.postbox.transaction { $0.retrieveItemCacheEntry(id: cacheId)?.data })
+    let gate = DispatchGroup()
+    gate.enter()
+    var replyHeld = true
+    defer { if replyHeld { gate.leave() } }
+    let requested = ValuePromise(false)
+    network.route(method) { _ in
+        Queue.mainQueue().justDispatch { requested.set(true) }
+        return .after(gate, delay: .nanoseconds(0), reply)
+    }
+
+    var context: PeerStoryListContext? = PeerStoryListContext(account: account, peerId: linkedStoryFoldersOwner, isArchived: false, folderId: nil)
+    weak var owner = context
+    let callbacks = Atomic<[Bool]>(value: [])
+    let request = context!.renameFolder(id: id, title: title) { success in
+        _ = callbacks.modify { $0 + [success] }
+    }
+    defer { request.dispose() }
+    _ = try host.first(requested.get() |> filter { $0 })
+    if release { context = nil }
+    let ownerWhileGated = owner != nil
+    let callbacksWhileGated = callbacks.with { $0 }
+    replyHeld = false
+    gate.leave()
+
+    let key = PostboxViewKey.cachedItem(cacheId)
+    _ = try host.first(account.postbox.combinedView(keys: [key]) |> filter { views in
+        (views.views[key] as? CachedItemView)?.value?.data != before
+    })
+    let after = try host.first(account.postbox.transaction { $0.retrieveItemCacheEntry(id: cacheId)?.data } |> deliverOnMainQueue)
+    let result: LinkedStoryFoldersFields = [
+        "ownerWhileGated": ownerWhileGated,
+        "callbacksWhileGated": callbacksWhileGated,
+        "callbacks": callbacks.with { $0 },
+        "before": linkedStoryFoldersOptional(before.map { Array($0) }),
+        "after": linkedStoryFoldersOptional(after.map { Array($0) }),
+        "requests": network.payloads(method).map { Array($0) }
+    ]
+    withExtendedLifetime(context) {}
+    return result
+}
+
 func observeLinkedStoryFolders(_ input: [String: Any], host: OfflineAccountCase) throws -> Any {
     let actions = try linkedStoryFoldersRequired(input["actions"] as? [[Any]])
     var trace: [Any] = []
@@ -222,6 +269,26 @@ func observeLinkedStoryFolders(_ input: [String: Any], host: OfflineAccountCase)
                         subscriber.putCompletion()
                     })
                 }))
+            case "renameWithGatedReply":
+                trace.append(try linkedStoryFoldersRenameWithGatedReply(
+                    id: linkedStoryFoldersRequired(action[1] as? Int64),
+                    title: linkedStoryFoldersRequired(action[2] as? String),
+                    reply: Data(linkedStoryFoldersRequired(action[3] as? [UInt8])),
+                    release: linkedStoryFoldersRequired(action[4] as? Bool),
+                    cacheId: linkedStoryFoldersCacheId(action[5]),
+                    account: account, network: network, host: host
+                ))
+            case "orderItems":
+                let context = try linkedStoryFoldersRequired(contexts[try linkedStoryFoldersRequired(action[1] as? String)])
+                let ids = try linkedStoryFoldersRequired(action[2] as? [Int32])
+                trace.append(try host.first(Signal<Bool, NoError> { subscriber in
+                    context.reorderItemsInFolder(itemIds: ids) { success in
+                        subscriber.putNext(success)
+                        subscriber.putCompletion()
+                    }
+                }))
+            case "payloads":
+                trace.append(network.payloads(try linkedStoryFoldersRequired(action[1] as? String)).map { Array($0) })
             case "enqueue":
                 let replies = try linkedStoryFoldersRequired(action[2] as? [Any])
                 network.enqueue(try linkedStoryFoldersRequired(action[1] as? String), try replies.map { reply in

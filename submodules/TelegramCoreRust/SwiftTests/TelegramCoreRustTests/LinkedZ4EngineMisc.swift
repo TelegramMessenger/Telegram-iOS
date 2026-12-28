@@ -244,7 +244,126 @@ private func z4EmChannel(id: PeerId) -> TelegramChannel {
     )
 }
 
-private func z4EmWithCryptoAccount(host: OfflineAccountCase, _ body: (Account, ScriptedEngine) throws -> Void) throws {
+private final class Z4EmCallbackPhase {
+    let name: String
+    let registered: XCTestExpectation
+    let gate = DispatchGroup()
+
+    init(_ name: String) {
+        self.name = name
+        self.registered = XCTestExpectation(description: "\(name) registered")
+        self.gate.enter()
+    }
+}
+
+private final class Z4EmEngine: NetworkEngineFactory, NetworkEngine, NetworkEngineSession, NetworkEngineRequestService {
+    let script = ScriptedEngine()
+    let kind: NetworkEngineKind = .rust
+    let datacenterId = 2
+    var requestService: NetworkEngineRequestService { self }
+    let events = Atomic<[String]>(value: [])
+    private let phases = Atomic<[String: [Z4EmCallbackPhase]]>(value: [:])
+    static let password = "account.getPassword"
+    static let answer = "messages.getBotCallbackAnswer"
+
+    func makeEngine(context: MTContext) -> NetworkEngine { self }
+    func makeSession(datacenterId: Int, role: NetworkEngineSessionRole, usageCalculationInfo: MTNetworkUsageCalculationInfo?, delegate: NetworkEngineSessionDelegate?) -> NetworkEngineSession { self }
+    func setPaused(_ paused: Bool) {}
+    func setOnline(_ online: Bool) {}
+    func awaitLaunchLead() {}
+    func addUpdateSink(_ sink: NetworkEngineUpdateSink) {}
+    func stop() {}
+
+    func record(_ event: String) {
+        _ = self.events.modify { $0 + [event] }
+    }
+
+    func prepare(_ method: String, name: String, value: Any) -> Z4EmCallbackPhase {
+        let phase = Z4EmCallbackPhase(name)
+        let reply: ScriptedEngine.Reply
+        if let error = value as? String {
+            reply = .gatedError(phase.gate, 400, error)
+        } else {
+            reply = .after(phase.gate, delay: .nanoseconds(0), Data(value as! [UInt8]))
+        }
+        self.script.enqueue(method, [reply])
+        _ = self.phases.modify { current in
+            var next = current
+            next[method, default: []].append(phase)
+            return next
+        }
+        return phase
+    }
+
+    func add(_ request: NetworkEngineRequest) -> Disposable {
+        guard let method = request.shortMetadata.functionName,
+              method == Self.password || method == Self.answer else {
+            return self.script.add(request)
+        }
+        var phase: Z4EmCallbackPhase?
+        _ = self.phases.modify { current in
+            var next = current
+            if next[method]?.isEmpty == false { phase = next[method]?.removeFirst() }
+            return next
+        }
+        guard let phase else {
+            self.record("unexpected callback request")
+            return self.script.add(request)
+        }
+        let wrapped = NetworkEngineRequest(
+            payload: request.payload, metadata: request.metadata, shortMetadata: request.shortMetadata,
+            parse: request.parse, options: request.options, shouldContinueAfterError: request.shouldContinueAfterError,
+            dependsOn: request.dependsOn, acknowledged: request.acknowledged, progress: request.progress,
+            completed: { [weak self] result in
+                self?.record("\(phase.name) delivered")
+                request.completed(result)
+            }
+        )
+        let disposable = self.script.add(wrapped)
+        self.record("\(phase.name) registered")
+        phase.registered.fulfill()
+        return disposable
+    }
+}
+
+private func z4EmCallback(
+    account: Account, engine: Z4EmEngine, messageId: MessageId, name: String, phases: [Z4EmCallbackPhase]
+) throws -> String {
+    let deadline = ProcessInfo.processInfo.systemUptime + 20
+    let done = XCTestExpectation(description: name)
+    let outcome = Atomic(value: "")
+    let subscription = _internal_requestMessageActionCallback(account: account, messageId: messageId, isGame: false, password: "secret", data: nil).start(next: {
+        _ = outcome.swap("next:\($0)")
+        engine.record("\(name) next")
+        done.fulfill()
+    }, error: {
+        _ = outcome.swap("err:\($0)")
+        engine.record("\(name) error")
+        done.fulfill()
+    })
+    var released = 0
+    defer {
+        subscription.dispose()
+        for phase in phases.dropFirst(released) { phase.gate.leave() }
+    }
+    func wait(_ event: XCTestExpectation) throws {
+        guard XCTWaiter.wait(for: [event], timeout: max(0, deadline - ProcessInfo.processInfo.systemUptime)) == .completed else {
+            let trace = engine.events.with { $0.joined(separator: ", ") }
+            FileHandle.standardError.write(Data("CALLBACK_ISOLATION \(event.description): \(trace)\n".utf8))
+            throw CocoaError(.coderInvalidValue)
+        }
+    }
+    for phase in phases {
+        try wait(phase.registered)
+        engine.record("\(phase.name) released")
+        phase.gate.leave()
+        released += 1
+    }
+    try wait(done)
+    return outcome.with { $0 }
+}
+
+private func z4EmWithCryptoAccount(host: OfflineAccountCase, phased: Bool, _ body: (Account, Z4EmEngine) throws -> Void) throws {
     _ = contractLogger
     initializeAccountManagement()
     let tempRoot = ProcessInfo.processInfo.environment["TMPDIR"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory
@@ -258,7 +377,8 @@ private func z4EmWithCryptoAccount(host: OfflineAccountCase, _ body: (Account, S
         return .complete()
     })
     let manager = AccountManager<TelegramAccountManagerTypes>(basePath: directory.appendingPathComponent("accounts").path, isTemporary: true, isReadOnly: false, useCaches: false, removeDatabaseOnError: true, accessChallenge: AccountManagerAccessChallenge(prepare: { _ in }, resolve: { current, _ in current }, finishInitialization: {}))
-    let engine = ScriptedEngine()
+    let observer = Z4EmEngine()
+    let engine: NetworkEngine & NetworkEngineFactory = phased ? observer : observer.script
     let crypto = Z4EmCrypto()
     let network = Network.makeForTesting(engine: engine, basePath: directory.path, encryptionProvider: crypto)
     network.context.keychain = Z4EmKeychain()
@@ -274,10 +394,10 @@ private func z4EmWithCryptoAccount(host: OfflineAccountCase, _ body: (Account, S
         postbox.mediaBox.dataQueue.sync {}
         Postbox.sharedQueue.sync {}
     }
-    try body(try XCTUnwrap(account), engine)
+    try body(try XCTUnwrap(account), observer)
 }
 
-private func z4EmStep(_ action: [String: Any], account: Account, host: OfflineAccountCase, chanId: PeerId, group: TelegramGroup) throws -> Any {
+private func z4EmStep(_ action: [String: Any], account: Account, host: OfflineAccountCase, chanId: PeerId, group: TelegramGroup, engine: Z4EmEngine, replies: [String: [Any]]) throws -> Any {
     let messages = TelegramEngine(account: account).messages
     switch action["op"] as! String {
     case "pendingStorySignals":
@@ -347,6 +467,18 @@ private func z4EmStep(_ action: [String: Any], account: Account, host: OfflineAc
         host.wait(for: [okDone], timeout: 20)
         d2.dispose()
         return [badRes, okRes]
+    case "callbackPhases":
+        let msgId = MessageId(peerId: PeerId(41), namespace: Namespaces.Message.Cloud, id: 40)
+        guard let passwords = replies[Z4EmEngine.password], passwords.count == 2,
+              let answers = replies[Z4EmEngine.answer], answers.count == 1 else {
+            throw CocoaError(.coderInvalidValue)
+        }
+        let bad = engine.prepare(Z4EmEngine.password, name: "cbBad password", value: passwords[0])
+        let badRes = try z4EmCallback(account: account, engine: engine, messageId: msgId, name: "cbBad", phases: [bad])
+        let good = engine.prepare(Z4EmEngine.password, name: "cbOk password", value: passwords[1])
+        let answer = engine.prepare(Z4EmEngine.answer, name: "cbOk answer", value: answers[0])
+        let okRes = try z4EmCallback(account: account, engine: engine, messageId: msgId, name: "cbOk", phases: [good, answer])
+        return [badRes, okRes]
     case "exportLinkAndFactCheck":
         let link = try host.first(_internal_exportMessageLink(postbox: account.postbox, network: account.network, peerId: PeerId(41), messageId: MessageId(peerId: PeerId(41), namespace: Namespaces.Message.Cloud, id: 1)))
         let fcDone = try host.terminal(_internal_getMessagesFactCheckByPeerId(account: account, peerId: PeerId(41), messageIds: []))
@@ -371,8 +503,10 @@ private func z4EmStep(_ action: [String: Any], account: Account, host: OfflineAc
 
 func observeLinkedZ4EngineMisc(_ input: [String: Any], host: OfflineAccountCase) throws -> Any {
     var trace: [Any] = []
-    var payloads: [String: [[UInt8]]] = [:]
-    try z4EmWithCryptoAccount(host: host) { account, network in
+    var payloads: [String: [Any]] = [:]
+    var callbackEvents: [String] = []
+    let phased = (input["actions"] as? [[String: Any]])?.contains { $0["op"] as? String == "callbackPhases" } == true
+    try z4EmWithCryptoAccount(host: host, phased: phased) { account, network in
         try host.seedUsers([41, 42, 1000], in: account)
         let chanId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(75))
         let groupId = PeerId(namespace: Namespaces.Peer.CloudGroup, id: PeerId.Id._internalFromInt64Value(65))
@@ -380,23 +514,24 @@ func observeLinkedZ4EngineMisc(_ input: [String: Any], host: OfflineAccountCase)
         _ = try host.first(account.postbox.transaction { transaction in
             updatePeersCustom(transaction: transaction, peers: [z4EmChannel(id: chanId), group], update: { _, updated in updated })
         })
-        if let replies = input["replies"] as? [String: [Any]] {
-            for (method, values) in replies {
-                network.enqueue(method, values.map { value in
-                    if let err = value as? String {
-                        return .error(err)
-                    }
-                    return .value(Data(value as! [UInt8]))
-                })
-            }
+        let replies = input["replies"] as? [String: [Any]] ?? [:]
+        for (method, values) in replies where !phased || method != Z4EmEngine.password && method != Z4EmEngine.answer {
+            network.script.enqueue(method, values.map { value in
+                if let err = value as? String { return .error(err) }
+                return .value(Data(value as! [UInt8]))
+            })
         }
         for action in input["actions"] as! [[String: Any]] {
-            trace.append(try z4EmStep(action, account: account, host: host, chanId: chanId, group: group))
+            trace.append(try z4EmStep(action, account: account, host: host, chanId: chanId, group: group, engine: network, replies: replies))
         }
         for method in input["methods"] as? [String] ?? [] {
-            payloads[method] = network.payloads(method).map { Array($0) }
+            let requests = network.script.payloads(method)
+            payloads[method] = phased && (method == Z4EmEngine.password || method == Z4EmEngine.answer)
+                ? requests.map { _ in NSNull() } : requests.map { Array($0) }
         }
+        callbackEvents = network.events.with { $0 }
     }
+    if phased { return ["trace": trace, "rpc": payloads, "callbackEvents": callbackEvents] }
     return ["trace": trace, "rpc": payloads]
 }
 #endif

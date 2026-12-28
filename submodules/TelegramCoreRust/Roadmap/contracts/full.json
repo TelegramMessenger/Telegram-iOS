@@ -1,0 +1,215 @@
+{
+  "bundle": "444130405142c58d5717dc4a24a21f8dc78fe6b408e72cb36ca3fa9a15e2a40f",
+  "discovery": "0d465b6000f71ce46cf06b9e79f26c81eb2806f83c6707e904503a68210c6fb5",
+  "gaps": "5c5add7a1f637727d95d2a6645d45ed5a9ce95c4ae6f111e8c75182c423527b9",
+  "inputs": "61a26e8852d8596b8e390083fafcbc2e69d05d7a920221e1825bd537e2dc17ac",
+  "lines": {
+    "combined": {
+      "generated_files": 43,
+      "omitted": [
+        "ApiUtils/EncryptedMediaResource.swift",
+        "MacOS/GroupReturnAndLeft.swift",
+        "State/Sync/DifferenceOutcome.swift",
+        "SyncCore/SyncCore_TelegramMediaResource.swift",
+        "TelegramEngine/Messages/FeedHistory.swift",
+        "TelegramEngine/Peers/OpaqueChatState.swift",
+        "TelegramEngine/Stickers/InlineStickers.swift",
+        "TelegramEngine/Utils/TempBox.swift",
+        "Utils/StringFormat.swift"
+      ],
+      "sha256": "87d9abd7489a5bc86f9df78e6c187bd4509c083970a0c039c1ede671511344f8",
+      "summary": {
+        "coverage_percent": 98.9836,
+        "covered": 201498,
+        "instrumented": 203567,
+        "instrumented_files": 856,
+        "source_files": 865,
+        "uncovered": 2069
+      },
+      "untrusted": {
+        "Network/MultipartUpload.swift": 5,
+        "Postbox/Sources/Coding.swift": 4,
+        "Postbox/Sources/Database.swift": 3,
+        "Postbox/Sources/SqliteValueBox.swift": 15,
+        "SSignalKit/SwiftSignalKit2/Source/Bag.swift": 4
+      }
+    },
+    "ordinary": {
+      "generated_files": 43,
+      "omitted": [
+        "ApiUtils/EncryptedMediaResource.swift",
+        "MacOS/GroupReturnAndLeft.swift",
+        "State/Sync/DifferenceOutcome.swift",
+        "SyncCore/SyncCore_TelegramMediaResource.swift",
+        "TelegramEngine/Messages/FeedHistory.swift",
+        "TelegramEngine/Peers/OpaqueChatState.swift",
+        "TelegramEngine/Stickers/InlineStickers.swift",
+        "TelegramEngine/Utils/TempBox.swift",
+        "Utils/StringFormat.swift"
+      ],
+      "sha256": "609525456d0b0d9647d6df20cc53409ac8266eb5e47dd1483ebcd3fb3fd9cf53",
+      "summary": {
+        "coverage_percent": 98.7159,
+        "covered": 200953,
+        "instrumented": 203567,
+        "instrumented_files": 856,
+        "source_files": 865,
+        "uncovered": 2614
+      },
+      "untrusted": {
+        "Network/MultipartUpload.swift": 5,
+        "Postbox/Sources/Coding.swift": 4,
+        "Postbox/Sources/Database.swift": 3,
+        "Postbox/Sources/SqliteValueBox.swift": 12,
+        "SSignalKit/SwiftSignalKit2/Source/Bag.swift": 4
+      }
+    }
+  },
+  "merged": {
+    "ordinary": 5188,
+    "traps": 322
+  },
+  "prior": {
+    "current/evidence.csv": [
+      "linked/z4_sparse::lean_core_keeps_placeholders_when_fill_closes_nothing"
+    ],
+    "fill/record/evidence.csv": [
+      "linked/calls_confirming::a_call_that_cannot_be_confirmed_is_abandoned",
+      "linked/r7_folders::foreign_entry_in_the_folder_log_is_dropped_before_the_pull",
+      "linked/secret_out_lifecycle::creating_a_secret_chat_sends_the_public_value_of_the_stored_secret"
+    ],
+    "isolation/record/execution.csv": [
+      "linked/messages_ads::an_empty_or_failed_answer_leaves_the_cached_ads_published",
+      "linked/z4_engine_misc::polls_callback_password_and_misc_edges"
+    ]
+  },
+  "runs": {
+    "idle": {
+      "absent": [],
+      "adapter_errors": {},
+      "exit": 0,
+      "expected_from_traces_and_aborts": 1,
+      "extra": {},
+      "failures": {},
+      "log": "fb2e07b547b202e61644df2db9b81826ed908e94396eb185bdb9f89c6a21e6e8",
+      "min_bytes": 11662120,
+      "missing": {},
+      "outcomes": "04a8d4c7d5fbbea7df96fb585e2e9b25d3f5e7b32a4e7a95be2f3d6879da8831",
+      "passed": 1,
+      "profile_index": "21390a1051e0d513d640e3546b6b668322902f01ececc9df85b5c7584ea78789",
+      "profiles": 1,
+      "ranges": [],
+      "trace_digest": "4086a181dff4c5eb52f4b4ba9112d7b05f28c6a5d3aac937522e6fdefe5787e1",
+      "traces": 1
+    },
+    "ordinary": {
+      "absent": [],
+      "adapter_errors": {},
+      "exit": 0,
+      "expected_from_traces_and_aborts": 5187,
+      "extra": {},
+      "failures": {},
+      "log": "fbebcf354e019ec46fa196365294ad6b4250539c1268e885c0be4f02501eed81",
+      "min_bytes": 11662120,
+      "missing": {},
+      "outcomes": "4df4e6ef9212b046ddcbd76ee4c644aa6c4b66946e399781897e15a2e09db2ef",
+      "passed": 4397,
+      "profile_index": "9818ef785373456e418c0f7b9b269b14a3023293f4fb773eb2b28d175fe9fc2f",
+      "profiles": 5187,
+      "ranges": [
+        {
+          "bytes": 11681792,
+          "continuous": true,
+          "exit": -5,
+          "fatal": true,
+          "hits": {
+            "1561": 1,
+            "1562": 1
+          },
+          "name": "tmp3v13ei2v-10315.profraw",
+          "replies": {
+            "messages.forwardMessages": [
+              "FILE_REFERENCE_EXPIRED",
+              "FILE_REFERENCE_EXPIRED"
+            ]
+          },
+          "response": false,
+          "sha256": "dd6d77ec0b0b385c872c3154beaee9b15b36689628764567026ce5708a829b8c",
+          "suite": "linked-laste_crash"
+        },
+        {
+          "bytes": 11681792,
+          "continuous": true,
+          "exit": -5,
+          "fatal": true,
+          "hits": {
+            "1561": 1,
+            "1562": 1
+          },
+          "name": "tmpbk65lxmw-10331.profraw",
+          "replies": {
+            "messages.sendMultiMedia": [
+              "FILE_REFERENCE_EXPIRED",
+              "FILE_REFERENCE_EXPIRED"
+            ]
+          },
+          "response": false,
+          "sha256": "a4936eddcbefc9f9009e647ce0ba7cb6525958499973289dac90d6a7582a2e33",
+          "suite": "linked-laste_crash"
+        },
+        {
+          "bytes": 11681792,
+          "continuous": true,
+          "exit": 0,
+          "fatal": false,
+          "name": "tmpc7l2fqan-10355.profraw",
+          "replies": {
+            "messages.sendMultiMedia": [
+              "FILE_REFERENCE_INVALID",
+              "FILE_REFERENCE_INVALID"
+            ]
+          },
+          "response": true,
+          "sha256": "a6e5f11a0e542345dda0a4274ddf8ccbc5c3380d2854933d7fe607ef690c9e2a",
+          "suite": "linked-laste_crash"
+        },
+        {
+          "bytes": 11681792,
+          "continuous": true,
+          "exit": 0,
+          "fatal": false,
+          "name": "tmpno8in5cf-10390.profraw",
+          "replies": {
+            "messages.forwardMessages": [
+              "FILE_REFERENCE_INVALID",
+              "FILE_REFERENCE_INVALID"
+            ]
+          },
+          "response": true,
+          "sha256": "0a9ccd9b2ba4280bd9356fe41c59252d6f732a1cfdbaadff474683938ec8a980",
+          "suite": "linked-laste_crash"
+        }
+      ],
+      "trace_digest": "9fbb7fc49689416cda1fd2d00a58ac61bc94d2eff871ca15355068b08d58ebbf",
+      "traces": 4395
+    },
+    "traps": {
+      "absent": [],
+      "adapter_errors": {},
+      "exit": 0,
+      "expected_from_traces_and_aborts": 322,
+      "extra": {},
+      "failures": {},
+      "log": "c9538dc205f601795b91cbe48006af3af95ce53f60bd69448e5793416e361fa6",
+      "min_bytes": 11681792,
+      "missing": {},
+      "outcomes": "1051a828aa49d3c92b77b5cba48afc21e3ac6e7b7c9ab4cd1ad7d16ba75edc75",
+      "passed": 29,
+      "profile_index": "d865e0c65bc0d3edc00809bfe798036c9828281d9b7b1807b70b10d318a8f0bf",
+      "profiles": 322,
+      "ranges": [],
+      "trace_digest": "695f5bd540b3257f64f3bde7cd2591903c96c202e6bd816d298a0bbb9ffc9892",
+      "traces": 29
+    }
+  }
+}

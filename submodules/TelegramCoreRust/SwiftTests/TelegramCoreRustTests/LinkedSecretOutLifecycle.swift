@@ -331,6 +331,17 @@ private func lifeWithSession(host: OfflineAccountCase, withAccount: Bool, script
 }
 
 func observeLinkedSecretOutLifecycle(_ input: [String: Any], host: OfflineAccountCase) throws -> Any {
+    if let bytes = input["serializePublic"] as? [UInt8] {
+        var data = Data(bytes)
+        if input["providerRoundTrip"] as? Bool == true {
+            let context = LinkedSecretOutCrypto().createBignumContext()
+            let number = context.create()
+            context.assignBin(to: number, value: data)
+            data = context.getBin(number)
+        }
+        let user = Api.InputUser.inputUser(.init(userId: 77, accessHash: 1077))
+        return lifeHex(Api.functions.messages.requestEncryption(userId: user, randomId: 123, gA: TelegramApi.Buffer(data: data)).1.makeData())
+    }
     var output: [String: Any] = [:]
     let actions = input["actions"] as! [[String: Any]]
     let withAccount = input["account"] as? Bool ?? false

@@ -28,6 +28,7 @@ final class ScriptedEngine: NetworkEngineFactory, NetworkEngine, NetworkEngineSe
         case releasing(DispatchGroup, Data)
         case error(String)
         case rpcError(Int32, String)
+        case gatedError(DispatchGroup, Int32, String)
     }
 
     let kind: NetworkEngineKind = .rust
@@ -85,7 +86,9 @@ final class ScriptedEngine: NetworkEngineFactory, NetworkEngine, NetworkEngineSe
         }
         pending[id] = request
         lock.unlock()
-        if case let .after(group, delay, _) = reply {
+        if case let .gatedError(group, _, _) = reply {
+            group.notify(queue: queue) { [weak self] in self?.deliver(id, reply: reply) }
+        } else if case let .after(group, delay, _) = reply {
             group.notify(queue: queue) { [weak self] in
                 self?.queue.asyncAfter(deadline: .now() + delay) { [weak self] in
                     self?.deliver(id, reply: reply)
@@ -95,6 +98,10 @@ final class ScriptedEngine: NetworkEngineFactory, NetworkEngine, NetworkEngineSe
             queue.async { [weak self] in self?.deliver(id, reply: reply) }
         }
         return ActionDisposable { [weak self] in self?.discard(id) }
+    }
+
+    func afterDelivery(_ action: @escaping () -> Void) {
+        queue.async { action() }
     }
 
     private func discard(_ id: UUID) {
@@ -117,7 +124,7 @@ final class ScriptedEngine: NetworkEngineFactory, NetworkEngine, NetworkEngineSe
             deliverValue(data, for: request, info: info)
         case let .valueWithInfo(data, responseInfo):
             deliverValue(data, for: request, info: responseInfo)
-        case let .rpcError(code, text):
+        case let .rpcError(code, text), let .gatedError(_, code, text):
             request.completed(.failure(.init(error: MTRpcError(errorCode: code, errorDescription: text), info: info)))
         case let .error(text):
             request.completed(.failure(.init(error: MTRpcError(errorCode: 400, errorDescription: text), info: info)))

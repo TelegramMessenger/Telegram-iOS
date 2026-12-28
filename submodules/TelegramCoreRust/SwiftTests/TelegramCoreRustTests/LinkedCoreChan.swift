@@ -20,6 +20,25 @@ func coreChanAction(_ driver: CoreExecDriver, _ action: [Any]) throws -> Bool {
         for step in action[1] as! [[Any]] { try driver.perform(step) }
     case "drainChannel":
         _ = try driver.host.first(driver.manager!.channelWorkSettled())
+    case "pushedPeer":
+        let id = coreExecPeerId(action[1])
+        guard let local = Mirror(reflecting: driver.manager!).descendant("impl") as? QueueLocalObject<AccountStateManager.Impl> else {
+            throw CocoaError(.coderReadCorrupt)
+        }
+        let cache = local.syncWith { $0.pushedChannelPeers }
+        if action.count == 3 {
+            let previous = driver.channelSnapshots[action[2] as! Int]
+            try driver.wait("new pushed peer") { cache.with { peers in
+                guard let peer = peers[id] else { return false }
+                return peer !== previous
+            } }
+        }
+        if let peer = cache.with({ $0[id] }) as? TelegramChannel {
+            if !driver.channelSnapshots.contains(where: { $0 === peer }) { driver.channelSnapshots.append(peer) }
+            driver.observations.append([driver.channelSnapshots.firstIndex(where: { $0 === peer })!, peer.accessHash.map { $0.value as Any } ?? NSNull()] as [Any])
+        } else {
+            driver.observations.append(NSNull())
+        }
     case "channelPeer":
         driver.observations.append(try driver.transaction { transaction -> [Any] in
             let peer = transaction.getPeer(coreExecPeerId(action[1])) as? TelegramChannel

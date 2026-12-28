@@ -24,19 +24,19 @@ fn sync() {
         (
             json!({"item": "dialog_folder"}),
             "TelegramCore/ChannelPolling.swift",
-            229,
+            219,
             "",
         ),
         (
             json!({"item": "too_long_community"}),
             "TelegramCore/ChannelPolling.swift",
-            684,
+            674,
             "",
         ),
         (
             json!({"item": "too_long_folder"}),
             "TelegramCore/ChannelPolling.swift",
-            684,
+            674,
             "",
         ),
         (

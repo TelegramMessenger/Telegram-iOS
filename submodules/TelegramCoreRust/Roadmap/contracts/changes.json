@@ -1,0 +1,40 @@
+{
+  "folders::updated_filters_restore_the_latest_title_only_after_both_hide_owners_dispose": {
+    "premature emission": [0, [0, "trace", 17, "visible"], [[]]],
+    "lost restoration": [0, [1, "trace", 22, "visible"], []],
+    "spurious sync": [0, [0, "trace", 22, "syncLog"], [[true]]]
+  },
+  "msgmore_scheduled::send_now_replays_the_cloud_row_and_scheduled_delete_mapping": {
+    "missing sent event": [0, [0, "trace", 2], []],
+    "missing cloud row": [0, [0, "trace", 3, 1], null],
+    "wrong deletion": [0, [0, "trace", 3, 0], ["later", 107, false]],
+    "lost sibling": [0, [0, "trace", 3, 2], null]
+  },
+  "pending_send_updates::ordinary_edit_applies_once_and_refusal_keeps_server_version": {
+    "lost pending text": [0, [0, "trace", 0, "events", 1, 1, 0, 1], ""],
+    "wrong request": [0, [0, "trace", 0, "payloads", 0, 0], 0],
+    "double application": [0, [0, "trace", 0, "after", 2], 2],
+    "missing entity": [0, [0, "trace", 0, "after", 1], []],
+    "refused overwrite": [0, [0, "trace", 1, "after", 0], "refused edit"]
+  },
+  "pins::nonempty_pin_reply_pins_target_in_public_message_view": {
+    "missing public pin": [0, [0, "view", 1, 0, 0], false],
+    "pinned sibling": [0, [0, "trace", 0, 1, 1, 0], true]
+  },
+  "pins::nonempty_unpin_reply_clears_target_in_public_message_view": {
+    "missing public unpin": [0, [0, "view", 1, 0, 0], true],
+    "unpinned sibling": [0, [0, "trace", 0, 1, 1, 0], false]
+  },
+  "statemore_drafts::a_chat_interface_clear_rejects_an_equal_fetched_draft": {
+    "resurrection": [0, [0, "trace", 6, "draft"], [null, ["text", "equal timestamp", []], 100, null, null]],
+    "lost media": [0, [0, "trace", 8, "media"], null],
+    "missing new draft": [0, [0, "trace", 8, "draft"], null],
+    "missing clear request": [0, [0, "trace", 10], []]
+  },
+  "statemore_drafts::a_topic_interface_clear_rejects_an_equal_fetched_draft": {
+    "lost sibling": [0, [0, "trace", 9], null],
+    "lost scroll": [0, [0, "trace", 8, "scroll"], null],
+    "lost bytes": [0, [0, "trace", 6, "opaque"], []],
+    "extra upload": [0, [0, "trace", 8, "uploads"], [7]]
+  }
+}

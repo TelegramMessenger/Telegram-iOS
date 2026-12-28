@@ -1,4 +1,5 @@
 #if RUST_REFERENCE
+import Dispatch
 import Foundation
 import Postbox
 import SwiftSignalKit
@@ -6,6 +7,7 @@ import SwiftSignalKit
 
 private typealias UpdateFields = [String: Any]
 private typealias UpdateSubscriber = Subscriber<RequestEditMessageResult, RequestEditMessageError>
+private let updateEditMethod = "messages.editMessage"
 
 private func updateRead<T>(_ value: Any?) throws -> T {
     guard let value = value as? T else { throw CocoaError(.fileReadCorruptFile) }
@@ -175,6 +177,57 @@ private func updateScript(_ actions: [UpdateFields]) throws -> [Any] {
     return log.with { $0 }
 }
 
+private func updateStoredMessage(_ id: MessageId, account: Account, host: OfflineAccountCase) throws -> Any {
+    try host.first(account.postbox.transaction { transaction -> Any in
+        guard let message = transaction.getMessage(id) else { return NSNull() }
+        let entities = message.attributes.compactMap { $0 as? TextEntitiesMessageAttribute }.flatMap(\.entities)
+        let ranges = entities.map { entity in
+            [String(describing: entity.type), entity.range.lowerBound, entity.range.upperBound] as [Any]
+        }
+        return [message.text, ranges, message.stableVersion] as [Any]
+    })
+}
+
+private func updateObserveEdit(_ action: UpdateFields, account: Account, network: ScriptedEngine, host: OfflineAccountCase) throws -> UpdateFields {
+    let id = try updateId(action["id"])
+    let text: String = try updateRead(action["text"])
+    let gate = DispatchGroup()
+    let reply: ScriptedEngine.Reply
+    if let error = action["reply"] as? String {
+        reply = .gatedError(gate, 400, error)
+    } else {
+        let bytes: [UInt8] = try updateRead(action["reply"])
+        reply = .after(gate, delay: .milliseconds(0), Data(bytes))
+    }
+
+    let manager: PendingUpdateMessageManager = account.pendingUpdateMessageManager
+    let events = Atomic<[Any]>(value: [])
+    let values = manager.updatingMessageMedia.start(next: { value in
+        _ = events.modify { $0 + [["values", updateDescribe(value)] as [Any]] }
+    })
+    defer { values.dispose() }
+    let finished = Promise<Void>()
+    let requestCount = network.payloads(updateEditMethod).count
+    let before: Any
+    do {
+        gate.enter()
+        defer { gate.leave() }
+        network.enqueue(updateEditMethod, [reply])
+        manager.add(messageId: id, text: text, media: .keep, entities: updateEntities(action["entities"]), richText: nil, inlineStickers: [:],
+            disableUrlPreview: action["disableUrlPreview"] as? Bool ?? false, completion: { result in
+                _ = events.modify { $0 + [["completion", updateResultName(result)] as [Any]] }
+                finished.set(.single(()))
+            })
+        _ = try host.first(manager.updatingMessageMedia |> filter { !$0.isEmpty })
+        before = try updateStoredMessage(id, account: account, host: host)
+    }
+    _ = try host.first(finished.get())
+    let settled = try host.first(manager.updatingMessageMedia)
+    let after = try updateStoredMessage(id, account: account, host: host)
+    return ["events": events.with { $0 }, "before": before, "after": after, "settled": updateDescribe(settled),
+        "payloads": network.payloads(updateEditMethod).dropFirst(requestCount).map { Array($0) }]
+}
+
 private func updateAccount(_ actions: [UpdateFields], replies: UpdateFields, host: OfflineAccountCase) throws -> UpdateFields {
     var result: UpdateFields = [:]
     try host.withAccount { account, network in
@@ -222,6 +275,8 @@ private func updateAccount(_ actions: [UpdateFields], replies: UpdateFields, hos
                     _ = try host.first(manager.updatingMessageMedia |> filter { $0.isEmpty })
                     trace.append("settled")
                 }
+            case "observeEdit":
+                trace.append(try updateObserveEdit(action, account: account, network: network, host: host))
             case "values":
                 trace.append(updateDescribe(try host.first(manager.updatingMessageMedia)))
             default:
@@ -231,7 +286,7 @@ private func updateAccount(_ actions: [UpdateFields], replies: UpdateFields, hos
         result["trace"] = trace
         result["errors"] = errors.with { $0 }
         result["calls"] = calls.with { $0 }
-        result["requests"] = network.payloads("messages.editMessage").count
+        result["requests"] = network.payloads(updateEditMethod).count
     }
     return result
 }

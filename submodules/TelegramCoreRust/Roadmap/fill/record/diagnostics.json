@@ -1,0 +1,52 @@
+{
+  "poll-0": {
+    "exit": 0,
+    "timeouts": 0,
+    "sha256": "fe418ae3e8a78bc27e1cbf7524ed80875e70db96f7eecc9ab37448b04799257b"
+  },
+  "poll-1": {
+    "exit": 0,
+    "timeouts": 0,
+    "sha256": "b4be177ae3fa21becbcf55c7a9295f3ea76803ce4b13a4c8b9d6140a3684092b"
+  },
+  "poll-2": {
+    "exit": 101,
+    "timeouts": 1,
+    "sha256": "d769941fb843c4af4c3bae093c14924a32c6c4df234679c38c357e99a8c94461"
+  },
+  "poll-3": {
+    "exit": 0,
+    "timeouts": 0,
+    "sha256": "598aa8e2ccbc801ae89c2e88d40cd5800d4fce6e4cd0ed1cad94bb76424dcf1c"
+  },
+  "poll-4": {
+    "exit": 0,
+    "timeouts": 0,
+    "sha256": "f1fd724696a7946ebdbcfe0a0e157ab10ec2e9539548cecda7105f84106f3c97"
+  },
+  "signal-0": {
+    "exit": 101,
+    "timeouts": 1,
+    "sha256": "6febc7ab1254f937605b817b293805c527444c7e2ad211b74474092bd1c493c0"
+  },
+  "signal-1": {
+    "exit": 101,
+    "timeouts": 1,
+    "sha256": "07bc6f1e032bf2cc709854f1f3bdfc8ed5028cf68b2f85b8425852fca2a6766f"
+  },
+  "signal-2": {
+    "exit": 101,
+    "timeouts": 1,
+    "sha256": "714fd78102ae9d75002dad5e30c698e78c663a43a5b3d4cf7ae373e3de8716f3"
+  },
+  "signal-3": {
+    "exit": 101,
+    "timeouts": 1,
+    "sha256": "7dd3a26b44868ed78d01c0f07e3486f90e2109258796bf0ee815af022c3067b9"
+  },
+  "signal-4": {
+    "exit": 101,
+    "timeouts": 1,
+    "sha256": "f37bbbf93c689ef97717dd98e87fca1440bd9b184f13feaabd5d1e3cd301ab7e"
+  }
+}

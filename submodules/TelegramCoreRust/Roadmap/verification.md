@@ -1,5 +1,7 @@
 # Verification at `6e7316a65a`
 
+This is the historical procedure. For current work, use the [strict verification commands](current-verification.md). The current reconciliation check rejects repeated IDs and any failure or ignored case, including a failure followed by a pass. The historical retry union below is retained only to explain the published totals.
+
 Run from `submodules/TelegramCoreRust` in the mobile repository. Use the generated local Lean sources, locally installed Rust dependencies, Xcode 27.2, and a fresh directory on the SSD. These commands never fetch dependencies. The reference is the current implementation. No replacement was available.
 
 The first macOS bundle had SHA-256 `d3a98eae1a8bbb2425e192d01948d0deb2c92d75a119592245de86a1b766741d`. After test-only changes to the folder connection and shared network observers, the rebuilt bundle had SHA-256 `9f107aa170bff679357a57d2fc8a7ba3f3e4cf7ecf913f5602f701808f549350`. The simulator executable had SHA-256 `54584734cf350b339951e969c60c14b9babf185d2d9dd4a4aa0e8cf7c099fdf7`. These identify local test executables, which can vary by build path.

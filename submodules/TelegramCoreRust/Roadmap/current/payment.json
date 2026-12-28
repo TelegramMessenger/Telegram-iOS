@@ -1,0 +1,386 @@
+{
+  "log_sha256": "1968087d5d2afee385a47315de50ed20b4231d0195cccf0b60f2798d35a7e088",
+  "traces": {
+    "payment.payment_keeps_the_previous_current_record_after_authorization": [
+      "linked-acct_login",
+      [
+        {
+          "steps": [
+            {
+              "current": 43,
+              "op": "set",
+              "records": [
+                {
+                  "attributes": [],
+                  "id": 43
+                }
+              ]
+            },
+            {
+              "op": "createAuth"
+            },
+            {
+              "op": "records"
+            },
+            {
+              "auth": true,
+              "name": "a",
+              "op": "open"
+            },
+            {
+              "name": "a",
+              "number": "4212",
+              "op": "contents",
+              "sync": false
+            },
+            {
+              "name": "a",
+              "op": "loginState"
+            },
+            {
+              "bytes": [
+                193,
+                222,
+                212,
+                120,
+                143,
+                161,
+                74,
+                80,
+                68,
+                254,
+                144,
+                35,
+                212,
+                192,
+                162,
+                46,
+                0,
+                0,
+                0,
+                0,
+                131,
+                204,
+                184,
+                177,
+                19,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                146,
+                16,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                7,
+                70,
+                105,
+                120,
+                116,
+                117,
+                114,
+                101,
+                4,
+                52,
+                50,
+                49,
+                50,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "name": "a",
+              "op": "updates"
+            },
+            {
+              "kind": "authorized",
+              "name": "a",
+              "op": "awaitLoginState"
+            },
+            {
+              "op": "records"
+            },
+            {
+              "name": "a",
+              "op": "loginState"
+            },
+            {
+              "op": "records"
+            }
+          ]
+        }
+      ],
+      [
+        [
+          null,
+          null,
+          {
+            "auth": "auth",
+            "current": 43,
+            "records": [
+              [
+                43,
+                [],
+                null
+              ]
+            ]
+          },
+          {
+            "dc": 1,
+            "id": "auth",
+            "keys": [],
+            "kind": "unauthorized",
+            "path": "auth",
+            "state": "none",
+            "testing": false,
+            "timers": true
+          },
+          null,
+          {
+            "contactSync": null,
+            "dc": 1,
+            "kind": "payment",
+            "testing": false,
+            "value": [
+              "4212",
+              "pay-hash",
+              false
+            ]
+          },
+          null,
+          {
+            "contactSync": false,
+            "dc": 1,
+            "kind": "authorized",
+            "peer": 4242,
+            "testing": false
+          },
+          {
+            "auth": "auth",
+            "current": 43,
+            "records": [
+              [
+                43,
+                [],
+                null
+              ]
+            ]
+          },
+          {
+            "contactSync": false,
+            "dc": 1,
+            "kind": "authorized",
+            "peer": 4242,
+            "testing": false
+          },
+          {
+            "auth": "auth",
+            "current": 43,
+            "records": [
+              [
+                43,
+                [],
+                null
+              ]
+            ]
+          }
+        ]
+      ]
+    ],
+    "payment.payment_without_a_current_record_keeps_it_absent_after_authorization": [
+      "linked-acct_login",
+      [
+        {
+          "steps": [
+            {
+              "op": "createAuth"
+            },
+            {
+              "op": "records"
+            },
+            {
+              "auth": true,
+              "name": "a",
+              "op": "open"
+            },
+            {
+              "name": "a",
+              "number": "155500",
+              "op": "contents",
+              "sync": true
+            },
+            {
+              "name": "a",
+              "op": "loginState"
+            },
+            {
+              "bytes": [
+                193,
+                222,
+                212,
+                120,
+                143,
+                161,
+                74,
+                80,
+                68,
+                254,
+                144,
+                35,
+                212,
+                192,
+                162,
+                46,
+                0,
+                0,
+                0,
+                0,
+                131,
+                204,
+                184,
+                177,
+                19,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                146,
+                16,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                7,
+                70,
+                105,
+                120,
+                116,
+                117,
+                114,
+                101,
+                6,
+                49,
+                53,
+                53,
+                53,
+                48,
+                48,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "name": "a",
+              "op": "updates"
+            },
+            {
+              "kind": "authorized",
+              "name": "a",
+              "op": "awaitLoginState"
+            },
+            {
+              "op": "records"
+            },
+            {
+              "name": "a",
+              "op": "loginState"
+            },
+            {
+              "op": "records"
+            }
+          ]
+        }
+      ],
+      [
+        [
+          null,
+          {
+            "auth": "auth",
+            "current": null,
+            "records": []
+          },
+          {
+            "dc": 1,
+            "id": "auth",
+            "keys": [],
+            "kind": "unauthorized",
+            "path": "auth",
+            "state": "none",
+            "testing": false,
+            "timers": true
+          },
+          null,
+          {
+            "contactSync": null,
+            "dc": 1,
+            "kind": "payment",
+            "testing": false,
+            "value": [
+              "155500",
+              "pay-hash",
+              true
+            ]
+          },
+          null,
+          {
+            "contactSync": true,
+            "dc": 1,
+            "kind": "authorized",
+            "peer": 4242,
+            "testing": false
+          },
+          {
+            "auth": "auth",
+            "current": null,
+            "records": []
+          },
+          {
+            "contactSync": true,
+            "dc": 1,
+            "kind": "authorized",
+            "peer": 4242,
+            "testing": false
+          },
+          {
+            "auth": "auth",
+            "current": null,
+            "records": []
+          }
+        ]
+      ]
+    ]
+  }
+}

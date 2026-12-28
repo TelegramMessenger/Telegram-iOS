@@ -1,0 +1,47 @@
+row	test	outcome	assertion
+19814	netmore_manager::idle_timers_arm_on_completion_and_cancellation_and_dispose_on_reuse_and_release	true	"json!({""active"": [0], ""disposed"": [false]})"
+19815	netmore_manager::idle_timers_arm_on_completion_and_cancellation_and_dispose_on_reuse_and_release	false	"json!({""active"": [], ""disposed"": []})"
+19816	netmore_manager::idle_timers_arm_on_completion_and_cancellation_and_dispose_on_reuse_and_release	true	"json!({""active"": [0], ""disposed"": [false]})"
+19819	netmore_manager::idle_worker_expires_while_a_busy_target_retains_its_worker	continue	"[""dc2""],"
+19822	netmore_manager::idle_worker_expires_while_a_busy_target_retains_its_worker	true	"[""dc2""],"
+19826	netmore_manager::idle_worker_expires_while_a_busy_target_retains_its_worker	true	"[""dc2""],"
+19828	netmore_manager::idle_timers_arm_on_completion_and_cancellation_and_dispose_on_reuse_and_release	true	"json!({""active"": [1], ""disposed"": [true, false]})"
+19829	netmore_manager::idle_timers_arm_on_completion_and_cancellation_and_dispose_on_reuse_and_release	false	"json!({""active"": [], ""disposed"": []})"
+62389	core_chan::retry_uses_the_newly_stored_hash_while_the_pushed_peer_is_still_cached	continue	let requests = json!({CHANNEL_DIFF: [first, stored]});
+62390	core_chan::a_stored_hash_takes_priority_and_an_unrelated_push_cannot_supply_one	exit	observations.clone(), observations
+62391	core_chan::retry_uses_the_newly_stored_hash_while_the_pushed_peer_is_still_cached	evaluate	let requests = json!({CHANNEL_DIFF: [first, stored]});
+62392	core_chan::retry_uses_the_newly_stored_hash_while_the_pushed_peer_is_still_cached	shortCircuit	let requests = json!({CHANNEL_DIFF: [first, stored]});
+62419	core_chan::exclusion_discards_only_the_pushed_peer_that_started_the_request	continue	"assert_eq!(actual, expected, ""newer={newer:?}"")"
+62420	core_chan::exclusion_discards_only_the_pushed_peer_that_started_the_request	exit	"assert_eq!(actual, expected, ""newer={newer:?}"")"
+62421	core_chan::exclusion_discards_only_the_pushed_peer_that_started_the_request	return	"assert_eq!(actual, expected, ""newer={newer:?}"")"
+62423	core_chan::exclusion_discards_only_the_pushed_peer_that_started_the_request	return	"assert_eq!(actual, expected, ""newer={newer:?}"")"
+105995	r7_calls::conference_message_that_cannot_be_encoded_is_sent_unencrypted	true	"json!({""encrypted"": 1, ""plain"": 0, ""plainPayload"": []})"
+105996	r7_calls::conference_message_that_cannot_be_encoded_is_sent_unencrypted	false	"assert_eq!(actual[""plain""], json!(1));"
+106000	r7_calls::conference_message_that_cannot_be_encoded_is_sent_unencrypted	continue	"json!({""encrypted"": 1, ""plain"": 0, ""plainPayload"": []})"
+106003	r7_calls::conference_message_that_cannot_be_encoded_is_sent_unencrypted	return	"json!({""encrypted"": 1, ""plain"": 0, ""plainPayload"": []})"
+106004	r7_calls::conference_message_that_cannot_be_encoded_is_sent_unencrypted	true	"json!({""encrypted"": 1, ""plain"": 0, ""plainPayload"": []})"
+116852	story_viewers::a_held_viewer_page_blocks_only_its_own_list_and_merges_once_when_released	true	"""trace"":[paged,pending,searched,paged,all,state(2,2,None,&[first,second]),searched,all]"
+116853	story_viewers::a_held_viewer_page_blocks_only_its_own_list_and_merges_once_when_released	false	"""trace"":[paged,pending,searched,paged,all,state(2,2,None,&[first,second]),searched,all]"
+128870	story_more_lists::update_reads_deliver_the_story_before_completion_on_either_side_of_subscription	contract	json!([ready, early, value, done])
+129246	story_folders::album_order_validates_locally_and_only_a_matching_reply_invalidates_the_album_cache	continue	assert_eq!(run(actions), expected);
+129247	story_folders::album_order_validates_locally_and_only_a_matching_reply_invalidates_the_album_cache	exit	assert_eq!(run(actions), expected);
+129251	story_folders::album_order_validates_locally_and_only_a_matching_reply_invalidates_the_album_cache	empty	assert_eq!(run(actions), expected);
+129252	story_folders::album_order_validates_locally_and_only_a_matching_reply_invalidates_the_album_cache	iterate	assert_eq!(run(actions), expected);
+129253	story_folders::album_order_validates_locally_and_only_a_matching_reply_invalidates_the_album_cache	continue	assert_eq!(run(actions), expected);
+129254	story_folders::album_order_validates_locally_and_only_a_matching_reply_invalidates_the_album_cache	exit	assert_eq!(run(actions), expected);
+129256	story_folders::album_order_validates_locally_and_only_a_matching_reply_invalidates_the_album_cache	true	assert_eq!(run(actions), expected);
+129257	story_folders::album_order_validates_locally_and_only_a_matching_reply_invalidates_the_album_cache	false	assert_eq!(run(actions), expected);
+129258	story_folders::album_order_validates_locally_and_only_a_matching_reply_invalidates_the_album_cache	continue	assert_eq!(run(actions), expected);
+129259	story_folders::album_order_validates_locally_and_only_a_matching_reply_invalidates_the_album_cache	exit	assert_eq!(run(actions), expected);
+129272	story_folders::album_order_validates_locally_and_only_a_matching_reply_invalidates_the_album_cache	continue	assert_eq!(run(actions), expected);
+129273	story_folders::album_order_validates_locally_and_only_a_matching_reply_invalidates_the_album_cache	exit	assert_eq!(run(actions), expected);
+130208	story_more_lists::a_hashtag_search_applies_updates_that_arrive_while_its_page_loads	continue	[8, 41, null, null, null, 200]
+130216	story_more_lists::a_hashtag_search_applies_updates_that_arrive_while_its_page_loads	true	[8, 41, null, null, null, 200]
+130219	story_more_lists::a_hashtag_search_applies_updates_that_arrive_while_its_page_loads	iterate	[8, 41, null, null, null, 200]
+130230	story_more_lists::a_hashtag_search_applies_updates_that_arrive_while_its_page_loads	iterate	"[9, 41, null, ""🔥"", null, 300],"
+130256	story_more_lists::a_hashtag_search_applies_updates_that_arrive_while_its_page_loads	continue	"assert_eq!(output[2][""items""], json!([[9, 41, null, ""🔥"", null, 300]]));"
+130259	story_more_lists::a_hashtag_search_applies_updates_that_arrive_while_its_page_loads	return	"assert_eq!(output[2][""items""], json!([[9, 41, null, ""🔥"", null, 300]]));"
+132844	z4_engine_misc::engine_pending_story_signals_and_music_listen	api	"assert_eq!(out[""rpc""][""messages.reportMusicListen""], json!([]));"
+132845	z4_engine_misc::engine_pending_story_signals_and_music_listen	contract	"assert_eq!(out[""rpc""][""messages.reportMusicListen""], json!([]));"
+132847	z4_engine_misc::engine_pending_story_signals_and_music_listen	exit	"assert_eq!(out[""rpc""][""messages.reportMusicListen""], json!([]));"
+132852	z4_engine_misc::engine_pending_story_signals_and_music_listen	return	"assert_eq!(out[""trace""], json!([[0, 0, 0, 0], [true, true]]));"

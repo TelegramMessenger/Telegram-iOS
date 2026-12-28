@@ -1,0 +1,17 @@
+{
+  "before": {
+    "SwiftTests/TelegramCoreRustTests/LinkedCallsRinging.swift": "71626bc5aedb08b8fad79d21864a82e0b3bd9b7435a1240bceede591ada6027b",
+    "SwiftTests/TelegramCoreRustTests/LinkedR7Folders.swift": "96058a06cec62fe18c239588a031f360a231b1a34a1e301de89b77bd0421d926",
+    "SwiftTests/TelegramCoreRustTests/LinkedSecretOutLifecycle.swift": "e7a200a07d871c044bb4c0ff314a5dc8f001d137cb7951b69c241c3fe5c2c580",
+    "tests/linked/r7_folders.rs": "d3c74cdec02a840227d377be3c136aa0901d1bb5256dcbbe29934ff6a938f43c",
+    "tests/linked/secret_out_lifecycle.rs": "1fbc640689b8775f2e5681b6d2fd237507d1c24e1273ac03777e5364b4f0945c"
+  },
+  "inputs": "cb13de2487ef5e1a87c89816edc2de0b0e8a698b83639f42932538b59d6c1406",
+  "linked": "584edcf8be4bcc384e0143bcad3553efa13cd337e0ca91bc14752937b6298e6f",
+  "supplemental": {
+    "call.rs": "a8bf38d8472633caff10c9679719ef1490096fbb0bf10d59974ad57df315f251",
+    "length.rs": "30df35dbfe2e2b52f872759cd2286576473874e8c941a6fa8870cda5b739d08b",
+    "probes.rs": "9f081f3554ccbdd9dec70eaa18c86b7c7b1728a866f5946a0ed199e7d51e1a13",
+    "provider.rs": "36e577225f730953de4b2c37cb40385ca48519fb924d2547b4bbcda383c16e8a"
+  }
+}

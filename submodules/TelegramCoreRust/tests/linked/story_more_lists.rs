@@ -509,8 +509,12 @@ fn a_hashtag_search_applies_updates_that_arrive_while_its_page_loads() {
         ["gate", SEARCH, found(&[story(9, 300), story(8, 200)], "")],
         ["search", "tag", "hashtag", null],
         ["sent", SEARCH, 1],
+        ["enqueue", SEARCH, [found(&[story(9, 300)], "")]],
+        ["search", "live", "hashtag", null],
+        ["wait", "live", "total", 1],
         ["inject", [["reaction", 41, 9, "🔥"]]],
         ["inject", [["deleted", 41, 1]]],
+        ["wait", "live", "items", [[9, 41, null, "🔥", null, 300]]],
         ["open", SEARCH],
         ["wait", "tag", "total", 2],
         ["inject", [["deleted", 41, 2]]],
@@ -526,17 +530,20 @@ fn a_hashtag_search_applies_updates_that_arrive_while_its_page_loads() {
         words(&[100]),
     ]
     .concat();
+    assert_eq!(output.len(), 6);
     assert_eq!(output[0], json!([request]));
+    assert_eq!(output[1]["items"], json!([[9, 41, null, null, null, 300]]));
+    assert_eq!(output[2]["items"], json!([[9, 41, null, "🔥", null, 300]]));
     assert_eq!(
-        output[1]["items"],
+        output[3]["items"],
         json!([
             [9, 41, null, "🔥", null, 300],
             [8, 41, null, null, null, 200]
         ])
     );
-    assert_eq!(output[2]["items"], json!([[9, 41, null, "🔥", null, 300]]));
-    assert_eq!(output[2]["more"], json!(false));
-    assert_eq!(output[3], json!(true));
+    assert_eq!(output[4]["items"], json!([[9, 41, null, "🔥", null, 300]]));
+    assert_eq!(output[4]["more"], json!(false));
+    assert_eq!(output[5], json!(true));
 }
 
 #[test]

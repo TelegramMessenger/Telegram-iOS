@@ -171,6 +171,7 @@ func observeLinkedStoryViewers(_ input: [String: Any], host: OfflineAccountCase)
         let replies = input["replies"] as! [String: [Any]]
         let gates = input["gates"] as? [String: ViewerFields] ?? [:]
         var groups: [String: DispatchGroup] = [:]
+        defer { for group in groups.values { group.leave() } }
         for (method, values) in replies {
             engine.enqueue(method, values.enumerated().map { index, value in
                 if let error = value as? String { return .error(error) }
@@ -179,7 +180,7 @@ func observeLinkedStoryViewers(_ input: [String: Any], host: OfflineAccountCase)
                     let group = DispatchGroup()
                     group.enter()
                     groups[method] = group
-                    return .after(group, delay: .milliseconds(gate["delay"] as! Int), bytes)
+                    return .after(group, delay: .nanoseconds(0), bytes)
                 }
                 return .value(bytes)
             })
@@ -235,6 +236,9 @@ func observeLinkedStoryViewers(_ input: [String: Any], host: OfflineAccountCase)
                 context().loadMore()
             case "release":
                 groups.removeValue(forKey: action["method"] as! String)?.leave()
+            case "payloads":
+                _ = try host.first(account.postbox.transaction { _ in true })
+                trace.append(engine.payloads(action["method"] as! String).map { Array($0) })
             case "copies":
                 let peer = peer()
                 let id = action["id"] as! Int32

@@ -434,6 +434,7 @@ extension AdAndPinNetworkContracts {
         }
         var result: [String: Any] = [:]
         try host.withAccount { account, engine in
+            let initialPts = input["initialPts"] as? Int32
             let rows = input["rows"] as! [[String: Any]]
             let ids = rows.map { pinId(peer.id, $0["id"] as! Int32, namespace: $0["scheduled"] as? Bool == true ? Namespaces.Message.ScheduledCloud : Namespaces.Message.Cloud) }
             let messages = zip(ids, rows).map { pinRow($0, thread: $1["thread"] as? Int64, pinned: $1["pinned"] as! Bool) }
@@ -444,6 +445,10 @@ extension AdAndPinNetworkContracts {
                         tx.updatePeerCachedData(peerIds: [peer.id]) { _, _ in CachedUserData().withUpdatedCanPinMessages(allowed) }
                     }
                     _ = tx.addMessages(messages, location: .UpperHistoryBlock)
+                    if let initialPts {
+                        tx.setState(AuthorizedAccountState(isTestingEnvironment: true, masterDatacenterId: 2, peerId: account.peerId,
+                            state: AuthorizedAccountState.State(pts: initialPts, qts: 0, date: 7200, seq: 0), invalidatedChannels: []))
+                    }
                 })
             }
             for (method, replies) in input["replies"] as! [String: [Any]] {
@@ -452,7 +457,21 @@ extension AdAndPinNetworkContracts {
                     return .value(Data(value as! [UInt8]))
                 })
             }
-            let api = TelegramEngine(account: account).messages
+            let telegram = TelegramEngine(account: account)
+            let api = telegram.messages
+            let view = Atomic<[[Any]]>(value: [])
+            let subscription = MetaDisposable()
+            defer { subscription.dispose() }
+            if initialPts != nil {
+                account.stateManager.reset()
+                subscription.set(telegram.data.subscribe(TelegramEngine.EngineData.Item.Messages.Messages(ids: Set(ids))).start(next: { rows in
+                    let snapshot = ids.map { id -> Any in
+                        guard let row = rows[id] else { return NSNull() }
+                        return [row.tags.contains(.pinned), row.tags.contains(.file), row.threadId as Any, row.text, row.timestamp, row.attributes.compactMap { ($0 as? ViewCountMessageAttribute)?.count }] as [Any]
+                    }
+                    _ = view.modify { $0 + [snapshot] }
+                }))
+            }
             var trace: [Any] = []
             for action in input["actions"] as! [[String: Any]] {
                 let completed: Bool
@@ -466,6 +485,9 @@ extension AdAndPinNetworkContracts {
                     completed = try host.terminal(api.requestUpdatePinnedMessage(peerId: peer.id, update: .clear(id: pinId(peer.id, action["id"] as! Int32))))
                 default: throw CocoaError(.featureUnsupported)
                 }
+                if initialPts != nil {
+                    _ = try host.first(account.stateManager.pollStateUpdateCompletion())
+                }
                 let state = try host.first(account.postbox.transaction { tx -> [Any] in
                     ids.map { id -> Any in
                         guard let row = tx.getMessage(id) else { return NSNull() }
@@ -477,6 +499,9 @@ extension AdAndPinNetworkContracts {
             result["trace"] = trace
             result["update"] = engine.payloads(updatePinRPC).map { Array($0) }
             result["all"] = engine.payloads(unpinRPC).map { Array($0) }
+            if initialPts != nil {
+                result["view"] = view.with { $0 }
+            }
         }
         return result
     }

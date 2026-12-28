@@ -4,6 +4,7 @@ type Bytes = Vec<u8>;
 const SEND: &str = "messages.sendScheduledMessages";
 const VECTOR: u32 = 0x1cb5c415;
 const SCHEDULED: i64 = 3;
+const CLOUD: i64 = 0;
 
 fn words(parts: &[u32]) -> Bytes {
     parts.iter().flat_map(|x| x.to_le_bytes()).collect()
@@ -31,6 +32,28 @@ fn input_chat(id: i64) -> Bytes {
 }
 fn updates() -> Bytes {
     words(&[0x74ae4240, VECTOR, 0, VECTOR, 0, VECTOR, 0, 7200, 0])
+}
+fn delivered_updates(scheduled_id: u32, cloud_id: u32) -> Bytes {
+    let peer = [words(&[0x59511722]), long(31)].concat();
+    let new_message = [
+        words(&[0x1f2b0afd, 0xf901a47e, (1 << 1) | (1 << 18), 0, cloud_id]),
+        peer.clone(),
+        words(&[7201]),
+        b"\x05later\x00\x00".to_vec(),
+        words(&[11, 1]),
+    ];
+    let delete_scheduled = [
+        words(&[0xf2a71983, 1]),
+        peer,
+        words(&[VECTOR, 1, scheduled_id, VECTOR, 1, cloud_id]),
+    ];
+    [
+        words(&[0x74ae4240, VECTOR, 2]),
+        new_message.concat(),
+        delete_scheduled.concat(),
+        words(&[VECTOR, 0, VECTOR, 0, 7201, 0]),
+    ]
+    .concat()
 }
 fn peers() -> Value {
     json!([
@@ -94,6 +117,59 @@ fn send_now_keeps_the_given_order_for_each_peer_kind_and_reports_refusals() {
             send(input_channel(51), &[8]),
             send(input_user(31), &[4]),
         ] }),
+    );
+}
+
+#[test]
+fn send_now_replays_the_cloud_row_and_scheduled_delete_mapping() {
+    let scheduled = user(7);
+    let delivered = json!([[0, 31], CLOUD, 70]);
+    let same_peer_scheduled = user(70);
+    let other_peer_scheduled = id(1, 41, 7);
+    let same_peer_cloud = json!([[0, 31], CLOUD, 7]);
+    let ids = json!([
+        scheduled,
+        delivered,
+        same_peer_scheduled,
+        other_peer_scheduled,
+        same_peer_cloud,
+    ]);
+    check(
+        json!({
+            (SEND): [delivered_updates(7, 70)],
+            "updates.getDifference": [words(&[0x5d75a138, 7200, 0])],
+            "help.test": vec![words(&[0x997275b5]); 4],
+        }),
+        json!([
+            ["startSync", [0, 31], 10, 7200],
+            ["message", scheduled, null],
+            ["message", same_peer_scheduled, null],
+            ["message", other_peer_scheduled, null],
+            ["message", same_peer_cloud, null],
+            ["rows", ids],
+            ["sendNow", [scheduled]],
+            ["sentIds"],
+            ["rows", ids],
+        ]),
+        json!([
+            [
+                ["later", 107, false],
+                null,
+                ["later", 170, false],
+                ["later", 107, false],
+                ["later", 107, false],
+            ],
+            true,
+            [[delivered]],
+            [
+                null,
+                ["later", 7201, true],
+                ["later", 170, false],
+                ["later", 107, false],
+                ["later", 107, false],
+            ],
+        ]),
+        json!({ (SEND): [send(input_user(31), &[7])] }),
     );
 }
 

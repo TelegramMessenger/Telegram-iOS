@@ -18,6 +18,10 @@ fn request(name: &str, target: Value, resource: Option<&str>, number: u64) -> Va
     json!(["request", name, target, resource, number])
 }
 
+fn lifecycle_request(name: &str, target: Value, number: u64) -> Value {
+    json!(["requestLifecycle", name, target, null, number])
+}
+
 fn fill(range: std::ops::Range<u64>, target: Value) -> Vec<Value> {
     range
         .map(|i| request(&format!("r{i}"), target.clone(), None, i))
@@ -30,6 +34,10 @@ fn wait(count: usize) -> Value {
 
 fn settle() -> Value {
     json!(["settle"])
+}
+
+fn drain() -> Value {
+    json!(["drain"])
 }
 
 fn sent() -> Value {
@@ -196,6 +204,129 @@ fn nothing_is_sent_while_no_worker_can_be_had() {
         json!(["events"]),
     ]);
     assert_eq!(trace, vec![json!([]), json!([])]);
+}
+
+#[test]
+fn idle_timers_arm_on_completion_and_cancellation_and_dispose_on_reuse_and_release() {
+    let trace = run(vec![
+        json!(["ownManager", true]),
+        lifecycle_request("idle", main_dc(2), 1),
+        lifecycle_request("cancel", main_dc(3), 2),
+        lifecycle_request("busy", main_dc(4), 3),
+        drain(),
+        json!(["idleTimers"]),
+        reply(0),
+        json!(["idleTimers"]),
+        json!(["dispose", "cancel"]),
+        json!(["idleTimers"]),
+        lifecycle_request("warm", main_dc(2), 4),
+        json!(["idleTimers"]),
+        json!(["fail", 3, 400, "FILE_PART_INVALID"]),
+        json!(["idleTimers"]),
+        json!(["release"]),
+        drain(),
+        json!(["idleTimers"]),
+        reply(1),
+        json!(["fail", 2, 400, "LATE_FAILURE"]),
+        drain(),
+        sent(),
+        json!(["acquisitions"]),
+        json!(["disposed"]),
+        json!(["events"]),
+    ]);
+    assert_eq!(
+        trace,
+        vec![
+            json!({"active": [], "disposed": []}),
+            json!({"active": [0], "disposed": [false]}),
+            json!({"active": [0, 1], "disposed": [false, false]}),
+            json!({"active": [1], "disposed": [true, false]}),
+            json!({"active": [1, 2], "disposed": [true, false, false]}),
+            json!({"active": null, "disposed": [true, true, true]}),
+            json!([1, 2, 3, 4]),
+            json!(["dc2", "dc3", "dc4"]),
+            json!([1, 2]),
+            json!([
+                ["value", "idle", true],
+                ["completed", "idle"],
+                ["error", "warm", 400, "FILE_PART_INVALID"]
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn canceled_requests_stay_silent_while_a_false_reply_still_completes() {
+    let mut actions = vec![json!(["ownManager", true])];
+    actions.extend(fill(0..11, main_dc(2)));
+    actions.extend([
+        lifecycle_request("canceled", main_dc(2), 11),
+        lifecycle_request("neverSent", main_dc(2), 12),
+        lifecycle_request("live", main_dc(2), 13),
+        drain(),
+        sent(),
+        json!(["dispose", "neverSent"]),
+        drain(),
+        sent(),
+        json!(["dispose", "canceled"]),
+        drain(),
+        sent(),
+        json!(["disposed"]),
+        reply(11),
+        json!(["fail", 11, 400, "LATE_FAILURE"]),
+        json!(["reply", 12, 0xbc799737u32.to_le_bytes()]),
+        drain(),
+        sent(),
+        json!(["disposed"]),
+        json!(["events"]),
+    ]);
+    let mut expected = numbers(0..12);
+    expected.push(13);
+    assert_eq!(
+        run(actions),
+        vec![
+            json!(numbers(0..12)),
+            json!(numbers(0..12)),
+            json!(expected),
+            json!([11]),
+            json!(expected),
+            json!([11]),
+            json!([["value", "live", false], ["completed", "live"]]),
+        ]
+    );
+}
+
+#[test]
+fn disposing_a_request_with_no_worker_leaves_a_live_target_free_to_complete() {
+    let trace = run(vec![
+        json!(["ownManager", true, ["dc3"]]),
+        lifecycle_request("blocked", main_dc(2), 1),
+        drain(),
+        json!(["acquisitions"]),
+        sent(),
+        json!(["events"]),
+        json!(["dispose", "blocked"]),
+        lifecycle_request("live", main_dc(3), 2),
+        drain(),
+        reply(0),
+        drain(),
+        json!(["acquisitions"]),
+        sent(),
+        json!(["disposed"]),
+        json!(["events"]),
+    ]);
+    assert_eq!(
+        trace,
+        vec![
+            json!(["dc2"]),
+            json!([]),
+            json!([]),
+            json!(["dc3"]),
+            json!([2]),
+            json!([]),
+            json!([["value", "live", true], ["completed", "live"]]),
+        ]
+    );
 }
 
 #[test]

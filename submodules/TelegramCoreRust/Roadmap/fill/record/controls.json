@@ -1,0 +1,66 @@
+{
+  "unchanged": [
+    0,
+    "208b3876f6b1a7b6ab8a2c08a37a8e158ec57accf87d960d8c5433b454d1945a"
+  ],
+  "missing-first": [
+    101,
+    "84c28119b06e9ab2f3798533e720795e5d2a2e6f2608595914fce932bb3df08e"
+  ],
+  "lost-anchors": [
+    101,
+    "2bd734da46a114e6880d76d3f7b534fb55d3e4331c8d11f5696927f35f973576"
+  ],
+  "early-second": [
+    101,
+    "bf5cf123aaf39c0f97265b1cfe901329416a64b1ee794d244d4bddc0119b7792"
+  ],
+  "no-pause": [
+    101,
+    "e37b163850d3682e57fcae2cfb47c7d56b211924ff2dc5b74e3122aa3702d630"
+  ],
+  "wrong-delay": [
+    101,
+    "b85d325a007219ca680785b516d00b5c35bc459a2f4ac6345eee21a588dc120d"
+  ],
+  "duplicate-request": [
+    101,
+    "2bbec19b43fd0afdcf461414bf0438962a66cc0a85b08cc6e2e55ea11876f486"
+  ],
+  "timer-retained": [
+    101,
+    "3e6cbd168b5892e4c1e3c58545c519fcfb01fcda86b1d006fb9bbef858c6711f"
+  ],
+  "first-repeated": [
+    101,
+    "14fc131b7e23fd365a1eb80bcc85e7dae60c9f91025c92444ebb455074f7d7e5"
+  ],
+  "before-release": [
+    101,
+    "98c055dc6d3a2a3452675659808ee2d307fcfa0ffcd14b738a8396e2e75b3a33"
+  ],
+  "missing-second": [
+    101,
+    "5ee2e89a197e2053ed45bcf8b45b7906d6d6a8965a328bd7942b2974928e7f93"
+  ],
+  "still-open": [
+    101,
+    "5f76555e2bc7ee986c12b9d44c17148db38f5d123a098bc24d006a7d46961d39"
+  ],
+  "late-first": [
+    101,
+    "b28a36b9ff4d36cda5eba0dcac685c27cc0baa78529ad9849f77f9e7aa880380"
+  ],
+  "late-second": [
+    101,
+    "134b095501227a0a43770712cbb4710a7e513fff679d58dc416186f7fbc14c5a"
+  ],
+  "wrong-anchor": [
+    101,
+    "b02caffafa40d286d2ea21abc75c33b888dd0624f0d075ae767548e6406a5acf"
+  ],
+  "missing-retry": [
+    101,
+    "94b50b8a4bbb1b32b01e32cfe6d22bad0fdde0418783b90f92c29e3fb09291bf"
+  ]
+}

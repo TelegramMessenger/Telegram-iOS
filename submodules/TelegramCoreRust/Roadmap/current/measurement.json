@@ -1,0 +1,588 @@
+{
+  "binary_sha256": {
+    "linked": "2455d67a50d4075b514d24a46506f3f1c08d07554279b8c5b073b236a8e2dd8f",
+    "simulator": "1b6b7b5182861190b6cbb9304bfd7c7d1796880abea9bd154f62ee79334832c9"
+  },
+  "combined": {
+    "generated_files": 43,
+    "omitted": [
+      "ApiUtils/EncryptedMediaResource.swift",
+      "MacOS/GroupReturnAndLeft.swift",
+      "State/Sync/DifferenceOutcome.swift",
+      "SyncCore/SyncCore_TelegramMediaResource.swift",
+      "TelegramEngine/Messages/FeedHistory.swift",
+      "TelegramEngine/Peers/OpaqueChatState.swift",
+      "TelegramEngine/Stickers/InlineStickers.swift",
+      "TelegramEngine/Utils/TempBox.swift",
+      "Utils/StringFormat.swift"
+    ],
+    "sha256": "4b6a6e09ac408776a0d151daf56ba5f72f6130daa2510e5dbf046b02c0ff61e3",
+    "summary": {
+      "coverage_percent": 98.9822,
+      "covered": 201495,
+      "instrumented": 203567,
+      "instrumented_files": 856,
+      "source_files": 865,
+      "uncovered": 2072
+    },
+    "untrusted_counters": [
+      {
+        "counter": "18446744073709551601",
+        "line": 107,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift"
+      },
+      {
+        "counter": "18446744073709551601",
+        "line": 108,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift"
+      },
+      {
+        "counter": "18446744073709551601",
+        "line": 109,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift"
+      },
+      {
+        "counter": "18446744073709551580",
+        "line": 158,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551580",
+        "line": 159,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551580",
+        "line": 160,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709550458",
+        "line": 41,
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709550458",
+        "line": 42,
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709551466",
+        "line": 59,
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709551466",
+        "line": 60,
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709551613",
+        "line": 158,
+        "profile": "traps.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551613",
+        "line": 159,
+        "profile": "traps.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551613",
+        "line": 160,
+        "profile": "traps.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      }
+    ]
+  },
+  "diagnostic_only": true,
+  "ordinary": {
+    "generated_files": 43,
+    "omitted": [
+      "ApiUtils/EncryptedMediaResource.swift",
+      "MacOS/GroupReturnAndLeft.swift",
+      "State/Sync/DifferenceOutcome.swift",
+      "SyncCore/SyncCore_TelegramMediaResource.swift",
+      "TelegramEngine/Messages/FeedHistory.swift",
+      "TelegramEngine/Peers/OpaqueChatState.swift",
+      "TelegramEngine/Stickers/InlineStickers.swift",
+      "TelegramEngine/Utils/TempBox.swift",
+      "Utils/StringFormat.swift"
+    ],
+    "sha256": "ad512ad4851db27e66900c2e320002c5e8f6f939e18a6e382d1a480f4b8bee13",
+    "summary": {
+      "coverage_percent": 98.7125,
+      "covered": 200946,
+      "instrumented": 203567,
+      "instrumented_files": 856,
+      "source_files": 865,
+      "uncovered": 2621
+    },
+    "untrusted_counters": [
+      {
+        "counter": "18446744073709551601",
+        "line": 107,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift"
+      },
+      {
+        "counter": "18446744073709551601",
+        "line": 108,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift"
+      },
+      {
+        "counter": "18446744073709551601",
+        "line": 109,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/Database.swift"
+      },
+      {
+        "counter": "18446744073709551580",
+        "line": 158,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551580",
+        "line": 159,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709551580",
+        "line": 160,
+        "profile": "ordinary.lcov",
+        "source": "Postbox/Sources/SqliteValueBox.swift"
+      },
+      {
+        "counter": "18446744073709550458",
+        "line": 41,
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709550458",
+        "line": 42,
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709551466",
+        "line": 59,
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709551466",
+        "line": 60,
+        "profile": "ordinary.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      }
+    ]
+  },
+  "phases": {
+    "debug": {
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "--no-fail-fast",
+        "--",
+        "--test-threads=2"
+      ],
+      "empty": [],
+      "exit": 0,
+      "log_sha256": "64ca7bffd778587f2dfd55a2c26c3fb2fa2de23ada8d7ea91e45a8a85778644f",
+      "profiles": 0
+    },
+    "debug-replay": {
+      "command": [
+        "python3",
+        "-B",
+        "run.py"
+      ],
+      "empty": [],
+      "exit": 0,
+      "log_sha256": "535f364507cfa638dca9a93c0e968cea9ba705362099004d2a4c7c74384945dd",
+      "profiles": 0
+    },
+    "idle": {
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "--no-fail-fast",
+        "--features",
+        "linked",
+        "--test",
+        "linked",
+        "--",
+        "--exact",
+        "netmore_manager::idle_worker_expires_while_a_busy_target_retains_its_worker"
+      ],
+      "empty": [],
+      "exit": 0,
+      "log_sha256": "70c9eaa403c5390cc9c8be97773a1d496d72bfba53408dd9529770f3a58bcac1",
+      "profiles": 1
+    },
+    "ordinary": {
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "--no-fail-fast",
+        "--features",
+        "linked",
+        "--test",
+        "linked",
+        "--test",
+        "composer",
+        "--test",
+        "reply_record",
+        "--test",
+        "secret_state",
+        "--test",
+        "suggested_post",
+        "--test",
+        "transcription",
+        "--",
+        "--test-threads=5",
+        "--skip",
+        "_traps::",
+        "--skip",
+        "netmore_manager::idle_worker_expires_while_a_busy_target_retains_its_worker"
+      ],
+      "empty": [
+        "tmp3l7l7uzc-52343.profraw",
+        "tmpa8dzovi7-52362.profraw"
+      ],
+      "exit": 101,
+      "log_sha256": "da6a860861e524a223b52960f9bd01e14da1bbc7e27030dfcc327f5895ce1a0e",
+      "profiles": 5180
+    },
+    "range-traps": {
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "--no-fail-fast",
+        "--features",
+        "linked",
+        "--test",
+        "linked",
+        "--",
+        "--show-output",
+        "--test-threads=1",
+        "laste_crash::"
+      ],
+      "empty": [
+        "tmpiv8r1cgq-75686.profraw",
+        "tmpz1yhfibx-75664.profraw"
+      ],
+      "exit": 0,
+      "log_sha256": "f6698fc764df562e75d209fa47c9e21f6539da809b78840f143fbb4a862dbd91",
+      "profiles": 4
+    },
+    "release": {
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "--no-fail-fast",
+        "--release",
+        "--",
+        "--test-threads=2"
+      ],
+      "empty": [],
+      "exit": 0,
+      "log_sha256": "6cea8c1b6b8b5e76e8dd026e77e00b4ef93e550e2a73a0abf23bcd3a6066221b",
+      "profiles": 0
+    },
+    "release-replay": {
+      "command": [
+        "python3",
+        "-B",
+        "run.py",
+        "--release"
+      ],
+      "empty": [],
+      "exit": 0,
+      "log_sha256": "6af325f1fb91b53e1c343fe5d4fd48988d61d97e542726b26407b9a842ee6d06",
+      "profiles": 0
+    },
+    "stress-1": {
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "--no-fail-fast",
+        "--features",
+        "linked",
+        "--test",
+        "linked",
+        "--",
+        "--test-threads=8",
+        "--exact",
+        "core_chan::a_channel_photo_post_commits_while_its_inline_thumbnail_write_is_held",
+        "core_chan::a_channel_without_an_access_hash_is_never_requested",
+        "core_chan::a_failed_reset_is_repeated_with_the_same_request",
+        "core_chan::a_photo_post_in_a_channel_difference_keeps_its_inline_thumbnail",
+        "core_chan::a_push_commit_that_needs_the_channel_polled_asks_for_its_difference",
+        "core_chan::a_push_for_an_unstored_channel_asks_its_difference_from_pts_one",
+        "core_chan::a_pushed_too_long_channel_is_asked_for_its_difference_from_the_stored_pts",
+        "core_chan::a_reset_that_excludes_the_channel_drops_its_record_without_moving_it",
+        "core_chan::a_too_long_channel_answer_moves_to_the_dialog_pts_and_holes_below_the_top",
+        "core_chan::an_answer_for_a_channel_state_that_moved_meanwhile_is_refused_and_asked_again",
+        "core_chan::an_empty_channel_difference_reports_its_timeout_and_stores_nothing",
+        "core_chan::an_invalid_channel_difference_leaves_the_channel_where_it_was",
+        "core_chan::an_owed_reset_is_asked_at_launch_and_its_answer_settles_the_record",
+        "core_chan::channel_lookup_before_replay_hashless_peer_fetches_from_one",
+        "core_chan::channel_lookup_before_replay_hashless_peer_without_pushed_chat_sends_nothing",
+        "core_chan::channel_lookup_before_replay_missing_peer_fetches_from_one",
+        "core_chan::channel_lookup_before_replay_missing_peer_without_pushed_chat_sends_nothing",
+        "core_chan::channel_lookup_before_replay_usable_peer_fetches_from_one",
+        "core_chan::channel_lookup_before_replay_usable_peer_without_pushed_chat_fetches_from_one",
+        "core_chan::pushed_reactions_of_an_edited_post_survive_its_newest_edit",
+        "r5_review::a_cloud_resource_without_a_file_location_revalidates_instead_of_downloading",
+        "r5_review::a_promoted_chat_list_entry_that_is_a_hole_is_dropped",
+        "r5_review::a_thread_revalidation_answered_before_release_does_not_publish_after_it",
+        "r5_review::an_encrypted_pre_upload_of_the_same_file_fails_the_cloud_upload_of_image_and_document",
+        "r5_review::autoremove_timeout_is_sent_for_a_user_in_another_namespace_but_nothing_is_cached",
+        "r5_review::editing_a_cloud_message_with_a_secretly_pre_uploaded_document_sends_the_text_without_media",
+        "r5_review::request_events_arriving_while_the_update_manager_is_torn_down_are_ignored",
+        "story_more_lists::a_cached_profile_list_shows_pins_in_their_order_then_newest_first",
+        "story_more_lists::a_hashtag_search_applies_updates_that_arrive_while_its_page_loads",
+        "story_more_lists::a_list_collects_the_custom_emoji_files_its_stories_use",
+        "story_more_lists::a_media_area_search_sends_the_area_and_applies_later_updates",
+        "story_more_lists::a_reaction_during_a_cached_profile_refresh_restarts_only_the_in_flight_request",
+        "story_more_lists::a_repeated_load_more_asks_once_and_an_unknown_peer_asks_nothing",
+        "story_more_lists::adding_to_a_folder_tags_the_listed_and_the_stored_story",
+        "story_more_lists::folder_requests_report_refusals_and_replace_an_album_with_the_same_id",
+        "story_more_lists::folders_cached_earlier_survive_a_failed_folder_request_and_duplicate_cache_rows_collapse",
+        "story_more_lists::update_reads_deliver_the_story_before_completion_on_either_side_of_subscription",
+        "z4b_release::reaction_accepted_before_account_release_is_finished_once_the_state_queue_frees",
+        "z4b_release::released_bot_preview_list_never_requests_its_language",
+        "z4b_release::released_story_list_caches_the_new_folder_without_calling_back",
+        "z4b_release::releasing_during_the_feed_commit_cancels_only_the_queued_page",
+        "z4b_release::subscriptions_released_while_saving_still_keep_the_saved_state"
+      ],
+      "empty": [],
+      "exit": 0,
+      "log_sha256": "a3a916cf086ae8009a92d618d1cbbc7c8ab6db319ed27abb17424f6d667bb60b",
+      "profiles": 47
+    },
+    "stress-2": {
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "--no-fail-fast",
+        "--features",
+        "linked",
+        "--test",
+        "linked",
+        "--",
+        "--test-threads=8",
+        "--exact",
+        "core_chan::a_channel_photo_post_commits_while_its_inline_thumbnail_write_is_held",
+        "core_chan::a_channel_without_an_access_hash_is_never_requested",
+        "core_chan::a_failed_reset_is_repeated_with_the_same_request",
+        "core_chan::a_photo_post_in_a_channel_difference_keeps_its_inline_thumbnail",
+        "core_chan::a_push_commit_that_needs_the_channel_polled_asks_for_its_difference",
+        "core_chan::a_push_for_an_unstored_channel_asks_its_difference_from_pts_one",
+        "core_chan::a_pushed_too_long_channel_is_asked_for_its_difference_from_the_stored_pts",
+        "core_chan::a_reset_that_excludes_the_channel_drops_its_record_without_moving_it",
+        "core_chan::a_too_long_channel_answer_moves_to_the_dialog_pts_and_holes_below_the_top",
+        "core_chan::an_answer_for_a_channel_state_that_moved_meanwhile_is_refused_and_asked_again",
+        "core_chan::an_empty_channel_difference_reports_its_timeout_and_stores_nothing",
+        "core_chan::an_invalid_channel_difference_leaves_the_channel_where_it_was",
+        "core_chan::an_owed_reset_is_asked_at_launch_and_its_answer_settles_the_record",
+        "core_chan::channel_lookup_before_replay_hashless_peer_fetches_from_one",
+        "core_chan::channel_lookup_before_replay_hashless_peer_without_pushed_chat_sends_nothing",
+        "core_chan::channel_lookup_before_replay_missing_peer_fetches_from_one",
+        "core_chan::channel_lookup_before_replay_missing_peer_without_pushed_chat_sends_nothing",
+        "core_chan::channel_lookup_before_replay_usable_peer_fetches_from_one",
+        "core_chan::channel_lookup_before_replay_usable_peer_without_pushed_chat_fetches_from_one",
+        "core_chan::pushed_reactions_of_an_edited_post_survive_its_newest_edit",
+        "r5_review::a_cloud_resource_without_a_file_location_revalidates_instead_of_downloading",
+        "r5_review::a_promoted_chat_list_entry_that_is_a_hole_is_dropped",
+        "r5_review::a_thread_revalidation_answered_before_release_does_not_publish_after_it",
+        "r5_review::an_encrypted_pre_upload_of_the_same_file_fails_the_cloud_upload_of_image_and_document",
+        "r5_review::autoremove_timeout_is_sent_for_a_user_in_another_namespace_but_nothing_is_cached",
+        "r5_review::editing_a_cloud_message_with_a_secretly_pre_uploaded_document_sends_the_text_without_media",
+        "r5_review::request_events_arriving_while_the_update_manager_is_torn_down_are_ignored",
+        "story_more_lists::a_cached_profile_list_shows_pins_in_their_order_then_newest_first",
+        "story_more_lists::a_hashtag_search_applies_updates_that_arrive_while_its_page_loads",
+        "story_more_lists::a_list_collects_the_custom_emoji_files_its_stories_use",
+        "story_more_lists::a_media_area_search_sends_the_area_and_applies_later_updates",
+        "story_more_lists::a_reaction_during_a_cached_profile_refresh_restarts_only_the_in_flight_request",
+        "story_more_lists::a_repeated_load_more_asks_once_and_an_unknown_peer_asks_nothing",
+        "story_more_lists::adding_to_a_folder_tags_the_listed_and_the_stored_story",
+        "story_more_lists::folder_requests_report_refusals_and_replace_an_album_with_the_same_id",
+        "story_more_lists::folders_cached_earlier_survive_a_failed_folder_request_and_duplicate_cache_rows_collapse",
+        "story_more_lists::update_reads_deliver_the_story_before_completion_on_either_side_of_subscription",
+        "z4b_release::reaction_accepted_before_account_release_is_finished_once_the_state_queue_frees",
+        "z4b_release::released_bot_preview_list_never_requests_its_language",
+        "z4b_release::released_story_list_caches_the_new_folder_without_calling_back",
+        "z4b_release::releasing_during_the_feed_commit_cancels_only_the_queued_page",
+        "z4b_release::subscriptions_released_while_saving_still_keep_the_saved_state"
+      ],
+      "empty": [],
+      "exit": 0,
+      "log_sha256": "05456b3152550e53a5371e85cc4035be10e9de3ed1449d16e1ca846065b542c1",
+      "profiles": 47
+    },
+    "stress-3": {
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "--no-fail-fast",
+        "--features",
+        "linked",
+        "--test",
+        "linked",
+        "--",
+        "--test-threads=8",
+        "--exact",
+        "core_chan::a_channel_photo_post_commits_while_its_inline_thumbnail_write_is_held",
+        "core_chan::a_channel_without_an_access_hash_is_never_requested",
+        "core_chan::a_failed_reset_is_repeated_with_the_same_request",
+        "core_chan::a_photo_post_in_a_channel_difference_keeps_its_inline_thumbnail",
+        "core_chan::a_push_commit_that_needs_the_channel_polled_asks_for_its_difference",
+        "core_chan::a_push_for_an_unstored_channel_asks_its_difference_from_pts_one",
+        "core_chan::a_pushed_too_long_channel_is_asked_for_its_difference_from_the_stored_pts",
+        "core_chan::a_reset_that_excludes_the_channel_drops_its_record_without_moving_it",
+        "core_chan::a_too_long_channel_answer_moves_to_the_dialog_pts_and_holes_below_the_top",
+        "core_chan::an_answer_for_a_channel_state_that_moved_meanwhile_is_refused_and_asked_again",
+        "core_chan::an_empty_channel_difference_reports_its_timeout_and_stores_nothing",
+        "core_chan::an_invalid_channel_difference_leaves_the_channel_where_it_was",
+        "core_chan::an_owed_reset_is_asked_at_launch_and_its_answer_settles_the_record",
+        "core_chan::channel_lookup_before_replay_hashless_peer_fetches_from_one",
+        "core_chan::channel_lookup_before_replay_hashless_peer_without_pushed_chat_sends_nothing",
+        "core_chan::channel_lookup_before_replay_missing_peer_fetches_from_one",
+        "core_chan::channel_lookup_before_replay_missing_peer_without_pushed_chat_sends_nothing",
+        "core_chan::channel_lookup_before_replay_usable_peer_fetches_from_one",
+        "core_chan::channel_lookup_before_replay_usable_peer_without_pushed_chat_fetches_from_one",
+        "core_chan::pushed_reactions_of_an_edited_post_survive_its_newest_edit",
+        "r5_review::a_cloud_resource_without_a_file_location_revalidates_instead_of_downloading",
+        "r5_review::a_promoted_chat_list_entry_that_is_a_hole_is_dropped",
+        "r5_review::a_thread_revalidation_answered_before_release_does_not_publish_after_it",
+        "r5_review::an_encrypted_pre_upload_of_the_same_file_fails_the_cloud_upload_of_image_and_document",
+        "r5_review::autoremove_timeout_is_sent_for_a_user_in_another_namespace_but_nothing_is_cached",
+        "r5_review::editing_a_cloud_message_with_a_secretly_pre_uploaded_document_sends_the_text_without_media",
+        "r5_review::request_events_arriving_while_the_update_manager_is_torn_down_are_ignored",
+        "story_more_lists::a_cached_profile_list_shows_pins_in_their_order_then_newest_first",
+        "story_more_lists::a_hashtag_search_applies_updates_that_arrive_while_its_page_loads",
+        "story_more_lists::a_list_collects_the_custom_emoji_files_its_stories_use",
+        "story_more_lists::a_media_area_search_sends_the_area_and_applies_later_updates",
+        "story_more_lists::a_reaction_during_a_cached_profile_refresh_restarts_only_the_in_flight_request",
+        "story_more_lists::a_repeated_load_more_asks_once_and_an_unknown_peer_asks_nothing",
+        "story_more_lists::adding_to_a_folder_tags_the_listed_and_the_stored_story",
+        "story_more_lists::folder_requests_report_refusals_and_replace_an_album_with_the_same_id",
+        "story_more_lists::folders_cached_earlier_survive_a_failed_folder_request_and_duplicate_cache_rows_collapse",
+        "story_more_lists::update_reads_deliver_the_story_before_completion_on_either_side_of_subscription",
+        "z4b_release::reaction_accepted_before_account_release_is_finished_once_the_state_queue_frees",
+        "z4b_release::released_bot_preview_list_never_requests_its_language",
+        "z4b_release::released_story_list_caches_the_new_folder_without_calling_back",
+        "z4b_release::releasing_during_the_feed_commit_cancels_only_the_queued_page",
+        "z4b_release::subscriptions_released_while_saving_still_keep_the_saved_state"
+      ],
+      "empty": [],
+      "exit": 0,
+      "log_sha256": "00ff497d5b0c3e647ced2babf96eacd637b37be2b913595e37ff7e3ebc34211a",
+      "profiles": 47
+    },
+    "traps": {
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "--no-fail-fast",
+        "--features",
+        "linked",
+        "--test",
+        "linked",
+        "--",
+        "--test-threads=1",
+        "_traps::"
+      ],
+      "empty": [],
+      "exit": 0,
+      "log_sha256": "b10c16e99a26ffd9b0c7e3dab9af0c971b39a4e8e58f58b9b4f422cd4b9ed4c2",
+      "profiles": 322
+    }
+  },
+  "schema_sha256": "dc43c49f3e655f7d29bf1e5392419c82f2b4aeb3d398608d1c2e275d4d645052",
+  "simulator": {
+    "generated_files": 43,
+    "omitted": [
+      "ApiUtils/EncryptedMediaResource.swift",
+      "MacOS/GroupReturnAndLeft.swift",
+      "State/Sync/DifferenceOutcome.swift",
+      "SyncCore/SyncCore_TelegramMediaResource.swift",
+      "TelegramEngine/Messages/AudioFileTranscription.swift",
+      "TelegramEngine/Messages/FeedHistory.swift",
+      "TelegramEngine/Peers/OpaqueChatState.swift",
+      "TelegramEngine/Stickers/InlineStickers.swift",
+      "TelegramEngine/Utils/TempBox.swift",
+      "Utils/StringFormat.swift"
+    ],
+    "sha256": "619ad630eee4c0b76683b5023c868917fb87aee5e40ed6aa944dcefb3221afaf",
+    "summary": {
+      "coverage_percent": 4.3771,
+      "covered": 8907,
+      "instrumented": 203492,
+      "instrumented_files": 855,
+      "source_files": 865,
+      "uncovered": 194585
+    },
+    "untrusted_counters": [
+      {
+        "counter": "18446744073709551615",
+        "line": 41,
+        "profile": "ios.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 42,
+        "profile": "ios.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 59,
+        "profile": "ios.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      },
+      {
+        "counter": "18446744073709551615",
+        "line": 60,
+        "profile": "ios.lcov",
+        "source": "SSignalKit/SwiftSignalKit2/Source/Bag.swift"
+      }
+    ]
+  }
+}

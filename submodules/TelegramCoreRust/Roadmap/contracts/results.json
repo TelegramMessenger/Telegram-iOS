@@ -1,0 +1,299 @@
+{
+  "inputs": "61a26e8852d8596b8e390083fafcbc2e69d05d7a920221e1825bd537e2dc17ac",
+  "changes": "3617c46b1454d7448d0bab60dd2a2276f094e6cd2331e01187bf856271f4a77b",
+  "runs": {
+    "serial": {
+      "exit": 0,
+      "log": "95b5afa38f772dd6ce4350ea9081ac3028ba77f45d87f3e395f620e5e7aaf94a",
+      "tests": {
+        "folders::updated_filters_restore_the_latest_title_only_after_both_hide_owners_dispose": "ok",
+        "msgmore_scheduled::send_now_replays_the_cloud_row_and_scheduled_delete_mapping": "ok",
+        "pending_send_updates::ordinary_edit_applies_once_and_refusal_keeps_server_version": "ok",
+        "pins::nonempty_pin_reply_pins_target_in_public_message_view": "ok",
+        "pins::nonempty_unpin_reply_clears_target_in_public_message_view": "ok",
+        "statemore_drafts::a_chat_interface_clear_rejects_an_equal_fetched_draft": "ok",
+        "statemore_drafts::a_topic_interface_clear_rejects_an_equal_fetched_draft": "ok"
+      }
+    },
+    "parallel": {
+      "exit": 0,
+      "log": "ce672badcd3c4dff7df9306821f74ef65407dcf22762264a52dbe456d8325ce7",
+      "tests": {
+        "pins::nonempty_pin_reply_pins_target_in_public_message_view": "ok",
+        "msgmore_scheduled::send_now_replays_the_cloud_row_and_scheduled_delete_mapping": "ok",
+        "pins::nonempty_unpin_reply_clears_target_in_public_message_view": "ok",
+        "pending_send_updates::ordinary_edit_applies_once_and_refusal_keeps_server_version": "ok",
+        "folders::updated_filters_restore_the_latest_title_only_after_both_hide_owners_dispose": "ok",
+        "statemore_drafts::a_topic_interface_clear_rejects_an_equal_fetched_draft": "ok",
+        "statemore_drafts::a_chat_interface_clear_rejects_an_equal_fetched_draft": "ok"
+      }
+    },
+    "repeat": {
+      "exit": 0,
+      "log": "5075531c5c2b690b1462695ddcd93ab28fb7202ae7a7c2870e61b4552c368e6f",
+      "tests": {
+        "pins::nonempty_pin_reply_pins_target_in_public_message_view": "ok",
+        "pins::nonempty_unpin_reply_clears_target_in_public_message_view": "ok",
+        "pending_send_updates::ordinary_edit_applies_once_and_refusal_keeps_server_version": "ok",
+        "msgmore_scheduled::send_now_replays_the_cloud_row_and_scheduled_delete_mapping": "ok",
+        "folders::updated_filters_restore_the_latest_title_only_after_both_hide_owners_dispose": "ok",
+        "statemore_drafts::a_topic_interface_clear_rejects_an_equal_fetched_draft": "ok",
+        "statemore_drafts::a_chat_interface_clear_rejects_an_equal_fetched_draft": "ok"
+      }
+    },
+    "neighbors": {
+      "exit": 0,
+      "log": "4673bbe85ac33b41e3b9de429986165958513e1363644cb9566329ffb6cea35f",
+      "tests": {
+        "folders::featured_codec_migrates_legacy_titles_and_normalizes_seen_flags": "ok",
+        "folders::polling_stores_raw_membership_and_hiding_clears_only_the_targeted_folder": "ok",
+        "folders::listing_imports_groups_and_link_edits_distinguish_omitted_and_empty_fields": "ok",
+        "folders::featured_refresh_preserves_seen_state_and_only_the_legacy_fetch_clears_on_error": "ok",
+        "folders::exports_persist_remote_titles_and_keep_secret_peers_local_to_the_wire": "ok",
+        "folders::postbox_filter_edits_prune_obsolete_updates_without_changing_remote_filters": "ok",
+        "folders::typed_titles_migrate_legacy_text_and_keep_required_peer_lists": "ok",
+        "folders::regular_shared_default_and_deleted_filters_have_distinct_remote_shapes": "ok",
+        "folders::synchronization_tracks_acknowledged_edits_and_retries_only_the_failed_change": "ok",
+        "msgmore_scheduled::queued_immediate_sends_go_one_at_a_time_per_peer_and_delete_even_after_refusal": "ok",
+        "msgmore_scheduled::send_now_keeps_the_given_order_for_each_peer_kind_and_reports_refusals": "ok",
+        "pending_send_updates::each_request_outcome_completes_once_in_order": "ok",
+        "msgmore_scheduled::send_now_rejects_mixed_unscheduled_duplicate_and_unaddressable_batches_without_requests": "ok",
+        "pending_send_updates::pending_value_is_published_only_when_a_field_changes": "ok",
+        "msgmore_scheduled::stopping_the_sender_while_a_request_is_unanswered_keeps_the_message_queued": "ok",
+        "pending_send_updates::account_manager_sends_real_edit_requests": "ok",
+        "pins::empty_updates_toggle_only_the_pin_tag_and_combined_updates_leave_the_row_intact": "ok",
+        "pins::missing_cloud_target_keeps_the_scheduled_twin_and_unpin_all_omits_thread_bytes": "ok",
+        "pins::unpin_waits_for_the_final_page_and_clears_other_cloud_threads_but_not_scheduled_rows": "ok",
+        "statemore_drafts::a_fetched_dialog_list_stores_each_chats_composer_style_even_without_a_draft": "ok",
+        "statemore_drafts::a_fetched_draft_replaces_a_local_one_only_when_strictly_newer": "ok",
+        "pins::restricted_or_missing_peers_reject_both_operations_before_transport": "ok",
+        "statemore_drafts::quotes_reply_subjects_suggested_posts_and_rich_content_are_kept": "ok",
+        "statemore_drafts::a_reply_target_peer_comes_from_the_input_peer_or_the_chat": "ok",
+        "pins::group_admins_override_default_bans_and_non_channels_keep_their_tags": "ok"
+      }
+    }
+  },
+  "controls": {
+    "folders::updated_filters_restore_the_latest_title_only_after_both_hide_owners_dispose": {
+      "trace": "f86f5406c88569da389a94e6570bab64022dfe97913dba66ec39181718c7f393",
+      "checks": {
+        "unchanged": {
+          "exit": 0,
+          "accepted": true,
+          "site": null,
+          "log": "28e3a137d881b7899193d0d1935bade0829f90d7fda501e4bf131620588d8e38"
+        },
+        "premature emission": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/folders.rs:28:9",
+          "log": "3cbbe61ea904a2a4a36b8d69274d38ea09d2aa931675c3a437af65e329ddd8e8"
+        },
+        "lost restoration": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/folders.rs:28:9",
+          "log": "32b5f68704a6a0c0731b4fb9de05e35b043eeb9bfe2dcab33ae733659f607b17"
+        },
+        "spurious sync": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/folders.rs:28:9",
+          "log": "3eb992624f14f65298b4794d6ab6c3e44fd63caae8e9fd411c26f41eb4932f37"
+        }
+      }
+    },
+    "msgmore_scheduled::send_now_replays_the_cloud_row_and_scheduled_delete_mapping": {
+      "trace": "bcb7d02ac80f4d526cf32a2027acfcb78986921938db8d6a17b40aa778612fb6",
+      "checks": {
+        "unchanged": {
+          "exit": 0,
+          "accepted": true,
+          "site": null,
+          "log": "619c4ebc2e1d0e66d21e72ffe3e8e57d5a51777a4ba4c7eacb19d3a675b2e99a"
+        },
+        "missing sent event": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/msgmore_scheduled.rs:78:5",
+          "log": "ae6575eebf3f594b72876fec7e826546876d39da9ef2f92c581b79da048c07b8"
+        },
+        "missing cloud row": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/msgmore_scheduled.rs:78:5",
+          "log": "355f2f0733b96cbe5095f9738cf99d3106b01bdf906008fba73f630e0b912e89"
+        },
+        "wrong deletion": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/msgmore_scheduled.rs:78:5",
+          "log": "cf83e543b286e5e62f275256a1298609e46ba997eda78f1e0ab5b5af389069dd"
+        },
+        "lost sibling": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/msgmore_scheduled.rs:78:5",
+          "log": "cc2e20ed0acc6e453df7464ea44cdea88fa30ed5062bc0358d751b6d8af61e9d"
+        }
+      }
+    },
+    "pending_send_updates::ordinary_edit_applies_once_and_refusal_keeps_server_version": {
+      "trace": "9626ad93c68098e28709574cf8ea1b9c0c89a49029f13c506af2b19dd4d034ea",
+      "checks": {
+        "unchanged": {
+          "exit": 0,
+          "accepted": true,
+          "site": null,
+          "log": "a4ca3b85bab4c58a578ba79d1e4b083ba85ca377a1e57e49545d06ec43426f57"
+        },
+        "lost pending text": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/pending_send_updates.rs:272:5",
+          "log": "54f9f141cffd9bfb2756864165ab9f41b07ae1897b74c106ce62fb0882b63312"
+        },
+        "wrong request": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/pending_send_updates.rs:272:5",
+          "log": "6ac1e40ba3c12740562c281972884ba895293644266b3d6b289e0c4605c985cb"
+        },
+        "double application": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/pending_send_updates.rs:272:5",
+          "log": "6c6146d687d1084631d42ad8db58ba1e036af71c82da02a07e93023e74f1f4d6"
+        },
+        "missing entity": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/pending_send_updates.rs:272:5",
+          "log": "78568dbe46e1823b192b5954d0eb60e5b6c6f2c3b11d17ae73f783e4e76304d8"
+        },
+        "refused overwrite": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/pending_send_updates.rs:272:5",
+          "log": "03bcfed70401d18e5f37db9d4b14b9eed9418c08ef1d56e2e41d42d6bfb1000c"
+        }
+      }
+    },
+    "pins::nonempty_pin_reply_pins_target_in_public_message_view": {
+      "trace": "2ec03f25b2c3a500009770afb813f5e74def05566f460be6dc5d14ad80104588",
+      "checks": {
+        "unchanged": {
+          "exit": 0,
+          "accepted": true,
+          "site": null,
+          "log": "4c9d278b9892ca3a53ccb85af36bc6b01f5b4e669a617f3f0ebf791b12debd5e"
+        },
+        "missing public pin": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/pins.rs:40:5",
+          "log": "d90bdf3de75d0a89ce68ece080431f5bb6381d0bb45fadc29aa7b3e9d02e17ed"
+        },
+        "pinned sibling": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/pins.rs:40:5",
+          "log": "eee5f1c660b3c75a8b6549bc2ee7e0fe95531533fa57254cf1073665b0ffe1b6"
+        }
+      }
+    },
+    "pins::nonempty_unpin_reply_clears_target_in_public_message_view": {
+      "trace": "2e3b3f38d265b8adb0c373ce25fa33f5e38f41526b82879c5ebefd73d202e77d",
+      "checks": {
+        "unchanged": {
+          "exit": 0,
+          "accepted": true,
+          "site": null,
+          "log": "e1399541fca00c0192b36056f8d4874e9e40bbfad327eb2d6ba893a0ac4abd8f"
+        },
+        "missing public unpin": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/pins.rs:40:5",
+          "log": "f13f5b4450c744c22b9fd0165ed363eecfe0892958a0c2e345000f0453513885"
+        },
+        "unpinned sibling": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/pins.rs:40:5",
+          "log": "fb494e4b2538f9ea9af2ff9412c84ab69b16c4a1f11939c8d5a8ede81379f86c"
+        }
+      }
+    },
+    "statemore_drafts::a_chat_interface_clear_rejects_an_equal_fetched_draft": {
+      "trace": "37142a793160b4ae3efc22fc26167074de4b6123c2813026d448f616849a4aa3",
+      "checks": {
+        "unchanged": {
+          "exit": 0,
+          "accepted": true,
+          "site": null,
+          "log": "36d389a6599cbd4209d56125a40a97a8c96fe7f6c02a5c8e052e523dc015f277"
+        },
+        "resurrection": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/statemore_drafts.rs:264:5",
+          "log": "c409fe33679eb093012a6679c203f949c03dc2eed90e69f76452acc43c1f22fa"
+        },
+        "lost media": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/statemore_drafts.rs:264:5",
+          "log": "4ffbc540e00fe5c15d5a2991676b8dde73a2a567864a47152ba6c1282057048f"
+        },
+        "missing new draft": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/statemore_drafts.rs:264:5",
+          "log": "75837ee5e07621f1b1e5b6646ab28ac68b0705067614f5431119ba929fd55144"
+        },
+        "missing clear request": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/statemore_drafts.rs:264:5",
+          "log": "071539eb8d336c81ed5bf33a47e1f06f0e28a2767dfa7698fd0297df0b6178e8"
+        }
+      }
+    },
+    "statemore_drafts::a_topic_interface_clear_rejects_an_equal_fetched_draft": {
+      "trace": "52a8aff0766cf6290da6c87fcf2ae067a18022969c03efc0d4cf8589d8390f7d",
+      "checks": {
+        "unchanged": {
+          "exit": 0,
+          "accepted": true,
+          "site": null,
+          "log": "779b28fa2847c7e0aa7b1b3f6930ec4340dab3ad60c0f55dca24db9bd27ed313"
+        },
+        "lost sibling": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/statemore_drafts.rs:264:5",
+          "log": "5ed1e63afd11fa1581a665b67657d9f800240b047242e5ab4ec4eac4438fab3a"
+        },
+        "lost scroll": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/statemore_drafts.rs:264:5",
+          "log": "c94cf4e44cc23ede43616bf8c2b8b2e319d64258c44cc81c86f63cf1ce80ce6e"
+        },
+        "lost bytes": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/statemore_drafts.rs:264:5",
+          "log": "32d7583081c186b625ab14c5104dd9935e3013e8d56623bacdce230d35022935"
+        },
+        "extra upload": {
+          "exit": 101,
+          "accepted": true,
+          "site": "tests/linked/statemore_drafts.rs:264:5",
+          "log": "5ad830208852c4e3e5d6e3e194376f959de6887a8a92705b8ced97d5ec0a3e68"
+        }
+      }
+    }
+  }
+}

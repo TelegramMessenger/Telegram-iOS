@@ -17,6 +17,46 @@ fn row(id: u32, thread: u32, pinned: bool) -> Value {
     json!([pinned, true, thread, "Body", 100 + id, [19]])
 }
 
+fn assert_nonempty_pin_reply(pinned: bool, action: Value, request_flags: u32) {
+    super::require_linked_backend();
+    let update = words(&[
+        0x74ae4240, VECTOR, 1, 0xed85eab5, u32::from(pinned), 0x59511722, 41, 0, VECTOR, 1, 17,
+        11, 1, VECTOR, 0, VECTOR, 0, 7200, 0,
+    ]);
+    let input = json!({
+        "kind":"user","peer":41,"allowed":true,"initialPts":10,
+        "rows":[{"id":17,"thread":5,"pinned":!pinned},{"id":18,"thread":5,"pinned":!pinned}],
+        "replies":{
+            (UPDATE):[update],
+            "updates.getDifference":[words(&[0x5d75a138,7200,0])],
+            "help.test":[words(&[0x997275b5])]
+        },
+        "actions":[action]
+    });
+    let result = invoke("linked-pins", input);
+    let before = [row(17, 5, !pinned), row(18, 5, !pinned)];
+    let after = [row(17, 5, pinned), row(18, 5, !pinned)];
+    let request = words(&[0xd2aaf7ec, request_flags, 0xdde8a54c, 41, 0, 1041, 0, 17]);
+    assert_eq!(
+        result,
+        json!({"trace":[[true,after]],"view":[before,after],"update":[request],"all":[]})
+    );
+}
+
+#[test]
+fn nonempty_pin_reply_pins_target_in_public_message_view() {
+    assert_nonempty_pin_reply(
+        true,
+        json!({"op":"pin","id":17,"silent":true,"local":true}),
+        5,
+    );
+}
+
+#[test]
+fn nonempty_unpin_reply_clears_target_in_public_message_view() {
+    assert_nonempty_pin_reply(false, json!({"op":"clear","id":17}), 2);
+}
+
 #[test]
 fn empty_updates_toggle_only_the_pin_tag_and_combined_updates_leave_the_row_intact() {
     super::require_linked_backend();

@@ -9,7 +9,7 @@ from pathlib import Path
 
 base = Path(__file__).resolve().parent
 fixtures = base / "SwiftTests/TelegramCoreRustTests/Fixtures"
-work = base / ".build/replay"
+work = Path(os.environ.get("TELEGRAM_CORE_REPLAY_ROOT", base / ".build/replay")).resolve()
 tools = Path("/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin")
 driver = """
 while let line = readLine() {

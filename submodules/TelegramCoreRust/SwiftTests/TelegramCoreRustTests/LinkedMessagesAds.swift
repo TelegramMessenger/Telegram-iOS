@@ -55,17 +55,21 @@ private func adsMessageValue(_ message: Message) -> Any {
 
 private final class AdsContext {
     let context: AdMessagesHistoryContext
-    private let lock = NSLock()
+    private let lock = NSCondition()
     private var values: [Any] = []
     private var disposable: Disposable?
 
-    init(_ context: AdMessagesHistoryContext) {
+    init(_ context: AdMessagesHistoryContext, onEmission: ((Int) -> Void)? = nil) {
         self.context = context
         self.disposable = context.state.start(next: { [weak self] interPostInterval, messages, startDelay, betweenDelay in
             guard let self else { return }
             let value: [Any] = [adsOptional(interPostInterval), messages.map(adsMessageValue), adsOptional(startDelay), adsOptional(betweenDelay)]
             self.lock.lock()
             self.values.append(value)
+            if let onEmission {
+                onEmission(self.values.count)
+                self.lock.broadcast()
+            }
             self.lock.unlock()
         })
     }
@@ -79,6 +83,29 @@ private final class AdsContext {
         defer { self.lock.unlock() }
         return self.values
     }
+
+    func awaitEmissions(_ count: Int) -> Bool {
+        let deadline = Date().addingTimeInterval(10)
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        while self.values.count < count && self.lock.wait(until: deadline) {}
+        return self.values.count >= count
+    }
+}
+
+private func adsDrain(_ context: AdMessagesHistoryContext, networkQueue: DispatchQueue) -> Bool {
+    guard let contextQueue = Mirror(reflecting: context).descendant("queue") as? Queue else { return false }
+    let done = DispatchSemaphore(value: 0)
+    contextQueue.justDispatch {
+        Postbox.sharedQueue.justDispatch {
+            networkQueue.async {
+                Postbox.sharedQueue.justDispatch {
+                    contextQueue.justDispatch { done.signal() }
+                }
+            }
+        }
+    }
+    return done.wait(timeout: .now() + .seconds(10)) == .success
 }
 
 private func adsWait(_ condition: () -> Bool) {
@@ -91,11 +118,27 @@ private func adsWait(_ condition: () -> Bool) {
 func observeLinkedMessagesAds(_ input: [String: Any], host: OfflineAccountCase) throws -> Any {
     var result: Any = NSNull()
     try host.withAccount { account, engine in
+        let trace = input["trace"] as? Bool ?? false
+        let timeline = Atomic(value: [[Any]]())
+        func record(_ event: [Any]) {
+            _ = timeline.modify { $0 + [event] }
+        }
         for (method, replies) in input["replies"] as? [String: [Any]] ?? [:] {
-            engine.enqueue(method, replies.map { value in
+            let scripted: [ScriptedEngine.Reply] = replies.map { value in
                 if let error = value as? String { return .error(error) }
                 return .value(Data(value as! [UInt8]))
-            })
+            }
+            if trace {
+                let remaining = Atomic(value: scripted[...])
+                engine.route(method) { _ in
+                    record(["request", method])
+                    let reply = remaining.with { $0.first }
+                    _ = remaining.modify { $0.dropFirst() }
+                    return reply ?? .error("UNSCRIPTED_ADS_REQUEST")
+                }
+            } else {
+                engine.enqueue(method, scripted)
+            }
         }
         _ = try host.first(account.postbox.transaction { transaction in
             updatePeersCustom(transaction: transaction, peers: (input["peers"] as? [NSNumber] ?? []).map { adsPeer($0.int64Value) }, update: { _, updated in updated })
@@ -109,16 +152,30 @@ func observeLinkedMessagesAds(_ input: [String: Any], host: OfflineAccountCase) 
         let messages = TelegramEngine(account: account).messages
         var contexts: [String: AdsContext] = [:]
         var names: [String] = []
-        for action in input["actions"] as? [Fields] ?? [] {
+        func observe(_ name: String, _ context: AdMessagesHistoryContext) -> AdsContext {
+            if trace { record(["subscribe", name]) }
+            return AdsContext(context, onEmission: trace ? { record(["emit", name, $0]) } : nil)
+        }
+        actions: for action in input["actions"] as? [Fields] ?? [] {
             let name = action["context"] as? String ?? ""
             let opaqueId = Data((action["ad"] as? [NSNumber] ?? []).map { $0.uint8Value })
             switch action["do"] as! String {
             case "open":
                 names.append(name)
-                contexts[name] = AdsContext(messages.adMessages(peerId: PeerId(adsNumber(action["peer"])), messageId: action["message"].map(adsMessageId), activateManually: action["manual"] as? Bool ?? false))
+                contexts[name] = observe(name, messages.adMessages(peerId: PeerId(adsNumber(action["peer"])), messageId: action["message"].map(adsMessageId), activateManually: action["manual"] as? Bool ?? false))
+            case "subscribe":
+                names.append(name)
+                contexts[name] = observe(name, contexts[action["source"] as! String]!.context)
             case "emissions":
                 let count = Int(adsNumber(action["count"]))
-                adsWait { contexts[name]!.emitted.count >= count }
+                if trace {
+                    guard contexts[name]!.awaitEmissions(count) else {
+                        record(["emissionTimeout", name, count])
+                        break actions
+                    }
+                } else {
+                    adsWait { contexts[name]!.emitted.count >= count }
+                }
             case "requests":
                 let method = action["method"] as! String
                 let count = Int(adsNumber(action["count"]))
@@ -127,7 +184,15 @@ func observeLinkedMessagesAds(_ input: [String: Any], host: OfflineAccountCase) 
                 usleep(300000)
                 _ = try host.first(account.postbox.transaction { _ in true })
             case "activate":
+                if trace { record(["activate", name]) }
                 contexts[name]!.context.activate()
+            case "drain":
+                guard let queue = Mirror(reflecting: engine).descendant("queue") as? DispatchQueue,
+                      adsDrain(contexts[name]!.context, networkQueue: queue) else {
+                    record(["drainFailed", name])
+                    break actions
+                }
+                record(["drained", name])
             case "seen":
                 contexts[name]!.context.markAsSeen(opaqueId: opaqueId)
             case "click":
@@ -151,7 +216,9 @@ func observeLinkedMessagesAds(_ input: [String: Any], host: OfflineAccountCase) 
             requests[method] = engine.payloads(method).map { Array($0) }
         }
         contexts = [:]
-        result = ["states": states, "requests": requests]
+        var output: Fields = ["states": states, "requests": requests]
+        if trace { output["timeline"] = timeline.with { $0 } }
+        result = output
     }
     return result
 }
