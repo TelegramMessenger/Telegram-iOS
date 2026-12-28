@@ -1,0 +1,231 @@
+SyncCore/Tests/AccountTests.lean	44	guard_account::account_poll_and_reset_guards	Case::new(44)	Launch reads poll inputs with token 0
+SyncCore/Tests/AccountTests.lean	46	guard_account::account_poll_and_reset_guards	Case::new(46)	Poll preserves full account state and absent limit
+SyncCore/Tests/AccountTests.lean	50	guard_account::account_poll_and_reset_guards	Case::new(50)	Request carries limit 10000
+SyncCore/Tests/AccountTests.lean	51	guard_account::account_poll_and_reset_guards	Case::new(51)	Retry preserves original state and explicit limit
+SyncCore/Tests/AccountTests.lean	56	guard_account::account_poll_and_reset_guards	Case::new(56)	Empty difference commits guarded date and seq update
+SyncCore/Tests/AccountTests.lean	58	guard_account::account_poll_and_reset_guards	Case::new(58)	Empty commit offers chain end with no events
+SyncCore/Tests/AccountTests.lean	60	guard_account::account_poll_and_reset_guards	Case::new(60)	Unclaimed chain ends the cycle
+SyncCore/Tests/AccountTests.lean	61	guard_account::account_poll_and_reset_guards	Case::new(61)	Empty chain leaves updated stored state, empty queue, and idle status
+SyncCore/Tests/AccountTests.lean	65	guard_account::account_poll_and_reset_guards	Case::new(65)	Slice commit carries complete message and guarded state
+SyncCore/Tests/AccountTests.lean	67	guard_account::account_poll_and_reset_guards	Case::new(67)	Applying a slice reads poll inputs again
+SyncCore/Tests/AccountTests.lean	69	guard_account::account_poll_and_reset_guards	Case::new(69)	Continuation polls from the slice state
+SyncCore/Tests/AccountTests.lean	71	guard_account::account_poll_and_reset_guards	Case::new(71)	Final slice-chain commit uses intermediate guard
+SyncCore/Tests/AccountTests.lean	73	guard_account::account_poll_and_reset_guards	Case::new(73)	Chain end carries accumulated events in order
+SyncCore/Tests/AccountTests.lean	77	guard_account::account_poll_and_reset_guards	Case::new(77)	Unclaimed chain reports idle then dispatches both events
+SyncCore/Tests/AccountTests.lean	79	guard_account::account_poll_and_reset_guards	Case::new(79)	Completing delivery emits nothing and drains the queue
+SyncCore/Tests/AccountTests.lean	84	guard_account::account_poll_and_reset_guards	Case::new(84)	Claimed chain dispatches while remaining catching up
+SyncCore/Tests/AccountTests.lean	85	guard_account::account_poll_and_reset_guards	Case::new(85)	Claimed chain queue consists solely of its dispatch
+SyncCore/Tests/AccountTests.lean	87	guard_account::account_poll_and_reset_guards	Case::new(87)	Delivery drains queue while reset context remains pending
+SyncCore/Tests/AccountTests.lean	88	guard_account::account_poll_and_reset_guards	Case::new(88)	Settled context reports idle and dispatches its events
+SyncCore/Tests/AccountTests.lean	91	guard_account::account_poll_and_reset_guards	Case::new(91)	During an active dispatch, settlement emits only idle
+SyncCore/Tests/AccountTests.lean	92	guard_account::account_poll_and_reset_guards	Case::new(92)	Reset events queue behind active chain events
+SyncCore/Tests/AccountTests.lean	94	guard_account::account_poll_and_reset_guards	Case::new(94)	Push starts batch timer while account still waits for resets
+SyncCore/Tests/AccountTests.lean	99	guard_account::account_poll_and_reset_guards	Case::new(99)	Push while ending chain is queued without an effect
+SyncCore/Tests/AccountTests.lean	101	guard_account::account_poll_and_reset_guards	Case::new(101)	Early channel settlement emits nothing immediately
+SyncCore/Tests/AccountTests.lean	103	guard_account::account_poll_and_reset_guards	Case::new(103)	Early-settled context merges all events before dispatch
+SyncCore/Tests/AccountTests.lean	104	guard_account::account_poll_and_reset_guards	Case::new(104)	Merged dispatch stays before the complete queued push batch
+SyncCore/Tests/AccountTests.lean	109	guard_account::account_poll_and_reset_guards	Case::new(109)	First too-long response schedules reset wait one
+SyncCore/Tests/AccountTests.lean	111	guard_account::account_poll_and_reset_guards	Case::new(111)	Wait starts account reset to pts 500
+SyncCore/Tests/AccountTests.lean	113	guard_account::account_poll_and_reset_guards	Case::new(113)	Completed reset stores pts 500 and rereads poll inputs
+SyncCore/Tests/AccountTests.lean	114	guard_account::account_poll_and_reset_guards	Case::new(114)	Continued poll requests reset state
+SyncCore/Tests/AccountTests.lean	120	guard_account::account_poll_and_reset_guards	Case::new(120)	Repeated too-long response increments wait count to two
+SyncCore/Tests/AccountTests.lean	124	guard_account::account_poll_and_reset_guards	Case::new(124)	Successful poll returns idle with reset count zero
+SyncCore/Tests/AccountTests.lean	127	guard_account::account_poll_and_reset_guards	Case::new(127)	Next reset wait restarts from count one
+SyncCore/Tests/AccountTests.lean	134	guard_account::account_poll_and_reset_guards	Case::new(134)	Reset within a sliced chain preserves earlier and final events
+SyncCore/Tests/AccountTests.lean	138	guard_account::account_poll_and_reset_guards	Case::new(138)	Push during reset emits no immediate effect
+SyncCore/Tests/AccountTests.lean	142	guard_account::account_poll_and_reset_guards	Case::new(142)	Follow-up poll and commit complete before queued batch timer
+SyncCore/Tests/AccountTests.lean	148	guard_account::account_batch_and_restart_guards	Case::new(148)	In-order push starts batch timer
+SyncCore/Tests/AccountTests.lean	150	guard_account::account_batch_and_restart_guards	Case::new(150)	Batch writes complete guarded plan and preserves source and merge handles
+SyncCore/Tests/AccountTests.lean	152	guard_account::account_batch_and_restart_guards	Case::new(152)	Successful batch stores pts 11 and dispatches result events
+SyncCore/Tests/AccountTests.lean	153	guard_account::account_batch_and_restart_guards	Case::new(153)	Delivery acknowledgment emits nothing
+SyncCore/Tests/AccountTests.lean	157	guard_account::account_batch_and_restart_guards	Case::new(157)	Final effect is one guarded commit preserving both pushes and ordered records
+SyncCore/Tests/AccountTests.lean	161	guard_account::account_batch_and_restart_guards	Case::new(161)	Gap plan commits only the applying prefix
+SyncCore/Tests/AccountTests.lean	163	guard_account::account_batch_and_restart_guards	Case::new(163)	Applied prefix arms two-second gap wait
+SyncCore/Tests/AccountTests.lean	164	guard_account::account_batch_and_restart_guards	Case::new(164)	Gap wait expiry returns to catch-up and reads inputs
+SyncCore/Tests/AccountTests.lean	168	guard_account::account_batch_and_restart_guards	Case::new(168)	Push during gap wait emits nothing and leaves complete state unchanged
+SyncCore/Tests/AccountTests.lean	173	guard_account::account_batch_and_restart_guards	Case::new(173)	Uncovered reset forces poll after committing the batch
+SyncCore/Tests/AccountTests.lean	174	guard_account::account_batch_and_restart_guards	Case::new(174)	Queue holds the new poll before the batch events
+SyncCore/Tests/AccountTests.lean	182	guard_account::account_batch_and_restart_guards	Case::new(182)	Covered reset during poll adds no follow-up effect
+SyncCore/Tests/AccountTests.lean	183	guard_account::account_batch_and_restart_guards	Case::new(183)	Covered reset leaves no queued poll or operation
+SyncCore/Tests/AccountTests.lean	184	guard_account::account_batch_and_restart_guards	Case::new(184)	Uncovered reset requests new catch-up
+SyncCore/Tests/AccountTests.lean	188	guard_account::account_batch_and_restart_guards	Case::new(188)	Forced batch poll reads inputs again
+SyncCore/Tests/AccountTests.lean	192	guard_account::account_batch_and_restart_guards	Case::new(192)	After three earlier effects, dispatches the batch events first
+SyncCore/Tests/AccountTests.lean	193	guard_account::account_batch_and_restart_guards	Case::new(193)	Then dispatches the newer chain events
+SyncCore/Tests/AccountTests.lean	197	guard_account::account_batch_and_restart_guards	Case::new(197)	Discarded batch polls while keeping old stored state
+SyncCore/Tests/AccountTests.lean	201	guard_account::account_batch_and_restart_guards	Case::new(201)	Rejected batch polls and takes the found state
+SyncCore/Tests/AccountTests.lean	205	guard_account::account_batch_and_restart_guards	Case::new(205)	Store change updates projection without effects
+SyncCore/Tests/AccountTests.lean	206	guard_account::account_batch_and_restart_guards	Case::new(206)	Next batch uses the changed state as its guarded basis
+SyncCore/Tests/AccountTests.lean	211	guard_account::account_batch_and_restart_guards	Case::new(211)	Rejected difference retains found state and ends with poll read
+SyncCore/Tests/AccountTests.lean	215	guard_account::account_batch_and_restart_guards	Case::new(215)	Difference plan is followed by explicit restart read
+SyncCore/Tests/AccountTests.lean	216	guard_account::account_batch_and_restart_guards	Case::new(216)	Restart queues prior slice events behind the new poll
+SyncCore/Tests/AccountTests.lean	220	guard_account::account_batch_and_restart_guards	Case::new(220)	After three earlier effects, dispatches saved slice events first
+SyncCore/Tests/AccountTests.lean	221	guard_account::account_batch_and_restart_guards	Case::new(221)	Then dispatches final poll events
+SyncCore/Tests/AccountTests.lean	225	guard_account::account_batch_and_restart_guards	Case::new(225)	Duplicate authorization key ends the chain without retry
+SyncCore/Tests/AccountTests.lean	227	guard_account::account_batch_and_restart_guards	Case::new(227)	Coordinator reply makes account idle and drains queue
+SyncCore/Tests/AccountTests.lean	244	guard_account::account_retry_guards	transient	All 26 transient delays follow 200 ms increments through 4800 ms, then two at 5000 ms
+SyncCore/Tests/AccountTests.lean	245	guard_account::account_retry_guards	transient	Every resend has the original full getDifference state and absent limit
+SyncCore/Tests/AccountTests.lean	246	guard_account::account_retry_guards	transient	All 26 resend tokens are distinct
+SyncCore/Tests/AccountTests.lean	247	guard_account::account_retry_guards	flood:30	All 26 flood-wait delays equal transient delays
+SyncCore/Tests/AccountTests.lean	248	guard_account::account_retry_guards	definite:500:X	All 26 definite-failure delays equal transient delays
+SyncCore/Tests/AccountTests.lean	254	guard_account::account_first_launch_guards	Case::new(254)	No initial store sends first-page batch with limits 50 and 32
+SyncCore/Tests/AccountTests.lean	255	guard_account::account_first_launch_guards	launchBatch	First-launch batch is exactly firstPage 50 32
+SyncCore/Tests/AccountTests.lean	257	guard_account::account_first_launch_guards	Case::new(257)	First-page reply emits full bootstrap commit with batch token 1
+SyncCore/Tests/AccountTests.lean	259	guard_account::account_first_launch_guards	Case::new(259)	Bootstrap installs state and rereads inputs
+SyncCore/Tests/AccountTests.lean	263	guard_account::account_first_launch_guards	Case::new(263)	Unwritten bootstrap starts a 200 ms retry
+SyncCore/Tests/AccountTests.lean	264	guard_account::account_first_launch_guards	Case::new(264)	Timer resends first-page batch
+SyncCore/Tests/AccountTests.lean	265	guard_account::account_first_launch_guards	Case::new(265)	Second unwritten bootstrap increases delay to 400 ms
+SyncCore/Tests/AccountTests.lean	269	guard_account::account_first_launch_guards	Case::new(269)	Initial batch request failure waits 200 ms
+SyncCore/Tests/AccountTests.lean	270	guard_account::account_first_launch_guards	Case::new(270)	Repeated first-page request failure waits 400 ms
+SyncCore/Tests/AccountTests.lean	274	guard_account::account_first_launch_guards	Case::new(274)	Push during bootstrap commit is deferred
+SyncCore/Tests/AccountTests.lean	275	guard_account::account_first_launch_guards	Case::new(275)	After bootstrap commit, poll starts before queued push
+SyncCore/Tests/AccountTests.lean	279	guard_account::account_first_launch_guards	Case::new(279)	Relaunch keeps existing running commit without effects
+SyncCore/Tests/AccountTests.lean	280	guard_account::account_first_launch_guards	Case::new(280)	Poll starts after retained in-flight commit
+SyncCore/Tests/AccountTests.lean	287	guard_account::account_first_launch_guards	Case::new(287)	After five poll effects, idle is emitted before batch timer
+SyncCore/Tests/AccountTests.lean	288	guard_account::account_first_launch_guards	Case::new(288)	Late ordinary message produces an unguarded empty write
+SyncCore/Tests/AccountTests.lean	291	guard_account::account_first_launch_guards	Case::new(291)	Equally late web page survives without merging peers
+SyncCore/Tests/AccountTests.lean	295	guard_account::account_queue_guards	Case::new(295)	Custom operation waits behind running poll
+SyncCore/Tests/AccountTests.lean	298	guard_account::account_queue_guards	Case::new(298)	After commit and chain end, idle precedes custom operation
+SyncCore/Tests/AccountTests.lean	300	guard_account::account_queue_guards	Case::new(300)	Completing custom operation drains queue without effects
+SyncCore/Tests/AccountTests.lean	304	guard_account::account_queue_guards	Case::new(304)	Lone barrier probes immediately
+SyncCore/Tests/AccountTests.lean	305	guard_account::account_queue_guards	Case::new(305)	Probe passes subscriber 1 with no incoming IDs
+SyncCore/Tests/AccountTests.lean	309	guard_account::account_queue_guards	Case::new(309)	Queued barrier waits behind applied batch delivery
+SyncCore/Tests/AccountTests.lean	311	guard_account::account_queue_guards	Case::new(311)	Barrier starts probe after collecting incoming event
+SyncCore/Tests/AccountTests.lean	312	guard_account::account_queue_guards	Case::new(312)	Probe reports updated subscriber 2 and incoming ID 5
+SyncCore/Tests/AccountTests.lean	315	guard_account::account_queue_guards	Case::new(315)	Barrier with a queued batch postpones and starts its timer
+SyncCore/Tests/AccountTests.lean	316	guard_account::account_queue_guards	Case::new(316)	Batch precedes postponed barrier and preserves all group and barrier data
+SyncCore/Tests/AccountTests.lean	320	guard_account::account_queue_guards	Case::new(320)	Barrier queues silently behind active batch
+SyncCore/Tests/AccountTests.lean	322	guard_account::account_queue_guards	Case::new(322)	Forced batch begins a new poll even with barrier queued
+SyncCore/Tests/AccountTests.lean	323	guard_account::account_queue_guards	Case::new(323)	Poll, barrier, and older dispatch remain in that order
+SyncCore/Tests/AccountTests.lean	327	guard_account::account_queue_guards	Case::new(327)	After first three effects, new events overtake batch events across barrier
+SyncCore/Tests/AccountTests.lean	328	guard_account::account_queue_guards	Case::new(328)	Remaining older dispatch precedes probe and barrier completion
+SyncCore/Tests/AccountTests.lean	336	guard_account::account_queue_guards	Case::new(336)	Replacement retains legacy operations in exact order with all payloads
+SyncCore/Tests/AccountTests.lean	338	guard_account::account_queue_guards	Case::new(338)	Replacement emits catch-up then token-7 poll read
+SyncCore/Tests/AccountTests.lean	342	guard_account::account_queue_guards	Case::new(342)	Prebuilt input starts replay with payload 40
+SyncCore/Tests/AccountTests.lean	343	guard_account::account_queue_guards	Case::new(343)	Applied prebuilt replay dispatches its result
+SyncCore/Tests/AccountTests.lean	344	guard_account::account_queue_guards	Case::new(344)	Rejected prebuilt replay drains queue without dispatch
+SyncCore/Tests/AccountTests.lean	352	guard_account::account_queue_guards	unknown_callbacks	All nine non-awaited callbacks retain complete account state and emit nothing
+SyncCore/Tests/AccountTests.lean	356	guard_account::account_queue_guards	Case::new(356)	Push before launch arms a batch timer then falls back to poll
+SyncCore/Tests/AccountTests.lean	367	guard_account::account_extension_guards	Case::new(367)	Extension launch reads poll inputs
+SyncCore/Tests/AccountTests.lean	369	guard_account::account_extension_guards	Case::new(369)	Extension difference carries requested limit 10
+SyncCore/Tests/AccountTests.lean	373	guard_account::account_extension_guards	Case::new(373)	Extension with no stored state finishes without bootstrap
+SyncCore/Tests/AccountTests.lean	376	guard_account::account_extension_guards	Case::new(376)	First-page reply under extension policy ends without reset or queued work
+SyncCore/Tests/AccountTests.lean	380	guard_account::account_extension_guards	Case::new(380)	Too-long extension response clears the queue and reset counter and emits idle
+SyncCore/Tests/AccountTests.lean	383	guard_account::account_extension_guards	Case::new(383)	Auth-key duplication ends extension poll immediately
+SyncCore/Tests/AccountTests.lean	387	guard_account::account_extension_guards	Case::new(387)	Extension retries same request after 200 ms
+SyncCore/Tests/AccountTests.lean	394	guard_account::account_extension_guards	Case::new(394)	Extension empty plan keeps old date and sequence
+SyncCore/Tests/AccountTests.lean	397	guard_account::account_extension_guards	Case::new(397)	Extension full plan keeps stored date and sequence while advancing pts
+SyncCore/Tests/AccountTests.lean	401	guard_account::account_extension_guards	Case::new(401)	Extension applied write updates store and ends without delivering events
+SyncCore/Tests/AccountTests.lean	407	guard_account::account_extension_guards	Case::new(407)	Extension slice continues without gathered events
+SyncCore/Tests/AccountTests.lean	411	guard_account::account_extension_guards	Case::new(411)	Rejected extension plan rereads inputs and takes found state
+SyncCore/Tests/AccountTests.lean	414	guard_account::account_policy_dispatch_guard	both initial states with launch, poll reply, and too-long reply	Direct step and main-app policy step agree in full state and effects for every input
+SyncCore/Tests/ChannelTests.lean	28	guard_account::channels_exact_guards	Case::new(28)	Exact guarded push commit for pts 51
+SyncCore/Tests/ChannelTests.lean	30	guard_account::channels_exact_guards	Case::new(30)	Applying the push emits no further effect
+SyncCore/Tests/ChannelTests.lean	31	guard_account::channels_exact_guards	Case::new(31)	Stored channel state is pts 51 without invalidation
+SyncCore/Tests/ChannelTests.lean	34	guard_account::channels_exact_guards	Case::new(34)	Already-applied span emits nothing
+SyncCore/Tests/ChannelTests.lean	39	guard_account::channels_exact_guards	Case::new(39)	Gap reads peer 300 with token 0
+SyncCore/Tests/ChannelTests.lean	41	guard_account::channels_exact_guards	Case::new(41)	Request token 1 polls from pts 50 with limit 100
+SyncCore/Tests/ChannelTests.lean	43	guard_account::channels_exact_guards	Case::new(43)	Difference commit carries guard 50, source 90, and pts 52
+SyncCore/Tests/ChannelTests.lean	44	guard_account::channels_exact_guards	Case::new(44)	Applying the difference emits nothing
+SyncCore/Tests/ChannelTests.lean	46	guard_account::channels_exact_guards	Case::new(46)	Replacement store snapshot changes the request to pts 48
+SyncCore/Tests/ChannelTests.lean	50	guard_account::channels_exact_guards	Case::new(50)	Only the applying prefix commits
+SyncCore/Tests/ChannelTests.lean	51	guard_account::channels_exact_guards	Case::new(51)	After prefix commit, read then poll from pts 51
+SyncCore/Tests/ChannelTests.lean	55	guard_account::channels_exact_guards	Case::new(55)	Unreachable channel gap emits nothing
+SyncCore/Tests/ChannelTests.lean	57	guard_account::channels_exact_guards	Case::new(57)	Unreachable channel still commits its applying prefix
+SyncCore/Tests/ChannelTests.lean	58	guard_account::channels_exact_guards	Case::new(58)	No request follows the unreachable commit
+SyncCore/Tests/ChannelTests.lean	62	guard_account::channels_exact_guards	Case::new(62)	Unknown channel state polls from one after reading
+SyncCore/Tests/ChannelTests.lean	66	guard_account::channels_exact_guards	Case::new(66)	Equal too-long hint emits nothing
+SyncCore/Tests/ChannelTests.lean	67	guard_account::channels_exact_guards	Case::new(67)	Ahead too-long hint reads channel state
+SyncCore/Tests/ChannelTests.lean	68	guard_account::channels_exact_guards	Case::new(68)	Missing too-long hint reads channel state
+SyncCore/Tests/ChannelTests.lean	75	guard_account::channels_exact_guards	Case::new(75)	Account reset starts a channel state read
+SyncCore/Tests/ChannelTests.lean	77	guard_account::channels_exact_guards	Case::new(77)	Read starts a dialog request
+SyncCore/Tests/ChannelTests.lean	79	guard_account::channels_exact_guards	Case::new(79)	Reset plan preserves old guard, source, invalidated pts and whole-history hole
+SyncCore/Tests/ChannelTests.lean	82	guard_account::channels_exact_guards	Case::new(82)	Applied account reset emits settlement
+SyncCore/Tests/ChannelTests.lean	83	guard_account::channels_exact_guards	Case::new(83)	Applied reset clears account context
+SyncCore/Tests/ChannelTests.lean	86	guard_account::channels_exact_guards	Case::new(86)	Empty reset list settles immediately
+SyncCore/Tests/ChannelTests.lean	88	guard_account::channels_exact_guards	Case::new(88)	Two resets read both peers in supplied order
+SyncCore/Tests/ChannelTests.lean	90	guard_account::channels_exact_guards	Case::new(90)	First peer writes its reset without settling the two-peer context
+SyncCore/Tests/ChannelTests.lean	91	guard_account::channels_exact_guards	Case::new(91)	Second peer writes its reset then settles the context
+SyncCore/Tests/ChannelTests.lean	94	guard_account::channels_exact_guards	Case::new(94)	Owed reset reads, requests, commits and emits no account settlement
+SyncCore/Tests/ChannelTests.lean	100	guard_account::channels_exact_guards	Case::new(100)	Transient dialog failure starts 200 ms backoff
+SyncCore/Tests/ChannelTests.lean	101	guard_account::channels_exact_guards	Case::new(101)	Reset backoff resends the dialog with token 3
+SyncCore/Tests/ChannelTests.lean	103	guard_account::channels_exact_guards	Case::new(103)	Rejected reset reads the store again
+SyncCore/Tests/ChannelTests.lean	106	guard_account::channels_exact_guards	Case::new(106)	Too-long write guards pts 50 and records a hole below message 12
+SyncCore/Tests/ChannelTests.lean	110	guard_account::channels_exact_guards	Case::new(110)	Too-long reply without dialog pts backs off
+SyncCore/Tests/ChannelTests.lean	111	guard_account::channels_exact_guards	Case::new(111)	Retry after missing dialog pts resends original request
+SyncCore/Tests/ChannelTests.lean	115	guard_account::channels_exact_guards	Case::new(115)	Partial reply commits through pts 60
+SyncCore/Tests/ChannelTests.lean	116	guard_account::channels_exact_guards	Case::new(116)	Partial reply continues after committing and rereading pts
+SyncCore/Tests/ChannelTests.lean	119	guard_account::channels_exact_guards	Case::new(119)	Equal pts reply emits nothing
+SyncCore/Tests/ChannelTests.lean	120	guard_account::channels_exact_guards	Case::new(120)	Older pts reply emits nothing
+SyncCore/Tests/ChannelTests.lean	124	guard_account::channels_exact_guards	Case::new(124)	First channel retry waits 200 ms
+SyncCore/Tests/ChannelTests.lean	126	guard_account::channels_exact_guards	Case::new(126)	Second failure after resend waits 400 ms
+SyncCore/Tests/ChannelTests.lean	127	guard_account::channels_exact_guards	channelDelay;40	Retry delay saturates at 5000 ms
+SyncCore/Tests/ChannelTests.lean	129	guard_account::channels_exact_guards	Case::new(129)	Independent peer commits while original peer backs off
+SyncCore/Tests/ChannelTests.lean	135	guard_account::channels_exact_guards	Case::new(135)	Unavailable reply emits nothing
+SyncCore/Tests/ChannelTests.lean	136	guard_account::channels_exact_guards	Case::new(136)	Unavailable difference marks the peer excluded
+SyncCore/Tests/ChannelTests.lean	138	guard_account::channels_exact_guards	Case::new(138)	Push sightings include and read the excluded peer
+SyncCore/Tests/ChannelTests.lean	140	guard_account::channels_exact_guards	Case::new(140)	Gap arriving after sighting does not start a second read
+SyncCore/Tests/ChannelTests.lean	141	guard_account::channels_exact_guards	Case::new(141)	Explicit sighting starts a read
+SyncCore/Tests/ChannelTests.lean	143	guard_account::channels_exact_guards	Case::new(143)	Unavailable dialog settles the account reset
+SyncCore/Tests/ChannelTests.lean	145	guard_account::channels_exact_guards	Case::new(145)	Missing dialog settles the account reset
+SyncCore/Tests/ChannelTests.lean	147	guard_account::channels_exact_guards	Case::new(147)	Reset of already-excluded peer settles immediately
+SyncCore/Tests/ChannelTests.lean	152	guard_account::channel_view_exact_guards	Case::new(152)	First watcher starts the 1-second timer
+SyncCore/Tests/ChannelTests.lean	154	guard_account::channel_view_exact_guards	Case::new(154)	Timer reads then sends from pts 50
+SyncCore/Tests/ChannelTests.lean	155	guard_account::channel_view_exact_guards	Case::new(155)	Equal difference uses returned ten-second timeout
+SyncCore/Tests/ChannelTests.lean	157	guard_account::channel_view_exact_guards	Case::new(157)	Advanced difference commits then arms default timeout
+SyncCore/Tests/ChannelTests.lean	159	guard_account::channel_view_exact_guards	Case::new(159)	Canceled watcher timer emits nothing
+SyncCore/Tests/ChannelTests.lean	161	guard_account::channel_view_exact_guards	Case::new(161)	Opening seeded peer starts a read
+SyncCore/Tests/ChannelTests.lean	162	guard_account::channels_exact_guards	Case::new(162)	Opening an excluded peer starts a new read
+SyncCore/Tests/ChannelTests.lean	164	guard_account::channel_view_exact_guards	Case::new(164)	Second watcher adds no timer
+SyncCore/Tests/ChannelTests.lean	167	guard_account::channel_view_exact_guards	Case::new(167)	A watched view poll retries after 200 ms
+SyncCore/Tests/ChannelTests.lean	169	guard_account::channel_view_exact_guards	Case::new(169)	Failure after last unwatch emits nothing
+SyncCore/Tests/ChannelTests.lean	170	guard_account::channel_view_exact_guards	Case::new(170)	Unwatched failed request leaves the row idle
+SyncCore/Tests/ChannelTests.lean	172	guard_account::channel_view_exact_guards	Case::new(172)	An armed retry timer emits no resend after last unwatch
+SyncCore/Tests/ChannelTests.lean	173	guard_account::channel_view_exact_guards	Case::new(173)	Canceled retry leaves the row idle
+SyncCore/Tests/ChannelTests.lean	176	guard_account::channel_view_exact_guards	Case::new(176)	Chat opening preserves a regular poll after the view leaves
+SyncCore/Tests/ChannelTests.lean	180	guard_account::channels_exact_guards	Case::new(180)	Held push stays deferred while the difference commits
+SyncCore/Tests/ChannelTests.lean	181	guard_account::channels_exact_guards	Case::new(181)	Held push commits against the new guard pts 52
+SyncCore/Tests/ChannelTests.lean	185	guard_account::channels_exact_guards	Case::new(185)	Rejected difference polls again from store pts 55
+SyncCore/Tests/ChannelTests.lean	190	guard_account::channel_view_exact_guards	Case::new(190)	Moved store on idle peer starts a read
+SyncCore/Tests/ChannelTests.lean	191	guard_account::channel_view_exact_guards	Case::new(191)	Same store position emits nothing
+SyncCore/Tests/ChannelTests.lean	193	guard_account::channels_exact_guards	Case::new(193)	Busy channel defers the poll after a store move
+SyncCore/Tests/ChannelTests.lean	194	guard_account::channels_exact_guards	Case::new(194)	Completing the old poll starts the deferred read
+SyncCore/Tests/ChannelTests.lean	197	guard_account::channels_exact_guards	Case::new(197)	Wrong request retains complete channel state
+SyncCore/Tests/ChannelTests.lean	198	guard_account::channels_exact_guards	Case::new(198)	Wrong answer token retains complete channel state
+SyncCore/Tests/ChannelTests.lean	199	guard_account::channels_exact_guards	Case::new(199)	Commit callback at the request stage retains complete state
+SyncCore/Tests/ChannelTests.lean	200	guard_account::channels_exact_guards	Case::new(200)	Wrong read token retains complete channel state
+SyncCore/Tests/ChannelTests.lean	203	guard_account::channels_exact_guards	Case::new(203)	Notification extension ignores watches
+SyncCore/Tests/ChannelTests.lean	206	guard_account::channels_exact_guards	syncChannel;push:300:50:1:u.52:60	Composite tags the read as a channel effect
+SyncCore/Tests/ChannelTests.lean	208	guard_account::channels_exact_guards	syncAccount;launch	Composite tags the poll read as an account effect
+SyncCore/Tests/SequencingTests.lean	26	guard_account::sequencing_exact_guards	order	Complete sorted update records; pts 12, advanced true, no missing updates
+SyncCore/Tests/SequencingTests.lean	29	guard_account::sequencing_exact_guards	order	Both applied spans merge peer handle 50 in order
+SyncCore/Tests/SequencingTests.lean	33	guard_account::sequencing_exact_guards	duplicate	Duplicate update is dropped, pts remains 11, only first peer handle merges
+SyncCore/Tests/SequencingTests.lean	37	guard_account::sequencing_exact_guards	prefix	Keeps only pts 11 before gap, marks missing, and merges only applied peer handle
+SyncCore/Tests/SequencingTests.lean	40	guard_account::sequencing_exact_guards	gap	No kept updates or merges, complete account unchanged, missing true and advanced false
+SyncCore/Tests/SequencingTests.lean	46	guard_account::sequencing_exact_guards	after_gap	After-hole span cannot fill an earlier gap, with state unchanged and no advanced flag
+SyncCore/Tests/SequencingTests.lean	50	guard_account::sequencing_exact_guards	old_web	Old web page survives without advancing, marking a gap or merging peers
+SyncCore/Tests/SequencingTests.lean	51	guard_account::sequencing_exact_guards	old_message	Old ordinary update is dropped
+SyncCore/Tests/SequencingTests.lean	55	guard_account::sequencing_exact_guards	pts_only	Span-only update reaches pts 12 and merges 53 without emitting a record
+SyncCore/Tests/SequencingTests.lean	61	guard_account::sequencing_exact_guards	negative_seq	Negative bit-pattern seq remains 4294967295 with missing true, advanced false and no records
+SyncCore/Tests/SequencingTests.lean	63	guard_account::sequencing_exact_guards	negative_qts	Negative bit-pattern qts sets missing with no advancement or updates
+SyncCore/Tests/SequencingTests.lean	65	guard_account::sequencing_exact_guards	negative_with_pts	PTS-only batch does not report a missing update despite the negative stored seq and qts
+SyncCore/Tests/SequencingTests.lean	68	guard_account::sequencing_exact_guards	qts	Contiguous qts span advances to 6
+SyncCore/Tests/SequencingTests.lean	69	guard_account::sequencing_exact_guards	qts	Contiguous qts span merges exactly handle 54
+SyncCore/Tests/SequencingTests.lean	70	guard_account::sequencing_exact_guards	qts_gap	Noncontiguous qts span sets missing
+SyncCore/Tests/SequencingTests.lean	74	guard_account::sequencing_exact_guards	container	Container preserves record order, advances seq to 4 and date to 120, and merges peers once
+SyncCore/Tests/SequencingTests.lean	76	guard_account::sequencing_exact_guards	combined	Two-step container advances seq to 5
+SyncCore/Tests/SequencingTests.lean	77	guard_account::sequencing_exact_guards	seq_overlap	Overlapping container marks missing updates
+SyncCore/Tests/SequencingTests.lean	78	guard_account::sequencing_exact_guards	seq_underflow	Underflowing span marks missing updates
+SyncCore/Tests/SequencingTests.lean	80	guard_account::sequencing_exact_guards	old_container	Old container is dropped with no missing flag, state change, or peer merge
+SyncCore/Tests/SequencingTests.lean	85	guard_account::sequencing_exact_guards	dates	Sorts full date update records and preserves unadvanced original state
+SyncCore/Tests/SequencingTests.lean	86	guard_account::sequencing_exact_guards	dates	Merges 52 then 51 and reports earliest date 125
+SyncCore/Tests/SequencingTests.lean	87	guard_account::sequencing_exact_guards	in_order	PTS-only batch carries no updatesDate
+SyncCore/Tests/SequencingTests.lean	91	guard_account::sequencing_exact_guards	mixed	Orders complete updates by pts, qts, seq, and date and reaches exact account state
+SyncCore/Tests/SequencingTests.lean	93	guard_account::sequencing_exact_guards	mixed	Reports all four peer handles in canonical order and date 60
+SyncCore/Tests/SequencingTests.lean	96	guard_account::sequencing_exact_guards	equal_message_first	Retains equal-end ordinary update before web page
+SyncCore/Tests/SequencingTests.lean	97	guard_account::sequencing_exact_guards	equal_web_first	Equal-end web page first causes ordinary update to be dropped
+SyncCore/Tests/SequencingTests.lean	101	guard_account::sequencing_exact_guards	reset	Uncovered reset sets hadReset and selects poll
+SyncCore/Tests/SequencingTests.lean	102	guard_account::sequencing_exact_guards	reset_with_gap	Uncovered reset takes precedence over a gap in follow-up
+SyncCore/Tests/SequencingTests.lean	105	guard_account::sequencing_exact_guards	covered	Covered reset leaves hadReset false with apply follow-up
+SyncCore/Tests/SequencingTests.lean	106	guard_account::sequencing_exact_guards	covered_with_gap and gap	Complete sequencing results agree and each is checked against an independent expected result
+SyncCore/Tests/SequencingTests.lean	107	guard_account::sequencing_exact_guards	gap	PTS gap selects awaitGap
+SyncCore/Tests/SequencingTests.lean	108	guard_account::sequencing_exact_guards	in_order	Contiguous span selects apply

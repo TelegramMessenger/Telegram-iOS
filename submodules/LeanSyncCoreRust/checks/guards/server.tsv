@@ -1,0 +1,66 @@
+Model/Tests/ServerTests.lean	26	guard_direct::server_examples	rx:201 rx:801 rx:301	u=1 g=2 c=1
+Model/Tests/ServerTests.lean	27	guard_direct::server_examples	rx:201 rx:801 rx:301	pts=3 pts301=2 pts302=1
+Model/Tests/ServerTests.lean	31	guard_direct::server_examples	rx:801	author=203
+Model/Tests/ServerTests.lean	32	guard_direct::server_examples	rx:801	date=1700000001
+Model/Tests/ServerTests.lean	33	guard_direct::server_examples	rx:801:2	author=201
+Model/Tests/ServerTests.lean	34	guard_direct::server_examples	rx:201	author=201
+Model/Tests/ServerTests.lean	35	guard_direct::server_examples	rx:301:1:202	author=-
+Model/Tests/ServerTests.lean	36	guard_direct::server_examples	rx:302:1:202	author=202
+Model/Tests/ServerTests.lean	39	guard_direct::server_examples	send:201	outgoing=true author=1000
+Model/Tests/ServerTests.lean	41	guard_direct::server_examples	send:301	outgoing=false author=-
+Model/Tests/ServerTests.lean	47	guard_direct::server_examples	rx:201 edit:201:1	entry=3,1
+Model/Tests/ServerTests.lean	48	guard_direct::server_examples	rx:201 edit:201:1	edited=1700000002
+Model/Tests/ServerTests.lean	49	guard_direct::server_examples	rx:201 edit:201:1	clock=1700000002
+Model/Tests/ServerTests.lean	51	guard_direct::server_examples	hold rx:201	clock=1700000000 dates=1700000000
+Model/Tests/ServerTests.lean	52	guard_direct::server_examples	hold rx:201 edit:201:1	clock=1700000001
+Model/Tests/ServerTests.lean	53	guard_direct::server_examples	rx:201 edit:201:9	entry=none pts=2
+Model/Tests/ServerTests.lean	57	guard_direct::server_examples	rx:201:3	pts=4
+Model/Tests/ServerTests.lean	59	guard_direct::server_examples	rx:201:3 del:201:1:3	entry=6,2 u=2
+Model/Tests/ServerTests.lean	60	guard_direct::server_examples	rx:201:3 del:201:1:3 del:201:2:9	entry=none
+Model/Tests/ServerTests.lean	61	guard_direct::server_examples	rx:201:3 del:201:1:3 del:201:2:9	u=2
+Model/Tests/ServerTests.lean	62	guard_direct::server_examples	rx:201:3 del:201:1:3 del:201	entry=none
+Model/Tests/ServerTests.lean	67	guard_direct::server_examples	rx:201:2 clear:201	entry=5,2 deleted=201:1,2
+Model/Tests/ServerTests.lean	68	guard_direct::server_examples	rx:201:2 clear:201	u= top=2,1700000002
+Model/Tests/ServerTests.lean	69	guard_direct::server_examples	rx:201:2 clear:201 rx:201	top=-
+Model/Tests/ServerTests.lean	70	guard_direct::server_examples	rx:201:2 clear:201 clear:201|clear:301	entry=none|entry=none
+Model/Tests/ServerTests.lean	73	guard_direct::server_examples	rx:self|rx:999	entry=none|entry=none
+Model/Tests/ServerTests.lean	74	guard_direct::server_examples	rx:999|	summary matches initial
+Model/Tests/ServerTests.lean	77	guard_direct::server_examples	note:301:5 note:301:3	delivered301=5
+Model/Tests/ServerTests.lean	80	guard_direct::server_examples	keys:201:801:301:self	keys=201,4294968097,8589934893,1000
+Model/Tests/AnswerTests.lean	38	guard_direct::server_examples	hold rx:201 rx:301 dialogs:1:-:0:0	answer=dialogsSlice:2:8589934893
+Model/Tests/AnswerTests.lean	41	guard_direct::server_examples	hold rx:201 rx:301 dialogs:1:-:1700000000:1:301	answer=dialogsSlice:2:201
+Model/Tests/AnswerTests.lean	54	guard_direct::server_examples	rx:201:5 history:201:0:0:2:0:0	answer=slice:5:6:5,4
+Model/Tests/AnswerTests.lean	55	guard_direct::server_examples	rx:201:5 history:201:3:-1:3:0:0	answer=slice:5:3:3,2,1
+Model/Tests/AnswerTests.lean	56	guard_direct::server_examples	rx:201:5 history:201:3:-10:3:0:0	answer=slice:5:3:
+Model/Tests/AnswerTests.lean	57	guard_direct::server_examples	rx:201:5 history:201:0:0:0:0:0	answer=slice:5:6:
+Model/Tests/AnswerTests.lean	58	guard_direct::server_examples	rx:201:5 history:201:0:0:100:4:1	answer=slice:5:3:3,2
+Model/Tests/AnswerTests.lean	59	guard_direct::server_examples	rx:201:5 history:201:9:0:2:0:0	answer=slice:5:1:5,4
+Model/Tests/AnswerTests.lean	60	guard_direct::server_examples	rx:201:5 history:201:1:0:2:0:0	answer=slice:5:5:
+Model/Tests/AnswerTests.lean	61	guard_direct::server_examples	rx:201:5 history:201:0:0:100:0:0	answer=messages:5,4,3,2,1
+Model/Tests/AnswerTests.lean	64	guard_direct::server_examples	rx:301:3 history:301:0:0:100:0:0	answer=channel:4:3:4:3,2,1
+Model/Tests/AnswerTests.lean	71	guard_direct::server_examples	rx:201:20 diff:1	answer=difference:20
+Model/Tests/AnswerTests.lean	74	guard_direct::server_examples	rx:201:21 diff:1	answer=partial:20:21,0,1700000021,1
+Model/Tests/AnswerTests.lean	77	guard_direct::server_examples	rx:201:21 diff:2:20	answer=difference:20
+Model/Tests/AnswerTests.lean	80	guard_direct::server_examples	rx:201:21 diff:1:20	answer=long:22
+Model/Tests/AnswerTests.lean	81	guard_direct::server_examples	rx:201:21 diff:22	answer=empty:1700000021:1
+Model/Tests/AnswerTests.lean	82	guard_direct::server_examples	rx:201:21 diff:30	answer=empty:1700000021:1
+Model/Tests/AnswerTests.lean	97	guard_direct::server_examples	rx:301:61 cd:301:1:100	answer=longChannel:8589934893:61:61:61:0:62:false:false:-:false:61,60,59,58,57,56,55,54,53,52,51,50,49,48,47,46,45,44,43,42
+Model/Tests/AnswerTests.lean	101	guard_direct::server_examples	rx:301:61 cd:301:2:100	answer=channelDiff:62:true:2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61
+Model/Tests/AnswerTests.lean	104	guard_direct::server_examples	rx:301:61 cd:301:2:0	answer=channelDiff:3:false:2
+Model/Tests/AnswerTests.lean	107	guard_direct::server_examples	rx:301:61 cd:301:62:100	answer=emptyChannel:62
+Model/Tests/AnswerTests.lean	108	guard_direct::server_examples	rx:301:61 cd:301:62:100	delivered301=62
+Model/Tests/AnswerTests.lean	109	guard_direct::server_examples	rx:301:61 cd:301:1:100	delivered301=62
+Model/Tests/AnswerTests.lean	110	guard_direct::server_examples	rx:301:61 cd:301:2:0	delivered301=3
+Model/Tests/AnswerTests.lean	111	guard_direct::server_examples	rx:301:61 cd:999:5:100	answer=emptyChannel:0
+Model/Tests/AnswerTests.lean	115	guard_direct::server_examples	rx:201 rx:301 messages:1:7	answer=messages:1,e7
+Model/Tests/AnswerTests.lean	118	guard_direct::server_examples	rx:201 rx:301 channel:301:1:5	answer=channel:2:2:-:1,e5
+Model/Tests/AnswerTests.lean	124	guard_direct::server_examples	rx:201 rx:801 rx:302 dialogs:100:-:0:0	answer=dialogs:3:3:8589934894,4294968097,201
+Model/Tests/AnswerTests.lean	127	guard_direct::server_examples	rx:201 rx:801 rx:302 dialogs:100:0:0:0	answer=dialogs:3:3:8589934894,4294968097,201
+Model/Tests/AnswerTests.lean	130	guard_direct::server_examples	rx:201 rx:801 rx:302 dialogs:2:-:0:0	answer=dialogsSlice:3:8589934894,4294968097
+Model/Tests/AnswerTests.lean	133	guard_direct::server_examples	rx:201 rx:801 rx:302 dialogs:100:1:0:0	answer=dialogs:0:0:
+Model/Tests/AnswerTests.lean	144	guard_direct::server_examples	rx:201 rx:301 peers:301:self:202:201	answer=peers:8589934893,201:2:2,0,1700000002,1
+Model/Tests/AnswerTests.lean	147	guard_direct::server_examples	rx:201 rx:301 peers:301	delivered301=2
+Model/Tests/AnswerTests.lean	148	guard_direct::server_examples	rx:201 rx:301	delivered301=1
+Model/Tests/AnswerTests.lean	149	guard_direct::server_examples	rx:201 rx:301 pinned:0	answer=peers::0:2,0,1700000002,1
+Model/Tests/AnswerTests.lean	150	guard_direct::server_examples	rx:201 rx:301 state	answer=state:2,0,1700000002,1
+Model/Tests/AnswerTests.lean	151	guard_direct::server_examples	rx:201 rx:301 other	answer=none

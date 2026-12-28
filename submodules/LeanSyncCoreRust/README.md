@@ -2,6 +2,14 @@
 
 This Cargo package tests the Lean decision core linked into TelegramCore. Production stays in `../TelegramCore/SyncCore`. Rust tests in `tests/` supply inputs and compare observations with explicit expectations. Some older tests check only relations or model invariants. The Lean adapters under `Probes/` call the original functions. There is no replacement library yet.
 
+## Current behavioral audit
+
+See [the frozen register, bounds and reproduction steps](BEHAVIOR.md). The dual-mode runner checks all Cargo tests and compares executed Rust assertion sites and counts. The real Swift ARC driver requires Swift, Clang and the macOS SDK in addition to Lean and Cargo. The [guard register](guard-evidence.tsv) links all 1,830 source guards to Rust fixtures, expected outcomes and executed assertion sites, with zero unmapped guards. Run `python3 -B checks/guard_map.py` to verify it and add `--strict` to reject every unmapped entry. A candidate needs the case-sensitive protocols for all `Guard*` and `Branch*` probes, the extra ChatList, ReadState and TopicList observation modes and the `Arc`, `WorldBounds`, `CounterWorld` and `PeerBounds` protocols. The Host protocol also accepts `race` once after startup, registering a primary, alternate and null callback behind one barrier.
+
+[Generated branch review](BRANCHES.md) accounts for every original missed direction and the observed changes. Run `python3 -B checks/branches.py` to verify the saved inventory.
+
+Run `python3 -B audit.py verify` to check recorded evidence and `python3 -B audit.py strict` for the behavioral completeness gate. A failing strict check means there are open scopes. Use `python3 -B checks/reproduce.py all` with fresh build directories for new measurements.
+
 ## Run
 
 Use the toolchain in the sibling `lean-toolchain` file (Lean 4.36.0 for this pin), Python 3.9 or later and a current Rust toolchain. Put the pinned Lean bin directory first on PATH. The host tests also need a system Clang and pthreads. On macOS the host builder uses the active Xcode SDK. From this directory run the following.
@@ -13,7 +21,7 @@ python3 -B run.py --full
 python3 -B run.py --release
 ```
 
-The runner checks the source hashes including the C host and its header, copies the Lean sources to `.build/reference` and builds SyncCore and Model there. Full mode also builds the original test modules, scheduler comparisons, binding fixtures and proofs. Release mode optimizes the Rust test binary. The reference interpreter still runs the same Lean definitions. If using a preexisting private source copy, pass `--reference /absolute/path/to/SyncCore`. The source digests must match. Plain Cargo uses the default build directory or an explicit LEAN_PATH.
+The runner checks the source hashes including the C host and its header, copies the Lean sources to `.build/reference` and builds SyncCore, Model and SchedEquiv there. The differential guard checks use SchedEquiv’s input generators and scheduler adapters. Full mode also builds the original SyncCore and Model test modules, binding fixtures and proofs. Release mode optimizes the Rust test binary. The reference interpreter still runs the same Lean definitions. If using a preexisting private source copy, pass `--reference /absolute/path/to/SyncCore`. The source digests must match. Plain Cargo uses the default build directory or an explicit LEAN_PATH.
 
 The Rust sequence suite also loads the JSONL expectations from TelegramCoreRust for the common natural-number domain, using the already normalized span and classification. Negative Swift numbers are outside this domain. The independent large-number cases exercise Lean values beyond the host integer width.
 
@@ -25,7 +33,7 @@ A reference created before the host files were pinned lacks those two inputs. Us
 SYNC_CORE_CANDIDATE=/absolute/path/to/adapter cargo test --locked
 ```
 
-The first argument is the case-sensitive probe stem. Each remaining argument describes one independent scenario, sometimes a sequence of state transitions. The Host protocol below uses one process for one sequence. Write exactly one UTF-8 line per argument, including empty lines, in order. Exit successfully. The test compares exact effects, state projections, IDs and ordering. Read each domain test and probe together for its input syntax. This path requires no Lean toolchain.
+The first argument is the case-sensitive probe stem. The interactive `Guardworld stream` protocol accepts one newline-delimited JSON command on standard input, returns one flushed JSON response, and repeats until EOF. It supports both world initialization and Rust-selected transitions. See [the driver](tests/guard_world.rs) and [the adapter](Probes/Guardworld.lean). For the other modes each remaining argument describes one independent scenario, sometimes a sequence of state transitions. The Host protocol below uses one process for one sequence. Write exactly one UTF-8 line per argument, including empty lines, in order. Exit successfully. The test compares exact effects, state projections, IDs and ordering. Read each domain test and probe together for its input syntax. This path requires no Lean toolchain.
 
 ### Host and world inputs
 
@@ -48,7 +56,7 @@ python3 -B coverage.py --out .build/coverage-1
 python3 -B verify_behavior.py --out .build/coverage-1
 ```
 
-The runner writes generated.json and coverage.csv to the selected output directory. The instrumented library contains the generated C for all 62 production modules. Only those paths enter generated.json. Test adapters, model drivers, the Lean runtime and proofs are outside this denominator. Ordinary Lean probes link a null sentinel. The separate Host executable links the instrumented production objects directly with the actual C host and freshly generated bindings. Its nine Rust tests exercise release callbacks and the generated boxed default without the sentinel. Neither routine path executes live Swift ARC or the application's trimmed runtime. See the audit for a separate isolated Swift check.
+The runner writes generated.json and coverage.csv to the selected output directory. The instrumented library contains the generated C for all 62 production modules. Only those paths enter generated.json. Test adapters, model drivers, the Lean runtime and proofs are outside this denominator. Ordinary Lean probes link a null sentinel. The separate Host executable links the instrumented production objects directly with the actual C host and freshly generated bindings. Its ten Rust tests exercise release callbacks and the generated boxed default without the sentinel. The separate Arc executable exercises Swift ARC against the shared runtime. Neither executable links the application's trimmed runtime.
 
 The [behavior inventory](behavior.csv) maps each module to one named Rust test and a residual risk. `verify_behavior.py` executes each test alone with a fresh profile and writes `witnesses.csv` outside the suite profiles. It fails if the test does not run or if no non-initializer function in the named module executes. This identifies compilation and projection gaps. A function hit alone does not prove that its output was asserted. `missed-branches.csv` lists conditions with one or both outcomes unobserved, including the generated file location and counts.
 
@@ -66,4 +74,4 @@ A separate control reran the 545 Rust tests from `e7d3bd21` with typed generic h
 
 ## Reference measurement
 
-See the [current audit](coverage-audit.md) for execution counts, coverage totals, source checks and behavioral limits, and [coverage.csv](coverage.csv) for the raw generated C counts per production module.
+See the [behavioral audit](BEHAVIOR.md) and [generated C audit](coverage-audit.md) for execution counts, coverage totals, source checks and behavioral limits, and [coverage.csv](coverage.csv) for the raw generated C counts per production module.

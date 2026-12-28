@@ -1,0 +1,279 @@
+Model/Tests/HistoryWorldTests.lean	42	guard_history::history_world_views_and_owed_batches	first_view	Main holes empty after fill.
+Model/Tests/HistoryWorldTests.lean	43	guard_history::history_world_views_and_owed_batches	first_view	Stored IDs sorted to 1, 2, 3, 5 and 8.
+Model/Tests/HistoryWorldTests.lean	44	guard_history::history_world_views_and_owed_batches	first_view	History agrees.
+Model/Tests/HistoryWorldTests.lean	46	guard_history::history_world_views_and_owed_batches	nothing	No requests without an open view.
+Model/Tests/HistoryWorldTests.lean	49	guard_history::history_world_views_and_owed_batches	ghost	Confirming chat keeps only ID 10.
+Model/Tests/HistoryWorldTests.lean	51	guard_history::history_world_views_and_owed_batches	ghost_viewed	Confirming chat has no holes after fill.
+Model/Tests/HistoryWorldTests.lean	52	guard_history::history_world_views_and_owed_batches	ghost_viewed	History agrees after fill.
+Model/Tests/HistoryWorldTests.lean	55	guard_history::history_world_views_and_owed_batches	view_send	One request in flight.
+Model/Tests/HistoryWorldTests.lean	57	guard_history::history_world_views_and_owed_batches	gapped	Two holes after page raced a gap.
+Model/Tests/HistoryWorldTests.lean	58	guard_history::history_world_views_and_owed_batches	gapped	History agrees after race.
+Model/Tests/HistoryWorldTests.lean	59	guard_history::history_world_views_and_owed_batches	gapped then drained	History agrees after refill.
+Model/Tests/HistoryWorldTests.lean	60	guard_history::history_world_views_and_owed_batches	gapped then drained	Refilled holes are empty.
+Model/Tests/HistoryWorldTests.lean	67	guard_history::history_world_views_and_owed_batches	answered_then_gap	Hole still covers ID 8.
+Model/Tests/HistoryWorldTests.lean	68	guard_history::history_world_views_and_owed_batches	answered_then_gap	History agrees after raced commit.
+Model/Tests/HistoryWorldTests.lean	69	guard_history::history_world_views_and_owed_batches	answered_then_gap / drained	History agrees after refill.
+Model/Tests/HistoryWorldTests.lean	79	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	wrong initial	History agrees.
+Model/Tests/HistoryWorldTests.lean	80	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	wrong / commit	History agrees after refusal.
+Model/Tests/HistoryWorldTests.lean	81	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	wrong / commit	Main range still fully holed.
+Model/Tests/HistoryWorldTests.lean	82	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	wrong / commit	Only ID 5 remains stored.
+Model/Tests/HistoryWorldTests.lean	88	guard_history::history_hole_reopening_and_stale_fill_boundaries	rehole false / clipped close	Holes [2,3] and [7,9].
+Model/Tests/HistoryWorldTests.lean	89	guard_history::history_hole_reopening_and_stale_fill_boundaries	rehole true / clipped close	A channel opens no hole.
+Model/Tests/HistoryWorldTests.lean	90	guard_history::history_hole_reopening_and_stale_fill_boundaries	rehole false / candidate 5	Reopens only [5,5].
+Model/Tests/HistoryWorldTests.lean	91	guard_history::history_hole_reopening_and_stale_fill_boundaries	rehole false / candidate 8	Holes [2,3] and [7,9].
+Model/Tests/HistoryWorldTests.lean	92	guard_history::history_hole_reopening_and_stale_fill_boundaries	rehole false / candidate 12	No hole outside the request range.
+Model/Tests/HistoryWorldTests.lean	98	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	partial	Commit token 105 applied.
+Model/Tests/HistoryWorldTests.lean	99	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	partial	Hole [4,5] reopened.
+Model/Tests/HistoryWorldTests.lean	103	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	whole	Commit token 106 applied.
+Model/Tests/HistoryWorldTests.lean	104	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	whole	No hole remains.
+Model/Tests/HistoryWorldTests.lean	116	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	stale initial	History agrees.
+Model/Tests/HistoryWorldTests.lean	117	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	stale / bounded commit	History agrees after commit.
+Model/Tests/HistoryWorldTests.lean	118	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	stale / bounded commit	Only hole [1,1] remains.
+Model/Tests/HistoryWorldTests.lean	119	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	stale / bounded commit	IDs stored in order [5,8,2,3].
+Model/Tests/HistoryWorldTests.lean	120	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	stale / bounded commit	IDs 2 and 3 unverified.
+Model/Tests/HistoryWorldTests.lean	121	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	stale / bounded commit	Commit token 101 applied.
+Model/Tests/HistoryWorldTests.lean	127	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	stale_top	Main range still fully holed.
+Model/Tests/HistoryWorldTests.lean	128	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	stale_top	Commit token 102 raced.
+Model/Tests/HistoryWorldTests.lean	133	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	deleted	Commit token 104 applied.
+Model/Tests/HistoryWorldTests.lean	134	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	deleted	Anchor remains absent when every returned ID was deleted.
+Model/Tests/HistoryWorldTests.lean	136	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	newest_deleted	Anchor now 5, the surviving top.
+Model/Tests/HistoryWorldTests.lean	140	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	channel_top / complete close	Commit token 106 applied.
+Model/Tests/HistoryWorldTests.lean	141	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	channel_top / incomplete close	Commit token 107 guarded.
+Model/Tests/HistoryWorldTests.lean	142	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	stale / incomplete close	Commit token 108 raced.
+Model/Tests/HistoryWorldTests.lean	144	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	confirming / stale close	Commit token 103 raced.
+Model/Tests/HistoryWorldTests.lean	151	guard_history::history_world_views_and_owed_batches	channel_gap	IDs 1, 2 and 3 unverified.
+Model/Tests/HistoryWorldTests.lean	153	guard_history::history_world_views_and_owed_batches	channel_gap / drained	Unverified list empty.
+Model/Tests/HistoryWorldTests.lean	154	guard_history::history_world_views_and_owed_batches	channel_gap / drained	IDs 1, 3, 5 and 8 stored.
+Model/Tests/HistoryWorldTests.lean	155	guard_history::history_world_views_and_owed_batches	channel_gap / drained	Main holes empty.
+Model/Tests/HistoryWorldTests.lean	156	guard_history::history_world_views_and_owed_batches	channel_gap / drained	History agrees.
+Model/Tests/HistoryWorldTests.lean	159	guard_history::history_world_revalidation_selects_only_eligible_messages_in_each_space	unverified main entry	Requested range 5 down to 2.
+Model/Tests/HistoryWorldTests.lean	160	guard_history::history_world_revalidation_selects_only_eligible_messages_in_each_space	unverified main entry	Entry validates.
+Model/Tests/HistoryWorldTests.lean	162	guard_history::history_world_revalidation_selects_only_eligible_messages_in_each_space	validated vector / first four	Main, pinned and both thread spaces validate.
+Model/Tests/HistoryWorldTests.lean	163	guard_history::history_world_revalidation_selects_only_eligible_messages_in_each_space	validated vector / last four	Ordinary tags validate, live locations do not.
+Model/Tests/HistoryWorldTests.lean	173	guard_history::history_world_revalidation_selects_only_eligible_messages_in_each_space	per_space main IDs	The main variants select the same IDs.
+Model/Tests/HistoryWorldTests.lean	174	guard_history::history_world_revalidation_selects_only_eligible_messages_in_each_space	per_space pinned IDs	Only ID 5 selected.
+Model/Tests/HistoryWorldTests.lean	175	guard_history::history_world_revalidation_selects_only_eligible_messages_in_each_space	per_space thread IDs	Only ID 3 selected.
+Model/Tests/HistoryWorldTests.lean	176	guard_history::history_world_revalidation_selects_only_eligible_messages_in_each_space	per_space pinned entry	Pinned key 1024 and range 5 down to 4.
+Model/Tests/HistoryWorldTests.lean	177	guard_history::history_world_revalidation_selects_only_eligible_messages_in_each_space	per_space thread entry	Thread 7 and range 3 down to 2.
+Model/Tests/HistoryWorldTests.lean	179	guard_history::history_world_revalidation_selects_only_eligible_messages_in_each_space	per_space main entry	The two entry points return the same full entry.
+Model/Tests/HistoryWorldTests.lean	185	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	valid	Only ID 1 remains unverified.
+Model/Tests/HistoryWorldTests.lean	186	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	valid	Hole [1,1] unchanged.
+Model/Tests/HistoryWorldTests.lean	187	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	valid	Commit token 104 applied.
+Model/Tests/HistoryWorldTests.lean	188	guard_history::history_world_page_commits_respect_confirmations_and_gap_epochs	raced_validation	Commit token 105 raced.
+Model/Tests/HistoryWorldTests.lean	194	guard_history::history_world_views_and_owed_batches	behind world	Anchor 10.
+Model/Tests/HistoryWorldTests.lean	195	guard_history::history_world_views_and_owed_batches	behind world	11, 12 and 13 owed.
+Model/Tests/HistoryWorldTests.lean	196	guard_history::history_world_views_and_owed_batches	behind world	History agrees.
+Model/Tests/HistoryWorldTests.lean	198	guard_history::history_world_views_and_owed_batches	behind world / tooLong	Main hole [11,12].
+Model/Tests/HistoryWorldTests.lean	199	guard_history::history_world_views_and_owed_batches	behind world / tooLong	Anchor 13.
+Model/Tests/HistoryWorldTests.lean	200	guard_history::history_world_views_and_owed_batches	behind world / tooLong	No owed IDs.
+Model/Tests/HistoryWorldTests.lean	201	guard_history::history_world_views_and_owed_batches	behind world / tooLong	History agrees.
+Model/Tests/HistoryWorldTests.lean	219	guard_history::history_world_views_and_owed_batches	anchor 8 with foreign write / tooLong	Holes [9,9] and [10,10].
+Model/Tests/HistoryWorldTests.lean	220	guard_history::history_world_views_and_owed_batches	anchor 8 with foreign write / tooLong	History agrees.
+Model/Tests/HistoryWorldTests.lean	221	guard_history::history_world_views_and_owed_batches	tooLongHole without anchor	Hole is [1,10].
+Model/Tests/HistoryWorldTests.lean	230	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	empty_moves / both chat kinds	Top 5 stored, 4 holed and history agrees.
+Model/Tests/HistoryWorldTests.lean	236	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	foreign write then first dialog	Anchor 8, 5 and 7 holed, history agrees.
+Model/Tests/HistoryWorldTests.lean	242	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	confirming view / too-long reset	ID 6 gone, anchor 4 and history agrees.
+Model/Tests/HistoryWorldTests.lean	253	guard_history::history_world_past_account_reset_preserves_owed_ids	base	History agrees before reset.
+Model/Tests/HistoryWorldTests.lean	255	guard_history::history_world_past_account_reset_preserves_owed_ids	reset 10	Stores 10 and keeps 11 under a hole, anchored at 11, with debts 9 and 12.
+Model/Tests/HistoryWorldTests.lean	257	guard_history::history_world_past_account_reset_preserves_owed_ids	reset 10	History agrees after reset.
+Model/Tests/HistoryWorldTests.lean	259	guard_history::history_world_past_account_reset_preserves_owed_ids	reset / first owed	9 stored, 11 still holed and history agrees.
+Model/Tests/HistoryWorldTests.lean	261	guard_history::history_world_past_account_reset_preserves_owed_ids	reset / second owed	12 stored and anchored, 11 still holed and history agrees.
+Model/Tests/HistoryWorldTests.lean	264	guard_history::history_world_past_account_reset_preserves_owed_ids	base / reset 10	Past reset accepted.
+Model/Tests/HistoryWorldTests.lean	265	guard_history::history_world_past_account_reset_preserves_owed_ids	not_owed / reset 10	Past reset refused without owed 12.
+Model/Tests/HistoryWorldTests.lean	271	guard_history::history_world_past_account_reset_preserves_owed_ids	none_kept	History agrees before reset.
+Model/Tests/HistoryWorldTests.lean	273	guard_history::history_world_past_account_reset_preserves_owed_ids	none_kept / reset	Anchor 10, 9 through 11 holed, debts 9, 11 and 12, with agreement.
+Model/Tests/HistoryWorldTests.lean	283	guard_history::history_world_past_account_reset_preserves_owed_ids	no_top	History agrees before reset.
+Model/Tests/HistoryWorldTests.lean	285	guard_history::history_world_past_account_reset_preserves_owed_ids	no_top / reset	Anchor 11, IDs 1 and 11 holed, debts 9 and 12, with agreement.
+Model/Tests/HistoryWorldTests.lean	288	guard_history::history_world_past_account_reset_preserves_owed_ids	no_top / deliver owed twice	12 stored, 11 holed and agreement.
+Model/Tests/HistoryWorldTests.lean	290	guard_history::history_world_past_account_reset_preserves_owed_ids	base / reset without top	Reset refused with an unstored and unowed ID.
+Model/Tests/HistoryWorldTests.lean	294	guard_history::history_world_past_account_reset_preserves_owed_ids	empty / reset without top	Anchor remains absent and history agrees.
+Model/Tests/HistoryWorldTests.lean	302	guard_history::history_world_channel_reset_anchors_and_eligibility	chan initial	History agrees with server.
+Model/Tests/HistoryWorldTests.lean	305	guard_history::history_world_channel_reset_anchors_and_eligibility	unlisted	Anchor 5, IDs 1 through 5 all stored and holed, no unverified IDs, one gap and agreement.
+Model/Tests/HistoryWorldTests.lean	311	guard_history::history_world_channel_reset_anchors_and_eligibility	ahead 5	Anchor 5, IDs 1 through 5 unverified, 1 through 4 holed, 6 clear, no owed IDs and agreement.
+Model/Tests/HistoryWorldTests.lean	316	guard_history::history_world_channel_reset_anchors_and_eligibility	past 5	Anchor 5, no unverified IDs, 1 through 4 holed and agreement.
+Model/Tests/HistoryWorldTests.lean	319	guard_history::history_world_channel_reset_anchors_and_eligibility	atAnswer 5	Anchor 5, no unverified IDs, 1 through 4 holed, 6 clear and agreement.
+Model/Tests/HistoryWorldTests.lean	326	guard_history::history_world_channel_reset_anchors_and_eligibility	fresh initial	History agrees with server.
+Model/Tests/HistoryWorldTests.lean	328	guard_history::history_world_channel_reset_anchors_and_eligibility	fresh 7 / existing records	Top 7 stored and anchored, 1 through 6 holed, old posts unverified and agreement.
+Model/Tests/HistoryWorldTests.lean	334	guard_history::history_world_channel_reset_anchors_and_eligibility	fresh 7 / empty	Only 7 stored and anchored, no unverified IDs and agreement.
+Model/Tests/HistoryWorldTests.lean	336	guard_history::history_world_channel_reset_anchors_and_eligibility	ahead 7 / empty	New top 7 is unverified.
+Model/Tests/HistoryWorldTests.lean	340	guard_history::history_world_channel_reset_anchors_and_eligibility	forum initial	History agrees with server.
+Model/Tests/HistoryWorldTests.lean	342	guard_history::history_world_channel_reset_anchors_and_eligibility	forum unlisted	Thread 5 holes 5 but not its mark 4, with agreement.
+Model/Tests/HistoryWorldTests.lean	347	guard_history::history_world_channel_reset_anchors_and_eligibility	no_top	Server made only 6, which is owed, with agreement.
+Model/Tests/HistoryWorldTests.lean	349	guard_history::history_world_channel_reset_anchors_and_eligibility	dropAnchor	Anchor removed, old posts kept and unverified, 1 through 6 holed, 6 owed and agreement.
+Model/Tests/HistoryWorldTests.lean	355	guard_history::history_world_channel_reset_anchors_and_eligibility	kept	A foreign write of owed 6 raises the anchor to 6, with agreement.
+Model/Tests/HistoryWorldTests.lean	357	guard_history::history_world_channel_reset_anchors_and_eligibility	kept / atAnswer	6 kept, 5 and 6 holed, anchor 6 and agreement.
+Model/Tests/HistoryWorldTests.lean	361	guard_history::history_world_channel_reset_anchors_and_eligibility	kept / atAnswer / ordered delivery	6 still holed, debt cleared, with agreement.
+Model/Tests/HistoryWorldTests.lean	365	guard_history::history_world_channel_reset_anchors_and_eligibility	kept / ahead	6 kept, holed, unverified and owed, anchor 5 and agreement.
+Model/Tests/HistoryWorldTests.lean	368	guard_history::history_world_channel_reset_anchors_and_eligibility	kept / ahead / ordered delivery	6 clears from holes and becomes anchor, with agreement.
+Model/Tests/HistoryWorldTests.lean	371	guard_history::history_world_channel_reset_anchors_and_eligibility	no_anchor initial	History agrees with server.
+Model/Tests/HistoryWorldTests.lean	372	guard_history::history_world_channel_reset_anchors_and_eligibility	no_anchor / past	Anchor remains absent, with agreement.
+Model/Tests/HistoryWorldTests.lean	374	guard_history::history_world_channel_reset_anchors_and_eligibility	no_anchor / unlisted	Anchor remains absent, with agreement.
+Model/Tests/HistoryWorldTests.lean	378	guard_history::history_world_channel_reset_anchors_and_eligibility	chan / reset eligibility matrix	At-answer, ahead, fresh and drop-anchor refused, past accepted.
+Model/Tests/HistoryWorldTests.lean	383	guard_history::history_world_channel_reset_anchors_and_eligibility	unheld / past; chan / unknown top	Both reset requests refused.
+Model/Tests/HistoryWorldTests.lean	385	guard_history::history_world_channel_reset_anchors_and_eligibility	confirming / unlisted	Channel reset refused on confirming chat.
+Model/Tests/HistoryWorldTests.lean	394	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	anchor_above	Anchor 12, debt 10 through 12, history agrees.
+Model/Tests/HistoryWorldTests.lean	397	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	anchor_above / reset	Anchor 8, 10 clear, history agrees.
+Model/Tests/HistoryWorldTests.lean	400	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	anchor_above / reset then foreign write	10 holed, history agrees.
+Model/Tests/HistoryWorldTests.lean	404	guard_history::history_world_channel_reset_anchors_and_eligibility	fresh / foreign topic top	5 stored, anchor stays 7 and agreement.
+Model/Tests/HistoryWorldTests.lean	409	guard_history::history_world_channel_reset_anchors_and_eligibility	ahead then delete top then unlisted	7 absent but remains the anchor, 6 through 8 holed, with agreement.
+Model/Tests/HistoryWorldTests.lean	413	guard_history::history_world_channel_reset_anchors_and_eligibility	delete top then unlisted	Anchor stays 5, 6 and 7 holed, with agreement.
+Model/Tests/HistoryWorldTests.lean	418	guard_history::history_world_channel_reset_anchors_and_eligibility	unlisted then foreign write then atAnswer	6 stored under its hole, anchor stays 5 and agreement.
+Model/Tests/HistoryWorldTests.lean	424	guard_history::history_world_channel_reset_anchors_and_eligibility	past_too_long / past 5	No debt, 6 not stored, reset refused and history agrees.
+Model/Tests/HistoryWorldTests.lean	426	guard_history::history_world_channel_reset_anchors_and_eligibility	past_too_long / unlisted	History agrees after unlisted reset.
+Model/Tests/HistoryWorldTests.lean	428	guard_history::history_world_channel_reset_anchors_and_eligibility	past_too_long / unlisted / foreign 6	Anchor 9, 6 holed, with agreement.
+Model/Tests/HistoryWorldTests.lean	432	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	confirming chat / gap then push	12 and 13 stored, 12 holed and history agrees.
+Model/Tests/HistoryWorldTests.lean	436	guard_history::history_hole_reopening_and_stale_fill_boundaries	default index / thread 7	Untouched thread is fully holed.
+Model/Tests/HistoryWorldTests.lean	437	guard_history::history_hole_reopening_and_stale_fill_boundaries	clear thread 7	Thread holes are empty.
+Model/Tests/HistoryWorldTests.lean	438	guard_history::history_hole_reopening_and_stale_fill_boundaries	clear thread 7	Main history remains fully holed.
+Model/Tests/HistoryWorldTests.lean	439	guard_history::history_hole_reopening_and_stale_fill_boundaries	main holes [3,4]	Tag 1 remains fully holed.
+Model/Tests/HistoryWorldTests.lean	444	guard_history::history_world_views_and_owed_batches	incident	ID 11 is holed.
+Model/Tests/HistoryWorldTests.lean	445	guard_history::history_world_views_and_owed_batches	incident	History agrees.
+Model/Tests/HistoryWorldTests.lean	450	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	kept_below	ID 10 still holed after stale fill.
+Model/Tests/HistoryWorldTests.lean	451	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	kept_below	History agrees.
+Model/Tests/HistoryWorldTests.lean	452	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	kept_below / drained	No holes overlap IDs 10 and 11.
+Model/Tests/HistoryWorldTests.lean	458	guard_history::history_hole_reopening_and_stale_fill_boundaries	with_second / stale_close	Hole still covers 41.
+Model/Tests/HistoryWorldTests.lean	464	guard_history::history_hole_reopening_and_stale_fill_boundaries	before / stale_close	Hole still covers 41 after upper page deletion.
+Model/Tests/HistoryWorldTests.lean	465	guard_history::history_hole_reopening_and_stale_fill_boundaries	then_foreign	Writing 44 does not uncover 41.
+Model/Tests/HistoryWorldTests.lean	472	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	passed	Anchor remains 13.
+Model/Tests/HistoryWorldTests.lean	473	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	passed	10 stored, 11 not yet stored.
+Model/Tests/HistoryWorldTests.lean	474	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	passed	ID 11 holed.
+Model/Tests/HistoryWorldTests.lean	475	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	passed	History agrees.
+Model/Tests/HistoryWorldTests.lean	476	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	after_pass	History agrees with later foreign write.
+Model/Tests/HistoryWorldTests.lean	480	guard_history::history_index_dialogs_and_delivery_keep_holes_at_or_below_the_anchor	above / in-order 10	Holes at 11 and 14 survive.
+Model/Tests/HistoryWorldTests.lean	481	guard_history::history_index_dialogs_and_delivery_keep_holes_at_or_below_the_anchor	above / dialog top 10	Hole at 14 survives.
+Model/Tests/HistoryWorldTests.lean	483	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	after_pass / deliver owed	10, 11 and 15 stored and history agrees.
+Model/Tests/HistoryWorldTests.lean	487	guard_history::history_hole_reopening_and_stale_fill_boundaries	under 50 / empty close	No hole remains.
+Model/Tests/HistoryWorldTests.lean	490	guard_history::history_world_views_and_owed_batches	held	11, 12 and 13 owed.
+Model/Tests/HistoryWorldTests.lean	491	guard_history::history_world_views_and_owed_batches	held	13 is not yet stored.
+Model/Tests/HistoryWorldTests.lean	494	guard_history::history_world_views_and_owed_batches	held / three deliveries	Anchor 13.
+Model/Tests/HistoryWorldTests.lean	495	guard_history::history_world_views_and_owed_batches	held / three deliveries	11 no longer holed.
+Model/Tests/HistoryWorldTests.lean	496	guard_history::history_world_views_and_owed_batches	held / three deliveries	History agrees.
+Model/Tests/HistoryWorldTests.lean	500	guard_history::history_world_views_and_owed_batches	incident / delete 11 / first owed	Anchor 10 and 11 remains holed.
+Model/Tests/HistoryWorldTests.lean	501	guard_history::history_world_views_and_owed_batches	incident / delete 11 / first owed	History agrees.
+Model/Tests/HistoryWorldTests.lean	503	guard_history::history_world_views_and_owed_batches	incident / delete 11 / second owed	Anchor 12.
+Model/Tests/HistoryWorldTests.lean	504	guard_history::history_world_views_and_owed_batches	incident / delete 11 / second owed	ID 11 not stored.
+Model/Tests/HistoryWorldTests.lean	505	guard_history::history_world_views_and_owed_batches	incident / delete 11 / second owed	History agrees.
+Model/Tests/HistoryWorldTests.lean	511	guard_history::history_world_views_and_owed_batches	held / one batch	Anchor 13, 11 no longer holed, no debt and agreement.
+Model/Tests/HistoryWorldTests.lean	515	guard_history::history_world_views_and_owed_batches	remaining owed 13 and 14	Anchor 12, 13 and 14 still owed, 13 holed and agreement.
+Model/Tests/HistoryWorldTests.lean	519	guard_history::history_world_views_and_owed_batches	held / delete 12 / one batch	Anchor 13, IDs 11 and 13 stored, 12 skipped, with agreement.
+Model/Tests/HistoryWorldTests.lean	523	guard_history::history_world_views_and_owed_batches	held / delete 11 and 12 / partial batch	Anchor 10, only 13 owed, with agreement.
+Model/Tests/HistoryWorldTests.lean	525	guard_history::history_world_views_and_owed_batches	after partial batch / last owed	Anchor reaches 13.
+Model/Tests/HistoryWorldTests.lean	532	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	after_top / spanning batch	Anchor 14, 10, 11 and 14 stored, 11 still holed and agreement.
+Model/Tests/HistoryWorldTests.lean	535	guard_history::history_index_dialogs_and_delivery_keep_holes_at_or_below_the_anchor	around / in-order 10, 11, 15	Keeps only hole [10,11] and raises anchor to 15.
+Model/Tests/HistoryWorldTests.lean	543	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	below	Anchor 14, 10 and 11 stored, 12 still holed and agreement.
+Model/Tests/HistoryWorldTests.lean	546	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	below / foreign write	12 remains holed, with agreement.
+Model/Tests/HistoryWorldTests.lean	548	guard_history::history_index_dialogs_and_delivery_keep_holes_at_or_below_the_anchor	empty / in-order 14, 15, 16	Hole [1,15] and anchor 16.
+Model/Tests/HistoryWorldTests.lean	553	guard_history::history_world_dialog_and_batch_writes_respect_existing_anchors	fully viewed / three-message push	Anchor 12, stores 10 through 12, with agreement.
+Model/Tests/HistoryWorldTests.lean	561	guard_history::history_world_views_and_owed_batches	first in-order message	ID 9 holed while ID 10 is clear.
+Model/Tests/HistoryWorldTests.lean	562	guard_history::history_world_views_and_owed_batches	first in-order message	History agrees.
+Model/Tests/HistoryWorldTests.lean	565	guard_history::history_world_views_and_owed_batches	first_view / gap above anchor	Anchor 9 and ID 9 holed.
+Model/Tests/HistoryWorldTests.lean	567	guard_history::history_world_views_and_owed_batches	first_view	Channel anchor is 8.
+Model/Tests/HistoryWorldTests.lean	568	guard_history::history_world_views_and_owed_batches	opened_second	Confirming chat has no anchor.
+Model/Tests/HistoryWorldTests.lean	582	guard_history::history_per_space_fills_resets_and_delivery	thread fill of 12	Main holes cover 5 and 11, not 12.
+Model/Tests/HistoryWorldTests.lean	583	guard_history::history_per_space_fills_resets_and_delivery	thread fill of 12	Tag 1 covers 5 and 11.
+Model/Tests/HistoryWorldTests.lean	586	guard_history::history_per_space_fills_resets_and_delivery	main fill of 12	Thread 5 and tag 1 cover 5 and 11.
+Model/Tests/HistoryWorldTests.lean	587	guard_history::history_per_space_fills_resets_and_delivery	main fill of 12	Thread 5 does not cover 12.
+Model/Tests/HistoryWorldTests.lean	592	guard_history::history_per_space_fills_resets_and_delivery	link	Thread interval below the page is [11,17].
+Model/Tests/HistoryWorldTests.lean	594	guard_history::history_per_space_fills_resets_and_delivery	marked	Thread interval below the page is [13,17].
+Model/Tests/HistoryWorldTests.lean	597	guard_history::history_per_space_fills_resets_and_delivery	too_long 6 and 9	Thread 5 and tag 1 cover 5 and 8.
+Model/Tests/HistoryWorldTests.lean	599	guard_history::history_per_space_fills_resets_and_delivery	mark_six	Thread 5 covers 7 without covering 6.
+Model/Tests/HistoryWorldTests.lean	601	guard_history::history_per_space_fills_resets_and_delivery	too_long 6 and 9 / pinned	Pinned holes cover 1 and 8, not 9.
+Model/Tests/HistoryWorldTests.lean	604	guard_history::history_per_space_fills_resets_and_delivery	too_long count 3	IDs 5, 6 and 9 are stored.
+Model/Tests/HistoryWorldTests.lean	605	guard_history::history_per_space_fills_resets_and_delivery	too_long count 2	IDs 6 and 9 are stored, omitting 5.
+Model/Tests/HistoryWorldTests.lean	607	guard_history::history_per_space_fills_resets_and_delivery	dialogsReset top 0	Entire store equals its untouched counterpart.
+Model/Tests/HistoryWorldTests.lean	609	guard_history::history_per_space_fills_resets_and_delivery	accountResetNoTop	No stored IDs and main holes at 1, 4 and 9.
+Model/Tests/HistoryWorldTests.lean	611	guard_history::history_per_space_fills_resets_and_delivery	three holeRunStart cases	Adjacent ranges merge, separated ones do not, empty ranges keep 1.
+Model/Tests/HistoryWorldTests.lean	613	guard_history::history_per_space_fills_resets_and_delivery	topic_run	Topic lower bound is 7.
+Model/Tests/HistoryWorldTests.lean	614	guard_history::history_per_space_fills_resets_and_delivery	topic_empty	Topic lower bound from latest stored ID is 7.
+Model/Tests/HistoryWorldTests.lean	617	guard_history::history_per_space_fills_resets_and_delivery	topicReset	Topic covers 8 and 100 but not 7, and tag 1 is seeded and covers 1.
+Model/Tests/HistoryWorldTests.lean	653	guard_history::history_index_dialogs_and_delivery_keep_holes_at_or_below_the_anchor	ghosts / dialog then delivery	Every ID 6 through 10 stays holed.
+Model/Tests/HistoryWorldTests.lean	659	guard_history::history_index_dialogs_and_delivery_keep_holes_at_or_below_the_anchor	anchored / new state	Anchor 9, main holes over 5 through 8 and tag holes at 5 and 8, with specified lower IDs and 9 clear.
+Model/Tests/HistoryWorldTests.lean	662	guard_history::history_index_dialogs_and_delivery_keep_holes_at_or_below_the_anchor	anchored / existing state	Anchor remains 4.
+Model/Tests/HistoryWorldTests.lean	663	guard_history::history_index_dialogs_and_delivery_keep_holes_at_or_below_the_anchor	empty / channel existing state	No anchor created.
+Model/Tests/HistoryWorldTests.lean	664	guard_history::history_index_dialogs_and_delivery_keep_holes_at_or_below_the_anchor	empty / channel new state	Anchor becomes 9.
+Model/Tests/HistoryWorldTests.lean	666	guard_history::history_index_dialogs_and_delivery_keep_holes_at_or_below_the_anchor	empty / confirming existing state	Anchor becomes 9.
+Model/Tests/HistoryWorldTests.lean	667	guard_history::history_index_dialogs_and_delivery_keep_holes_at_or_below_the_anchor	stored 12 / confirming new state	No anchor created below ID 12.
+Model/Tests/HistoryWorldTests.lean	670	guard_history::history_per_space_fills_resets_and_delivery	thread_delivery	Thread excludes 5 and 6 from its holes and covers 7.
+Model/Tests/HistoryWorldTests.lean	676	guard_history::history_per_space_fills_resets_and_delivery	batch / delivery together	Thread retains only [7,top].
+Model/Tests/HistoryWorldTests.lean	677	guard_history::history_per_space_fills_resets_and_delivery	batch / delivery one by one	Thread still holes untagged ID 5.
+Model/Tests/HistoryWorldTests.lean	686	guard_history::history_index_dialogs_and_delivery_keep_holes_at_or_below_the_anchor	commitIn / main	Tag hole retains 41 without covering 42.
+Model/Tests/HistoryWorldTests.lean	690	guard_history::history_per_space_fills_resets_and_delivery	commitIn true	Thread 5 mark becomes 10.
+Model/Tests/HistoryWorldTests.lean	691	guard_history::history_per_space_fills_resets_and_delivery	commitIn false	Thread 5 mark remains 0.
+Model/Tests/HistoryWorldTests.lean	722	guard_history::history_world_retag_clear_and_sent_in_place	pin	History agrees before retag.
+Model/Tests/HistoryWorldTests.lean	723	guard_history::history_world_retag_clear_and_sent_in_place	pin / tag 1	History agrees after retag.
+Model/Tests/HistoryWorldTests.lean	724	guard_history::history_world_retag_clear_and_sent_in_place	pin / tag 1	Tag 1 hole covers 5.
+Model/Tests/HistoryWorldTests.lean	725	guard_history::history_world_retag_clear_and_sent_in_place	pin / remove tag 1	Tag 1 holes equal the tagged state.
+Model/Tests/HistoryWorldTests.lean	727	guard_history::history_world_retag_clear_and_sent_in_place	pin / remove tag 1	History agrees after removing tag.
+Model/Tests/HistoryWorldTests.lean	728	guard_history::history_world_retag_clear_and_sent_in_place	pin / invalid retags	Both retags refused.
+Model/Tests/HistoryWorldTests.lean	733	guard_history::history_world_retag_clear_and_sent_in_place	pin / clear through 8	Clear refused during outstanding server history.
+Model/Tests/HistoryWorldTests.lean	735	guard_history::history_world_retag_clear_and_sent_in_place	delete before clear through 7	Clear refused with stored ID 8.
+Model/Tests/HistoryWorldTests.lean	736	guard_history::history_world_retag_clear_and_sent_in_place	delete all then clear through 8	History agrees.
+Model/Tests/HistoryWorldTests.lean	737	guard_history::history_world_retag_clear_and_sent_in_place	delete all then clear through 8	Anchor 8, no nonempty hole starts at or below 8.
+Model/Tests/HistoryWorldTests.lean	741	guard_history::history_world_retag_clear_and_sent_in_place	pin / plain clear	Clear refused with stored live records.
+Model/Tests/HistoryWorldTests.lean	742	guard_history::history_world_retag_clear_and_sent_in_place	delete stored IDs then plain clear	History agrees with the surviving unstored ID.
+Model/Tests/HistoryWorldTests.lean	743	guard_history::history_world_retag_clear_and_sent_in_place	delete stored IDs then plain clear	Anchor stays 3.
+Model/Tests/HistoryWorldTests.lean	744	guard_history::history_world_retag_clear_and_sent_in_place	pin / clear thread zero	Invalid clear refused.
+Model/Tests/HistoryWorldTests.lean	751	guard_history::history_world_retag_clear_and_sent_in_place	start	History agrees before move.
+Model/Tests/HistoryWorldTests.lean	752	guard_history::history_world_retag_clear_and_sent_in_place	start / start at 4	History agrees after move.
+Model/Tests/HistoryWorldTests.lean	753	guard_history::history_world_retag_clear_and_sent_in_place	start / start at 4	Only hole [4,5] remains.
+Model/Tests/HistoryWorldTests.lean	754	guard_history::history_world_retag_clear_and_sent_in_place	start / start at 5	Move refused with live ID 4.
+Model/Tests/HistoryWorldTests.lean	763	guard_history::history_world_retag_clear_and_sent_in_place	sent	History agrees before send.
+Model/Tests/HistoryWorldTests.lean	764	guard_history::history_world_retag_clear_and_sent_in_place	sent / channel 1	History agrees after send.
+Model/Tests/HistoryWorldTests.lean	765	guard_history::history_world_retag_clear_and_sent_in_place	sent / channel 1	IDs 1 through 4 stored.
+Model/Tests/HistoryWorldTests.lean	766	guard_history::history_world_retag_clear_and_sent_in_place	sent / channel 1	Holes stay empty and anchor becomes 4.
+Model/Tests/HistoryWorldTests.lean	767	guard_history::history_world_retag_clear_and_sent_in_place	sent / channel 1	Server IDs are 1 through 4.
+Model/Tests/HistoryWorldTests.lean	768	guard_history::history_world_retag_clear_and_sent_in_place	sent / miss before send	Send in place refused when an ID is owed.
+Model/Tests/HistoryWorldTests.lean	769	guard_history::history_world_retag_clear_and_sent_in_place	sent / channel 2	Send in place refused without an anchor.
+Model/Tests/HistoryWorldTests.lean	770	guard_history::history_world_retag_clear_and_sent_in_place	sent / confirming chat 3	History agrees after send.
+Model/Tests/HistoryWorldTests.lean	771	guard_history::history_world_retag_clear_and_sent_in_place	sent / confirming chat 3	Stored only 4, with full hole preserved.
+Model/Tests/HistoryWorldTests.lean	837	guard_history::history_open_view_holds_back_ids_across_missing_messages	incident	Shows 1, 2, 3, 5, 8 and 10 and omits no server ID between shown IDs.
+Model/Tests/HistoryWorldTests.lean	839	guard_history::history_open_view_holds_back_ids_across_missing_messages	incident / reopen	Reopened view shows only 12.
+Model/Tests/HistoryWorldTests.lean	843	guard_history::history_open_view_holds_back_ids_across_missing_messages	held_below	Shows 10 and 11 while holding back stored 5, with view agreement.
+Model/Tests/HistoryWorldTests.lean	847	guard_history::history_open_view_holds_back_ids_across_missing_messages	kept	Shows 1, 2, 3, 5, 8 and 10 even though ID 3 is holed.
+Model/Tests/HistoryWorldTests.lean	848	guard_history::history_open_view_holds_back_ids_across_missing_messages	kept / reopen	Reopened view shows only 8 and 10.
+Model/Tests/RStoreTests.lean	28	guard_history::finer_store_write_guards_keep_dates_and_held_posts	initial	The finer store refines the coarse store.
+Model/Tests/RStoreTests.lean	41	guard_history::finer_store_write_guards_keep_dates_and_held_posts	committed	Three coarse account messages.
+Model/Tests/RStoreTests.lean	42	guard_history::finer_store_write_guards_keep_dates_and_held_posts	committed	User 201 dates IDs 3 and 5.
+Model/Tests/RStoreTests.lean	43	guard_history::finer_store_write_guards_keep_dates_and_held_posts	committed	User 202 dates ID 4.
+Model/Tests/RStoreTests.lean	44	guard_history::finer_store_write_guards_keep_dates_and_held_posts	committed	Finer store refinement holds.
+Model/Tests/RStoreTests.lean	47	guard_history::finer_store_write_guards_keep_dates_and_held_posts	committed	Finer history holes below stored ID 4 where the coarse store has no hole.
+Model/Tests/RStoreTests.lean	48	guard_history::finer_store_write_guards_keep_dates_and_held_posts	committed	User 202 history holes exactly [1,3].
+Model/Tests/RStoreTests.lean	54	guard_history::finer_store_write_guards_keep_dates_and_held_posts	rejected	Coarse store unchanged.
+Model/Tests/RStoreTests.lean	55	guard_history::finer_store_write_guards_keep_dates_and_held_posts	rejected	Finer store unchanged.
+Model/Tests/RStoreTests.lean	64	guard_history::finer_store_write_guards_keep_dates_and_held_posts	updated	Finer store refinement holds.
+Model/Tests/RStoreTests.lean	65	guard_history::finer_store_write_guards_keep_dates_and_held_posts	updated	ID 3 retains original date 10 and edit date 20 in chat 201.
+Model/Tests/RStoreTests.lean	66	guard_history::finer_store_write_guards_keep_dates_and_held_posts	updated	ID 5 has no dates in chat 201.
+Model/Tests/RStoreTests.lean	82	guard_history::finer_store_write_guards_keep_dates_and_held_posts	posted	Finer store refinement holds.
+Model/Tests/RStoreTests.lean	83	guard_history::finer_store_write_guards_keep_dates_and_held_posts	posted	Coarse store holds channel 301 post 7.
+Model/Tests/RStoreTests.lean	88	guard_history::finer_store_write_guards_keep_dates_and_held_posts	too_long	Finer store refinement holds.
+Model/Tests/RStoreTests.lean	89	guard_history::finer_store_write_guards_keep_dates_and_held_posts	too_long	Only channel 301 post 7 kept separately.
+Model/Tests/RStoreTests.lean	90	guard_history::finer_store_write_guards_keep_dates_and_held_posts	too_long	Coarse store drops post 7.
+Model/Tests/RStoreTests.lean	91	guard_history::finer_store_write_guards_keep_dates_and_held_posts	too_long	Finer store still dates post 7.
+Model/Tests/RStoreTests.lean	93	guard_history::finer_store_write_guards_keep_dates_and_held_posts	too_long / raised too-long index write	Full history matches the raised index write.
+Model/Tests/RStoreTests.lean	94	guard_history::finer_store_write_guards_keep_dates_and_held_posts	too_long	Post 5 stored, and exactly 3 and 7 unverified.
+Model/Tests/RStoreTests.lean	99	guard_history::finer_store_write_guards_keep_dates_and_held_posts	redelivered	Finer store refinement holds.
+Model/Tests/RStoreTests.lean	100	guard_history::finer_store_write_guards_keep_dates_and_held_posts	redelivered	Kept set empty.
+Model/Tests/RStoreTests.lean	101	guard_history::finer_store_write_guards_keep_dates_and_held_posts	redelivered	Coarse store holds post 7 again.
+Model/Tests/RStoreTests.lean	106	guard_history::finer_store_write_guards_keep_dates_and_held_posts	deleted	Finer store refinement holds.
+Model/Tests/RStoreTests.lean	107	guard_history::finer_store_write_guards_keep_dates_and_held_posts	deleted	Kept set empty.
+Model/Tests/RStoreTests.lean	108	guard_history::finer_store_write_guards_keep_dates_and_held_posts	deleted	Finer store removes dates for 7.
+Model/Tests/RStoreTests.lean	119	guard_history::finer_store_write_guards_keep_dates_and_held_posts	both	Finer store refinement holds after disjoint account and channel writes.
+Model/Tests/RStoreTests.lean	125	guard_history::finer_store_write_guards_keep_dates_and_held_posts	past	Finer store refinement holds.
+Model/Tests/RStoreTests.lean	126	guard_history::finer_store_write_guards_keep_dates_and_held_posts	past	All three account messages remain.
+Model/Tests/RStoreTests.lean	127	guard_history::finer_store_write_guards_keep_dates_and_held_posts	past	Coarse store still holds post 7.
+Model/Tests/RStoreTests.lean	128	guard_history::finer_store_write_guards_keep_dates_and_held_posts	past	No separate kept posts.
+Model/Tests/RStoreTests.lean	135	guard_history::finer_store_write_guards_keep_dates_and_held_posts	unlisted	Finer store refinement holds.
+Model/Tests/RStoreTests.lean	136	guard_history::finer_store_write_guards_keep_dates_and_held_posts	unlisted	Chat 201 keeps the same stored IDs.
+Model/Tests/RStoreTests.lean	137	guard_history::finer_store_write_guards_keep_dates_and_held_posts	unlisted	Chat 201 has no anchor.
+Model/Tests/RStoreTests.lean	138	guard_history::finer_store_write_guards_keep_dates_and_held_posts	unlisted	Chat 201 covers 9 with a hole.
+Model/Tests/RStoreTests.lean	139	guard_history::finer_store_write_guards_keep_dates_and_held_posts	after_unlisted	Delivery of 12 sets anchor 12 and leaves 9 holed.
+Model/Tests/RStoreTests.lean	149	guard_history::finer_store_write_guards_keep_dates_and_held_posts	installed	Finer store refinement holds.
+Model/Tests/RStoreTests.lean	150	guard_history::finer_store_write_guards_keep_dates_and_held_posts	installed	Chat 201 anchor is 3.
+Model/Tests/RStoreTests.lean	151	guard_history::finer_store_write_guards_keep_dates_and_held_posts	installed	Chat 201 main holes exactly [1,2].
+Model/Tests/RStoreTests.lean	169	guard_history::finer_store_write_guards_keep_dates_and_held_posts	moved	Finer store refinement holds.
+Model/Tests/RStoreTests.lean	170	guard_history::finer_store_write_guards_keep_dates_and_held_posts	moved	ID 3 loses dates under 201 and gains dates under 202.
+Model/Tests/RStoreTests.lean	176	guard_history::finer_store_write_guards_keep_dates_and_held_posts	elsewhere	Finer store refinement holds.
+Model/Tests/RStoreTests.lean	177	guard_history::finer_store_write_guards_keep_dates_and_held_posts	elsewhere	Old chat 201 no longer dates ID 5.
+Model/Tests/RStoreTests.lean	184	guard_history::finer_store_write_guards_keep_dates_and_held_posts	twice	Finer store refinement holds.
+Model/Tests/RStoreTests.lean	185	guard_history::finer_store_write_guards_keep_dates_and_held_posts	twice	Only channel 301 post 7 kept separately.
+Model/Tests/RStoreTests.lean	188	guard_history::finer_store_write_guards_keep_dates_and_held_posts	eleven write observations	Every dated ID is stored or in the gone exception set.

@@ -1,0 +1,102 @@
+{
+ "cases": {
+  "index_bounds::fill_marks_require_the_closed_top_and_clip_only_their_thread_space": [
+   "Index/Holes",
+   "Index/Host"
+  ],
+  "index_bounds::interactive_clear_drops_rows_and_marks_at_zero_and_trims_only_a_positive_prefix": [
+   "Index/Clear"
+  ],
+  "index_bounds::overlapping_closes_raise_anchor_through_the_next_main_gap": [
+   "Index/Anchor",
+   "Index/Holes"
+  ],
+  "index_bounds::parent_history_start_and_thread_clear_preserve_their_order_across_commit_boundaries": [
+   "Index/Clear",
+   "Index/Holes"
+  ],
+  "index_store::explicit_retag_distinguishes_a_missing_row_a_below_anchor_join_and_a_repeat": [
+   "Index/Store"
+  ],
+  "index_store::random_duplicate_can_move_rows_without_retagging_until_a_same_thread_rewrite": [
+   "Index/Store",
+   "Index/Types"
+  ],
+  "index_store::thread_fill_uses_its_mark_and_retag_preserves_holes_left_by_the_page": [
+   "Index/Host",
+   "Index/Types"
+  ],
+  "index_store::upper_then_order_use_duplicate_ids_to_prove_different_ranges": [
+   "Index/Store",
+   "Index/Anchor"
+  ],
+  "writes_fill::a_gap_requires_invalidation_and_an_inclusive_answer_time_top": [
+   "Writes/Fill",
+   "Writes/Types"
+  ],
+  "writes_fill::confirmation_deletes_unchanged_candidates_and_reopens_post_snapshot_edits": [
+   "Writes/Types",
+   "Writes/Fill"
+  ],
+  "writes_fill::disjoint_thread_closes_leave_the_middle_id_open_until_the_next_commit": [
+   "Writes/Host",
+   "Index/Host"
+  ],
+  "writes_fill::edits_and_deletions_after_answer_capture_survive_confirmation": [
+   "Writes/Fill",
+   "Writes/Types"
+  ],
+  "writes_fill::partial_confirmation_reholes_both_edges_and_rejects_uncovered_candidates": [
+   "Writes/Host",
+   "Writes/Fill"
+  ],
+  "writes_fill::received_tail_deletion_precedes_the_chat_close_while_a_moved_channel_retains_the_post": [
+   "Writes/Reset"
+  ],
+  "writes_fill::same_id_conflicts_inside_one_batch_keep_the_last_copy": [
+   "Index/Store",
+   "Index/Types"
+  ],
+  "writes_fill::send_time_partitions_the_newer_store_and_a_repeat_can_close_it": [
+   "Writes/Fill",
+   "Writes/Host"
+  ],
+  "writes_reset::channel_at_reset_closes_using_its_captured_view": [
+   "Writes/Reset"
+  ],
+  "writes_reset::channel_dialog_only_installs_a_new_state_anchor_and_raises_it": [
+   "Writes/Top"
+  ],
+  "writes_reset::confirming_dialog_uses_the_rows_above_its_top_before_the_store": [
+   "Writes/Top"
+  ],
+  "writes_reset::confirming_reset_passes_distinguish_past_and_current_replies": [
+   "Writes/Reset"
+  ],
+  "writes_reset::previous_state_reopens_the_saved_interval_across_a_conflicting_close": [
+   "Writes/Prev"
+  ],
+  "writes_reset::topic_reset_reopens_only_its_thread_and_preserves_the_fill_mark": [
+   "Writes/Prev"
+  ],
+  "writes_reset::unlisted_reset_keeps_channel_and_user_histories_separate": [
+   "Writes/Reset"
+  ]
+ },
+ "harness": "362a0ae920e92e8c276aa1aca1327a53ed08377e308ddcc052b9afed0d47d6c4",
+ "scopes": {
+  "Index/Anchor": "Actual Postbox transaction merging and repeated conflicting rows",
+  "Index/Clear": "Actual Postbox transaction merging and repeated conflicting rows",
+  "Index/Holes": "Actual Postbox transaction merging and repeated conflicting rows",
+  "Index/Host": "Actual Postbox transaction merging and repeated conflicting rows",
+  "Index/Store": "Actual Postbox transaction merging and repeated conflicting rows",
+  "Index/Types": "Actual Postbox transaction merging and repeated conflicting rows",
+  "Writes/Fill": "Application of emitted primitives against a live Postbox transaction",
+  "Writes/Host": "Application of emitted primitives against a live Postbox transaction",
+  "Writes/Prev": "Application of emitted primitives against a live Postbox transaction",
+  "Writes/Reset": "Application of emitted primitives against a live Postbox transaction",
+  "Writes/Top": "Application of emitted primitives against a live Postbox transaction",
+  "Writes/Types": "Application of emitted primitives against a live Postbox transaction"
+ },
+ "sources": "68c9dc16c9ca1dbbb287e993149b8d93448fb83c7a06e810297b5c055fc0e258"
+}

@@ -1,0 +1,24 @@
+SyncCore/Tests/ChatListTests.lean	25	guard_direct::chat_examples	exact want:0,2000	effects=send0:0@2000:0:1
+SyncCore/Tests/ChatListTests.lean	27	guard_direct::chat_examples	exact want:0,2000 check page:0:90	effects=write1:0@2000:0:1:90
+SyncCore/Tests/ChatListTests.lean	29	guard_direct::chat_examples	exact want:0,2000 page:0:90 check apply:1	effects=
+SyncCore/Tests/ChatListTests.lean	30	guard_direct::chat_examples	exact want:0,2000 page:0:90 apply:1	wanted=0
+SyncCore/Tests/ChatListTests.lean	34	guard_direct::chat_examples	exact want:0,2000 want:0,1000	effects=send0:0@2000:0:1
+SyncCore/Tests/ChatListTests.lean	35	guard_direct::chat_examples	exact want:0,2000 want:0,1000 check page:0:90 apply:1	effects=write1:0@2000:0:1:90,send2:0@1000:0:1
+SyncCore/Tests/ChatListTests.lean	39	guard_direct::chat_examples	exact want:0,1000 want:0,2000	effects=send0:0@1000:0:1
+SyncCore/Tests/ChatListTests.lean	40	guard_direct::chat_examples	exact queue:0,1000:1,3000:0,2000 feed	effects=
+SyncCore/Tests/ChatListTests.lean	41	guard_direct::chat_examples	exact queue:0,1000:1,3000:0,2000 start	effects=send0:1@3000:0:1
+SyncCore/Tests/ChatListTests.lean	44	guard_direct::chat_examples	exact want:0,2000 check unchanged:0	effects=write1:0@2000:0:1:none
+SyncCore/Tests/ChatListTests.lean	48	guard_direct::chat_examples	exact want:0,2000 page:0:90 gone:1	wanted=0 idle=true
+SyncCore/Tests/ChatListTests.lean	52	guard_direct::chat_examples	exact want:0,2000 check stale:0	effects=timer1:200
+SyncCore/Tests/ChatListTests.lean	53	guard_direct::chat_examples	exact want:0,2000 stale:0 check fire:1	effects=send2:0@2000:0:1
+SyncCore/Tests/ChatListTests.lean	58	guard_direct::chat_examples	exact want:0,2000 want:0,1000 check offline:0	effects=timer1:200,send2:0@1000:0:1
+SyncCore/Tests/ChatListTests.lean	60	guard_direct::chat_examples	exact want:0,2000 want:0,1000 offline:0 check fire:1 page:2:91 apply:3	effects=write3:0@1000:0:1:91,send4:0@2000:0:1
+SyncCore/Tests/ChatListTests.lean	61	guard_direct::chat_examples	exact want:0,2000 want:0,1000 offline:0 fire:1 page:2:91 apply:3 check offline:4	effects=timer5:400
+SyncCore/Tests/ChatListTests.lean	63	guard_direct::chat_examples	exact want:0,2000 check error:0:400:INTERNAL	effects=timer1:200
+SyncCore/Tests/ChatListTests.lean	66	guard_direct::chat_examples	exact want:0,2000 want:0,1000 check drop:0,2000	effects=cancel0,send1:0@1000:0:1
+SyncCore/Tests/ChatListTests.lean	70	guard_direct::chat_examples	exact want:0,2000 want:0,1000 offline:0 drop:0,2000	waiting=0@2000:0:1
+SyncCore/Tests/ChatListTests.lean	72	guard_direct::chat_examples	exact want:0,2000 want:0,1000 offline:0 check drop:0,2000 page:2:91 apply:3 want:0,2000	effects=write3:0@1000:0:1:91
+SyncCore/Tests/ChatListTests.lean	73	guard_direct::chat_examples	exact want:0,2000 want:0,1000 offline:0 drop:0,2000 page:2:91 apply:3 want:0,2000 check fire:1	effects=send4:0@2000:0:1
+SyncCore/Tests/ChatListTests.lean	75	guard_direct::chat_examples	exact want:0,2000 want:0,1000 offline:0 drop:0,2000 fire:1	waiting=
+SyncCore/Tests/ChatListTests.lean	77	guard_direct::chat_examples	exact want:0,2000 want:0,1000 drop:0,2000 check page:0:90	effects=
+SyncCore/Tests/ChatListTests.lean	80	guard_direct::chat_examples	exact want:0,2000 want:0,2000	effects=send0:0@2000:0:1

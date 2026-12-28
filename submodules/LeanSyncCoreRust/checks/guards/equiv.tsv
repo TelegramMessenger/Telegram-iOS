@@ -1,0 +1,8 @@
+SyncCore/Tests/SchedEquiv/ChatList.lean	164	guard_equiv::chatlist_comparison	ChatList seeds 1..=100, 40 steps	Ordered effects match under bidirectional token mapping, >=20 each required input, effect, live and stale
+SyncCore/Tests/SchedEquiv/Counters.lean	349	guard_equiv::counters_comparison	Counters seeds 1..=100, 40 steps	Ordered effects match under bidirectional token mapping, >=20 each required input, effect, live and stale
+SyncCore/Tests/SchedEquiv/History.lean	275	guard_equiv::history_comparison	History seeds 1..=100, 40 steps	Ordered effects match under bidirectional token mapping, >=20 each required input, effect, live and stale
+SyncCore/Tests/SchedEquiv/Outbox.lean	173	guard_equiv::outbox_comparison	Outbox seeds 1..=100, 40 steps	Ordered effects match under bidirectional token mapping, >=20 each required input, effect, live and stale
+SyncCore/Tests/SchedEquiv/ReadState.lean	164	guard_equiv::readstate_comparison	ReadState seeds 1..=100, 40 steps	Ordered effects match under bidirectional token mapping, >=20 each required input, effect, live and stale
+SyncCore/Tests/SchedEquiv/Refresh.lean	193	guard_equiv::refresh_comparison	Refresh seeds 1..=100, 40 steps, Rust selects 70 replacement timers	Ordered effects match under bidirectional token mapping, >=20 each required input, effect, live and stale
+SyncCore/Tests/SchedEquiv/Refs.lean	165	guard_equiv::refs_comparison	Refs seeds 1..=100, 40 steps	Ordered effects match under bidirectional token mapping, >=20 each required input, effect, live and stale
+SyncCore/Tests/SchedEquiv/TopicList.lean	190	guard_equiv::topiclist_comparison	TopicList seeds 1..=100, 40 steps	Ordered effects match under bidirectional token mapping, >=20 each required input, effect, live and stale

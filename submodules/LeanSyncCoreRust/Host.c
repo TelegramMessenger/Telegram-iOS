@@ -24,6 +24,26 @@ static void other_release(void *object) {
     atomic_store(&last, object);
 }
 
+struct Registration {
+    lean_sync_core_release_fn callback;
+    int result;
+};
+
+static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t arrived = PTHREAD_COND_INITIALIZER;
+static int participants;
+
+static void *register_callback(void *argument) {
+    struct Registration *entry = argument;
+    pthread_mutex_lock(&gate);
+    ++participants;
+    pthread_cond_broadcast(&arrived);
+    while (participants < 3) pthread_cond_wait(&arrived, &gate);
+    pthread_mutex_unlock(&gate);
+    entry->result = lean_sync_core_initialize(entry->callback);
+    return NULL;
+}
+
 struct Work {
     void *state;
     void *input;
@@ -52,6 +72,19 @@ int main(int argc, char **argv) {
             int result = lean_sync_core_initialize(callback);
             ready = result == 0;
             printf("init=%d ", result);
+        } else if (!strcmp(action, "race")) {
+            if (participants) return 2;
+            struct Registration entries[] = {{release_object, -1}, {other_release, -1}, {NULL, -1}};
+            pthread_t workers[3];
+            for (int j = 0; j < 3; ++j) {
+                if (pthread_create(&workers[j], NULL, register_callback, &entries[j])) return 1;
+            }
+            ready = 1;
+            for (int j = 0; j < 3; ++j) {
+                if (pthread_join(workers[j], NULL)) return 1;
+                if (entries[j].result) ready = 0;
+            }
+            printf("race=%d/%d/%d ", entries[0].result, entries[1].result, entries[2].result);
         } else if (!strcmp(action, "default")) {
             if (!ready) return 2;
             lean_object *first = lp_SyncCore_SyncCore_Handle_null___boxed(lean_box(0));

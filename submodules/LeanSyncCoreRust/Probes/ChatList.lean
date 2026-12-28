@@ -22,6 +22,7 @@ private def parseInput (value : String) : Input Nat :=
   | ["stale", t] => .answered ⟨number t⟩ .stale
   | ["flood", t, seconds] => .answered ⟨number t⟩ (.failed (.floodWait (number seconds)))
   | ["offline", t] => .answered ⟨number t⟩ (.failed .transient)
+  | ["error", t, code, text] => .answered ⟨number t⟩ (.failed (.definite (number code) text))
   | ["denied", t] => .answered ⟨number t⟩ (.failed (.definite 403 "FORBIDDEN"))
   | ["gone", t] => .committed ⟨number t⟩ .holeGone
   | ["apply", t] => .committed ⟨number t⟩ .applied
@@ -79,8 +80,33 @@ private def timeline (commands : List String) (inspect : Bool := false) : String
   if inspect then return describeState state
   return String.intercalate "|" events.toList ++ s!"/{state.wanted.length}/{state.waiting.length}"
 
+private def exact (commands : List String) : String := Id.run do
+  let mut s := initial
+  let mut effects := #[]
+  for cmd in commands do
+    if cmd == "check" then
+      effects := #[]
+    else if cmd.startsWith "queue:" then
+      s := { s with wanted := (cmd.splitOn ":").tail.map parseHole }
+    else
+      let result : Stepped Nat := if cmd == "start" then s.start
+        else if cmd.startsWith "feed" then
+          ((cmd.splitOn ";").tail.map parseInput).foldl (fun (acc : Stepped Nat) e =>
+            acc.andThen (fun st => st.step e)) (Stepped.none s)
+        else s.step (parseInput cmd)
+      s := result.state
+      effects := effects ++ result.effects
+  let details := effects.toList.map fun e => match e with
+    | .send t h => s!"send{t.n}:{fullName h}"
+    | .commit t p => s!"write{t.n}:{fullName p.hole}:{(p.content.map toString).getD "none"}"
+    | _ => effectText e
+  let waiting := String.intercalate "," (s.waiting.map (fun w => fullName w.hole))
+  let events := String.intercalate "," details
+  return s!"effects={events} wanted={s.wanted.length} idle={s.running.isNone} waiting={waiting}"
+
 private def observe (arg : String) : String :=
   match arg.splitOn " " with
+  | "exact" :: commands => exact commands
   | "inspect" :: commands => timeline commands true
   | ["retry", count] => retryTrace (number count)
   | "highest" :: holes =>

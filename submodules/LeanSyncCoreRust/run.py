@@ -50,7 +50,7 @@ def main():
             parser.error("Use Lean " + version)
         os.environ.pop("LEAN_PATH", None)
         os.environ.pop("SYNC_CORE_PROBE_BIN", None)
-        subprocess.run(["lake", "build", *(targets if args.full else ["SyncCore", "Model"])], cwd=reference, check=True)
+        subprocess.run(["lake", "build", *(targets if args.full else ["SyncCore", "Model", "SchedEquiv"])], cwd=reference, check=True)
         os.environ["LEAN_PATH"] = str(reference / ".lake/build/lib/lean")
     subprocess.run(["cargo", "test", "--locked", *(["--release"] if args.release else [])], cwd=root, check=True)
 

@@ -99,7 +99,8 @@ def main():
         def compile_probe(source):
             c = objects / source.with_suffix(".c").name
             run(lean, "-c", c, source.name, cwd=source.parent)
-            run(clang, *headers, c, library, *link, "-o", binaries / source.stem)
+            extra = sorted((ir.parent / "SchedEquiv").glob("*.c")) if source.stem == "GuardEquiv" else []
+            run(clang, *headers, c, *extra, library, *link, "-o", binaries / source.stem)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
             models = sorted((ir.parent / "Model").glob("*.c"))

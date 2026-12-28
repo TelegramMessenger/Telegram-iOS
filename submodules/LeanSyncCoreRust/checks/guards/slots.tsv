@@ -1,0 +1,33 @@
+Model/Tests/ReadStateWorldTests.lean	49	guard_slots::reads_cases	local:0:12 q100	server:0:12 local:0:12 synced quiet
+Model/Tests/ReadStateWorldTests.lean	52	guard_slots::reads_cases	local:2:3 q100	server:2:3 server:0:5 synced
+Model/Tests/ReadStateWorldTests.lean	54	guard_slots::reads_cases	snap q100	unchanged no_requests
+Model/Tests/ReadStateWorldTests.lean	58	guard_slots::reads_cases	remote:1:7:0	local:1:3
+Model/Tests/ReadStateWorldTests.lean	60	guard_slots::reads_cases	remote:1:7:0 validate:1 q100	local:1:7 synced
+Model/Tests/ReadStateWorldTests.lean	63	guard_slots::reads_cases	local:4:9 validate:4	push:4
+Model/Tests/ReadStateWorldTests.lean	66	guard_slots::reads_cases	behind want:0 perform:0 answer:0 deliver:0	send_push:4:9
+Model/Tests/ReadStateWorldTests.lean	67	guard_slots::reads_cases	behind want:0 perform:0 answer:0 deliver:0 q100	server:0:9 synced
+Model/Tests/ReadStateWorldTests.lean	72	guard_slots::reads_cases	local:0:10 want:0 perform:0 answer:0 deliver:0 local:0:15 perform:0	superseded
+Model/Tests/ReadStateWorldTests.lean	73	guard_slots::reads_cases	local:0:10 want:0 perform:0 answer:0 deliver:0 local:0:15 perform:0	push:0
+Model/Tests/ReadStateWorldTests.lean	74	guard_slots::reads_cases	local:0:10 want:0 perform:0 answer:0 deliver:0 local:0:15 perform:0 q100	server:0:15 synced
+Model/Tests/ReadStateWorldTests.lean	78	guard_slots::reads_cases	remote:1:7:0 validate:1 want:1 perform:0 answer:0 deliver:0 remote:1:9:1 perform:0	superseded local:1:9
+Model/Tests/ReadStateWorldTests.lean	79	guard_slots::reads_cases	remote:1:7:0 validate:1 want:1 perform:0 answer:0 deliver:0 remote:1:9:1 perform:0 q100	synced
+Model/Tests/ReadStateWorldTests.lean	83	guard_slots::reads_cases	local:0:11 want:0 perform:0 fail:0 deliver:0 perform:0	timer
+Model/Tests/ReadStateWorldTests.lean	84	guard_slots::reads_cases	local:0:11 want:0 perform:0 fail:0 deliver:0 perform:0 q100	server:0:11 synced
+Model/Tests/ReadStateWorldTests.lean	89	guard_slots::reads_cases	local:0:6 local:1:4 local:4:2 local:2:1 want:0 want:1 want:4 want:2 perform:0 perform:0 perform:0	three
+Model/Tests/ReadStateWorldTests.lean	90	guard_slots::reads_cases	local:0:6 local:1:4 local:4:2 local:2:1 want:0 want:1 want:4 want:2 perform:0 perform:0 perform:0 q200	synced
+Model/Tests/ReadStateWorldTests.lean	94	guard_slots::reads_cases	local:0:13 remote:1:6:0 reset	local:0:13 push:0
+Model/Tests/ReadStateWorldTests.lean	95	guard_slots::reads_cases	local:0:13 remote:1:6:0 reset	local:1:6 settled:1
+Model/Tests/ReadStateWorldTests.lean	98	guard_slots::reads_cases	local:0:14 want:0 perform:0 kill launch snap q100	previous_empty server:0:14
+Model/Tests/ReadStateWorldTests.lean	146	guard_slots::reads_sessions	seeds 1..=300 x 60; launch q900	local and server monotonicity, pending pushes, sync, quiet
+Model/Tests/RefsWorldTests.lean	48	guard_slots::refs_cases	register:0:5:1:0 q100	stored:5:0 synced quiet
+Model/Tests/RefsWorldTests.lean	50	guard_slots::refs_cases	snap q100	unchanged no_requests
+Model/Tests/RefsWorldTests.lean	54	guard_slots::refs_cases	register:0:5:0:0 q100	missing:5 synced
+Model/Tests/RefsWorldTests.lean	58	guard_slots::refs_cases	register:0:5:1:0 want:0 perform:0 answer:0 app:0:5:1 q100	missing:5 synced
+Model/Tests/RefsWorldTests.lean	62	guard_slots::refs_cases	register:0:5:1:0 want:0 perform:0 answer:0 edit:0:5:1 elsewhere:0:5:1 q100	stored:5:1
+Model/Tests/RefsWorldTests.lean	66	guard_slots::refs_cases	register:0:5:1:0 want:0 perform:0 register:0:6:1:0 q100	synced stored:6:0 stored:5:0
+Model/Tests/RefsWorldTests.lean	71	guard_slots::refs_cases	register:0:5:1:0 want:0 perform:0 fail:0 deliver:0 perform:0 snap q100	prior_timer stored:5:0
+Model/Tests/RefsWorldTests.lean	73	guard_slots::refs_cases	register:0:5:1:0 want:0 perform:0 refuse:0 q100	missing:5 synced
+Model/Tests/RefsWorldTests.lean	79	guard_slots::refs_cases	register:0:1:1:0 register:1:1:1:0 register:2:1:1:1 register:3:1:1:0 want:0 want:1 want:2 want:3 perform:0 perform:0 perform:0	three
+Model/Tests/RefsWorldTests.lean	80	guard_slots::refs_cases	register:0:1:1:0 register:1:1:1:0 register:2:1:1:1 register:3:1:1:0 want:0 want:1 want:2 want:3 perform:0 perform:0 perform:0 q200	synced
+Model/Tests/RefsWorldTests.lean	84	guard_slots::refs_cases	register:0:5:1:0 want:0 perform:0 kill launch snap q100	previous_empty stored:5:0
+Model/Tests/RefsWorldTests.lean	131	guard_slots::refs_sessions	seeds 1..=300 x 60; launch q900	generations, pending work, deletion, sync, quiet

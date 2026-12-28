@@ -1,0 +1,196 @@
+{
+ "cases": {
+  "index_bounds::fill_marks_require_the_closed_top_and_clip_only_their_thread_space": {
+   "reopens": 2,
+   "result": "ok",
+   "rules": 18,
+   "stores": 1,
+   "trace": "2d94117fe9e945c0d51ac345640b9d8ea2a0baee0c15931d44d943310bd7dbde",
+   "transactions": 5
+  },
+  "index_bounds::interactive_clear_drops_rows_and_marks_at_zero_and_trims_only_a_positive_prefix": {
+   "reopens": 4,
+   "result": "ok",
+   "rules": 37,
+   "stores": 2,
+   "trace": "1838c3137cc036354cce69119376a005a0b7d22f8bb045e8eb9eea96efa88b68",
+   "transactions": 14
+  },
+  "index_bounds::overlapping_closes_raise_anchor_through_the_next_main_gap": {
+   "reopens": 2,
+   "result": "ok",
+   "rules": 20,
+   "stores": 1,
+   "trace": "1b19b27bef2309db87e151de1edf659b0817b71e0609e3f8b76922c624360271",
+   "transactions": 5
+  },
+  "index_bounds::parent_history_start_and_thread_clear_preserve_their_order_across_commit_boundaries": {
+   "reopens": 10,
+   "result": "ok",
+   "rules": 76,
+   "stores": 4,
+   "trace": "0318546ff27fe5c9f7c8a0a25dec6be6f0f77e0643c12b73519d58716ce03ece",
+   "transactions": 26
+  },
+  "index_store::explicit_retag_distinguishes_a_missing_row_a_below_anchor_join_and_a_repeat": {
+   "reopens": 2,
+   "result": "ok",
+   "rules": 18,
+   "stores": 1,
+   "trace": "81110b4a29c8ab43005044a0d1d21d2eaf4e64fb1e40f29c6103f362fcfb23b1",
+   "transactions": 4
+  },
+  "index_store::random_duplicate_can_move_rows_without_retagging_until_a_same_thread_rewrite": {
+   "reopens": 2,
+   "result": "ok",
+   "rules": 16,
+   "stores": 1,
+   "trace": "a6c898676da4097f2e691cfb9d0429da401080b3a47af106ea68d954d10409dd",
+   "transactions": 4
+  },
+  "index_store::thread_fill_uses_its_mark_and_retag_preserves_holes_left_by_the_page": {
+   "reopens": 2,
+   "result": "ok",
+   "rules": 19,
+   "stores": 1,
+   "trace": "fb318eb1b1272ba70643a6d6e49a028e95110f2d08107f6f6dd99b7bdd11b1ce",
+   "transactions": 4
+  },
+  "index_store::upper_then_order_use_duplicate_ids_to_prove_different_ranges": {
+   "reopens": 2,
+   "result": "ok",
+   "rules": 20,
+   "stores": 1,
+   "trace": "301bfce7e7f43a04c74ae5ac5bfaa64250cd33de6e6d5b78f471685c58b0e672",
+   "transactions": 4
+  },
+  "writes_fill::a_gap_requires_invalidation_and_an_inclusive_answer_time_top": {
+   "reopens": 6,
+   "result": "ok",
+   "rules": 12,
+   "stores": 6,
+   "trace": "8d35ac2d4fbe9fa92c7e41062e569bd53d3b05b83b2682e4d8e6a11e79dace7b",
+   "transactions": 12
+  },
+  "writes_fill::confirmation_deletes_unchanged_candidates_and_reopens_post_snapshot_edits": {
+   "reopens": 3,
+   "result": "ok",
+   "rules": 21,
+   "stores": 3,
+   "trace": "ce7687cf0c7bae12811d3a87278f7f07e6ce05dbb4c7c55d7d39e7d3c5f0e7fd",
+   "transactions": 10
+  },
+  "writes_fill::disjoint_thread_closes_leave_the_middle_id_open_until_the_next_commit": {
+   "reopens": 2,
+   "result": "ok",
+   "rules": 9,
+   "stores": 1,
+   "trace": "2b92c6a791f6d606d94e22fb72d59bc2e4de788297fc22a5d4e15bdb08ca2902",
+   "transactions": 5
+  },
+  "writes_fill::edits_and_deletions_after_answer_capture_survive_confirmation": {
+   "reopens": 2,
+   "result": "ok",
+   "rules": 12,
+   "stores": 2,
+   "trace": "80121640caf38eebc75f9195258e03127bd069b52754d1ec5ee93d1c5eea2841",
+   "transactions": 8
+  },
+  "writes_fill::partial_confirmation_reholes_both_edges_and_rejects_uncovered_candidates": {
+   "reopens": 4,
+   "result": "ok",
+   "rules": 21,
+   "stores": 4,
+   "trace": "9a38f11da438261d90df66390ac7be5d61c2b9470dc4a7a2874af27a7795973d",
+   "transactions": 12
+  },
+  "writes_fill::received_tail_deletion_precedes_the_chat_close_while_a_moved_channel_retains_the_post": {
+   "reopens": 3,
+   "result": "ok",
+   "rules": 18,
+   "stores": 3,
+   "trace": "a404580f0bfef534608d1199f11ae2d48c562664000d6b108c6e98cbe96a3c33",
+   "transactions": 9
+  },
+  "writes_fill::same_id_conflicts_inside_one_batch_keep_the_last_copy": {
+   "reopens": 2,
+   "result": "ok",
+   "rules": 4,
+   "stores": 2,
+   "trace": "348a777b771fd1efe0d60c102d71235d2133155bf551a3f6e6847e8ce3a16fbc",
+   "transactions": 6
+  },
+  "writes_fill::send_time_partitions_the_newer_store_and_a_repeat_can_close_it": {
+   "reopens": 24,
+   "result": "ok",
+   "rules": 72,
+   "stores": 8,
+   "trace": "1010cfccea6b7077dd8d6bc0a9354502055b6bbb22d85b2c5017383e1bcc9546",
+   "transactions": 40
+  },
+  "writes_reset::channel_at_reset_closes_using_its_captured_view": {
+   "reopens": 5,
+   "result": "ok",
+   "rules": 21,
+   "stores": 2,
+   "trace": "057a88f8b528ea8ffa9daa9ae6a7b9d82a446a7c35a1c9aa8c4593f8475b0b83",
+   "transactions": 9
+  },
+  "writes_reset::channel_dialog_only_installs_a_new_state_anchor_and_raises_it": {
+   "reopens": 2,
+   "result": "ok",
+   "rules": 20,
+   "stores": 2,
+   "trace": "8813cafe3d55b81e620777bb0be1b0a6ab1f3f68e72ff18f8258d566aa5f529b",
+   "transactions": 6
+  },
+  "writes_reset::confirming_dialog_uses_the_rows_above_its_top_before_the_store": {
+   "reopens": 1,
+   "result": "ok",
+   "rules": 11,
+   "stores": 1,
+   "trace": "9faf6d47d0aff7647acbe15816370391c011dd6e886653a06e4fdfd7884b212b",
+   "transactions": 3
+  },
+  "writes_reset::confirming_reset_passes_distinguish_past_and_current_replies": {
+   "reopens": 4,
+   "result": "ok",
+   "rules": 28,
+   "stores": 2,
+   "trace": "9a5cb382f4d76d9369c3482303f664a3d4dcd592009ef8be552a83669a498b6c",
+   "transactions": 8
+  },
+  "writes_reset::previous_state_reopens_the_saved_interval_across_a_conflicting_close": {
+   "reopens": 5,
+   "result": "ok",
+   "rules": 32,
+   "stores": 2,
+   "trace": "3259441bcb136e3e74d9b09248655a7d3dc3b9881425310bc222079549dffdb0",
+   "transactions": 10
+  },
+  "writes_reset::topic_reset_reopens_only_its_thread_and_preserves_the_fill_mark": {
+   "reopens": 2,
+   "result": "ok",
+   "rules": 53,
+   "stores": 1,
+   "trace": "8039df98f0e77129c64941805b12c8685384f8429f4cbdbaf198ff19d54a7b97",
+   "transactions": 4
+  },
+  "writes_reset::unlisted_reset_keeps_channel_and_user_histories_separate": {
+   "reopens": 2,
+   "result": "ok",
+   "rules": 12,
+   "stores": 1,
+   "trace": "90416bc4e50b2e93786d8613482535cd4a4de8f25c89ec53e2d020f349f1bf9c",
+   "transactions": 4
+  }
+ },
+ "controls": {
+  "commit": "a_gap_requires",
+  "ghost": "received_tail_deletion",
+  "order": "disjoint_thread_closes",
+  "rehole": "confirmation_deletes",
+  "reopen": "same_id_conflicts"
+ },
+ "register": "7d898fd07edfd1feaaab3acc5e8c15354d1ef2428b34edfc5f544ac43b78627c"
+}

@@ -47,8 +47,28 @@ def observe (script : String) : String :=
   let events := String.intercalate "," (result.effects.toList.map effectText)
   s!"{events}|{s.wanted.length}/{s.running.length}/{s.waiting.length}"
 
+def guardView (script : String) : String := Id.run do
+  let parts := script.splitOn "|"
+  let mut s := initial
+  if !parts[0]!.isEmpty then
+    for event in parts[0]!.splitOn "," do
+      s := (s.step (parseInput event)).state
+  let mut events := #[]
+  for event in parts[1]!.splitOn "," do
+    let step : Stepped Nat := if event.startsWith "queue:" then
+        let wanted := ((event.splitOn ":").tail.map fun w =>
+          let pair := w.splitOn "="
+          ({ key := parseKey pair[0]!, mark := pair[1]!.toNat!, push := true } : Want))
+        ({ s with wanted } : State).start
+      else s.step (parseInput event)
+    events := events ++ step.effects
+    s := step.state
+  let wanted := String.intercalate "," (s.wanted.map fun w => s!"{keyText w.key}:{w.mark}:{w.push}")
+  let effects := String.intercalate "," (events.toList.map effectText)
+  return s!"effects={effects} wanted={wanted} running={s.running.length} waiting={s.waiting.length} token={s.nextToken}"
+
 end ReadProbe
 
 def main (args : List String) : IO Unit := do
   for arg in args do
-    IO.println (ReadProbe.observe arg)
+    IO.println (if arg.contains "|" then ReadProbe.guardView arg else ReadProbe.observe arg)

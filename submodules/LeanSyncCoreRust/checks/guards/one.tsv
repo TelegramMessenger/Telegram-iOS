@@ -1,0 +1,168 @@
+SyncCore/Tests/OneTests.lean	44	guard_one::one_routing_guards	samples	All eleven inputs preserve full non-priority Sync state, ordered non-timer machine effects, and internal timer identities
+SyncCore/Tests/OneTests.lean	60	guard_one::one_routing_guards	first run of the two queued read-state changes	Last effect is more
+SyncCore/Tests/OneTests.lean	61	guard_one::one_routing_guards	first run versus raw read:1:10	Complete Sync state equals one raw machine step
+SyncCore/Tests/OneTests.lean	62	guard_one::one_routing_guards	second run versus raw read:1:10 then read:2:20	Complete Sync state equals ordered raw machine steps
+SyncCore/Tests/OneTests.lean	63	guard_one::one_routing_guards	second run of the two queued read-state changes	No more effect when inbox drains
+SyncCore/Tests/OneTests.lean	64	guard_one::one_routing_guards	case(64)	Initial head preserves tag of first post
+SyncCore/Tests/OneTests.lean	65	guard_one::one_routing_guards	first run of the two queued read-state changes	Second input with tag 2 becomes head
+SyncCore/Tests/OneTests.lean	68	guard_one::one_routing_guards	fresh run versus fresh full state	Empty run preserves entire One state
+SyncCore/Tests/OneTests.lean	69	guard_one::one_routing_guards	fresh empty run	Empty run emits no effects
+SyncCore/Tests/OneTests.lean	72	guard_one::one_routing_guards	samples posted with tag 3	All eleven posts preserve complete pre-run Sync state
+SyncCore/Tests/OneTests.lean	73	guard_one::one_routing_guards	case(73)	Single post emits only more
+SyncCore/Tests/OneTests.lean	77	guard_one::one_routing_guards	case(77)	Host launch queues priority start before account launch
+SyncCore/Tests/OneTests.lean	78	guard_one::one_routing_guards	case(78)	After priority run the next head is host account launch
+SyncCore/Tests/OneTests.lean	84	guard_one::one_routing_guards	held invisible ref with payload 1	Held invisible ref preserves entire Sync state after run
+SyncCore/Tests/OneTests.lean	85	guard_one::one_routing_guards	held invisible ref with payload 1	Held invisible ref produces no run effects
+SyncCore/Tests/OneTests.lean	86	guard_one::one_routing_guards	open invisible ref with payload 1	The same ref changes Sync state when open
+SyncCore/Tests/OneTests.lean	110	guard_one::one_start_guards	history, outbox and counters posts before start	All three kept posts preserve entire Sync state
+SyncCore/Tests/OneTests.lean	111	guard_one::one_start_guards	history, outbox and counters posts before start	Only the first asks for stored-state read
+SyncCore/Tests/OneTests.lean	112	guard_one::one_start_guards	history, outbox and counters posts before start	Kept posts leave inbox head empty
+SyncCore/Tests/OneTests.lean	115	guard_one::one_start_guards	case(115)	Account post before start emits more
+SyncCore/Tests/OneTests.lean	119	guard_one::one_start_guards	case(119)	Pre-start channel push is dropped with no effects
+SyncCore/Tests/OneTests.lean	120	guard_one::one_start_guards	case(120)	Dropped push does not appear after store becomes ready
+SyncCore/Tests/OneTests.lean	124	guard_one::one_start_guards	case(124)	Stored-state notification posts work for kept inputs
+SyncCore/Tests/OneTests.lean	125	guard_one::one_start_guards	drain three kept inputs versus raw history, outbox, and counters steps	After starting, full Sync state equals ordered raw machine transitions
+SyncCore/Tests/OneTests.lean	126	guard_one::one_start_guards	drain three kept inputs	Head is empty after draining kept inputs
+SyncCore/Tests/OneTests.lean	129	guard_one::one_start_guards	case(129)	With no stored state the inbox stays empty
+SyncCore/Tests/OneTests.lean	135	guard_one::one_start_guards	case(135)	Removed chat-list hole is not replayed
+SyncCore/Tests/OneTests.lean	136	guard_one::one_start_guards	case(136)	Still-present chat-list hole is replayed with original tag
+SyncCore/Tests/OneTests.lean	142	guard_one::one_start_guards	ran_a versus raw read:1:10	Complete Sync state matches first kept read-state change
+SyncCore/Tests/OneTests.lean	143	guard_one::one_start_guards	case(143)	New counters post runs before the second kept read-state input
+SyncCore/Tests/OneTests.lean	147	guard_one::one_start_guards	case(147)	Extension routes posted tag immediately
+SyncCore/Tests/OneTests.lean	148	guard_one::one_start_guards	case(148)	Extension post immediately emits more
+SyncCore/Tests/OneTests.lean	166	guard_one::one_coordinator_guards	case(166)	Account context waits for its channel reset
+SyncCore/Tests/OneTests.lean	167	guard_one::one_coordinator_guards	case(167)	Pending context takes chain end; first page requested for generation 0
+SyncCore/Tests/OneTests.lean	169	guard_one::one_coordinator_guards	case(169)	Without a pending context, chain end is not taken
+SyncCore/Tests/OneTests.lean	171	guard_one::one_coordinator_guards	case(171)	Extension-configured chain end requests no first page
+SyncCore/Tests/OneTests.lean	175	guard_one::one_coordinator_guards	case(175)	Settlement is forwarded to the account
+SyncCore/Tests/OneTests.lean	179	guard_one::one_coordinator_guards	case(179)	Owed resets preserve both channels and have no account context
+SyncCore/Tests/OneTests.lean	180	guard_one::one_coordinator_guards	case(180)	Owed reset is an internally generated untagged post
+SyncCore/Tests/OneTests.lean	182	guard_one::one_coordinator_guards	case(182)	Previously owed resets are not posted a second time
+SyncCore/Tests/OneTests.lean	183	guard_one::one_coordinator_guards	case(183)	Redeclaring owed resets emits nothing
+SyncCore/Tests/OneTests.lean	186	guard_one::one_coordinator_guards	case(186)	Named account resets keep first occurrence order and context
+SyncCore/Tests/OneTests.lean	188	guard_one::one_coordinator_guards	case(188)	Owed-style named list preserves peer order without context
+SyncCore/Tests/OneTests.lean	190	guard_one::one_coordinator_guards	case(190)	Empty named reset never posts an input
+SyncCore/Tests/OneTests.lean	197	guard_one::one_coordinator_guards	paged sequence shows all five logical heads	Both complete channel observations precede the tagged page commit, followed by no input
+SyncCore/Tests/OneTests.lean	198	guard_one::one_coordinator_guards	case(198)	A paced page posts work to run
+SyncCore/Tests/OneTests.lean	199	guard_one::one_coordinator_guards	case(199)	First paced input is an untagged channel observation
+SyncCore/Tests/OneTests.lean	202	guard_one::one_coordinator_guards	case(202)	An observed forward channel position issues only a state read
+SyncCore/Tests/OneTests.lean	212	guard_one::one_ranking_guards	rank;-.0.0.30,302.0.0.20;301;301.0.0.0.25;2	Named top ranks between the chat and the stored channel
+SyncCore/Tests/OneTests.lean	213	guard_one::one_ranking_guards	rank;-.0.0.30,302.0.0.20;303;303.0.0.0.10;2	Low named top stays below the page cutoff
+SyncCore/Tests/OneTests.lean	214	guard_one::one_ranking_guards	rank;-.0.0.30,302.0.0.20;304;-;2	Unranked named channel comes last
+SyncCore/Tests/OneTests.lean	216	guard_one::one_ranking_guards	rank;-.0.0.30,302.0.0.20;302;302.0.0.0.40;1	Stored channel takes newer named top
+SyncCore/Tests/OneTests.lean	217	guard_one::one_ranking_guards	rank;-.1.65535.1,302.0.0.20;301;301.0.0.0.1000;1	Pinned chat ranks above newer named top
+SyncCore/Tests/OneTests.lean	221	guard_one::one_ranking_guards	rank;-.0.0.30,302.0.0.20;301;301.1.0.0.25;2	A committed top occupies a slot and is excluded from work
+SyncCore/Tests/OneTests.lean	222	guard_one::one_ranking_guards	rank;-.0.0.30,301.0.0.25,302.0.0.20;301;301.1.0.0.25;3	Already-stored channel with committed top is excluded too
+SyncCore/Tests/OneTests.lean	223	guard_one::one_ranking_guards	rank;-.0.0.30,302.0.0.20;301,303;301.1.0.0.40,303.0.0.0.35;3	A higher committed top pushes a lower channel out of view
+SyncCore/Tests/OneTests.lean	224	guard_one::one_ranking_guards	rank;-.0.0.30,301.0.0.25;301;301.0.0.0.25;2	The same top without committed flag is included again
+SyncCore/Tests/OneTests.lean	229	guard_one::one_chain_guards	case(229)	Launch starts chain and hold, reads first page and poll, and then announces the connected wake
+SyncCore/Tests/OneTests.lean	231	guard_one::one_chain_guards	case(231)	Priority cap token and connected deadline are exact
+SyncCore/Tests/OneTests.lean	232	guard_one::one_chain_guards	case(232)	Launch starts generation one and marks the chain in flight
+SyncCore/Tests/OneTests.lean	237	guard_one::one_chain_guards	prescan:5	Prescan emits a chain start
+SyncCore/Tests/OneTests.lean	238	guard_one::one_chain_guards	prescan:5	Idle effects precede the next chain start
+SyncCore/Tests/OneTests.lean	242	guard_one::one_chain_guards	case(242)	Running first page records that priority knows it
+SyncCore/Tests/OneTests.lean	243	guard_one::one_chain_guards	case(243)	Stale page generation cannot enqueue chain end
+SyncCore/Tests/OneTests.lean	244	guard_one::one_chain_guards	case(244)	Current page generation enqueues chain end
+SyncCore/Tests/OneTests.lean	247	guard_one::one_chain_guards	case(247)	Extension ignores first-page data
+SyncCore/Tests/OneTests.lean	262	guard_one::one_hold_guards	case(262)	After first launch run the core is held
+SyncCore/Tests/OneTests.lean	264	guard_one::one_hold_guards	HELD;show:sync;post preload;show:sync	Complete machine state is unchanged while keeping preload
+SyncCore/Tests/OneTests.lean	265	guard_one::one_hold_guards	case(265)	Held preload retains complete source and entry
+SyncCore/Tests/OneTests.lean	266	guard_one::one_hold_guards	case(266)	View want passes the hold into the inbox
+SyncCore/Tests/OneTests.lean	267	guard_one::one_hold_guards	case(267)	Held validation retains the exact key
+SyncCore/Tests/OneTests.lean	268	guard_one::one_hold_guards	case(268)	Read-state push passes the hold
+SyncCore/Tests/OneTests.lean	269	guard_one::one_hold_guards	case(269)	Pull adds one kept outbox entry
+SyncCore/Tests/OneTests.lean	271	guard_one::one_hold_guards	case(271)	Consume-contents edit passes the hold
+SyncCore/Tests/OneTests.lean	272	guard_one::one_hold_guards	case(272)	Installed stickers edit is kept
+SyncCore/Tests/OneTests.lean	274	guard_one::one_hold_guards	case(274)	Invisible ref keeps the exact peer and kind
+SyncCore/Tests/OneTests.lean	282	guard_one::one_hold_guards	released effects offer filter	Full history, validation, refs, and outbox reoffers occur in order before release marker
+SyncCore/Tests/OneTests.lean	285	guard_one::one_hold_guards	case(285)	After priority release the core is unheld
+SyncCore/Tests/OneTests.lean	286	guard_one::one_hold_guards	case(286)	Release clears kept history and outbox
+SyncCore/Tests/OneTests.lean	289	guard_one::one_hold_guards	case(289)	Same-source withdrawal removes kept preload
+SyncCore/Tests/OneTests.lean	290	guard_one::one_hold_guards	case(290)	Other-source withdrawal leaves preload held
+SyncCore/Tests/OneTests.lean	292	guard_one::one_hold_guards	case(292)	Removing the slot clears its kept pull
+SyncCore/Tests/OneTests.lean	293	guard_one::one_hold_guards	case(293)	Dropping reference removes its held key
+SyncCore/Tests/OneTests.lean	294	guard_one::one_hold_guards	case(294)	Duplicate preloads are kept only once
+SyncCore/Tests/OneTests.lean	297	guard_one::one_hold_guards	case(297)	Validation is held before launch
+SyncCore/Tests/OneTests.lean	298	guard_one::one_hold_guards	case(298)	Unlaunched core does not keep preload
+SyncCore/Tests/OneTests.lean	300	guard_one::one_hold_guards	case(300)	Extension does not keep the validation
+SyncCore/Tests/OneTests.lean	304	guard_one::one_hold_guards	case(304)	One sticker edit waits for account idle
+SyncCore/Tests/OneTests.lean	305	guard_one::one_hold_guards	waiting;glueIdle	Exactly one complete sticker outbox reoffer
+SyncCore/Tests/OneTests.lean	310	guard_one::one_hold_guards	HELD;glueRead:0:301	Exact emitted read or exactly one kept channel effect
+SyncCore/Tests/OneTests.lean	333	guard_one::one_timer_guards	case(333)	Priority cap start is absorbed before host effects
+SyncCore/Tests/OneTests.lean	334	guard_one::one_timer_guards	case(334)	Cap uses connected deadline 10500 without wall time
+SyncCore/Tests/OneTests.lean	335	guard_one::one_timer_guards	case(335)	Hold start records connected time 500
+SyncCore/Tests/OneTests.lean	337	guard_one::one_timer_guards	case(337)	Wake advertises only connected deadline
+SyncCore/Tests/OneTests.lean	338	guard_one::one_timer_guards	case(338)	Stable earliest deadline does not produce a duplicate wake
+SyncCore/Tests/OneTests.lean	340	guard_one::one_timer_guards	case(340)	Uptime and wall leaps cannot expire an unripe connected cap
+SyncCore/Tests/OneTests.lean	343	guard_one::one_timer_guards	case(343)	At exact deadline the cap token fires
+SyncCore/Tests/OneTests.lean	344	guard_one::one_timer_guards	run due cap with connected 10500	Effects contain capped release
+SyncCore/Tests/OneTests.lean	348	guard_one::one_timer_guards	case(348)	Refresh lease start effects are absorbed
+SyncCore/Tests/OneTests.lean	349	guard_one::one_timer_guards	case(349)	Refresh launches exactly four requests
+SyncCore/Tests/OneTests.lean	350	guard_one::one_timer_guards	case(350)	Every refresh request has its own connected lease and no wall deadline
+SyncCore/Tests/OneTests.lean	353	guard_one::one_timer_guards	case(353)	Lease holds during an hour of offline uptime
+SyncCore/Tests/OneTests.lean	354	guard_one::one_timer_guards	case(354)	Lease remains armed one millisecond before deadline
+SyncCore/Tests/OneTests.lean	355	guard_one::one_timer_guards	case(355)	All four leases fire in their send order at deadline
+SyncCore/Tests/OneTests.lean	358	guard_one::one_timer_guards	retry timer token 4 observation	Uptime due 2200 and wall deadline 51200 are both 200 ms after clocks
+SyncCore/Tests/OneTests.lean	359	guard_one::one_timer_guards	case(359)	Retry uptime and lease connected deadlines both remain armed
+SyncCore/Tests/OneTests.lean	360	guard_one::one_timer_guards	case(360)	The wake advertises both exact deadlines
+SyncCore/Tests/OneTests.lean	362	guard_one::one_timer_guards	case(362)	No retry before deadline even with wall frozen
+SyncCore/Tests/OneTests.lean	363	guard_one::one_timer_guards	case(363)	Retry fires at uptime deadline despite frozen wall
+SyncCore/Tests/OneTests.lean	365	guard_one::one_timer_guards	case(365)	Scale 2 per mille makes every lease 60 milliseconds
+SyncCore/Tests/OneTests.lean	367	guard_one::one_timer_guards	case(367)	Earlier timer fires first despite reverse insertion
+SyncCore/Tests/OneTests.lean	372	guard_one::one_timer_guards	case(372)	Enabling refresh before host launch launches it
+SyncCore/Tests/OneTests.lean	375	guard_one::one_timer_guards	case(375)	Only the elapsed wall timer fires at foreground
+SyncCore/Tests/OneTests.lean	376	guard_one::one_timer_guards	case(376)	Foreground posts refresh hold before elapsed timer
+SyncCore/Tests/OneTests.lean	377	guard_one::one_timer_guards	case(377)	Second refresh timer is rearmed for 700 ms beyond uptime
+SyncCore/Tests/OneTests.lean	378	guard_one::one_timer_guards	case(378)	Elapsed wall timers fire in token order
+SyncCore/Tests/OneTests.lean	384	guard_one::one_timer_guards	case(384)	Foreground hold is before wall expiry then uptime expiry
+SyncCore/Tests/OneTests.lean	388	guard_one::one_timer_guards	case(388)	Backward wall jump fires no timer
+SyncCore/Tests/OneTests.lean	389	guard_one::one_timer_guards	case(389)	Backward wall jump preserves original uptime deadlines
+SyncCore/Tests/OneTests.lean	393	guard_one::one_timer_guards	case(393)	Resume hold expires at connected 10300
+SyncCore/Tests/OneTests.lean	394	guard_one::one_timer_guards	case(394)	Resume is still held a millisecond before the connected cap
+SyncCore/Tests/OneTests.lean	396	guard_one::one_timer_guards	case(396)	At connected cap hold and its deadline are cleared
+SyncCore/Tests/OneTests.lean	397	guard_one::one_timer_guards	case(397)	Resume expiry posts refresh unhold
+SyncCore/Tests/OneTests.lean	398	guard_one::one_timer_guards	case(398)	Release removes the resume deadline
+SyncCore/Tests/OneTests.lean	403	guard_one::one_timer_guards	case(403)	Draft delay start is kept inside the step
+SyncCore/Tests/OneTests.lean	404	guard_one::one_timer_guards	case(404)	Pre-send delay belongs to the exact draft thread slot
+SyncCore/Tests/OneTests.lean	406	guard_one::one_timer_guards	case(406)	Flush fires the token recorded for that slot
+SyncCore/Tests/OneTests.lean	407	guard_one::one_timer_guards	case(407)	Flush removes slot mapping and timer
+SyncCore/Tests/OneTests.lean	408	guard_one::one_timer_guards	flushed draft then run	Effects include an outbox send for the flushed draft
+SyncCore/Tests/OneTests.lean	409	guard_one::one_timer_guards	case(409)	Flushed timer cannot fire again later
+SyncCore/Tests/OneTests.lean	412	guard_one::one_timer_guards	case(412)	Host chain-end post precedes due timer
+SyncCore/Tests/OneTests.lean	414	guard_one::one_timer_guards	case(414)	User post precedes due timer
+SyncCore/Tests/OneTests.lean	417	guard_one::one_timer_guards	case(417)	Remaining user post stays ahead of due timer
+SyncCore/Tests/OneTests.lean	420	guard_one::one_timer_guards	case(420)	A fired timer head identifies its domain and token
+SyncCore/Tests/OneTests.lean	428	guard_one::one_page_progress_guards	case(428)	Queued page input still carries the pending snapshot from posting time
+SyncCore/Tests/OneTests.lean	429	guard_one::one_page_progress_guards	read_page;run;run	Priority does not report chat list current while first-page channel resets
+SyncCore/Tests/OneTests.lean	430	guard_one::one_page_progress_guards	case(430)	Page run recomputes work after the queued reset
+SyncCore/Tests/OneTests.lean	440	guard_one::one_page_progress_guards	case(440)	Priority matches glue page after named reset re-ranking
+SyncCore/Tests/OneTests.lean	441	guard_one::one_page_progress_guards	sd4;pageEnd:1;run	A newer named reset prevents chatListCurrent
+SyncCore/Tests/OneTests.lean	443	guard_one::one_page_progress_guards	case(443)	Report pending work uses current channel state and glue page
+SyncCore/Tests/OneTests.lean	450	guard_one::one_page_progress_guards	case(450)	Committed chain keeps catching up while page has reset work
+SyncCore/Tests/OneTests.lean	451	guard_one::one_page_progress_guards	case(451)	New named reset re-ranks both copies of the page
+SyncCore/Tests/OneTests.lean	453	guard_one::one_page_progress_guards	case(453)	Priority preserves first-page hole flag
+SyncCore/Tests/OneTests.lean	460	guard_one::one_page_progress_guards	case(460)	Cap releases the hold before host launch
+SyncCore/Tests/OneTests.lean	461	guard_one::one_page_progress_guards	case(461)	Host launch re-holds the core and arms exactly one cap
+SyncCore/Tests/OneTests.lean	474	guard_one::one_page_progress_guards	failed account poll	Account retry startTimer token 2 and 200 ms is preserved among effects
+SyncCore/Tests/OneTests.lean	475	guard_one::one_page_progress_guards	case(475)	Account retry timer is kept exactly once
+SyncCore/Tests/OneTests.lean	477	guard_one::one_timer_guards	case(477)	The priority cap remains internal rather than reaching the host
+SyncCore/Tests/PriorityTests.lean	82	guard_one::priority_hold_guards	pending;1,2,3,4,5	Only the two running read rows count as work
+SyncCore/Tests/PriorityTests.lean	83	guard_one::priority_hold_guards	reset;4.1	Matching reset read returns peer 1
+SyncCore/Tests/PriorityTests.lean	84	guard_one::priority_hold_guards	reset;5.2	Ordinary poll read does not start a reset
+SyncCore/Tests/PriorityTests.lean	85	guard_one::priority_hold_guards	case 85 with active chain and reset token 4 for peer 1	Active background hold keeps a reset outside the first page
+SyncCore/Tests/PriorityTests.lean	86	guard_one::priority_hold_guards	case 86 with active chain and peer 1 on the page	Same reset on the first page is allowed
+SyncCore/Tests/PriorityTests.lean	87	guard_one::priority_hold_guards	case 87 with current first page and reset token 4 for peer 1	A released priority state does not hold the reset
+SyncCore/Tests/PriorityTests.lean	93	guard_one::priority_hold_guards	readHeld 1 validate peer 2 marker 3	Complete read state unchanged with empty effects
+SyncCore/Tests/PriorityTests.lean	94	guard_one::priority_hold_guards	readHeld 1 changed peer 2 marker 3 and raw	Held push equals direct state and effects
+SyncCore/Tests/PriorityTests.lean	96	guard_one::priority_hold_guards	readHeld 0 validate peer 2 marker 3 and raw	Open validation equals direct state and effects
+SyncCore/Tests/PriorityTests.lean	98	guard_one::priority_hold_guards	readHeld classified validate peer 2 marker 3	Read validation is classified as held
+SyncCore/Tests/PriorityTests.lean	99	guard_one::priority_hold_guards	tagBackground stories and peer-story entry edit	Peer stories tag is background and its entry is held
+SyncCore/Tests/PriorityTests.lean	100	guard_one::priority_hold_guards	outHeld;out:contents:p.1:1:1:0	Consume-contents edit is not held
+SyncCore/Tests/PriorityTests.lean	103	guard_one::priority_hold_guards	outHeld;out:gifs:g:1:1:1	Saved GIF pull is held
+SyncCore/Tests/PriorityTests.lean	104	guard_one::priority_hold_guards	outHeld;out:gifs:g:1:1:0	Saved GIF edit is allowed
+SyncCore/Tests/PriorityTests.lean	105	guard_one::priority_hold_guards	outHeld;out:stickers:g:1:1:0	Installed sticker edit is held
+SyncCore/Tests/PriorityTests.lean	106	guard_one::priority_hold_guards	outHeld;out:stories:p.1:1:1:0	Peer stories entry is held even without pull
+SyncCore/Tests/PriorityTests.lean	107	guard_one::priority_hold_guards	outHeld;out:pinned:f.0:1:1:0	Pinned-chat edit is allowed
+SyncCore/Tests/PriorityTests.lean	108	guard_one::priority_hold_guards	entryHeld filters pull then edit	Filter pull is held while edit is not
+SyncCore/Tests/PriorityTests.lean	109	guard_one::priority_hold_guards	historyClass preload and validation	Preload is background and validation is visible
+SyncCore/Tests/PriorityTests.lean	110	guard_one::priority_hold_guards	historyClass view, opener, thread and sparse	All four interactive history sources are visible

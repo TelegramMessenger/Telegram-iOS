@@ -1,0 +1,22 @@
+Model/Tests/OutboxWorldTests.lean	53	guard_out::out_cases	change:0 settle:100:want:deliver:perform:answer:fire	{"server":[0],"stored":[],"done":true}
+Model/Tests/OutboxWorldTests.lean	55	guard_out::out_cases	settle:100:want:deliver:perform:answer:fire	{"quiet":true}
+Model/Tests/OutboxWorldTests.lean	59	guard_out::out_cases	change:4 change:4 want want:1 perform fire deliver perform	{"requests":[[1,[8,26]]]}
+Model/Tests/OutboxWorldTests.lean	60	guard_out::out_cases	change:4 change:4 want want:1 perform fire deliver perform settle:100:want:deliver:perform:answer:fire	{"done":true,"server":[8,26]}
+Model/Tests/OutboxWorldTests.lean	65	guard_out::out_cases	change:0 want perform change:0 answer deliver	{"effects":[["commit","1","0","0","0","0","0"]]}
+Model/Tests/OutboxWorldTests.lean	66	guard_out::out_cases	change:0 want perform change:0 answer deliver perform	{"stored":[18]}
+Model/Tests/OutboxWorldTests.lean	67	guard_out::out_cases	change:0 want perform change:0 answer deliver settle:100:want:deliver:perform:answer:fire	{"done":true,"server":[0,18]}
+Model/Tests/OutboxWorldTests.lean	71	guard_out::out_cases	change:2 want perform change:2 want:1	{"effects":[["cancel","0"],["send","1","2","0","1"]]}
+Model/Tests/OutboxWorldTests.lean	72	guard_out::out_cases	change:2 want perform change:2 want:1 perform	{"requests":[]}
+Model/Tests/OutboxWorldTests.lean	73	guard_out::out_cases	change:2 want perform change:2 want:1 settle:100:want:deliver:perform:answer:fire	{"done":true,"server":[4,22]}
+Model/Tests/OutboxWorldTests.lean	75	guard_out::out_cases	change:2 change:3 want want:1	{"effects":[["send","0","2","0","0"],["send","1","3","1","1"]]}
+Model/Tests/OutboxWorldTests.lean	80	guard_out::out_cases	change:0 want perform fail deliver	{"stored":[0],"effects":[["timer","1","200"]]}
+Model/Tests/OutboxWorldTests.lean	81	guard_out::out_cases	change:0 want perform fail deliver settle:100:want:deliver:perform:answer:fire	{"server":[0],"done":true}
+Model/Tests/OutboxWorldTests.lean	84	guard_out::out_cases	change:0 want perform reject settle:100:want:deliver:perform:answer:fire	{"stored":[],"rejected":[0],"server":[],"done":true}
+Model/Tests/OutboxWorldTests.lean	89	guard_out::out_cases	change:0 change:1 change:2 change:3 want want:1 want:2 want:3 perform perform perform	{"count":3,"effects":[]}
+Model/Tests/OutboxWorldTests.lean	90	guard_out::out_cases	change:0 change:1 change:2 change:3 want want:1 want:2 want:3 perform perform perform settle:200:want:deliver:perform:answer:fire	{"done":true}
+Model/Tests/OutboxWorldTests.lean	93	guard_out::out_cases	change:1 change:1 settle:100:want:deliver:perform:answer:fire	{"server":[2,20]}
+Model/Tests/OutboxWorldTests.lean	97	guard_out::out_cases	change:0 change:6 want want:1 perform	{"requests":[[0,[0]]],"effects":[]}
+Model/Tests/OutboxWorldTests.lean	98	guard_out::out_cases	change:0 change:6 want want:1 perform settle:100:want:deliver:perform:answer:fire	{"done":true,"server":[0,30]}
+Model/Tests/OutboxWorldTests.lean	102	guard_out::out_cases	change:5 want perform fire kill launch	{"requests":[],"stored":[10]}
+Model/Tests/OutboxWorldTests.lean	103	guard_out::out_cases	change:5 want perform fire kill launch settle:100:want:deliver:perform:answer:fire	{"done":true}
+Model/Tests/OutboxWorldTests.lean	154	guard_out::out_sessions	1..=300 x 200 moves, launch and 2000 settle steps	changes kept, monotone server, rejections and log, no orphan stored entries, quiet with no outstanding changes

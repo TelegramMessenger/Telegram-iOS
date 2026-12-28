@@ -1,0 +1,71 @@
+Model/Tests/PriorityWorldTests.lean	36	guard_rank::priority_world_transitions	launch; perform 0	Catching-up hold arms cap token 0 and that token is present
+Model/Tests/PriorityWorldTests.lean	44	guard_rank::priority_world_transitions	offline; drawnPage 3	Three most recent drawn chats contain no channel
+Model/Tests/PriorityWorldTests.lean	46	guard_rank::priority_world_transitions	offline launch; empty first page; until phase changes	Priority becomes current, releases, and the raw page has no pending work
+Model/Tests/PriorityWorldTests.lean	48	guard_rank::priority_world_transitions	offline launch; empty first page; until phase changes	No channel effect remains held
+Model/Tests/PriorityWorldTests.lean	53	guard_rank::priority_world_transitions	offline launch; peer 301 receive; first page 302	First page records exactly channel 302
+Model/Tests/PriorityWorldTests.lean	55	guard_rank::priority_world_transitions	offline launch; peer 301 receive; first page 302	Page reset settles, priority is current, and hold releases
+Model/Tests/PriorityWorldTests.lean	56	guard_rank::priority_world_transitions	offline launch; peer 301 receive; first page 302	Channel request list contains no dialog request for peer 301
+Model/Tests/PriorityWorldTests.lean	60	guard_rank::priority_world_transitions	offline launch; first-page hole; until phase changes	A holed page remains catching up and held and cannot be current
+Model/Tests/PriorityWorldTests.lean	61	guard_rank::priority_world_transitions	offline launch; first-page hole; until phase changes	At least one channel read remains held
+Model/Tests/PriorityWorldTests.lean	63	guard_rank::priority_world_transitions	held holed page; fireCap 0	Cap releases all held channel work without claiming page current
+Model/Tests/PriorityWorldTests.lean	66	guard_rank::priority_world_transitions	held holed page; fireCap 0; quiet 2000	Account and channel state agree with server, terminal has no next move, and hold is released
+Model/Tests/PriorityWorldTests.lean	70	guard_rank::priority_world_transitions	held holed page; quiet 2000	Account and channels catch up and the hold is released
+Model/Tests/PriorityWorldTests.lean	75	guard_rank::priority_world_transitions	launch; quiet 2000; foreground	Foreground leaves complete account requests, effects, and priority state unchanged
+Model/Tests/PriorityWorldTests.lean	80	guard_rank::priority_world_transitions	held launch; extLaunch; extPerform 0	Extension leaves complete priority state and cap timers unchanged
+Model/Tests/PriorityWorldTests.lean	83	guard_rank::priority_world_transitions	held launch; kill	Kill restores priority baseline and clears cap timers
+Model/Tests/PriorityWorldTests.lean	90	guard_rank::priority_world_domain_holds	history hold; viewOn peer 1 main space	Held view-on transition is accepted
+Model/Tests/PriorityWorldTests.lean	92	guard_rank::priority_world_domain_holds	held view validation and direct validation of peer 1 main space	Both validation paths have identical acceptance
+Model/Tests/PriorityWorldTests.lean	93	guard_rank::priority_world_domain_holds	history hold; viewOn peer 1; release	Release is accepted and clears hold
+Model/Tests/PriorityWorldTests.lean	103	guard_rank::priority_world_domain_holds	read-state launch; hold	Read-state core exists and is held
+Model/Tests/PriorityWorldTests.lean	104	guard_rank::priority_world_domain_holds	held read-state want peer 1	Background validation is refused while held
+Model/Tests/PriorityWorldTests.lean	105	guard_rank::priority_world_domain_holds	held read-state want peer 2	Visible push is accepted while held
+Model/Tests/PriorityWorldTests.lean	106	guard_rank::priority_world_domain_holds	release; read-state want peer 1	Release and subsequent validation are accepted
+Model/Tests/PriorityWorldTests.lean	112	guard_rank::priority_world_domain_holds	peer stories and consume-contents edits; hold	Both entries remain stored while held
+Model/Tests/PriorityWorldTests.lean	113	guard_rank::priority_world_domain_holds	held outbox want stored index 0	Peer stories entry is refused
+Model/Tests/PriorityWorldTests.lean	114	guard_rank::priority_world_domain_holds	held outbox want stored index 1	User consume-contents edit is accepted
+Model/Tests/PriorityWorldTests.lean	115	guard_rank::priority_world_domain_holds	release; outbox want stored index 0	Previously blocked peer stories entry is accepted after release
+Model/Tests/PriorityWorldTests.lean	122	guard_rank::priority_world_domain_holds	GIF pull, GIF edit, installed sticker edit; hold	Three entries stored and exactly two local changes observed while held
+Model/Tests/PriorityWorldTests.lean	123	guard_rank::priority_world_domain_holds	held outbox GIF pull index 0	GIF pull is refused while held
+Model/Tests/PriorityWorldTests.lean	124	guard_rank::priority_world_domain_holds	held outbox GIF edit index 1	GIF edit is accepted while held
+Model/Tests/PriorityWorldTests.lean	125	guard_rank::priority_world_domain_holds	held outbox sticker edit index 2	Installed sticker edit is refused while held
+Model/Tests/PriorityWorldTests.lean	126	guard_rank::priority_world_domain_holds	release; outbox GIF pull index 0	GIF pull is accepted after release
+Model/Tests/PriorityWorldTests.lean	134	guard_rank::priority_world_seeded_routing	SplitMix64 seeds 1-40, 200 moves, page size 3, small shape	Every frame preserves account and channel agreement, newly current pages are valid, timers cover holds, and quiescence synchronizes and releases
+Model/Tests/RefreshWorldTests.lean	49	guard_rank::refresh_world_triggers_failures_and_races	launched	Account synchronizes and terminates with all refresh obligations fulfilled
+Model/Tests/RefreshWorldTests.lean	50	guard_rank::refresh_world_triggers_failures_and_races	launched	Every refresh entry has no owed version
+Model/Tests/RefreshWorldTests.lean	56	guard_rank::refresh_world_triggers_failures_and_races	lost	Dropped attach-menu push leaves version 1 owed and stored version 0
+Model/Tests/RefreshWorldTests.lean	57	guard_rank::refresh_world_triggers_failures_and_races	lost	Push queue drains, one reset is owed, refresh is unsynced, and raw state satisfies invariants
+Model/Tests/RefreshWorldTests.lean	59	guard_rank::refresh_world_triggers_failures_and_races	reset	Reset sends attach-menu bots, recent reactions, recent status emoji, and notification sounds in order with valid state
+Model/Tests/RefreshWorldTests.lean	60	guard_rank::refresh_world_triggers_failures_and_races	reset then quiet	Attach-menu version 1 is stored and the world synchronizes
+Model/Tests/RefreshWorldTests.lean	63	guard_rank::refresh_world_triggers_failures_and_races	unsignalled reactions change	Reactions acquire no obligation and the refresh world remains synced
+Model/Tests/RefreshWorldTests.lean	67	guard_rank::refresh_world_triggers_failures_and_races	held launch	Held launch emits no effects or in-flight requests and satisfies invariants
+Model/Tests/RefreshWorldTests.lean	69	guard_rank::refresh_world_triggers_failures_and_races	held launch then release	Release sends app configuration, terms, app update, and promo data in order
+Model/Tests/RefreshWorldTests.lean	70	guard_rank::refresh_world_triggers_failures_and_races	released then quiet	Released world reaches synchronized terminal state
+Model/Tests/RefreshWorldTests.lean	72	guard_rank::refresh_world_triggers_failures_and_races	hold_refused	Hold is refused while released sends are pending
+Model/Tests/RefreshWorldTests.lean	74	guard_rank::refresh_world_triggers_failures_and_races	held_mid	App config trigger while held owes version 0 and emits no send
+Model/Tests/RefreshWorldTests.lean	75	guard_rank::refresh_world_triggers_failures_and_races	held_mid then release	Release sends only the owed app configuration
+Model/Tests/RefreshWorldTests.lean	80	guard_rank::refresh_world_triggers_failures_and_races	asked	App configuration send owes server version 1
+Model/Tests/RefreshWorldTests.lean	83	guard_rank::refresh_world_triggers_failures_and_races	failed	First failure's final effect arms a 200 ms retry for the most recently allocated token
+Model/Tests/RefreshWorldTests.lean	84	guard_rank::refresh_world_triggers_failures_and_races	failed	App config failure counter is one
+Model/Tests/RefreshWorldTests.lean	86	guard_rank::refresh_world_triggers_failures_and_races	retried	Owed timer fires and retries only app configuration
+Model/Tests/RefreshWorldTests.lean	89	guard_rank::refresh_world_triggers_failures_and_races	failed_twice	Second failure's last effect is a 400 ms timer
+Model/Tests/RefreshWorldTests.lean	91	guard_rank::refresh_world_triggers_failures_and_races	failed_twice then quiet	App config stores server version 1 and world synchronizes
+Model/Tests/RefreshWorldTests.lean	92	guard_rank::refresh_world_triggers_failures_and_races	failed_twice then quiet	Successful recovery clears the app config failure counter
+Model/Tests/RefreshWorldTests.lean	97	guard_rank::refresh_world_triggers_failures_and_races	killed	Kill clears core and queues and preserves raw invariants
+Model/Tests/RefreshWorldTests.lean	98	guard_rank::refresh_world_triggers_failures_and_races	killed	Available reactions remain stored at version 0 with version 1 owed
+Model/Tests/RefreshWorldTests.lean	99	guard_rank::refresh_world_triggers_failures_and_races	killed then quiet	Relaunch stores reactions version 1 and synchronizes
+Model/Tests/RefreshWorldTests.lean	105	guard_rank::refresh_world_triggers_failures_and_races	racing	An older reply remains in inbox while attach-menu version 2 is owed, with invariants intact
+Model/Tests/RefreshWorldTests.lean	107	guard_rank::refresh_world_triggers_failures_and_races	raced	Old reply stores version 1, leaves version 2 owed, and sends a new attach-menu request
+Model/Tests/RefreshWorldTests.lean	108	guard_rank::refresh_world_triggers_failures_and_races	raced then quiet	Attach-menu version 2 is stored and world synchronizes
+Model/Tests/RefreshWorldTests.lean	111	guard_rank::refresh_world_triggers_failures_and_races	asked	Final lease starts on the send's token for 30000 ms
+Model/Tests/RefreshWorldTests.lean	140	guard_rank::refresh_world_stalled_leases	launch then stall drain 1000	Every drained move is a valid stall move preserving refresh invariants
+Model/Tests/RefreshWorldTests.lean	141	guard_rank::refresh_world_stalled_leases	launch then stall drain 1000	Unanswered request order contains all 50 entries exactly once
+Model/Tests/RefreshWorldTests.lean	142	guard_rank::refresh_world_stalled_leases	launch then stall drain 1000	50 requests remain in flight and zero count against lease cap
+Model/Tests/RefreshWorldTests.lean	143	guard_rank::refresh_world_stalled_leases	launch then stall drain 1000	Inbox and timers empty with invariants intact
+Model/Tests/RefreshWorldTests.lean	146	guard_rank::refresh_world_stalled_leases	four_out	Four requests and four lease timers are published with no remaining effects
+Model/Tests/RefreshWorldTests.lean	148	guard_rank::refresh_world_stalled_leases	four_out; hold; fire 0; deliver 0	Lease expiry while held emits no send, leaves three active requests, and preserves invariants
+Model/Tests/RefreshWorldTests.lean	149	guard_rank::refresh_world_stalled_leases	held expiry then release	Release sends contact birthdays next
+Model/Tests/RefreshWorldTests.lean	155	guard_rank::refresh_world_seeded_sessions	SplitMix64 seeds 1-300, 60 moves, one-chat shape	Raw refresh invariants hold after every step and quiescence is synced
+Model/Tests/RefreshWorldTests.lean	158	guard_rank::refresh_world_seeded_sessions	SplitMix64 seeds 1-100, 120 moves, account shape	Raw refresh invariants hold after every step and quiescence is synced
+Model/Tests/RefreshWorldTests.lean	159	guard_rank::refresh_world_seeded_sessions	SplitMix64 seeds 1-100, 120 moves, account shape	Run totals include refresh sends, dropped refresh pushes, and delivered resets
+Model/Tests/RefreshWorldTests.lean	196	guard_rank::refresh_world_seeded_stall_sessions	SplitMix64 seeds 1-100, 60 moves and 30 randomized stalls, one-chat shape	All session and stall invariants hold and each initially due unrequested entry is sent
+Model/Tests/RefreshWorldTests.lean	197	guard_rank::refresh_world_seeded_stall_sessions	SplitMix64 seeds 1-30, 120 moves and 40 randomized stalls, account shape	All session and stall invariants hold and each initially due unrequested entry is sent

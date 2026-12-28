@@ -118,3 +118,27 @@ fn pushed_reset_source_survives_the_effects_until_the_state_drops() {
         assert_eq!(common::run("Host", &actions), expected);
     }
 }
+
+#[test]
+fn concurrent_initializers_agree_and_only_the_first_nonnull_callback_survives() {
+    for before in ["postbox", "core", "other"] {
+        let actual = common::run(
+            "Host",
+            &[
+                before, "make", "race", "drop", "other", "core", "make", "push",
+            ],
+        );
+        assert_eq!(actual[..3], [INIT, MADE, "race=0/0/0 0/0/0/0"]);
+        let primary = match before {
+            "core" => true,
+            "other" => false,
+            _ => actual[3] == DROPPED,
+        };
+        let once = if primary { DROPPED } else { "0/0/1/1" };
+        assert_eq!(actual[3], once);
+        assert_eq!(actual[4], format!("init=0 {once}"));
+        assert_eq!(actual[5], format!("init=0 {once}"));
+        assert_eq!(actual[6], format!("identity=1 {once}"));
+        assert_eq!(actual[7], if primary { "2/1/0/1" } else { "0/0/2/1" });
+    }
+}

@@ -1,0 +1,19 @@
+Model/Tests/CounterIndexTests.lean	23	guard_direct::index_examples	r:10:3:1:10	members=10 count=3 confirmed=true holes=1-10
+Model/Tests/CounterIndexTests.lean	27	guard_direct::index_examples	r:10:3:1:10 m:12:1	members=10,12 count=4 confirmed=true
+Model/Tests/CounterIndexTests.lean	31	guard_direct::index_examples	r:10:3:1:10 m:5:1	members=5,10 count=3 confirmed=false
+Model/Tests/CounterIndexTests.lean	36	guard_direct::index_examples	r:10:3:1:10 m:5:0	nonMembers=5 count=3 confirmed=false
+Model/Tests/CounterIndexTests.lean	38	guard_direct::index_examples	r:10:1:0:10 m:5:0	nonMembers=5 count=1 holes=1-10
+Model/Tests/CounterIndexTests.lean	43	guard_direct::index_examples	r:10:3:1:10 m:12:1 d:12	members=10 count=3 confirmed=true
+Model/Tests/CounterIndexTests.lean	49	guard_direct::index_examples	r:20:4:1:20 m:5:1 f:1:19:3:3:7	members=3,7,20 count=3 confirmed=true holes=20-20
+Model/Tests/CounterIndexTests.lean	52	guard_direct::index_examples	r:10:3:1:10 f:6:4:1:5	unchanged
+Model/Tests/CounterIndexTests.lean	56	guard_direct::index_examples	r:0:5:1	count=0 holes=
+Model/Tests/CounterIndexTests.lean	57	guard_direct::index_examples	r:0:5:1 m:3:1	count=1
+Model/Tests/CounterIndexTests.lean	62	guard_direct::index_examples	r:10:2:0:10 m:4:1 c:1	holes=1-10 confirmed=true count=2
+Model/Tests/CounterIndexTests.lean	63	guard_direct::index_examples	r:10:1:1 m:4:1 m:4:0 c:1	holes=
+Model/Tests/CounterIndexTests.lean	64	guard_direct::index_examples	r:10:2:1:10:4	holes=
+Model/Tests/CounterIndexTests.lean	68	guard_direct::index_examples	r:20:3:1:20 m:25:1 cut	members=25 count=3 holes=1-14 confirmed=false
+Model/Tests/CounterIndexTests.lean	71	guard_direct::index_examples	m:3:1 d:4 c:1 f:1:5:1:2	none
+Model/Tests/CounterIndexTests.lean	75	guard_direct::index_examples	r:10:3:1:10 z	members= holes= count=0 confirmed=false
+Model/Tests/CounterIndexTests.lean	110	guard_direct::seeded_index	seeds 1..=300 x 40 operations	count, membership, disjointness, order and closed hole invariants
+Model/Tests/CounterIndexTests.lean	117	guard_direct::canonical_index	7	none;none;none;count=6 known=0 lowest=- confirmed=true members=[] holes=[1-19] version=1;count=6 known=0 lowest=- confirmed=true members=[] holes=[1-19] version=1;count=6 known=0 lowest=- confirmed=false members=[] holes=[1-19] version=2;count=7 known=1 lowest=33 confirmed=false members=[33] holes=[1-19] version=3;count=7 known=1 lowest=33 confirmed=false members=[33] holes=[1-19] version=3;count=7 known=2 lowest=14 confirmed=false members=[14, 33] holes=[1-19] version=4;count=1 known=0 lowest=- confirmed=true members=[] holes=[1-15] version=5
+Model/Tests/CounterIndexTests.lean	125	guard_direct::canonical_index	11	none;none;none;none;count=2 known=2 lowest=22 confirmed=true members=[22, 25] holes=[] version=4;count=3 known=3 lowest=22 confirmed=true members=[22, 25, 31] holes=[] version=5;count=3 known=3 lowest=22 confirmed=true members=[22, 25, 31] holes=[] version=5;count=4 known=4 lowest=22 confirmed=true members=[22, 25, 31, 32] holes=[] version=6;count=4 known=4 lowest=22 confirmed=false members=[22, 25, 31, 32] holes=[] version=6;count=4 known=4 lowest=22 confirmed=true members=[22, 25, 31, 32] holes=[] version=6

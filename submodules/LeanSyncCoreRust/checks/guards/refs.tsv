@@ -1,0 +1,22 @@
+SyncCore/Tests/RefsTests.lean	21	guard_direct::reference_examples	w:r:1:1:b	send0:r1/1
+SyncCore/Tests/RefsTests.lean	23	guard_direct::reference_examples	last|w:r:1:1:b|a:0:90	commit1:r1/1=90
+SyncCore/Tests/RefsTests.lean	25	guard_direct::reference_examples	last|w:r:1:1:b|a:0:90|k:1	- W[] R[]
+SyncCore/Tests/RefsTests.lean	30	guard_direct::reference_examples	w:r:1:1:b|w:r:1:2:b	send0:r1/1|-
+SyncCore/Tests/RefsTests.lean	31	guard_direct::reference_examples	w:r:1:1:b|w:r:1:2:b	W[r1/2b]
+SyncCore/Tests/RefsTests.lean	32	guard_direct::reference_examples	w:r:1:1:b|w:r:1:2:b|a:0:90|k:1	send0:r1/1|-|commit1:r1/1=90|send2:r1/2
+SyncCore/Tests/RefsTests.lean	34	guard_direct::reference_examples	w:r:1:1:b|w:r:1:1:b	W[]
+SyncCore/Tests/RefsTests.lean	36	guard_direct::reference_examples	w:r:1:1:b|w:r:1:1:v	W[r1/1v]
+SyncCore/Tests/RefsTests.lean	41	guard_direct::reference_examples	w:r:1:1:b|w:r:2:1:b|w:r:3:1:b|w:r:4:1:b|w:s:5:1:v	send0:r1/1|send1:r2/1|send2:r3/1|-|-
+SyncCore/Tests/RefsTests.lean	42	guard_direct::reference_examples	w:r:1:1:b|w:r:2:1:b|w:r:3:1:b|w:r:4:1:b|w:s:5:1:v	W[r4/1b,s5/1v]
+SyncCore/Tests/RefsTests.lean	44	guard_direct::reference_examples	w:r:1:1:b|w:r:2:1:b|w:r:3:1:b|w:r:4:1:b|w:r:5:1:b|a:0:90|k:3	send0:r1/1|send1:r2/1|send2:r3/1|-|-|commit3:r1/1=90|send4:r4/1
+SyncCore/Tests/RefsTests.lean	48	guard_direct::reference_examples	w:r:1:1:b|w:r:2:1:b|w:r:3:1:b|w:r:4:1:b|w:s:5:1:v|a:1:90|k:3	send0:r1/1|send1:r2/1|send2:r3/1|-|-|commit3:r2/1=90|send4:s5/1
+SyncCore/Tests/RefsTests.lean	53	guard_direct::reference_examples	last|w:r:1:1:b|w:r:2:1:b|w:r:3:1:b|w:r:4:1:b|w:s:5:1:v|f:0	timer3:200+send4:s5/1
+SyncCore/Tests/RefsTests.lean	54	guard_direct::reference_examples	w:e:0:3:b|f:0|fire:1|flood:2:2	send0:e0/3|timer1:200|send2:e0/3|timer3:400
+SyncCore/Tests/RefsTests.lean	59	guard_direct::reference_examples	last|w:r:1:1:b|x:0:400:MSG_ID_INVALID	reject1:r1/1=400:MSG_ID_INVALID
+SyncCore/Tests/RefsTests.lean	63	guard_direct::reference_examples	last|w:r:1:1:b|a:0:90|old:1	send2:r1/1
+SyncCore/Tests/RefsTests.lean	66	guard_direct::reference_examples	last|w:r:1:1:b|d:r:1	cancel0
+SyncCore/Tests/RefsTests.lean	67	guard_direct::reference_examples	w:r:1:1:b|w:r:2:1:b|w:r:3:1:b|w:r:4:1:b|d:r:4	W[]
+SyncCore/Tests/RefsTests.lean	72	guard_direct::reference_examples	h:w:r:1:1:b	-
+SyncCore/Tests/RefsTests.lean	73	guard_direct::reference_examples	h:w:r:1:1:v	send0:r1/1
+SyncCore/Tests/RefsTests.lean	74	guard_direct::reference_examples	last|w:r:1:1:b|h:a:0:90	commit1:r1/1=90
+SyncCore/Tests/RefsTests.lean	76	guard_direct::reference_examples	w:r:1:1:b	send0:r1/1

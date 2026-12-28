@@ -1,0 +1,177 @@
+Model/Tests/CounterWorldTests.lean	56	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	shown	Confirmed index count 2 with hole [1,30].
+Model/Tests/CounterWorldTests.lean	57	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	shown	Exactly one confirmation request for key 1.
+Model/Tests/CounterWorldTests.lean	62	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	first_request	One request in flight.
+Model/Tests/CounterWorldTests.lean	67	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	in-flight mention	Server and confirmed index count three.
+Model/Tests/CounterWorldTests.lean	68	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	in-flight mention	Index learns member 31.
+Model/Tests/CounterWorldTests.lean	72	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	lost_seen	ID 10 excused while count stays 2.
+Model/Tests/CounterWorldTests.lean	74	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	re-shown	Confirmed count 1 and no excuses.
+Model/Tests/CounterWorldTests.lean	78	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	local read	Confirmed count drops to 1 with ID 10 pending.
+Model/Tests/CounterWorldTests.lean	80	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	acknowledged	Only server ID 20, no pending reads and count 1.
+Model/Tests/CounterWorldTests.lean	84	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	read-all done	Confirmed zero, no stored read-all or server members, and exact versioned request.
+Model/Tests/CounterWorldTests.lean	89	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	page during read-all	Unconfirmed zero before the drain.
+Model/Tests/CounterWorldTests.lean	90	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	page during read-all / drain	Confirmed zero afterward.
+Model/Tests/CounterWorldTests.lean	95	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	read-all races with member 31	Server empty, count 1 and ID 31 named as excused.
+Model/Tests/CounterWorldTests.lean	98	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	page after raced read-all	Count zero and no excuse.
+Model/Tests/CounterWorldTests.lean	104	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	newer read-all remains	Older commit leaves newer read-all stored and unconfirmed, with one request sent.
+Model/Tests/CounterWorldTests.lean	106	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	newer read-all drained	Confirmed zero, no read-all pending and two requests sent.
+Model/Tests/CounterWorldTests.lean	112	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	read_all_answered	Answer sets cleared while local zero alone leaves it false.
+Model/Tests/CounterWorldTests.lean	113	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	new member then another read-all	Cleared resets to false when the index changes.
+Model/Tests/CounterWorldTests.lean	114	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	second unchanged zero	Cleared remains true.
+Model/Tests/CounterWorldTests.lean	118	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	shown knowing	Confirmed count 2.
+Model/Tests/CounterWorldTests.lean	121	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	guard_moves	Pending read leaves unconfirmed count 1.
+Model/Tests/CounterWorldTests.lean	123	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	ack after guarded confirmation	Confirmed count 1.
+Model/Tests/CounterWorldTests.lean	127	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	raced before drain	Count 3 and one request logged.
+Model/Tests/CounterWorldTests.lean	129	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	raced after drain	Two requests, confirmed count 3.
+Model/Tests/CounterWorldTests.lean	133	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	killed before confirmation	Relaunch asks again and confirms count 2 with two requests.
+Model/Tests/CounterWorldTests.lean	140	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	jump after seeded hole	Members [10,20], no holes and fill [1,30].
+Model/Tests/CounterWorldTests.lean	147	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	ack_race before drain	Count 1, server IDs [20].
+Model/Tests/CounterWorldTests.lean	148	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	ack_race after drain	Confirmed count 1.
+Model/Tests/CounterWorldTests.lean	151	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	read-all races with fill	No indexed members and count zero.
+Model/Tests/CounterWorldTests.lean	155	guard_world::counter_world_confirms_pages_reads_and_retries_from_raw_indexes	equal count with in-flight event	Excused ID 10, count 1 and two server members.
+Model/Tests/CounterWorldTests.lean	212	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	flipped before drain	Confirmed bit ends false after it flips twice.
+Model/Tests/CounterWorldTests.lean	213	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	flipped after drain	Key confirmed and all traffic and read queues quiet.
+Model/Tests/CounterWorldTests.lean	224	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	raced fill before drain	One fill sent, no requests in flight and count 2.
+Model/Tests/CounterWorldTests.lean	225	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	raced fill steps	Counter invariants hold at the initial state and after every move.
+Model/Tests/CounterWorldTests.lean	228	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	raced fill after drain	Confirmed and quiet with two fills sent and invariants intact.
+Model/Tests/CounterWorldTests.lean	239	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	top delete steps	Counter invariants hold across every move.
+Model/Tests/CounterWorldTests.lean	240	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	top delete before recovery	Members 25 and 26, unconfirmed, 30 excused and one send.
+Model/Tests/CounterWorldTests.lean	243	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	top delete after recovery	Confirmed count 4, no excuses and two sends, with invariants intact.
+Model/Tests/CounterWorldTests.lean	262	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	unknown deleted before recovery	Unconfirmed count 2 with invariants intact.
+Model/Tests/CounterWorldTests.lean	264	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	unknown deleted after recovery	Confirmed count 3, server [20,25,26], quiet with three sends and invariants intact.
+Model/Tests/CounterWorldTests.lean	276	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	seen in flight before commit	Record version and index match, 25 absent from answer and still indexed, with an older push and no excuse.
+Model/Tests/CounterWorldTests.lean	286	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	lost seen before newer member	Record version matches, 25 now on server but absent at answer, and latest event newer than answer.
+Model/Tests/CounterWorldTests.lean	298	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	holesDropped before drain	Holes [1,9], confirmed count 1 and invariants hold.
+Model/Tests/CounterWorldTests.lean	301	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	holesDropped after drain	Quiet confirmed count 1 with server [6], two sends and invariants hold.
+Model/Tests/CounterWorldTests.lean	312	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	staleJump	No holes, unconfirmed count 4 and invariants hold.
+Model/Tests/CounterWorldTests.lean	315	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	staleJump after push	Count and server both 5 with invariants intact.
+Model/Tests/CounterWorldTests.lean	325	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	members differ and ID 5 excused	Confirmed, hole [6,10], count valid under excuse, inexact and invariants hold.
+Model/Tests/CounterWorldTests.lean	328	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	members differ without excuse	The count violates the independently computed allowance.
+Model/Tests/CounterWorldTests.lean	338	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	surplusExcused	Confirmed count valid under named exception and invariants hold.
+Model/Tests/CounterWorldTests.lean	348	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	resetListed stale 1	Confirmed count 2.
+Model/Tests/CounterWorldTests.lean	349	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	resetListed stale 2	Leaves members, holes, count and excuse intact while dropping confirmation.
+Model/Tests/CounterWorldTests.lean	355	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	first launch after listed reset	Only key 1 gets an index and the machine starts.
+Model/Tests/CounterWorldTests.lean	360	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	own reset during pending read	Unconfirmed count 1.
+Model/Tests/CounterWorldTests.lean	362	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	own reset without pending read	Confirmed count 2 with hole [1,30].
+Model/Tests/CounterWorldTests.lean	365	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	lostAfterKill	Push removed, ID 31 excused and invariants hold.
+Model/Tests/CounterWorldTests.lean	368	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	shownBeforeStart	Launch confirms key 1 with exactly one request.
+Model/Tests/CounterWorldTests.lean	395	guard_world::source_counter_seeds_preserve_invariants_and_report_exact_keys	seeds 1–300, 60 steps and 3000-step drain fuel	Invariants hold at every state, all shown keys confirmed and terminal queues empty.
+Model/Tests/CounterWorldTests.lean	409	guard_world::source_counter_seeds_preserve_invariants_and_report_exact_keys	same 300 original seed endings	At least 60% of all keys end exact.
+Model/Tests/CounterWorldTests.lean	410	guard_world::source_counter_seeds_preserve_invariants_and_report_exact_keys	same 300 original seed endings	At most 15 sessions record an uncovered event.
+Model/Tests/CounterWorldTests.lean	429	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	readBeforeCommitAsked	Exactly one confirmation request in flight.
+Model/Tests/CounterWorldTests.lean	432	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	readBeforeCommitRead	Known non-member 10 and count 2.
+Model/Tests/CounterWorldTests.lean	433	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	readBeforeCommitAnswered vs read	Version strictly increases when non-member is recorded.
+Model/Tests/CounterWorldTests.lean	434	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	readBeforeCommitRead	Counter invariants hold.
+Model/Tests/CounterWorldTests.lean	436	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	readBeforeCommitEnded	Invariants hold throughout drain and server ends [20,25].
+Model/Tests/CounterWorldTests.lean	437	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	readBeforeCommitEnded	Confirmed count 2.
+Model/Tests/CounterWorldTests.lean	448	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	keptOutLast	Zero count, unconfirmed, hole [1,10], version 5.
+Model/Tests/CounterWorldTests.lean	456	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	equalThenPush initial steps	Counter invariants hold throughout.
+Model/Tests/CounterWorldTests.lean	458	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	equalThenPushAsked	One request, pending push for 25 and invariants hold.
+Model/Tests/CounterWorldTests.lean	460	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	equalThenPushConfirmed	Confirmed count 2 and version unchanged.
+Model/Tests/CounterWorldTests.lean	463	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	equalThenPush answer and push	Counter invariants hold throughout the four moves.
+Model/Tests/CounterWorldTests.lean	464	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	equalThenPushApplied	Only learned member 25 and count 2.
+Model/Tests/CounterWorldTests.lean	466	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	equalThenPushEnded	Invariants hold to confirmed count 2 with server [20,25].
+Model/Tests/CounterWorldTests.lean	473	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	bothDropped moves	Counter invariants hold throughout.
+Model/Tests/CounterWorldTests.lean	474	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	bothDropped	Excuses [10,25] and unconfirmed.
+Model/Tests/CounterWorldTests.lean	476	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	bothDroppedEnded	Invariants hold to confirmed count 2 with unchanged version and excuses.
+Model/Tests/CounterWorldTests.lean	493	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	wrongWhileConfirmedPath	Safety and liveness invariants hold throughout the path.
+Model/Tests/CounterWorldTests.lean	495	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	wrongWhileConfirmedEqual	Confirmed count 3 with members [5,12], server [10,20,5] and excuse 12.
+Model/Tests/CounterWorldTests.lean	499	guard_world::counter_world_raced_snapshots_and_kept_events_are_accounted_for	wrongWhileConfirmed terminal	Confirmed count 2 against four server members, only excuse 12 and no pending reads or operation.
+Model/Tests/SyncWorldTests.lean	70	guard_world::integrated_world_launch_clock_and_history_ownership	integrated launch	Launched, launch hold and priority hold set, and other machines started.
+Model/Tests/SyncWorldTests.lean	76	guard_world::integrated_world_launch_clock_and_history_ownership	integrated kill	Clears launch flag, priority hold and timers.
+Model/Tests/SyncWorldTests.lean	83	guard_world::integrated_world_launch_clock_and_history_ownership	cap timer at connected deadline	One timer, queued priority input at deadline, both holds released after run.
+Model/Tests/SyncWorldTests.lean	91	guard_world::integrated_world_launch_clock_and_history_ownership	fresh integrated launch	Other machines and channel core absent.
+Model/Tests/SyncWorldTests.lean	134	guard_world::integrated_world_domains_project_main_and_local_steps	domain fixture / launch	All seven projections match their separately stepped domain world's main move.
+Model/Tests/SyncWorldTests.lean	135	guard_world::integrated_world_domains_project_main_and_local_steps	domain fixture / kill	All seven projections match their separately stepped domain world's main move.
+Model/Tests/SyncWorldTests.lean	136	guard_world::integrated_world_domains_project_main_and_local_steps	domain fixture / receive	All seven projections match their separately stepped domain world's main move.
+Model/Tests/SyncWorldTests.lean	142	guard_world::integrated_world_domains_project_main_and_local_steps	unsignalled refresh and dropped push / reset	All seven domain projections match their separately stepped main move.
+Model/Tests/SyncWorldTests.lean	143	guard_world::integrated_world_domains_project_main_and_local_steps	unsignalled refresh and dropped push / reset	Refresh world changes.
+Model/Tests/SyncWorldTests.lean	145	guard_world::integrated_world_domains_project_main_and_local_steps	domain fixture / launch	All six specified domain cores are present.
+Model/Tests/SyncWorldTests.lean	148	guard_world::integrated_world_domains_project_main_and_local_steps	domain fixture / kill	All six specified domain cores are absent.
+Model/Tests/SyncWorldTests.lean	153	guard_world::integrated_world_domains_project_main_and_local_steps	page answer for channel 301	Every domain projection matches a direct M3 recordPage.
+Model/Tests/SyncWorldTests.lean	154	guard_world::integrated_world_domains_project_main_and_local_steps	observe recorded page	Every projection matches a direct M3 observe.
+Model/Tests/SyncWorldTests.lean	194	guard_world::integrated_world_domains_project_main_and_local_steps	chat list viewOn	Only chat list moves and its full projection matches.
+Model/Tests/SyncWorldTests.lean	195	guard_world::integrated_world_domains_project_main_and_local_steps	topic list viewOn	Only topic list moves and its full projection matches.
+Model/Tests/SyncWorldTests.lean	196	guard_world::integrated_world_domains_project_main_and_local_steps	read local to 12	Only read state moves and its full projection matches.
+Model/Tests/SyncWorldTests.lean	197	guard_world::integrated_world_domains_project_main_and_local_steps	outbox consumeContents	Only outbox moves and its full projection matches.
+Model/Tests/SyncWorldTests.lean	198	guard_world::integrated_world_domains_project_main_and_local_steps	register ref 5	Only refs moves and its full projection matches.
+Model/Tests/SyncWorldTests.lean	199	guard_world::integrated_world_domains_project_main_and_local_steps	signalled menu bots change	Only refresh moves and its full projection matches.
+Model/Tests/SyncWorldTests.lean	200	guard_world::integrated_world_domains_project_main_and_local_steps	add mention 25	Only counters moves and its full projection matches.
+Model/Tests/SyncWorldTests.lean	216	guard_world::integrated_world_launch_clock_and_history_ownership	top from incoming 201 message	History top accepted without channel state and finer history acquires ID 1.
+Model/Tests/SyncWorldTests.lean	220	guard_world::integrated_world_launch_clock_and_history_ownership	all six projected peers / newState true	History top requesting a new channel state rejected for every peer.
+Model/Tests/SyncWorldTests.lean	236	guard_world::integrated_world_launch_clock_and_history_ownership	answer named 999 for channel 5 page	Confirmation refused when page's channel is left.
+Model/Tests/SyncWorldTests.lean	237	guard_world::integrated_world_launch_clock_and_history_ownership	answer named 999 without left channels	No confirmation refusal.
+Model/Tests/SyncWorldTests.lean	238	guard_world::integrated_world_launch_clock_and_history_ownership	answer named 17 while channel 6 is left	No refusal for page of channel 5.
+Model/Tests/WorldTests.lean	43	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	four peer conversions	User, group, channel and self map to the expected typed IDs.
+Model/Tests/WorldTests.lean	46	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	received ID 1	Wire and direct records both equal the exact dated message.
+Model/Tests/WorldTests.lean	53	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	lost before drain	Server pts 4, no queued pushes and three owed resets.
+Model/Tests/WorldTests.lean	55	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	lost after drain	Account and channels terminal and synced within the initial bound.
+Model/Tests/WorldTests.lean	61	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	committedThenKilled	Stored pts 2 and no core or queued completion.
+Model/Tests/WorldTests.lean	63	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	relaunched	Only one difference effect, from stored pts 2 and with no total limit.
+Model/Tests/WorldTests.lean	66	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	relaunched then drained	Account is synced.
+Model/Tests/WorldTests.lean	74	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	sliced_events / first three sends	Difference bases are 1, 2 and 3.
+Model/Tests/WorldTests.lean	75	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	sliced_events / drain frames	ID 1 never exists in the store during drain, and the world settles synced.
+Model/Tests/WorldTests.lean	83	guard_world::source_world_seeds_cover_every_move_and_converge_within_the_bound	seeds 1–20, 150 steps, three shapes and two limit profiles	Each step preserves store agreement and the permitted pts ordering, and each drain converges within its bound.
+Model/Tests/WorldTests.lean	84	guard_world::source_world_seeds_cover_every_move_and_converge_within_the_bound	same 120 source sessions	Every one of the 43 move kinds is drawn.
+Model/Tests/WorldTests.lean	94	guard_world::world_fresh_batches_use_the_answer_snapshot_and_start_channels_at_install	arrived before launch	Fresh store is empty and agrees with server.
+Model/Tests/WorldTests.lean	96	guard_world::world_fresh_batches_use_the_answer_snapshot_and_start_channels_at_install	first batch sent	Channel core absent and request is first page 50 and 32.
+Model/Tests/WorldTests.lean	97	guard_world::world_fresh_batches_use_the_answer_snapshot_and_start_channels_at_install	launchRequest	Canonical first launch request uses root 50 and archive 32.
+Model/Tests/WorldTests.lean	100	guard_world::world_fresh_batches_use_the_answer_snapshot_and_start_channels_at_install	first state answered	No account requests or inbox input, and one saved launch state.
+Model/Tests/WorldTests.lean	102	guard_world::world_fresh_batches_use_the_answer_snapshot_and_start_channels_at_install	answered with intervening receive	One page batch, one install effect for token 1, and its state pts precede the server.
+Model/Tests/WorldTests.lean	106	guard_world::world_fresh_batches_use_the_answer_snapshot_and_start_channels_at_install	installed	No page batches remain.
+Model/Tests/WorldTests.lean	107	guard_world::world_fresh_batches_use_the_answer_snapshot_and_start_channels_at_install	installed	Stored pts equal answered snapshot and channel core starts.
+Model/Tests/WorldTests.lean	108	guard_world::world_fresh_batches_use_the_answer_snapshot_and_start_channels_at_install	installed	The account and channel stores agree with their server logs.
+Model/Tests/WorldTests.lean	110	guard_world::world_fresh_batches_use_the_answer_snapshot_and_start_channels_at_install	installed then drained	Account catches the server.
+Model/Tests/WorldTests.lean	115	guard_world::world_fresh_batches_use_the_answer_snapshot_and_start_channels_at_install	competing writer	No messages, holes, or channel core created by stale installation.
+Model/Tests/WorldTests.lean	116	guard_world::world_fresh_batches_use_the_answer_snapshot_and_start_channels_at_install	competing writer	Reset completion for token 2 includes the exact competing state.
+Model/Tests/WorldTests.lean	119	guard_world::world_fresh_batches_use_the_answer_snapshot_and_start_channels_at_install	failed first batch	One 200 millisecond retry timer.
+Model/Tests/WorldTests.lean	135	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	limited loss / terminal	Account and channels terminal and synced.
+Model/Tests/WorldTests.lean	136	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	limited loss / stored state	Stored pts reach the server's 4.
+Model/Tests/WorldTests.lean	138	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	limited loss / holes	Only chat 201 hole below top 3.
+Model/Tests/WorldTests.lean	139	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	limited loss / messages	Only top message 3 stored.
+Model/Tests/WorldTests.lean	144	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	unlimited loss / terminal	Account synced with no history hole and three stored messages.
+Model/Tests/WorldTests.lean	150	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	three stored before kill	Store holds all three messages.
+Model/Tests/WorldTests.lean	154	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	ghosted after drain	Account and channels terminal and synced.
+Model/Tests/WorldTests.lean	155	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	ghosted IDs	ID 3 gone and ID 2 present.
+Model/Tests/WorldTests.lean	156	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	ghosted holes	Only a hole below ID 2 in chat 201.
+Model/Tests/WorldTests.lean	171	guard_world::world_extensions_and_channels_have_independent_store_progress	extension and app after drain	World terminal and synced.
+Model/Tests/WorldTests.lean	172	guard_world::world_extensions_and_channels_have_independent_store_progress	extension and app after drain	Extension is idle.
+Model/Tests/WorldTests.lean	178	guard_world::world_extensions_and_channels_have_independent_store_progress	ext_wrote	Store reaches server while the running app retains its older projection.
+Model/Tests/WorldTests.lean	181	guard_world::world_extensions_and_channels_have_independent_store_progress	app after stale push and drain	World terminal and synced.
+Model/Tests/WorldTests.lean	182	guard_world::world_extensions_and_channels_have_independent_store_progress	app after stale push / request trace	Only one difference send, from the extension's stored pts.
+Model/Tests/WorldTests.lean	188	guard_world::world_extensions_and_channels_have_independent_store_progress	ext_alone	No app resets, reset answers or store holes.
+Model/Tests/WorldTests.lean	189	guard_world::world_extensions_and_channels_have_independent_store_progress	ext_alone	Extension idle, leaving store three pts behind.
+Model/Tests/WorldTests.lean	191	guard_world::world_extensions_and_channels_have_independent_store_progress	ext_alone / app drain	Account synced with a hole from the app reset.
+Model/Tests/WorldTests.lean	220	guard_world::world_past_reset_preserves_the_extension_write_and_uses_the_reply_floor	reset request out	Reply captured at server pts, with store 25 pts behind.
+Model/Tests/WorldTests.lean	222	guard_world::world_past_reset_preserves_the_extension_write_and_uses_the_reply_floor	extension overtakes	Store reaches server, and floor stays 58 pts below it.
+Model/Tests/WorldTests.lean	224	guard_world::world_past_reset_preserves_the_extension_write_and_uses_the_reply_floor	extension overtakes then drains	Terminal sync within the starting measure.
+Model/Tests/WorldTests.lean	227	guard_world::world_past_reset_preserves_the_extension_write_and_uses_the_reply_floor	past reset commit	Extending the store past an answer preserves the newer stored pts.
+Model/Tests/WorldTests.lean	233	guard_world::world_account_recovers_dropped_slices_and_relaunches_from_commits	legacy after drain	Terminal synced world with empty app queue.
+Model/Tests/WorldTests.lean	260	guard_world::world_covered_reset_depends_on_send_and_answer_order	coveredSent	One owed reset, difference sent after drop and from exactly one pts below current server.
+Model/Tests/WorldTests.lean	266	guard_world::world_covered_reset_depends_on_send_and_answer_order	covered reset in flight	Debt clears, leaving one in-flight difference.
+Model/Tests/WorldTests.lean	267	guard_world::world_covered_reset_depends_on_send_and_answer_order	covered reset in flight / drain	One difference answer.
+Model/Tests/WorldTests.lean	268	guard_world::world_covered_reset_depends_on_send_and_answer_order	covered reset in flight / drain	Terminal synced world.
+Model/Tests/WorldTests.lean	272	guard_world::world_covered_reset_depends_on_send_and_answer_order	answer already queued	No in-flight request, one inbox answer, token after drop still covers.
+Model/Tests/WorldTests.lean	275	guard_world::world_covered_reset_depends_on_send_and_answer_order	covered answer / drain	Debt clears without another difference answer.
+Model/Tests/WorldTests.lean	276	guard_world::world_covered_reset_depends_on_send_and_answer_order	covered answer / drain	Terminal synced world.
+Model/Tests/WorldTests.lean	279	guard_world::world_covered_reset_depends_on_send_and_answer_order	plain reset	Two difference answers.
+Model/Tests/WorldTests.lean	284	guard_world::world_covered_reset_depends_on_send_and_answer_order	drop after send	One reset owed, older token still in-flight and eligible to cover.
+Model/Tests/WorldTests.lean	287	guard_world::world_covered_reset_depends_on_send_and_answer_order	covered after send	Debt clears and one difference answer.
+Model/Tests/WorldTests.lean	288	guard_world::world_covered_reset_depends_on_send_and_answer_order	covered after send	Terminal synced world.
+Model/Tests/WorldTests.lean	293	guard_world::world_covered_reset_depends_on_send_and_answer_order	drop after answer	Debt remains, no current request, one old answer on its way and no coverage.
+Model/Tests/WorldTests.lean	295	guard_world::world_covered_reset_depends_on_send_and_answer_order	drop after answer / compare resets	Covered reset refuses and plain reset succeeds.
+Model/Tests/WorldTests.lean	296	guard_world::world_covered_reset_depends_on_send_and_answer_order	drop after answer / drain	Account synced.
+Model/Tests/WorldTests.lean	301	guard_world::world_extensions_and_channels_have_independent_store_progress	drop channel push	One reset owed, drop mark equals server pts and nonzero token equals app next token.
+Model/Tests/WorldTests.lean	303	guard_world::world_extensions_and_channels_have_independent_store_progress	kill after channel drop	Drop token and mark both reset to zero.
+Model/Tests/WorldTests.lean	313	guard_world::world_extensions_and_channels_have_independent_store_progress	initial small world / drain	World terminal and account and channels agree and sync.
+Model/Tests/WorldTests.lean	317	guard_world::world_extensions_and_channels_have_independent_store_progress	posted before drain	Only channel commit is a push guarded by pts 1 and absent invalidation.
+Model/Tests/WorldTests.lean	320	guard_world::world_extensions_and_channels_have_independent_store_progress	posted after drain	World terminal and synced with channel 301 post 1.
+Model/Tests/WorldTests.lean	328	guard_world::world_extensions_and_channels_have_independent_store_progress	lost before drain	Three resets owed.
+Model/Tests/WorldTests.lean	330	guard_world::world_extensions_and_channels_have_independent_store_progress	lost after drain	Channel 302 caught up, hole below post 2, only its top stored, no owed channels and world terminal.
+Model/Tests/WorldTests.lean	337	guard_world::world_extensions_and_channels_have_independent_store_progress	left before and after drain	No channel pushes while left and terminal world.
+Model/Tests/WorldTests.lean	339	guard_world::world_extensions_and_channels_have_independent_store_progress	rejoined	World terminal with channel 301 caught up.
+Model/Tests/WorldTests.lean	344	guard_world::world_extensions_and_channels_have_independent_store_progress	killed after channel delivery	Server channel 302 pts 2, stored pts 1.
+Model/Tests/WorldTests.lean	346	guard_world::world_extensions_and_channels_have_independent_store_progress	killed world drained	Terminal synced world with channel 302 stored pts 2.
+Model/Tests/WorldTests.lean	352	guard_world::world_extensions_and_channels_have_independent_store_progress	record page 301	Recording accepted.
+Model/Tests/WorldTests.lean	353	guard_world::world_extensions_and_channels_have_independent_store_progress	record page 301	Position appended with actual stored state, reachable flag and server pts.
+Model/Tests/WorldTests.lean	354	guard_world::world_extensions_and_channels_have_independent_store_progress	observe recorded or feed independently	Position removed and resulting channel state identical to a direct channel feed.
+Model/Tests/WorldTests.lean	358	guard_world::world_extensions_and_channels_have_independent_store_progress	classification	Recording and observing are non-quiescent moves.

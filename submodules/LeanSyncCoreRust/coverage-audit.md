@@ -1,6 +1,16 @@
 # SyncCore behavioral and generated C audit
 
-The tested revision is `6e7316a65a86d12d545fa9186b83a8bedae25709`, with TelegramCore tree `faaffc5de61b912e874dcf7095f407a725a71514`. Lean 4.36.0 built a private copy. The 343 Lean files, toolchain file and two production C host inputs matched [the source hashes](sources.json). The only extra local Lean files were the two generated SwiftPM exports. The host build regenerates them. The set of 62 Lake roots agrees with the source inventory, generated files and LLVM export.
+## Current run at 3c1574a8b6
+
+See [the behavioral register and verification protocol](BEHAVIOR.md). The new compiled sweep executed 1,513 Rust tests in 188 targets. Its 1,769 fresh profiles cover 62 generated production modules. Independent isolated runs verified all 62 module witnesses. The 702 definitions comprise 666 called exact entries, 25 additional called initializers, ten static values and the Handle type alias. The 394 called reduced-arity symbols overlap those categories.
+
+LLVM recorded 196,156 of 227,927 lines, 5,481 of 8,561 functions, 14,874 of 15,814 branch outcomes and 33,341 of 40,442 regions. Compared with the reproduced 1,477-test baseline, Account/Step added 26 lines and two ownership directions. One/Hold, One/Launch and One/Step added one repeated initialization direction each. The other 58 module summaries were unchanged. All prior compiled Rust traces matched the baseline. The subsequent ten clock tests retained the same generated branch, line, function and region totals.
+
+[The source and generated branch inventory](BRANCHES.md) accounts for all 945 original misses and the 940 remaining directions across 939 conditions. No gap is certified unreachable. Only generated production modules enter this measure. Scheduler comparison code, observations and model drivers stay outside it.
+
+## Historical reference
+
+The following sections describe the earlier run, including its then-open Swift ARC and integrated page observations. The tested revision is `6e7316a65a86d12d545fa9186b83a8bedae25709`, with TelegramCore tree `faaffc5de61b912e874dcf7095f407a725a71514`. Lean 4.36.0 built a private copy. The 343 Lean files, toolchain file and two production C host inputs matched [the source hashes](sources.json). The only extra local Lean files were the two generated SwiftPM exports. The host build regenerates them. The set of 62 Lake roots agrees with the source inventory, generated files and LLVM export.
 
 **Behavioral completeness is unproven.** [behavior.csv](behavior.csv) identifies a test and an unverified area for every production module. Each of the 62 tests passed in a separate process with its own profile. Each isolated profile recorded a non-initializer call in the selected production file. The `Core.lean` witness invokes the actual generated `lp_SyncCore_SyncCore_Handle_null___boxed` through the host and verifies that the persistent default retains its identity, has no payload and never releases an object. A module can have a hit even when a test misses the behavior of interest.
 

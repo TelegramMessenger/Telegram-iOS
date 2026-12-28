@@ -1,0 +1,23 @@
+SyncCore/Tests/PriorityTests.lean	22	guard_direct::priority_examples	main 10000 begin	effects=hold+timer0=10000
+SyncCore/Tests/PriorityTests.lean	23	guard_direct::priority_examples	main 10000 begin	phase=catch held=true
+SyncCore/Tests/PriorityTests.lean	27	guard_direct::priority_examples	main 10000 begin page:1,2:2 end	effects=hold+timer0=10000|-|-
+SyncCore/Tests/PriorityTests.lean	28	guard_direct::priority_examples	main 10000 begin page:1,2:2 end	phase=catch held=true
+SyncCore/Tests/PriorityTests.lean	32	guard_direct::priority_examples	main 10000 begin page:1,2:2 end pending:	effects=hold+timer0=10000|-|-|current+release
+SyncCore/Tests/PriorityTests.lean	33	guard_direct::priority_examples	main 10000 begin page:1,2:2 end pending:	held=false timer=-
+SyncCore/Tests/PriorityTests.lean	36	guard_direct::priority_examples	main 10000 begin page:1,2:2 end pending: fire:0	effects=hold+timer0=10000|-|-|current+release|-
+SyncCore/Tests/PriorityTests.lean	40	guard_direct::priority_examples	main 10000 begin page:1,2:2 end pending: idle	effects=hold+timer0=10000|-|-|current+release|idle
+SyncCore/Tests/PriorityTests.lean	44	guard_direct::priority_examples	main 10000 begin page:1,2:2 end fire:0	effects=hold+timer0=10000|-|-|cap
+SyncCore/Tests/PriorityTests.lean	45	guard_direct::priority_examples	main 10000 begin page:1,2:2 end fire:0	phase=catch held=false
+SyncCore/Tests/PriorityTests.lean	47	guard_direct::priority_examples	main 10000 begin page:1,2:2 end fire:0 pending:	effects=hold+timer0=10000|-|-|cap|current
+SyncCore/Tests/PriorityTests.lean	51	guard_direct::priority_examples	main 10000 begin page:1,2:2 end begin	effects=hold+timer0=10000|-|-|-
+SyncCore/Tests/PriorityTests.lean	52	guard_direct::priority_examples	main 10000 begin page:1,2:2 end begin	timer=0 committed=false
+SyncCore/Tests/PriorityTests.lean	55	guard_direct::priority_examples	main 10000 begin page:1,2:2 end pending: begin	effects=hold+timer0=10000|-|-|current+release|catch+hold+timer1=10000
+SyncCore/Tests/PriorityTests.lean	56	guard_direct::priority_examples	main 10000 begin page:1,2:2 end pending: idle begin	effects=hold+timer0=10000|-|-|current+release|idle|catch+hold+timer1=10000
+SyncCore/Tests/PriorityTests.lean	57	guard_direct::priority_examples	main 10000 begin page:1,2:2 end fire:0 begin	effects=hold+timer0=10000|-|-|cap|hold+timer1=10000
+SyncCore/Tests/PriorityTests.lean	60	guard_direct::priority_examples	main 10000 begin end	effects=hold+timer0=10000|-
+SyncCore/Tests/PriorityTests.lean	61	guard_direct::priority_examples	main 10000 begin hole:: end	effects=hold+timer0=10000|-|-
+SyncCore/Tests/PriorityTests.lean	62	guard_direct::priority_examples	main 10000 begin hole:: end page::	effects=hold+timer0=10000|-|-|current+release
+SyncCore/Tests/PriorityTests.lean	65	guard_direct::priority_examples	main 10000 begin page:1:9 end	effects=hold+timer0=10000|-|current+release
+SyncCore/Tests/PriorityTests.lean	67	guard_direct::priority_examples	main 10000 begin page:: pending:2 page:2:2 end	effects=hold+timer0=10000|-|-|-|-
+SyncCore/Tests/PriorityTests.lean	70	guard_direct::priority_examples	main 10000 begin hole:: end idle	effects=hold+timer0=10000|-|-|idle+release
+SyncCore/Tests/PriorityTests.lean	74	guard_direct::priority_examples	ext 10000 begin page:: end idle fire:0	effects=-|-|-|-|-

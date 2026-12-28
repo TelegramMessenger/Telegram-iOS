@@ -71,7 +71,18 @@ private def trace (script : String) : String := Id.run do
   let mut effects : Array String := #[]
   let mut states : List String := []
   for event in script.splitOn "," do
-    if event == "check" then
+    if event.startsWith "queue:" then
+      state := { state with wanted := (event.splitOn ":").tail.map hole }
+    else if event.startsWith "feed" then
+      let result := ((event.splitOn ";").tail.map parseInput).foldl (fun (acc : Stepped Nat) x =>
+        acc.andThen (fun s => s.step x)) (Stepped.none state)
+      state := result.state
+      effects := effects ++ result.effects.map effectText
+    else if event == "start" then
+      let result := state.start
+      state := result.state
+      effects := effects ++ result.effects.map effectText
+    else if event == "check" then
       states := snapshot state effects :: states
       effects := #[]
     else

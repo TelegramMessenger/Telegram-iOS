@@ -1,0 +1,34 @@
+SyncCore/Tests/ReadStateTests.lean	21	guard_direct::read_examples	|read:1:10	effects=push:0:1:10
+SyncCore/Tests/ReadStateTests.lean	23	guard_direct::read_examples	read:1:10|ack:0:90	effects=pushed:1:1:10:90
+SyncCore/Tests/ReadStateTests.lean	25	guard_direct::read_examples	read:1:10,ack:0:90|done:1	effects=
+SyncCore/Tests/ReadStateTests.lean	26	guard_direct::read_examples	read:1:10,ack:0:90|done:1	wanted= running=0
+SyncCore/Tests/ReadStateTests.lean	29	guard_direct::read_examples	|read:1:10,read:1/7:4	effects=push:0:1:10,push:1:1/7:4
+SyncCore/Tests/ReadStateTests.lean	34	guard_direct::read_examples	|read:1:1,read:2:2,read:3:3,read:4:4	effects=push:0:1:1,push:1:2:2,push:2:3:3
+SyncCore/Tests/ReadStateTests.lean	35	guard_direct::read_examples	read:1:1,read:2:2,read:3:3,read:4:4|ack:1:90,done:3	effects=pushed:3:2:2:90,push:4:4:4
+SyncCore/Tests/ReadStateTests.lean	38	guard_direct::read_examples	|queue:4=4:3=3:2=2:1=1	effects=push:0:4:4,push:1:3:3,push:2:2:2
+SyncCore/Tests/ReadStateTests.lean	44	guard_direct::read_examples	|read:1:10,read:1:12	effects=push:0:1:10
+SyncCore/Tests/ReadStateTests.lean	45	guard_direct::read_examples	|read:1:10,read:1:12	wanted=1:12:true
+SyncCore/Tests/ReadStateTests.lean	46	guard_direct::read_examples	read:1:10,read:1:12|ack:0:90,stale:1	effects=pushed:1:1:10:90,push:2:1:12
+SyncCore/Tests/ReadStateTests.lean	49	guard_direct::read_examples	read:1:10|read:1:8	wanted=
+SyncCore/Tests/ReadStateTests.lean	51	guard_direct::read_examples	read:1:1,read:2:2,read:3:3,read:4:4|read:9:1,read:8:2,read:9:5	wanted=9:5:true,8:2:true,4:4:true
+SyncCore/Tests/ReadStateTests.lean	57	guard_direct::read_examples	|check:1:10	effects=validate:0:1
+SyncCore/Tests/ReadStateTests.lean	58	guard_direct::read_examples	check:1:10|state:0:15:90	effects=validated:1:1:15:90
+SyncCore/Tests/ReadStateTests.lean	59	guard_direct::read_examples	check:1:10|state:0:10:90	effects=validated:1:1:10:90
+SyncCore/Tests/ReadStateTests.lean	61	guard_direct::read_examples	check:1:10|state:0:7:90	effects=push:1:1:10
+SyncCore/Tests/ReadStateTests.lean	62	guard_direct::read_examples	check:1:10,state:0:7:90|ack:1:91	effects=pushed:2:1:10:91
+SyncCore/Tests/ReadStateTests.lean	64	guard_direct::read_examples	read:1:10|check:1:10	wanted=
+SyncCore/Tests/ReadStateTests.lean	65	guard_direct::read_examples	read:1:1,read:2:2,read:3:3,read:4:4|read:5:5,check:5:6	wanted=5:6:true,4:4:true
+SyncCore/Tests/ReadStateTests.lean	70	guard_direct::read_examples	read:1:1,read:2:2,read:3:3,read:4:4|fail:0	effects=timer:3:200,push:4:4:4
+SyncCore/Tests/ReadStateTests.lean	71	guard_direct::read_examples	read:1:1,read:2:2,read:3:3,read:4:4,fail:0|timer:3	effects=
+SyncCore/Tests/ReadStateTests.lean	72	guard_direct::read_examples	read:1:1,read:2:2,read:3:3,read:4:4,fail:0|timer:3,ack:1:90,done:5	effects=pushed:5:2:2:90,push:6:1:1
+SyncCore/Tests/ReadStateTests.lean	74	guard_direct::read_examples	|read:1:3,wait:0:2,timer:1,fail:2	effects=push:0:1:3,timer:1:200,push:2:1:3,timer:3:400
+SyncCore/Tests/ReadStateTests.lean	78	guard_direct::read_examples	|read:1:3,fail:0,read:1:5	wanted=1:5:true
+SyncCore/Tests/ReadStateTests.lean	83	guard_direct::read_examples	read:1:10|deny:0:400:PEER_ID_INVALID	effects=rejected:1:1:10:400:PEER_ID_INVALID
+SyncCore/Tests/ReadStateTests.lean	84	guard_direct::read_examples	read:1:10,deny:0:400:PEER_ID_INVALID|done:1	wanted= running=0 waiting=0 token=2
+SyncCore/Tests/ReadStateTests.lean	87	guard_direct::read_examples	read:1:10|drop:1	effects=cancel:0
+SyncCore/Tests/ReadStateTests.lean	88	guard_direct::read_examples	read:1:10,ack:0:90|drop:1	effects=
+SyncCore/Tests/ReadStateTests.lean	89	guard_direct::read_examples	read:1:1,read:2:2,read:3:3,read:4:4,fail:0|drop:1	wanted=
+SyncCore/Tests/ReadStateTests.lean	92	guard_direct::read_examples	read:1:10|done:0	effects=
+SyncCore/Tests/ReadStateTests.lean	93	guard_direct::read_examples	read:1:10,ack:0:90|ack:1:90	effects=
+SyncCore/Tests/ReadStateTests.lean	94	guard_direct::read_examples	read:1:10|ack:9:90	effects=
+SyncCore/Tests/ReadStateTests.lean	95	guard_direct::read_examples	read:1:10|timer:0	effects=

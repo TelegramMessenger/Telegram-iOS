@@ -1,0 +1,16 @@
+Model/Tests/SyncWorldTests.lean	36	guard_sync::moves_taken	seed 1, 200 steps	At least 51 observed changes in store, effect count, priority, glue or page count
+Model/Tests/SyncWorldTests.lean	38	guard_sync::initial_runs	seeds 46..=65 x 300	Per-step agreement, priority safety, kept ownership, silence, observation transfer, inbox, refinement and final synchronization
+Model/Tests/SyncWorldTests.lean	43	guard_sync::initial_runs	seeds 46..=65 x 300	Entered current
+Model/Tests/SyncWorldTests.lean	44	guard_sync::initial_runs	seeds 46..=65 x 300	Hold started
+Model/Tests/SyncWorldTests.lean	45	guard_sync::initial_runs	seeds 46..=65 x 300	Channel reads kept
+Model/Tests/SyncWorldTests.lean	46	guard_sync::initial_runs	seeds 46..=65 x 300	Kept channel reads returned
+Model/Tests/SyncWorldTests.lean	47	guard_sync::initial_runs	seeds 46..=65 x 300	Observed queued page
+Model/Tests/SyncWorldTests.lean	48	guard_sync::initial_runs	seeds 46..=65 x 300	Observation triggered channel work
+Model/Tests/SyncWorldTests.lean	49	guard_sync::initial_runs	seeds 46..=65 x 300	Cap released while catching up
+Model/Tests/SyncWorldTests.lean	51	guard_sync::initial_runs	seeds 46..=65 x 300	All 22 finer store clauses hold across transitions
+Model/Tests/SyncWorldTests.lean	59	guard_sync::fresh_and_overtake	fresh 1..=10, overtake 3/83/89/93/154 x 300	All normal invariants and synchronized terminal for both startup histories
+Model/Tests/SyncWorldTests.lean	60	guard_sync::fresh_and_overtake	fresh 1..=10, overtake 3/83/89/93/154 x 300	At least one first login write
+Model/Tests/SyncWorldTests.lean	61	guard_sync::fresh_and_overtake	fresh 1..=10, overtake 3/83/89/93/154 x 300	Every run has a past reset reply write
+Model/Tests/SyncWorldTests.lean	66	guard_sync::initial_runs	seeds 46..=65 x 300	Account, extension, channel with and without hole, ordinary reset each written
+Model/Tests/SyncWorldTests.lean	208	guard_sync::history_runs	seeds 1..=5 x 600 with history	Every-step safety, domains settled, live views hole-free and all seven history end conditions
+Model/Tests/SyncWorldTests.lean	209	guard_sync::history_runs	seeds 1..=5 x 600 with history	At least three runs finish with no channels left

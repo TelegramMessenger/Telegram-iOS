@@ -1,0 +1,36 @@
+Model/Tests/StoreTests.lean	25	guard_models::store_writes	10 stored:201:1 put:201:2 edit:201:1:150 del:2 commit:10:12 get:1	{"get:1":[201,101,150]}
+Model/Tests/StoreTests.lean	26	guard_models::store_writes	10 stored:201:1 put:201:2 edit:201:1:150 del:2 commit:10:12 get:2	{"get:2":null,"state":[12,0,100,1]}
+Model/Tests/StoreTests.lean	27	guard_models::store_writes	10 stored:201:1 put:201:2 edit:201:1:150 del:2 commit:10:12	{"result":["applied",true,false]}
+Model/Tests/StoreTests.lean	30	guard_models::store_writes	10 stored:201:1 edit:201:5:- apply:-:- get:5	{"get:5":null}
+Model/Tests/StoreTests.lean	33	guard_models::store_writes	10 stored:201:1 put:201:2 edit:201:1:150 del:2 commit:9:12	{"state":[10,0,100,1],"messages":[[1,[201,101,null]]],"counts":[0,0,0,0,0],"result":["rejected",[10,0,100,1]]}
+Model/Tests/StoreTests.lean	34	guard_models::store_writes	10 stored:201:1 put:201:2 edit:201:1:150 del:2 commit:empty:12	{"state":[10,0,100,1],"messages":[[1,[201,101,null]]],"counts":[0,0,0,0,0],"result":["rejected",[10,0,100,1]]}
+Model/Tests/StoreTests.lean	35	guard_models::store_writes	10 stored:201:1 put:201:2 edit:201:1:150 del:2 commit:-:12	{"result":["applied",true,false]}
+Model/Tests/StoreTests.lean	38	guard_models::store_writes	10 stored:201:1 commit:10:12	{"result":["applied",false,false]}
+Model/Tests/StoreTests.lean	43	guard_models::store_writes	-|10 stored:201:1	[{"state":null,"messages":[],"counts":[0,0,0,0,0]},{"state":[10,0,100,1],"messages":[[1,[201,101,null]]],"counts":[0,0,0,0,0]}]
+Model/Tests/StoreTests.lean	54	guard_models::store_writes	- top:201:9:1 top:202:8:1 top:203:7:0 first:12	{"state":[12,0,100,1]}
+Model/Tests/StoreTests.lean	55	guard_models::store_writes	- top:201:9:1 top:202:8:1 top:203:7:0 first:12 get:9 get:8	{"get:9":[201,109,null],"get:8":[202,108,null]}
+Model/Tests/StoreTests.lean	56	guard_models::store_writes	- top:201:9:1 top:202:8:1 top:203:7:0 first:12 get:7	{"get:7":null}
+Model/Tests/StoreTests.lean	57	guard_models::store_writes	- top:201:9:1 top:202:8:1 top:203:7:0 first:12 hole:201:8 hole:201:9 hole:201:10	{"hole:201:8":true,"hole:201:9":false,"hole:201:10":false}
+Model/Tests/StoreTests.lean	58	guard_models::store_writes	- top:201:9:1 top:202:8:1 top:203:7:0 first:12 hole:203:7 hole:203:8	{"hole:203:7":true,"hole:203:8":false}
+Model/Tests/StoreTests.lean	62	guard_models::store_writes	10 stored:203:12 top:203:7:0 reset:20 get:12 hole:203:12 hole:203:13	{"get:12":[203,112,null],"hole:203:12":true,"hole:203:13":false}
+Model/Tests/StoreTests.lean	63	guard_models::store_writes	10 stored:203:12 top:203:7:0 reset:20	{"state":[20,0,100,1]}
+Model/Tests/StoreTests.lean	65	guard_models::store_writes	- top:201:9:1 top:202:8:1 top:203:7:0 reset:12	{"state":null}
+Model/Tests/StoreTests.lean	69	guard_models::store_writes	channel 301 - reset:40:5	{"state":[40,null]}
+Model/Tests/StoreTests.lean	70	guard_models::store_writes	channel 301 - reset:40:5 get:5 hole:4 hole:5	{"get:5":[301,105,null],"hole:4":true,"hole:5":false}
+Model/Tests/StoreTests.lean	71	guard_models::store_writes	channel 302 - unlisted:6 hole:6	{"hole:6":true,"state":null}
+Model/Tests/StoreTests.lean	79	guard_models::store_writes	channel 303 50 stored:3 stored:9 reset:40:5	{"state":[50,null]}
+Model/Tests/StoreTests.lean	80	guard_models::store_writes	channel 303 50 stored:3 stored:9 reset:40:5 get:9 get:5	{"get:9":[303,109,null],"get:5":[303,105,null]}
+Model/Tests/StoreTests.lean	81	guard_models::store_writes	channel 303 50 stored:3 stored:9 reset:40:5 hole:9 hole:10	{"hole:9":true,"hole:10":false}
+Model/Tests/StoreTests.lean	83	guard_models::store_writes	channel 303 50 stored:3 stored:9 reset:40:5:45:5 get:5	{"get:5":null}
+Model/Tests/StoreTests.lean	85	guard_models::store_writes	channel 303 40 stored:3 stored:9 reset:40:5	{"state":[40,null]}
+Model/Tests/StoreTests.lean	86	guard_models::store_writes	channel 303 40 stored:3 stored:9 reset:40:5 get:9 get:5 hole:4 hole:5	{"get:9":null,"get:5":[303,105,null],"hole:4":true,"hole:5":false}
+Model/Tests/StoreTests.lean	88	guard_models::store_writes	channel 304 - stored:2 reset:40:5	{"state":[40,40]}
+Model/Tests/StoreTests.lean	93	guard_models::store_writes	10 stored:201:12 top:201:7:1 write:5	{"state":[10,0,100,1]}
+Model/Tests/StoreTests.lean	94	guard_models::store_writes	10 stored:201:12 top:201:7:1 write:5 get:12 get:7	{"get:12":[201,112,null],"get:7":[201,107,null]}
+Model/Tests/StoreTests.lean	95	guard_models::store_writes	10 stored:201:12 top:201:7:1 write:5 hole:201:12 hole:201:13	{"hole:201:12":true,"hole:201:13":false}
+Model/Tests/StoreTests.lean	102	guard_models::store_writes	channel 303 40 stored:3 stored:9 long:45:5	{"state":[45,45]}
+Model/Tests/StoreTests.lean	103	guard_models::store_writes	channel 303 40 stored:3 stored:9 long:45:5 get:9 get:5 get:3	{"get:9":null,"get:5":[303,105,null],"get:3":[303,103,null]}
+Model/Tests/StoreTests.lean	104	guard_models::store_writes	channel 303 40 stored:3 stored:9 long:45:5 hole:1 hole:4 hole:5	{"hole:1":true,"hole:4":true,"hole:5":false}
+Model/Tests/StoreTests.lean	106	guard_models::store_writes	channel 303 40 stored:3 stored:9 commit:40:5	{"result":"SyncCore.Channels.CommitResult.applied"}
+Model/Tests/StoreTests.lean	107	guard_models::store_writes	channel 303 40 stored:3 stored:9 commit:40:5	{"state":[40,40]}
+Model/Tests/StoreTests.lean	108	guard_models::store_writes	channel 303 40 stored:3 stored:9 commit:40:5 get:5 get:9 hole:4	{"get:5":[303,105,null],"get:9":null,"hole:4":true}

@@ -1,0 +1,46 @@
+domain	kind	bounded outcome	rust test
+Account	concurrency	Committing an account chain while two resets finish dispatches exactly once in 12 schedules	peer_bounds::account_chain_acknowledgment_can_race_two_peer_reset_completions
+Account	persistence	A discarded extension write polls the latest store and ignores late success	account::discarded_extension_commit_restarts_from_the_latest_store_and_ignores_late_success
+Channels	concurrency	180 schedules preserve exclusion, timeout ownership, watcher state and ordered reset effects for two peers	peer_bounds::watcher_churn_and_exclusion_interleave_with_two_peer_reset
+ChatList	concurrency	720 orders hold a guarded commit, drop only requests and choose the next highest folder	interleavings::four_folders_keep_the_guarded_commit_until_settlement_and_cancel_only_requests
+Core	concurrency	Three concurrent registrations after null, primary or alternate startup retain one winning release callback	host::concurrent_initializers_agree_and_only_the_first_nonnull_callback_survives
+Core	lifetime	Both Swift startup orders retain three sources individually until state teardown	arc::pushed_reset_keeps_source_until_state_teardown_in_both_startup_orders
+Core	lifetime	Worker state destruction releases a creator-owned Swift payload on the worker	arc::lean_state_created_on_creator_deinitializes_swift_source_on_worker
+Core	lifetime	Restart releases a queued payload without destroying its replacement state	arc::worker_restart_deinitializes_the_queued_source_while_the_state_survives
+Core	lifetime	Creator retain delays release beyond worker teardown	arc::creator_reference_outlives_worker_step_and_state_teardown
+Core	lifetime	Input retain delays release beyond worker teardown	arc::swift_input_reference_outlives_worker_state_teardown
+Counters	concurrency	Late kinds and forum topics remain in the selected peer batches	audit_counters::chat_batch_keeps_late_kinds_for_selected_peers_and_forum_batches_keep_every_topic
+Counters	retry	Retry expiry, replacement and capacity changes preserve priority and FIFO	mixed_queues::retry_expiry_read_replacement_and_capacity_release_compose_in_every_order
+Counters	model regression	Reordered pushes and lost membership leave a confirmed 2 against 4 until page or reset repairs it for three IDs	counter_world::lost_membership_after_local_ack_can_leave_a_confirmed_counter_below_the_server
+History	error	Stale answers and wrong-stage confirmations cannot commit	history::stale_answers_and_out_of_phase_confirmations_cannot_commit_a_page
+History	retry	A raced commit preserves retry history while obsolete timers remain inert	history::raced_commit_preserves_retry_history_and_obsolete_timers_do_nothing
+Index	persistence plan	Repeated random batches retain seeded holes and unique rows	index::repeat_random_batches_preserve_unique_rows_and_seeded_holes
+One	clock	Foreground wall jumps shorten uptime deadlines and fire expired timers	one_step_edges::foreground_fires_expired_wall_timers_and_only_shortens_later_uptime_deadlines
+One	concurrency	720 bounded schedules preserve phase, cap and ordered pending work with and without holes	world_bounds::integrated_current_page_exhausts_page_chain_cap_and_run_interleavings
+One	concurrency	Eight listed and unlisted channel histories gate current on settlement and hole closure at connected time 9999 and 10000	world_bounds::integrated_current_page_waits_for_listed_channel_settlement_and_hole_closure
+One	state	Six replacement histories consume the latest page when queued reports run	world_bounds::integrated_current_page_uses_latest_page_when_queued_reports_run
+One	state	Fresh login keeps channels silent around page reports and cap expiration	world_bounds::integrated_page_reports_and_cap_during_fresh_login_keep_channels_silent
+One	model persistence	Seven histories and 2400 events check raw account, channel and history agreement and kept reads	world_bounds::integrated_replay_checks_raw_store_and_world_invariants
+Outbox	retry	Delayed retries coalesce without starting a duplicate debounce	outbox::delayed_slot_coalesces_flood_wait_retries_without_starting_another_debounce_timer
+Outbox	clock	Flush preserves other slots and leaves retries armed	one_step_edges::flush_uses_delay_order_and_leaves_retries_and_unselected_threads_on_their_timers
+Priority	state	An old page completion cannot release a restarted chain	one_launch::an_old_page_completion_cannot_release_a_restarted_catch_up_chain
+ReadState	concurrency	48 schedules distinguish peer and thread zero while a commit survives cancellation	interleavings::sibling_cancellation_during_commit_preserves_the_other_read_and_queued_mark
+Refresh	retry	100 unfiltered sessions and 100 comparison histories plus all 70 divergent prefixes preserve effects, tokens and entry state	refresh_sessions::refresh_replays_all_excluded_due_retry_prefixes_and_unfiltered_sessions
+Refs	concurrency	120 schedules distinguish visible generation replacement from suppressed background wants during retry	interleavings::held_background_replacement_does_not_override_visible_generation_at_expiry
+Sched	state	Shared retry history clears without freeing a distinct active slot	audit_sched::unwant_clears_shared_retry_history_without_releasing_an_independent_running_slot
+Sequence	boundary	600 natural-number spans preserve duplicate, gap and apply classification around five representation boundaries	audit_sequence::spans_straddling_tagged_and_machine_integer_limits_preserve_exact_distance
+Smoke	diagnostic	Initialized runtime reports the host word width	smoke::initialized_runtime_exposes_the_native_word_width
+Sync	concurrency	Matching token numbers stay isolated and cancellation precedes replacement	sync_payload::mixed_steps_keep_equal_numeric_tokens_local_and_emit_cancellation_before_replacement
+TopicList	concurrency	24 orders reject sibling boundaries and never redirect removed IDs during confirmation	interleavings::changing_a_boundary_while_two_peers_confirm_cannot_redirect_the_removed_ids
+Types	identity	Nested groups distinguish reset coverage, source, edits and ordering	account_payload::pushed_groups_distinguish_reset_coverage_order_source_and_nested_edits
+Writes	persistence plan	Confirmation deletes before closing and reopens rewritten IDs only inside the cut	write_transitions::confirmed_chat_deletes_before_close_and_reopens_only_rewritten_ids_inside_the_cut
+One	clock	Five wall values across two delivery orders preserve both cap tokens and ignore stale and future page completions	clock_page::restarted_chain_ignores_old_page_and_cap_then_orders_live_completion_at_deadline
+One	clock	At and beyond both connected deadlines the live marker precedes both expired caps across 15 schedules	clock_page::live_page_precedes_both_overdue_caps_on_one_connected_jump
+One	clock	Ten host histories replay the newest page before a prestart reset and release the held read once	clock_page::host_page_replacement_and_prestart_reset_survive_wall_jumps
+One	clock	Ten old page payload deliveries can replace the visible page while the stale marker stays silent	clock_page::stale_delivery_updates_the_untagged_page_but_only_the_live_marker_commits
+One	clock	Five queued restart schedules check a marker accepted before the generation changes	clock_page::a_marker_accepted_before_the_restart_runs_is_already_untagged_in_the_queue
+One	clock	Three wall histories hand back only newly visible reads in token order	clock_hold::one_page_hands_back_only_newly_visible_reset_reads_during_wall_jumps
+One	clock	Offline uptime completes the draft delay before connected time releases five held domains	clock_hold::one_uptime_timer_fires_offline_while_the_connected_cap_keeps_all_domains_held
+One	clock	Connected time releases held work before the draft delay and a duplicate cap stays silent	clock_hold::one_connected_cap_releases_all_domains_before_uptime_and_ignores_a_duplicate
+One	clock	Foreground retry at wall 1300 pulls the next period forward without consuming connected time	clock_refresh::foreground_at_retry_wall_deadline_fires_retry_and_shortens_period_during_priority_hold
+One	clock	Wall rollback to 900 never extends the uptime deadlines for retry and period	clock_refresh::foreground_after_wall_rollback_keeps_retry_and_period_uptime_deadlines_while_page_is_pending
