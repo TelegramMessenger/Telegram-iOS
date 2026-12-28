@@ -125,7 +125,7 @@ Network/MultipartUpload.swift,373,374,2,dead-code,"MultipartUploadData.data is b
 Network/MultiplexedRequestManager.swift,403,415,13,long-timer,completion of a fixed 20 minute delay on the manager queue; neither the interval nor the clock can be injected
 Network/Network.swift,441,444,4,dead-code,"these follow `else if !state.isConnected` (line 438) inside the else of `if state.isConnected` (line 428) on the same value copy, so that condition is always true there"
 Network/Network.swift,607,607,1,dead-code,"jsonData comes from JSON(data:), which calls JSONSerialization without fragmentsAllowed, so it is always an array or a dictionary, and apiJson(root: true) returns a value for both"
-Network/Network.swift,1564,1565,2,other-platform,"else of `#available(iOS 10.0, *)`; the deployment targets of the test builds are iOS 15 and macOS 14"
+Network/Network.swift,1565,1566,2,other-platform,"else of `#available(iOS 10.0, *)`; the deployment targets of the test builds are iOS 15 and macOS 14"
 Network/NetworkTelemetry.swift,1735,1735,1,race,"EINTR from write() on the regular file opened at line 1725 needs a signal during the call; the write runs on the store's GCD queue thread, which has asynchronous signals masked and rejects pthread_kill with ENOTSUP (checked on this machine)"
 Network/NetworkTelemetryReporter.swift,45,45,1,dead-code,"networkTelemetryJSON(object:) only receives JSONSerialization output (lines 24-27): NSNull, NSNumber, NSString, NSArray and string-keyed NSDictionary, all handled, so it never returns nil for them or their children"
 Network/NetworkTelemetryReporter.swift,54,54,1,dead-code,"networkTelemetryJSON(object:) only receives JSONSerialization output (lines 24-27): NSNull, NSNumber, NSString, NSArray and string-keyed NSDictionary, all handled, so it never returns nil for them or their children"
@@ -321,7 +321,7 @@ State/Core/LeanSyncCore.swift,21,22,2,system-failure,"runs once in a private sta
 State/Core/SyncCoreChannelExecutors.swift,447,447,1,crash-guard,assertionFailure when a difference/tooLong/reset channel write plan lacks a SyncCoreChannelDifferenceBox or SyncCorePeerDialogsBox
 State/Core/SyncCoreChatListExecutors.swift,137,138,2,dead-code,SyncCoreChatListHoleKey.entry (lines 40-48) unconditionally constructs and returns a non-nil ChatListHolesEntry
 State/Core/SyncCoreCounterExecutors.swift,172,172,1,crash-guard,assertionFailure when a counters plan content object is not a SyncCoreCountersAnswerBox
-State/Core/SyncCoreExecutors.swift,260,260,1,crash-guard,assertionFailure when a batch write plan is guarded by .noState
+State/Core/SyncCoreExecutors.swift,263,263,1,crash-guard,assertionFailure when a batch write plan is guarded by .noState
 State/Core/SyncCoreHistoryExecutors.swift,495,497,3,dead-code,"the static guard has already passed, and for every input that passes it syncCoreHistoryGapDecision and the linked writeFill give the same raced, stale or applied decision"
 State/Core/SyncCoreHost.swift,1297,1297,1,dead-code,"guard let gen in feedRefsWant; both callers pass a slot that is in refsGen: refsStoredChanged sets refsGen[slot] right before its call, and releaseWithheld iterates withheldRefs, from which every removal of a refsGen key also removes the slot (refsStoredChanged's gone loop, tearDown); feeding a want only appends to the inbox inside the drain, so no key is removed during the loop"
 State/Core/SyncCoreHost.swift,1599,1599,1,dead-code,guard let readAll = stored[key] while iterating sortedMessageCounterKeys(stored.keys) of immutable dictionary stored
@@ -371,8 +371,8 @@ State/Core/SyncCoreRefs.swift,539,539,1,impossible-type,"return false when Store
 State/Core/SyncCoreRefs.swift,569,569,1,impossible-type,"else continue in .stories write loop; accepted only contains ids present in parsed.items or parsed.missingIds, and CodableEntry(item) succeeds for valid Stories.StoredItem"
 State/Fetch.swift,152,152,1,impossible-type,"getWallpaper returns TelegramWallpaper.file whose file is parsed by telegramMediaFileFromApiDocument (Wallpaper.swift:72), always producing CloudDocumentMediaResource which conforms to TelegramMultipartFetchableResource"
 State/FetchChatList.swift,52,52,1,crash-guard,assertionFailure on .dialogsNotModified in parseRemoteChats (callers pass hash: 0 or handle not-modified separately)
-State/FetchChatList.swift,370,372,3,dead-code,fetchChatListAttempt with retries: true retries every error and never emits an error into the outer catch
-State/FetchChatList.swift,616,617,2,dead-code,"result is constructed as non-nil FetchedChatList on line 581 and resolveUnknownEmojiFiles passes result through unchanged, so the nil else branch never runs"
+State/FetchChatList.swift,372,374,3,dead-code,fetchChatListAttempt with retries: true retries every error and never emits an error into the outer catch
+State/FetchChatList.swift,641,642,2,dead-code,"result is constructed as non-nil FetchedChatList on line 605 and resolveUnknownEmojiFiles passes result through unchanged, so the nil else branch never runs"
 State/ForeignFeedMark.swift,72,74,3,dead-code,"retryDelay returns min(5.0, 0.2 * Double(failures)) (always non-nil) so retryingOnError never forwards an error to catch"
 State/ForumThreadInfoRetry.swift,131,131,1,dead-code,"in the same transaction, line 118 already skipped any peer where `peer.flatMap(apiInputPeer) == nil` before adding to requests, so line 130 always succeeds"
 State/HistoryFillReconciliation.swift,414,414,1,dead-code,"line 389 returns [] whenever historyFillReconciles is false, and historyFillReconciles returns false for .customTag (lines 30-31)"
@@ -407,10 +407,11 @@ State/LaunchSyncTimeline.swift,197,197,1,other-platform,"LaunchSyncTimeline.appl
 State/LaunchSyncTimeline.swift,217,217,1,impossible-type,"sysctl(CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()) cannot fail for the current process's own pid"
 State/LeanSyncCoreSwitch.swift,116,116,1,impossible-type,"app configuration numbers are JSON.number(Double) (SyncCore_JSON.swift), so `as Int` never matches"
 State/LeanSyncCoreSwitch.swift,134,134,1,impossible-type,"app configuration numbers are JSON.number(Double) (SyncCore_JSON.swift), so `as Int` never matches"
+State/LeftOutArchive.swift,52,53,2,dead-code,retry accepts every error with no retry limit. SwiftSignalKit never forwards an error to the downstream catch.
 State/ManagedAccountPresence.swift,29,29,1,released-self,weak self in disposables and timer owned by AccountPresenceManagerImpl whose deinit runs on the same serial queue and disposes/invalidates all three (lines 38-42)
 State/ManagedAccountPresence.swift,50,50,1,released-self,weak self in disposables and timer owned by AccountPresenceManagerImpl whose deinit runs on the same serial queue and disposes/invalidates all three (lines 38-42)
 State/ManagedAccountPresence.swift,69,69,1,released-self,weak self in disposables and timer owned by AccountPresenceManagerImpl whose deinit runs on the same serial queue and disposes/invalidates all three (lines 38-42)
-State/ManagedChatListHoles.swift,180,182,3,dead-code,"forumTopicListRetryDelay always returns a non-nil Double, so retryingOnError never forwards an error to catch"
+State/ManagedChatListHoles.swift,195,197,3,dead-code,"forumTopicListRetryDelay always returns a non-nil Double, so retryingOnError never forwards an error to catch"
 State/ManagedCloudChatRemoveMessagesOperations.swift,120,121,2,impossible-type,"the private withTakenOperation passes an entry only when its contents are one of the three types the closure casts to, so the else branch is never reached"
 State/ManagedCloudChatRemoveMessagesOperations.swift,428,429,2,dead-code,result is the non-optional reply wrapped by map; errors fail the signal in catch before mapToSignal
 State/ManagedCloudChatRemoveMessagesOperations.swift,505,505,1,dead-code,apiInputPeer(peer) already succeeded at line 460 for the same peer

@@ -38,7 +38,7 @@ def main():
              if r["lane"] == "contract"}
     modules = {p for p in json.loads((lean / "sources.json").read_text())
                if p.startswith("SyncCore/") and p.endswith(".lean") and "Tests" not in Path(p).parts}
-    s, st, omitted = totals(rows(base / "rust-gaps.csv"), swift, "source", "rust_hits", "lines", 203451)
+    s, st, omitted = totals(rows(base / "rust-gaps.csv"), swift, "source", "rust_hits", "lines", 203597)
     l, lt, _ = totals(rows(lean / "coverage.csv"), modules, "module", "lines_hit", "lines_total", 227927)
     for label, hits, count in [("Overall progress", s + l, st + lt),
                                ("TelegramCore", s, st), ("Lean generated C", l, lt)]:

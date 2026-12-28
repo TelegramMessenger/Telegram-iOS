@@ -597,6 +597,83 @@ fn observe(inputs: Vec<Value>, expected: Vec<Value>) {
 }
 
 #[test]
+fn every_changed_api_entity_constructor_keeps_its_type_and_clamps_its_range() {
+    let constructors = [
+        (0xfa04579d, None, vec![], json!({"_rawValue":1})),
+        (0x6f635b0d, None, vec![], json!({"_rawValue":2})),
+        (0x6cef8ac7, None, vec![], json!({"_rawValue":3})),
+        (0x6ed02538, None, vec![], json!({"_rawValue":4})),
+        (0x64e475c2, None, vec![], json!({"_rawValue":5})),
+        (0xbd610bc9, None, vec![], json!({"_rawValue":6})),
+        (0x826f8b60, None, vec![], json!({"_rawValue":7})),
+        (0x28a20571, None, vec![], json!({"_rawValue":8})),
+        (
+            0x73924be0,
+            None,
+            s("rust"),
+            json!({"_rawValue":9,"language":"rust"}),
+        ),
+        (
+            0x76a6d327,
+            None,
+            s("https://t.me"),
+            json!({"_rawValue":10,"url":"https://t.me"}),
+        ),
+        (0xdc7b1140, None, l(71), json!({"_rawValue":11,"peerId":71})),
+        (0x9b69e34b, None, vec![], json!({"_rawValue":12})),
+        (0x4c4e743f, None, vec![], json!({"_rawValue":2})),
+        (0x9c4e7e8b, None, vec![], json!({"_rawValue":15})),
+        (0xbf0693d4, None, vec![], json!({"_rawValue":13})),
+        (
+            0xf1ccaaac,
+            Some(1),
+            vec![],
+            json!({"_rawValue":14,"cl":true}),
+        ),
+        (0x761e6af4, None, vec![], json!({"_rawValue":16})),
+        (0x32ca960f, None, vec![], json!({"_rawValue":17})),
+        (
+            0xc8cf05f8,
+            None,
+            l(9_000_000_000),
+            json!({"_rawValue":18,"f":9_000_000_000_i64}),
+        ),
+        (
+            0x904ac7c7,
+            Some(1),
+            i(123),
+            json!({"_rawValue":19,"format":1,"date":123}),
+        ),
+    ];
+    let mut inputs = Vec::new();
+    let mut expected = Vec::new();
+    for (offset, length, start, end) in [
+        (2, 4, 2, 6),
+        (i32::MAX - 1, 2, i32::MAX - 1, i32::MAX),
+        (i32::MIN, 4, 0, 4),
+        (3, i32::MIN, 3, 3),
+    ] {
+        let (wire, decoded): (Vec<_>, Vec<_>) = constructors
+            .iter()
+            .map(|(id, flags, tail, kind)| {
+                let fields = [i(offset as u32), i(length as u32), tail.clone()];
+                let bytes = match flags {
+                    Some(flags) => tf(*id, *flags, &fields),
+                    None => t(*id, &fields),
+                };
+                let mut decoded = kind.clone();
+                decoded["start"] = json!(start);
+                decoded["end"] = json!(end);
+                (bytes, decoded)
+            })
+            .unzip();
+        inputs.push(json!({"op":"textEntities","entities":wire}));
+        expected.push(json!(decoded));
+    }
+    observe(inputs, expected);
+}
+
+#[test]
 fn channel_participants_parse_and_round_trip_their_stored_form() {
     observe(
         participant_cases(),

@@ -462,6 +462,7 @@ final class RustReferenceBridge: OfflineAccountCase {
         case "linked-managed_notification_settings": observe = { try observeLinkedManagedNotificationSettings($0, host: self) }
         case "linked-managed_installed_stickers": observe = { try observeLinkedManagedInstalledStickers($0, host: self) }
         case "linked-managed_holes": observe = { try observeLinkedManagedHoles($0, host: self) }
+        case "linked-archive_recovery": observe = { try observeLinkedArchiveRecovery($0, host: self) }
         case "linked-managed_expiry": observe = { try observeLinkedManagedExpiry($0, host: self) }
         case "linked-managed_consume_actions": observe = { try observeLinkedManagedConsumeActions($0, host: self) }
         case "linked-managed_cloud_removal": observe = { try observeLinkedManagedCloudRemoval($0, host: self) }

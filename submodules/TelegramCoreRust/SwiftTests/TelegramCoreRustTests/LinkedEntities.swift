@@ -15,6 +15,9 @@ func observeLinkedEntities(_ input: [String: Any]) throws -> Any {
     }
 
     switch input["op"] as? String {
+    case "wireRange":
+        let range = MessageTextEntity.wireRange((input["offset"] as! NSNumber).int32Value, (input["length"] as! NSNumber).int32Value)
+        return [range.lowerBound, range.upperBound]
     case "json":
         do {
             return try object(decode(MessageTextEntity.self, "entity"))

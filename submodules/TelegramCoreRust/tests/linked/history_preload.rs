@@ -305,6 +305,7 @@ fn media_after_the_read_mark_is_listed_with_the_lowest_priority_chat_first() {
         "read": [[41, 5, 4], [42, 2, 1]],
         "steps": [
             {"items": [unread(41, 100), muted(42, 200)], "holes": 2,
+                "compareMedia": [[0, 0], [0, 1], [0, 2], [2, 2], [3, 2]],
                 "awaitMedia": [[42, 2], [42, 3], [41, 5], [41, 6], [41, 8]], "observe": true},
             {"network": "online", "await": 2, "settle": 600, "observe": true},
             {"items": [unread(41, 100), [42, 200, true, true, null]], "holes": 3, "observe": true},
@@ -312,6 +313,7 @@ fn media_after_the_read_mark_is_listed_with_the_lowest_priority_chat_first() {
                 "settle": 600, "observe": true},
         ],
     }));
+    assert_eq!(actual["equalMedia"], json!([true, false, false, true, false]));
     let media = json!([
         [42, 2, false, true, false, null],
         [42, 3, false, true, false, null],

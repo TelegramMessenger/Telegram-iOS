@@ -98,6 +98,47 @@ fn postbox_defaults_missing_payloads_and_unknown_tags() {
 }
 
 #[test]
+fn wire_ranges_clamp_each_operand_before_bounding_the_end() {
+    check(
+        [
+            (2, 3, [2, 5]),
+            (i32::MAX - 2, 2, [i32::MAX - 2, i32::MAX]),
+            (i32::MAX - 2, 3, [i32::MAX - 2, i32::MAX]),
+            (i32::MAX, i32::MAX, [i32::MAX, i32::MAX]),
+            (i32::MIN, i32::MAX, [0, i32::MAX]),
+            (i32::MIN, i32::MIN, [0, 0]),
+            (3, i32::MIN, [3, 3]),
+            (3, 0, [3, 3]),
+        ]
+        .map(|(offset, length, range)| {
+            (
+                json!({"op":"wireRange","offset":offset,"length":length}),
+                json!(range),
+            )
+        }),
+    );
+}
+
+#[test]
+fn postbox_recovers_inverted_bounds_and_preserves_negative_stored_starts() {
+    let cases = [
+        (json!({"start":i32::MAX,"end":i32::MIN}), i32::MAX, i32::MAX),
+        (json!({"start":-2,"end":i32::MIN}), -2, -2),
+        (json!({"start":i32::MIN,"end":-2}), i32::MIN, -2),
+        (json!({"start":7}), 7, 7),
+        (json!({"end":-1}), 0, 0),
+    ];
+    check(cases.map(|(mut fields, start, end)| {
+        fields["_rawValue"] = json!(6);
+        let stored = entity(start, end, 6);
+        (
+            json!({"op":"postbox","fields":fields,"keys":["start","end","_rawValue"]}),
+            json!({"entity":stored,"fields":[start,end,6],"decoded":stored}),
+        )
+    }));
+}
+
+#[test]
 fn both_codecs_prefer_relative_then_short_formats_and_drop_unknown_bits() {
     check(
         [

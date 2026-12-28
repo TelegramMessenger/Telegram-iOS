@@ -73,7 +73,7 @@ func observeLinkedZ9Transcription(_ input: [String: Any], host: OfflineAccountCa
             let padding = (input["padding"] as? NSNumber)?.intValue ?? 0
             let duration = (input["duration"] as! NSNumber).doubleValue
             let data = Data(header.utf8) + Data(count: padding)
-            let answer = try z9Collect(_internal_transcribeAudioFile(account: account, data: data, duration: duration))
+            let answer = try z9Collect(TelegramEngine(account: account).messages.transcribeAudioFile(data: data, duration: duration))
             let trial = try host.first(account.postbox.transaction { tx -> AudioTranscription.TrialState in
                 tx.getPreferencesEntry(key: PreferencesKeys.audioTranscriptionTrialState)?.get(AudioTranscription.TrialState.self) ?? .defaultValue
             })
@@ -127,7 +127,7 @@ func observeLinkedZ9Transcription(_ input: [String: Any], host: OfflineAccountCa
             default:
                 peerId = nil
             }
-            let answer = try z9Collect(_internal_getTranscriptionLanguages(account: account, peerId: peerId))
+            let answer = try z9Collect(TelegramEngine(account: account).messages.getTranscriptionLanguages(peerId: peerId))
             result["langs"] = answer.values.first ?? []
             result["rpcCalls"] = engine.payloads("messages.getTranscriptionLangs").count
             result["payloads"] = engine.payloads("messages.getTranscriptionLangs").map { Array($0) }

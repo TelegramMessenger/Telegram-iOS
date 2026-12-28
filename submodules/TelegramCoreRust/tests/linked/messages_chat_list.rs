@@ -72,17 +72,17 @@ fn rows_carry_badges_counters_drafts_and_cached_marks_in_index_order() {
         "draft":["older",[]],"mediaDraft":0,"peer":ME,"peers":[ME]});
     assert_eq!(
         output[0],
-        json!({"items":[own, secret, ben, ann(json!(["muted","premiumRequired","spam"])), cat(json!(["premiumRequired"]))],
+        json!({"items":[own, secret, ben, ann(json!(["muted","premiumRequired","spam"])), cat(json!(["failed","premiumRequired"]))],
             "groups":[],"additional":[],"state":[false,false,false]})
     );
     assert_eq!(
         output[1],
-        json!({"items":[own, secret, ben, ann(json!(["muted","spam"])), cat(json!([]))],
+        json!({"items":[own, secret, ben, ann(json!(["muted","spam"])), cat(json!(["failed"]))],
             "groups":[],"additional":[],"state":[false,false,false]})
     );
     assert_eq!(
         output[2],
-        json!({"items":[ann(json!(["muted"])), cat(json!([]))],"groups":[],"additional":[],"state":[true,false,false]})
+        json!({"items":[ann(json!(["muted"])), cat(json!(["failed"]))],"groups":[],"additional":[],"state":[true,false,false]})
     );
     assert_eq!(output[3], json!([[CAT], true]));
     assert_eq!(output[4], json!([[CAT, ANN, BEN, SECRET, ME], false]));

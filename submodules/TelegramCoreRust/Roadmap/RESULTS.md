@@ -1,4 +1,51 @@
-# Reference run on December 27–28, 2026
+# TelegramCore reference results
+
+## Current production tree
+
+The reference at `6493349cc16897e8e7dbd1287448898c7cd6be46` has TelegramCore tree `faaffc5de61b912e874dcf7095f407a725a71514`. The clean archive matched 1,593 files in 521 packets, including 865 Swift sources. Compared with `32c67f0439`, 13 production files and four upstream test files changed. Cargo discovered 4,349 tests in the linked target, including nine in `archive_recovery`. The six Cargo targets passed all 4,382 distinct tests across the initial run and serial reruns. The initial ordinary run passed 4,345 of 4,353. Five archive assertions needed to distinguish the Postbox hole sentinel and the note-only fixture. The chat-list fixture now expects the failed-message mark on the first load as well as subsequent loads. The loopback HTTP test required local socket access. The channel-difference test timed out under concurrency and passed serially. Four trap tests exposed shifted assertion locations. After verifying each site, all 29 trap tests passed serially. The 19 Python harness tests also passed.
+
+| macOS SwiftPM profiles | Hit lines | Instrumented lines | Coverage |
+|---|---:|---:|---:|
+| Ordinary Rust contracts | 200,963 | 203,597 | 98.7063% |
+| Ordinary and debug trap contracts | 201,512 | 203,597 | 98.9759% |
+
+All 856 instrumented Swift sources had hits. Nine more have no counters. Of the 2,085 missed lines in [rust-gaps.csv](rust-gaps.csv), 1,979 overlap the [source dispositions](unreachable.csv) and 106 fall outside them. The largest remaining groups outside that catalog are NetworkStatsContext (49) and NetworkTelemetryReporter (24). The catalog also contains 114 lines outside the current miss set, including platform differences and lines credited by abort profiles. Never subtract its counts from the raw denominator.
+
+The totals combine compatible LCOV exports for the same production sources, including the initial attempts and corrected reruns. After routing the transcription contracts through public engine entry points and adding preload media equality assertions, the two affected modules passed all nine tests and added 11 lines to the union. The weighted figure from `progress.py` is 397,582 / 431,524 (92.13%). It includes the existing Lean generated C measurement of 196,070 / 227,927 (86.02%), which was not rerun.
+
+The linked run used Xcode 27.2, SwiftPM on arm64 macOS and the local macOS 12 deployment override. The offline simulator build lacked the pinned CMake 4.1.2 archive for flatc. This measurement excludes simulator profiles, standalone extracts and the historical XCTest baseline. The ordinary and trap runs share the same production tree. Trap profiles can credit statements after an abort. Keep the ordinary count alongside the union. The historical [dispositions](unreachable.csv) describe source constraints, including branches on other platforms. They do not classify every current miss. In particular, macOS disables legacy app-log events in `AppLogEventCollection.allowsLegacyEvents`, bypassing the network statistics and telemetry paths.
+
+| Behavior | Rust contracts under `tests/linked/` |
+|---|---|
+| Root commit on archive failure, transport policy, retry limits, durable note, probe backoff, priority and recovery after reopen, reset and first launch | `archive_recovery.rs` |
+| Bounds for wire and stored ranges, cloud constructors, secret layers 46/73/101/144 and translation diffs | `entities.rs`, `msg_apiutils.rs`, `secret_in_layers.rs`, `translations.rs` |
+| Decimal strings and numbers at and beyond signed 32-bit limits, retaining the message and its valid entities | `calls_message_crypto.rs` |
+
+The isolated macOS SwiftPM Debug bundle passed 65 tests serially across those six modules. Its LCOV export recorded 215 added or replaced source lines, including 171 instrumented lines. The tests hit 169 of those 171 (98.83%). Every changed file had hits. The only misses were `State/LeftOutArchive.swift` lines 52–53. SwiftSignalKit forwards an error only if the retry predicate rejects it or the attempt limit is reached. This probe accepts every error and has no attempt limit. The two lines remain in the denominator.
+
+To repeat the focused run, set `TELEGRAM_CORE_LINKED_BUNDLE` to the instrumented bundle and `TELEGRAM_CORE_PROFILES` to an empty directory. From TelegramCoreRust run
+
+```sh
+cargo test --locked --offline --features linked --test linked -- archive_recovery:: calls_message_crypto:: entities:: secret_in_layers:: msg_apiutils:: translations:: --test-threads=1
+xcrun llvm-profdata merge -sparse "$TELEGRAM_CORE_PROFILES"/*.profraw -o focused.profdata
+xcrun llvm-cov export "$TELEGRAM_CORE_LINKED_BUNDLE/Contents/MacOS/TelegramCoreRustPackageTests" -instr-profile=focused.profdata -format=lcov > focused.lcov
+python3 -B coverage_report.py --changed-since 32c67f0439 --output focused.json focused.lcov
+```
+
+Sum `covered` and `instrumented` under `changed_files` for the changed-line ratio. The top-level summary counts the whole module. Use a checkout whose production files match the profiled binary.
+
+All 103 extract fingerprints matched. The 72 standalone suites include 19 new entity records and 26 archive records. Each mode replayed every applicable case in two fresh processes.
+
+| Mode | Cases passed twice | Unique extract lines hit | Offline Rust tests passed |
+|---|---:|---:|---:|
+| Debug | 1,676 | 7,233 / 7,768 | 301 |
+| Release | 1,671 | 7,270 / 7,768 | 302 |
+
+The extracts sample 99 files. Archive test doubles expose retry arguments, preference writes and hole selection. Only the linked run exercises actual timers, durable storage and the module together. Keep the two coverage measurements separate.
+
+## Historical reference run on December 27–28, 2026
+
+All figures and source locations below refer to the earlier tree. They exclude the new archive recovery file and cannot establish coverage for the current tree.
 
 The implementation under test is TelegramCore tree `a7449d315b1c19a110b715d5a279b8ea30bf07f6` at `32c67f0439d687ab81fb288ec40ca7df5f9d5e8b`. The inventory verification matched all 1,591 files across 520 packets. No Rust replacement has been measured.
 
@@ -13,9 +60,9 @@ The linked suite has 4,277 Rust tests in 625 modules. The tests hold the inputs,
 | Not hit, with a reason | 2,119 | 1.04% |
 | Not hit, without a reason | 0 | 0% |
 
-All 854 instrumented files have hits. Ten more files have no instrumented code. The total joins several runs of the same production sources. The [Rust-only inventory](rust-gaps.csv) excludes earlier Swift test profiles and standalone extracts.
+All 854 instrumented files have hits. Ten more files have no instrumented code. The total joins several runs of the same production sources. The Rust-only inventory at that revision excludes earlier Swift test profiles and standalone extracts.
 
-[unreachable.csv](unreachable.csv) lists the lines that no test reaches, with a category and a reason for each range:
+The historical unreachable.csv lists the lines that no test reaches, with a category and a reason for each range:
 
 | Category | Lines | Meaning |
 |---|---:|---|

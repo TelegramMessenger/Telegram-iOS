@@ -1,0 +1,12 @@
+[
+  ["SyncCore/SyncCore_TextEntitiesMessageAttribute.swift", 4, 365],
+  ["TelegramEngine/Utils/StringCodingKey.swift", 2, 24],
+  ["ApiUtils/StoreMessage_Telegram.swift", 944, 1045],
+  ["State/ProcessSecretChatIncomingDecryptedOperations.swift", 720, 751],
+  ["State/ProcessSecretChatIncomingDecryptedOperations.swift", 940, 969],
+  ["State/ProcessSecretChatIncomingDecryptedOperations.swift", 1178, 1254],
+  ["TelegramEngine/Calls/GroupCalls.swift", 3634, 3760],
+  "private func observedDiffRanges(_ entities: [Api.MessageEntity]) -> [Range<Int>] {\n    let composedMessageWithAI = ComposeReply(diffText: .textWithEntities(Entities(entities: entities)))",
+  ["TelegramEngine/Messages/Translate.swift", 939, 958],
+  "    return diffRanges\n}"
+]

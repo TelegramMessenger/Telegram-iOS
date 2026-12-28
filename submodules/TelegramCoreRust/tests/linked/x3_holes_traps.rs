@@ -30,7 +30,7 @@ fn history_fill_requests() {
 #[test]
 fn chat_list_page() {
     check(&[
-        ("page_chat", "TelegramCore/Holes.swift", 1848),
-        ("page_folder", "TelegramCore/Holes.swift", 1856),
+        ("page_chat", "TelegramCore/Holes.swift", 1854),
+        ("page_folder", "TelegramCore/Holes.swift", 1862),
     ]);
 }

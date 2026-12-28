@@ -78,7 +78,13 @@ def compile_suite(suite, source, directory, hashes, release):
     suite = base / "Replay" / suite.name
     pieces = ["import Foundation"]
     origins = [None]
-    for path, start, end in json.loads((suite / "source.json").read_text()):
+    for extract in json.loads((suite / "source.json").read_text()):
+        if isinstance(extract, str):
+            lines = extract.splitlines()
+            pieces.extend(lines)
+            origins.extend([None] * len(lines))
+            continue
+        path, start, end = extract
         data = (source / path).read_bytes()
         if hashlib.sha256(data).hexdigest() != hashes["Sources/" + path]:
             raise ValueError("Pin mismatch " + path)
@@ -145,10 +151,13 @@ def main():
     covered = {}
     results = []
     failed = []
-    suites = sorted(p for p in fixtures.iterdir() if p.is_dir())
-    if {p.name for p in suites} != {p.name for p in (base / "Replay").iterdir() if p.is_dir()}:
+    shared = {p.name: p for p in fixtures.iterdir() if p.is_dir()}
+    adapters = {p.name: p for p in (base / "Replay").iterdir() if p.is_dir()}
+    standalone = {name: path for name, path in adapters.items() if (path / "cases.jsonl").is_file()}
+    if shared.keys() & standalone.keys() or shared.keys() | standalone.keys() != adapters.keys():
         raise ValueError("Adapters and fixture directories differ")
-    if set(args.suites) - {p.name for p in suites} or not suites:
+    suites = sorted([*shared.values(), *standalone.values()], key=lambda path: path.name)
+    if set(args.suites) - adapters.keys() or not suites:
         raise ValueError("Unknown or empty suite selection")
     for suite in suites:
         if args.suites and suite.name not in args.suites:

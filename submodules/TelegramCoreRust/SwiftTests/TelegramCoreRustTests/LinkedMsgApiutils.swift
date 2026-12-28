@@ -110,6 +110,9 @@ func observeLinkedMsgApiutils(_ input: [String: Any]) throws -> Any {
         return msgStoreDump(value) ?? "-"
     case "address":
         return msgStoreDump(mapGeoAddressFromApiGeoPointAddress(parsed as! Api.GeoPointAddress)) ?? "-"
+    case "textEntities":
+        let entities = messageTextEntitiesFromApiEntities(msgApiEntities(input["entities"]))
+        return try JSONSerialization.jsonObject(with: JSONEncoder().encode(entities))
     case "quote":
         let quote = (input["text"] as? String).map { text in
             EngineMessageReplyQuote(text: text, offset: input["offset"] as? Int, entities: messageTextEntitiesFromApiEntities(msgApiEntities(input["entities"])), media: nil, richText: msgApiRich(input["rich"])?.map { RichText(apiText: $0) })

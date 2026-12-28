@@ -72,13 +72,13 @@ fn queue_and_values() {
         (
             json!({"item": "keychain_dictionary"}),
             "TelegramCore/Network.swift",
-            1535,
+            1536,
             "Unexpected keychain entry type",
         ),
         (
             json!({"item": "keychain_number"}),
             "TelegramCore/Network.swift",
-            1550,
+            1551,
             "Unexpected keychain entry type",
         ),
         (

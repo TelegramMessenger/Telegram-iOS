@@ -23,6 +23,7 @@ func wireVector(_ records: [Data]) -> Data {
 final class ScriptedEngine: NetworkEngineFactory, NetworkEngine, NetworkEngineSession, NetworkEngineRequestService {
     enum Reply {
         case value(Data)
+        case valueWithInfo(Data, NetworkEngineResponseInfo)
         case after(DispatchGroup, delay: DispatchTimeInterval, Data)
         case releasing(DispatchGroup, Data)
         case error(String)
@@ -38,6 +39,11 @@ final class ScriptedEngine: NetworkEngineFactory, NetworkEngine, NetworkEngineSe
     private var routes: [String: (Data) -> Reply] = [:]
     private var requests: [String: [Data]] = [:]
     private var pending: [UUID: NetworkEngineRequest] = [:]
+    private let observeRequest: ((NetworkEngineRequest) -> Void)?
+
+    init(observeRequest: ((NetworkEngineRequest) -> Void)? = nil) {
+        self.observeRequest = observeRequest
+    }
 
     func enqueue(_ method: String, _ replies: [Reply]) {
         lock.lock()
@@ -70,6 +76,7 @@ final class ScriptedEngine: NetworkEngineFactory, NetworkEngine, NetworkEngineSe
         let id = UUID()
         lock.lock()
         requests[method, default: []].append(request.payload)
+        observeRequest?(request)
         let scripted = scripts[method]?.isEmpty == false ? scripts[method]?.removeFirst() : nil
         let route = routes[method]
         guard let reply = scripted ?? route?(request.payload) else {
@@ -107,17 +114,23 @@ final class ScriptedEngine: NetworkEngineFactory, NetworkEngine, NetworkEngineSe
         let info = NetworkEngineResponseInfo(timestamp: 7200, networkType: 0, duration: 0)
         switch reply {
         case let .value(data), let .after(_, _, data), let .releasing(_, data):
-            guard let parsed = request.parse(data) else {
-                XCTFail("Fixture could not be parsed by \(request.shortMetadata.description)")
-                request.completed(.failure(.init(error: MTRpcError(errorCode: 400, errorDescription: "FIXTURE_PARSE_ERROR"), info: info)))
-                return
-            }
-            request.completed(.success(.init(result: parsed, info: info)))
+            deliverValue(data, for: request, info: info)
+        case let .valueWithInfo(data, responseInfo):
+            deliverValue(data, for: request, info: responseInfo)
         case let .rpcError(code, text):
             request.completed(.failure(.init(error: MTRpcError(errorCode: code, errorDescription: text), info: info)))
         case let .error(text):
             request.completed(.failure(.init(error: MTRpcError(errorCode: 400, errorDescription: text), info: info)))
         }
+    }
+
+    private func deliverValue(_ data: Data, for request: NetworkEngineRequest, info: NetworkEngineResponseInfo) {
+        guard let parsed = request.parse(data) else {
+            XCTFail("Fixture could not be parsed by \(request.shortMetadata.description)")
+            request.completed(.failure(.init(error: MTRpcError(errorCode: 400, errorDescription: "FIXTURE_PARSE_ERROR"), info: info)))
+            return
+        }
+        request.completed(.success(.init(result: parsed, info: info)))
     }
 }
 

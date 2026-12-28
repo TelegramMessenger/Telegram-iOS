@@ -1,6 +1,7 @@
 import argparse
 import json
 import posixpath
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -78,7 +79,26 @@ def describe(lines):
     return {"instrumented": len(lines), "covered": sum(lines.values()), "uncovered_ranges": ranges}
 
 
-def report(paths, root):
+def changed_coverage(diff, files):
+    changed = {}
+    for row in diff.splitlines():
+        if row.startswith("+++ b/"):
+            source = row[6:]
+            changed[source] = set()
+        elif match := re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", row):
+            start, size = int(match[1]), int(match[2] or 1)
+            if size:
+                changed[source].update(range(start, start + size))
+    result = {}
+    for name, numbers in changed.items():
+        if numbers:
+            counters = files.get(name, {})
+            measured = {number: counters[number] for number in numbers & counters.keys()}
+            result[name] = {"changed": len(numbers), **describe(measured)}
+    return result
+
+
+def report(paths, root, changed_since=None):
     mode, sources = inventory(root)
     generated = {name for name in sources if "SwiftPMGenerated" in name.split("/")}
     sources -= generated
@@ -90,7 +110,7 @@ def report(paths, root):
     measured = {name for name, lines in files.items() if lines}
     total = sum(len(lines) for lines in files.values())
     covered = sum(sum(lines.values()) for lines in files.values())
-    return {
+    result = {
         "inventory": mode,
         "untrusted_counters": anomalies,
         "summary": {
@@ -106,6 +126,14 @@ def report(paths, root):
         **{key: {name: describe(lines) for name, lines in sorted(group.items())}
            for key, group in groups.items()},
     }
+    if changed_since:
+        diff = subprocess.check_output([
+            "git", "-C", root, "diff", "--relative", "--no-color", "--no-ext-diff",
+            "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0",
+            "--end-of-options", changed_since, "HEAD", "--", "*.swift"
+        ], text=True)
+        result["changed_files"] = changed_coverage(diff, files)
+    return result
 
 
 def main():
@@ -113,16 +141,17 @@ def main():
     parser.add_argument("lcov", type=Path, nargs="+")
     parser.add_argument("--sources", type=Path, default=Path(__file__).resolve().parents[1] / "TelegramCore/Sources")
     parser.add_argument("--output", type=Path, help="JSON destination (default stdout)")
+    parser.add_argument("--changed-since", help="Also report changed Swift lines between this revision and HEAD")
     args = parser.parse_args()
     try:
-        result = report(args.lcov, args.sources.resolve())
+        result = report(args.lcov, args.sources.resolve(), args.changed_since)
         if args.output:
             args.output.write_text(json.dumps(result, indent=2) + "\n")
             print(json.dumps(result["summary"]))
         else:
             json.dump(result, sys.stdout, indent=2)
             print()
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
 
 

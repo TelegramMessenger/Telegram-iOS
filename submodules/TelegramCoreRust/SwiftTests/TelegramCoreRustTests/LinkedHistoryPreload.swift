@@ -223,6 +223,13 @@ func observeLinkedHistoryPreload(_ input: [String: Any], host: OfflineAccountCas
             if let milliseconds = step["settle"] as? Int {
                 linkedPreloadPump(seconds: Double(milliseconds) / 1000.0)
             }
+            if let pairs = step["compareMedia"] as? [[Int]] {
+                let items = media.with { $0 }
+                output["equalMedia"] = try pairs.map { pair -> Bool in
+                    guard pair.count == 2, pair.allSatisfy(items.indices.contains) else { throw CocoaError(.fileReadCorruptFile) }
+                    return items[pair[0]] == items[pair[1]]
+                }
+            }
             if step["observe"] as? Bool == true {
                 var requests: [[Any]] = []
                 for method in methods {

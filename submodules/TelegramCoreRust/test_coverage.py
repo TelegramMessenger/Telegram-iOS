@@ -2,12 +2,26 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from coverage_report import report
+from coverage_report import changed_coverage, report
 from Roadmap.groups import audit, inventory
 from Roadmap.variants import results
 
 
 class CoverageTests(unittest.TestCase):
+    def test_changed_lines_keep_uninstrumented_additions_separate(self):
+        diff = """+++ b/A.swift
+@@ -1 +1 @@
+@@ -5,0 +6,3 @@
+@@ -10,2 +12,0 @@
++++ b/B.swift
+@@ -0,0 +1,2 @@
+"""
+        files = {"A.swift": {1: True, 2: False, 6: False, 7: False}}
+        self.assertEqual(changed_coverage(diff, files), {
+            "A.swift": {"changed": 4, "instrumented": 3, "covered": 1, "uncovered_ranges": [[6, 7]]},
+            "B.swift": {"changed": 2, "instrumented": 0, "covered": 0, "uncovered_ranges": []},
+        })
+
     def test_unique_lines_preserve_omissions_and_reject_wrapped_counts(self):
         work = Path(__file__).parent / ".build"
         work.mkdir(exist_ok=True)

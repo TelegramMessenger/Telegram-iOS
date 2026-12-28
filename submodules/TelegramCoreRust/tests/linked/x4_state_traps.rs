@@ -111,8 +111,8 @@ fn state_invariants_trap() {
             90,
             "a proved history write names SyncCoreSpace(thread: 0, tag: 0, custom: 1), neither its own space SyncCoreSpace(thread: 0, tag: 0, custom: 0) nor a space without a custom tag",
         ),
-        (json!({"case":"reset_chat"}), "ResetState", 507, ""),
-        (json!({"case":"reset_group"}), "ResetState", 515, ""),
+        (json!({"case":"reset_chat"}), "ResetState", 508, ""),
+        (json!({"case":"reset_group"}), "ResetState", 516, ""),
         (
             json!({"case":"group_stats","body":dialogs_with_one_chat()}),
             "ManagedSynchronizeGroupMessageStats",

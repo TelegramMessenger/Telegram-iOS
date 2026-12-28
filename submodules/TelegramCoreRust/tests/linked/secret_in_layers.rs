@@ -73,6 +73,18 @@ fn text46(random_id: i64, text: &str) -> Bytes {
     ]
     .concat()
 }
+fn text_with_entities(layer: i32, random_id: i64, text: &str, entities: &[Bytes]) -> Bytes {
+    let constructor = if layer == 46 { 0x36b091de } else { 0x91cc4674 };
+    [
+        words(&[constructor, 1 << 7]),
+        long(random_id),
+        int(0),
+        bytes(text.as_bytes()),
+        words(&[0x1cb5c415, entities.len() as u32]),
+        entities.concat(),
+    ]
+    .concat()
+}
 fn voice73(random_id: i64) -> Bytes {
     [
         words(&[0x91cc4674, 1 << 9]),
@@ -609,6 +621,84 @@ fn an_unparseable_layer_46_message_leaves_a_hole_but_newer_layers_consume_the_nu
         assert_eq!(results[1]["incoming"], json!([]));
         assert_eq!(results[1]["outgoing"], json!([]));
     }
+}
+
+#[test]
+fn incoming_entities_are_bounded_before_storage_in_every_supported_entity_layer() {
+    let max = i32::MAX;
+    let offset = (max - 1) as u32;
+    let common = [
+        (0xfa04579d, "mention"),
+        (0x6f635b0d, "hashtag"),
+        (0x6cef8ac7, "command"),
+        (0x6ed02538, "url"),
+        (0x64e475c2, "email"),
+        (0xbd610bc9, "bold"),
+        (0x826f8b60, "italic"),
+        (0x28a20571, "code"),
+    ];
+    let mut operations = Vec::new();
+    let mut expected = Vec::new();
+    for (index, layer) in [46, 73, 101, 144].into_iter().enumerate() {
+        let (mut entities, mut rows): (Vec<_>, Vec<_>) = common
+            .map(|(id, kind)| (words(&[id, offset, 2]), json!([max - 1, max, kind])))
+            .into_iter()
+            .unzip();
+        entities.extend([
+            [words(&[0x73924be0, offset, 2]), bytes(b"swift")].concat(),
+            [words(&[0x76a6d327, offset, 2]), bytes(b"https://t.me")].concat(),
+            words(&[0xbd610bc9, i32::MIN as u32, 3]),
+            words(&[0x826f8b60, 5, i32::MIN as u32]),
+            words(&[0x28a20571, 1, 2]),
+            words(&[0xbb92ba95, 1, 2]),
+        ]);
+        rows.extend([
+            json!([max - 1, max, "pre", "swift"]),
+            json!([max - 1, max, "textUrl", "https://t.me"]),
+            json!([0, 3, "bold"]),
+            json!([5, 5, "italic"]),
+            json!([1, 3, "code"]),
+        ]);
+        if layer >= 101 {
+            entities.extend([0xbf0693d4, 0x9c4e7e8b, 0x020df5d0].map(|id| words(&[id, offset, 2])));
+            rows.extend([
+                json!([max - 1, max, "strike"]),
+                json!([max - 1, max, "underline"]),
+                json!([max - 1, max, "quote", false]),
+            ]);
+        }
+        if layer == 144 {
+            let emoji = 9_000_000_000;
+            entities.extend([
+                words(&[0x32ca960f, offset, 2]),
+                [words(&[0xc8cf05f8, offset, 2]), long(emoji)].concat(),
+            ]);
+            rows.extend([
+                json!([max - 1, max, "spoiler"]),
+                json!([max - 1, max, "emoji", false, emoji]),
+            ]);
+        }
+        let index = index as i32;
+        let date = 100 + index;
+        let guid = i64::from(layer);
+        let text = "hello";
+        operations.push(seq(
+            layer,
+            date,
+            0,
+            index,
+            text_with_entities(layer, guid, text, &entities),
+        ));
+        let mut message = incoming_message(index, guid, date, text);
+        message["tags"] = json!(8);
+        message["attrs"] = json!([["entities", rows]]);
+        expected.push(message);
+    }
+    let results = run(json!({"chat": steady(0, Value::Null), "steps": [
+        add(operations), process(), dump(&["messages", "incoming"]),
+    ]}));
+    assert_eq!(results[0], json!({"added": [46, 73, 101, 144]}));
+    assert_eq!(results[1], json!({"messages": expected, "incoming": []}));
 }
 
 #[test]

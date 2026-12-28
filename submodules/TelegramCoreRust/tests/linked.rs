@@ -369,6 +369,8 @@ mod managed_consume_actions;
 mod managed_expiry;
 #[path = "linked/managed_holes.rs"]
 mod managed_holes;
+#[path = "linked/archive_recovery.rs"]
+mod archive_recovery;
 #[path = "linked/managed_installed_stickers.rs"]
 mod managed_installed_stickers;
 #[path = "linked/managed_notification_settings.rs"]

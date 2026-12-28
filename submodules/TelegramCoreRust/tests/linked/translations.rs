@@ -202,12 +202,13 @@ fn translate_ids(
 
 #[test]
 fn direct_translation_keeps_utf16_entities_tone_flags_and_distinct_error_modes() {
+    let max = i32::MAX as u32;
     let source = text("🦊 Hi", &[entity(3, 5, 6)]);
-    let oui = text("Oui", &[entity(0, 3, 7)]);
+    let oui = text("Oui", &[entity(0, 3, 7), entity(max - 1, max, 6)]);
     let non = text("Non", &[]);
     let wire_source = text_tl("🦊 Hi", &[words(&[BOLD, 3, 2])]);
     let wire_reply = translated_tl(&[
-        text_tl("Oui", &[words(&[ITALIC, 0, 3])]),
+        text_tl("Oui", &[words(&[ITALIC, 0, 3]), words(&[BOLD, max - 1, 2])]),
         text_tl("Non", &[]),
     ]);
     let mut replies = vec![
@@ -452,7 +453,9 @@ fn wire_prompt(prompt: &str) -> Vec<u8> {
 }
 
 #[test]
-fn composition_serializes_mode_flags_and_keeps_only_valid_diff_ranges() {
+fn composition_serializes_mode_flags_and_bounds_insert_and_replace_diff_ranges() {
+    let max = i32::MAX as u32;
+    let min = i32::MIN as u32;
     let diff = text_tl(
         "New word",
         &[
@@ -463,6 +466,12 @@ fn composition_serializes_mode_flags_and_keeps_only_valid_diff_ranges() {
             [words(&[0xc6c1e5a7, 2, u32::MAX]), string_tl("invalid")].concat(),
             words(&[0x71777116, 8, 0]),
             words(&[BOLD, 0, 3]),
+            words(&[0x71777116, max - 1, 2]),
+            [words(&[0xc6c1e5a7, max - 2, max]), string_tl("old")].concat(),
+            words(&[0x71777116, min, 3]),
+            [words(&[0xc6c1e5a7, min, max]), string_tl("prior")].concat(),
+            words(&[0x71777116, max, min]),
+            [words(&[0xc6c1e5a7, min, min]), string_tl("invalid")].concat(),
         ],
     );
     let output = text_tl("New word", &[words(&[ITALIC, 4, 4])]);
@@ -508,7 +517,9 @@ fn composition_serializes_mode_flags_and_keeps_only_valid_diff_ranges() {
                     json!({"op": "composePlain", "text": input, "proofread": true, "language": "en", "reference": {"kind": "custom", "id": 34, "hash": 56}, "emojify": true}),
                 ],
             ),
-            json!({"trace": [composed(plain(finished.clone()), json!([[0, 3], [4, 8], [8, 8]])),
+            json!({"trace": [composed(plain(finished.clone()), json!([
+                          [0, 3], [4, 8], [8, 8], [max - 1, max], [max - 2, max], [0, 3], [0, max]
+                      ])),
                           composed(plain(finished.clone()), json!([])), composed(plain(finished.clone()), json!([])), result(finished)],
                "requests": {(COMPOSE): requests}}),
         )],

@@ -1,6 +1,6 @@
 # Branches for owner review
 
-Reference commit `32c67f0439d687ab81fb288ec40ca7df5f9d5e8b`. Paths below are relative to TelegramCore/Sources. Keep these lines in raw coverage. Skip attempts to manufacture impossible states. Recheck when model definitions or platforms change.
+Reference commit `6493349cc16897e8e7dbd1287448898c7cd6be46`. Paths below are relative to TelegramCore/Sources. Keep these lines in raw coverage. Skip attempts to manufacture impossible states. Recheck when model definitions or platforms change.
 
 | Source | Evidence | Disposition |
 |---|---|---|

@@ -264,6 +264,9 @@ fn decrypted_messages_keep_the_readable_entities_and_skip_unreadable_payloads() 
     list.extend(
         [
             r#"{"_":"messageEntityBold","length":"3","offset":"22"}"#,
+            r#"{"_":"messageEntityItalic","length":"2","offset":"2147483646"}"#,
+            r#"{"_":"messageEntityUnderline","length":"2147483647","offset":"-2147483648"}"#,
+            r#"{"_":"messageEntityBold","length":"-2147483648","offset":"7"}"#,
             r#"{"length":2,"offset":0}"#,
             r#"{"_":"messageEntityBold","length":2}"#,
             r#"{"_":"messageEntityBold","offset":0}"#,
@@ -316,6 +319,9 @@ fn decrypted_messages_keep_the_readable_entities_and_skip_unreadable_payloads() 
         json!([20, 1, "pre", null]),
         json!([21, 1, "quote", false]),
         json!([22, 3, "bold"]),
+        json!([i32::MAX - 1, 1, "italic"]),
+        json!([0, i32::MAX, "underline"]),
+        json!([7, 0, "bold"]),
     ]);
     let expected = json!([
         incoming("all", json!(rows), json!("now"), 0, 501),
@@ -328,6 +334,58 @@ fn decrypted_messages_keep_the_readable_entities_and_skip_unreadable_payloads() 
         .collect();
     log.push(json!(["decrypt", [9], 42]));
     assert_eq!(result["crypto"], json!(log));
+}
+
+#[test]
+fn decrypted_messages_drop_entities_with_offsets_or_lengths_outside_int32() {
+    let mixed = json!([
+        {"_":"messageEntityBold","offset":0,"length":2},
+        {"_":"messageEntityItalic","offset":2_147_483_648i64,"length":1},
+        {"_":"messageEntityUnderline","offset":-2_147_483_649i64,"length":1},
+        {"_":"messageEntityCode","offset":2,"length":2_147_483_648i64},
+        {"_":"messageEntitySpoiler","offset":2,"length":-2_147_483_649i64},
+        {"_":"messageEntityStrike","offset":i32::MIN,"length":2},
+        {"_":"messageEntityUrl","offset":i32::MAX,"length":2},
+        {"_":"messageEntityMention","offset":1,"length":i32::MAX},
+        {"_":"messageEntityEmail","offset":3,"length":i32::MIN},
+    ]);
+    let overflowing = json!([
+        {"_":"messageEntityBold","offset":2_147_483_648i64,"length":2},
+        {"_":"messageEntityItalic","offset":0,"length":-2_147_483_649i64},
+    ]);
+    let actions = vec![
+        context(true, true, 1000, false),
+        crypto(
+            json!({
+                "1":payload("501", "mixed entities", &format!(r#""entities":{mixed},"#)),
+                "2":payload("502", "only overflowing entities", &format!(r#""entities":{overflowing},"#)),
+            }),
+            json!(null),
+        ),
+        pushed(&[opaque(42, &[1]), opaque(42, &[2])]),
+        expect("messages", 2),
+        snapshot(),
+    ];
+    let result = run(scenario(
+        json!({(STARS):["STARS_FAILED"]}),
+        json!(null),
+        actions,
+        &[],
+    ));
+    let retained = json!([
+        [0, 2, "bold"],
+        [0, 2, "strike"],
+        [i32::MAX, 0, "url"],
+        [1, 2_147_483_646, "mention"],
+        [3, 0, "email"],
+    ]);
+    assert_eq!(
+        result["snapshots"][0]["messages"],
+        json!([
+            incoming("mixed entities", retained, json!("now"), 0, 501),
+            incoming("only overflowing entities", json!([]), json!("now"), 1, 502),
+        ]),
+    );
 }
 
 #[test]
