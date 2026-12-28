@@ -4,17 +4,13 @@ import Postbox
 import SwiftSignalKit
 @testable import TelegramCore
 
-private func optional(_ value: Any?) -> Any {
-    value ?? NSNull()
-}
+private func optional(_ value: Any?) -> Any { value ?? NSNull() }
 
 private func peerId(_ value: Any) -> PeerId {
     PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value((value as! NSNumber).int64Value))
 }
 
-private func integer(_ value: Any) -> Int32 {
-    (value as! NSNumber).int32Value
-}
+private func integer(_ value: Any) -> Int32 { (value as! NSNumber).int32Value }
 
 private func emoji(_ value: MessageReaction.Reaction?) -> Any {
     guard let value = value, case let .builtin(string) = value else { return NSNull() }
@@ -58,6 +54,31 @@ private func cacheId(_ peer: PeerId, _ folder: Any) -> ItemCacheEntryId {
     return ItemCacheEntryId(collectionId: Namespaces.CachedItemCollection.cachedPeerStoryListHeads, key: key)
 }
 
+private func observeDelivery(_ early: Bool, _ id: Int) -> [[Any]] {
+    let list = Queue(name: "story.list")
+    let source = Queue(name: "story.read")
+    var events: [[Any]] = []
+    var pending: (() -> Void)?
+    var subscription: Disposable?
+    list.sync {
+        subscription = storyListReadAfterInitialization(ValuePromise(true), queue: list) {
+            Signal<Int, NoError> { subscriber in
+                let send = {
+                    events.append(["read", source.isCurrent(), list.isCurrent()])
+                    subscriber.putNext(id)
+                    subscriber.putCompletion()
+                }
+                if early { source.sync(send) } else { pending = send }
+                return EmptyDisposable
+            }
+        }.start(next: { events.append([$0, list.isCurrent()]) }, completed: { events.append(["done", list.isCurrent()]) })
+        events.append(["subscribed"])
+    }
+    if let pending { source.sync(pending) }
+    list.sync { subscription?.dispose() }
+    return events
+}
+
 func observeLinkedStoryMoreLists(_ input: [String: Any], host: OfflineAccountCase) throws -> Any {
     var trace: [Any] = []
     try host.withAccount { account, network in
@@ -86,6 +107,8 @@ func observeLinkedStoryMoreLists(_ input: [String: Any], host: OfflineAccountCas
         for action in input["actions"] as! [[Any]] {
             let name = action.count > 1 ? action[1] as? String ?? "" : ""
             switch action[0] as! String {
+            case "readDelivery":
+                trace.append(observeDelivery(action[1] as! Bool, action[2] as! Int))
             case "users":
                 try host.seedUsers((action[1] as! [NSNumber]).map { $0.int64Value }, in: account)
             case "route":
@@ -105,7 +128,9 @@ func observeLinkedStoryMoreLists(_ input: [String: Any], host: OfflineAccountCas
             case "open":
                 groups.removeValue(forKey: name)!.leave()
             case "sent":
-                _ = spin { network.payloads(name).count >= action[2] as! Int }
+                guard spin({ network.payloads(name).count >= action[2] as! Int }) else {
+                    throw NSError(domain: "story_more_lists", code: 2, userInfo: [NSLocalizedDescriptionKey: "Timed out at \(action), sent \(network.payloads(name).count)"])
+                }
                 trace.append(network.payloads(name).map { Array($0) })
             case "list":
                 observe(name, PeerStoryListContext(account: account, peerId: peerId(action[2]), isArchived: false, folderId: (action[3] as? NSNumber)?.int64Value))
@@ -129,8 +154,10 @@ func observeLinkedStoryMoreLists(_ input: [String: Any], host: OfflineAccountCas
             case "wait":
                 let key = action[2] as! String
                 let expected = action[3] as AnyObject
-                _ = spin { states[name].map { (summary($0)[key] as AnyObject).isEqual(expected) } ?? false }
-                trace.append(optional(states[name].map { summary($0) }))
+                guard spin({ states[name].map { (summary($0)[key] as AnyObject).isEqual(expected) } ?? false }) else {
+                    throw NSError(domain: "story_more_lists", code: 3, userInfo: [NSLocalizedDescriptionKey: "Timed out at \(action), observed \(optional(states[name].map(summary)))"])
+                }
+                trace.append(optional(states[name].map(summary)))
             case "addFolder":
                 let items = (action[3] as! [[Any]]).map { engineItem(integer($0[0]), pending: $0[1] as! Bool) }
                 let result = Atomic<Any?>(value: nil)

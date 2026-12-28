@@ -8,7 +8,7 @@ Write each new scenario in Rust, including its setup, ordered actions, expected 
 
 Track the current macOS SwiftPM run through [rust-gaps.csv](rust-gaps.csv) and Lean through [coverage.csv](../../LeanSyncCoreRust/coverage.csv). Use the [measured Rust results](RESULTS.md) for progress updates. Keep historical Swift profiles out of both measurements. A line hit alone cannot close a packet. The historical simulator baseline is in [gaps.csv](gaps.csv). Keep [unreachable branches](../BLOCKERS.md) in the raw totals pending review.
 
-**Status** — Inventory created at parent revision `b46c9710736a395bc97f3624475cfdfddbde6b32`. The historical coverage reference is `submodules/telegram-ios` at `6e7316a65a86d12d545fa9186b83a8bedae25709`, subtree `submodules/TelegramCore` at tree `faaffc5de61b912e874dcf7095f407a725a71514`. The current [channel lookup fix](concurrency.md#channel-lookup-fix) updates four source pins on top of `49217956da`. Historical coverage remains separate. Rust parity is unmeasured. The fixture corpus is under review.
+**Status** — Inventory created at parent revision `b46c9710736a395bc97f3624475cfdfddbde6b32`. The historical coverage reference is `submodules/telegram-ios` at `6e7316a65a86d12d545fa9186b83a8bedae25709`, subtree `submodules/TelegramCore` at tree `faaffc5de61b912e874dcf7095f407a725a71514`. The [channel lookup fix](concurrency.md#channel-lookup-fix) updates four source pins on top of `49217956da`. The [story reaction fix](concurrency.md#story-reaction-delivery-fix) updates the story list source pin on top of `406897232a`. Historical coverage remains separate. Rust parity is unmeasured. The fixture corpus is under review.
 
 ## Overall progress
 

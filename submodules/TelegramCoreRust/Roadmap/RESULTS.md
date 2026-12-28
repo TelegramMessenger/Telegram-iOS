@@ -1,8 +1,12 @@
 # TelegramCore reference results
 
+## Story reaction delivery fix
+
+The [controlled schedules](concurrency.md#story-reaction-delivery-fix) reproduced a fast read losing its value when completion overtook delivery on the list queue. Both original reaction tests and the new ordering test passed ten focused rounds, **30/30**. The [three eight-thread rounds](story-reaction-fix.csv) passed **126/126**, including all 41 prior tests and the new contract each round.
+
 ## Channel lookup fix
 
-The [offline comparison](concurrency.md#channel-lookup-fix) reproduced the two expected failures before the fix. Afterward the unchanged strict test, six controlled schedules over ten rounds and 66 related checks passed. All 60 channel executions passed in the [three eight-thread rounds](channel-lookup-fix.csv). The wider run passed **121/123**. Two story-list assertions still failed on a missing reaction. Historical coverage totals below have not been recomputed.
+The [offline comparison](concurrency.md#channel-lookup-fix) reproduced the two expected failures before the fix. Afterward the unchanged strict test, six controlled schedules over ten rounds and 66 related checks passed. All 60 channel executions passed in the [three eight-thread rounds](channel-lookup-fix.csv). The wider run passed **121/123**. Two story-list assertions failed on a missing reaction in that earlier run. Historical coverage totals below have not been recomputed.
 
 ## Unstored channel follow-up before the fix
 

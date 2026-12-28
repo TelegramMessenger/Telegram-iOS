@@ -1,5 +1,37 @@
 # Concurrent reference checks
 
+## Story reaction delivery fix
+
+The [previous eight-thread failures](#story-failures-outside-channel-lookup) both showed story 8 without its expected 🔥 reaction. The server and cached lists subscribe before the injection. The reaction still needs a Postbox read to finish and the update to reach the list queue.
+
+At `406897232a`, `PeerStoryListContext` took the first ready value from its initialization promise, mapped it to the read, and delivered the combined signal on the list queue. A fast read could enqueue its value and finish while the synchronous initialization callback was still running. SwiftSignalKit’s `switchToLatest` then saw no active read when the outer signal completed. That completion ran inline on the list queue, terminating the subscriber before its queued value arrived. This explains why waiting for the refresh alone could not guarantee delivery.
+
+The production helper `storyListReadAfterInitialization` now delivers the read on the list queue inside `mapToSignal`. The inner signal stays active until the queue receives the value and completion in order. The existing load cancellation and restart rules are unchanged. The same pin-first, newest-first comparator now serves cache, page and structural updates.
+
+### Controlled ordering
+
+An isolated probe linked against the built SwiftSignalKit used two serial queues. In one schedule the read queue emitted 8 and completed before subscription returned. In the other it did so after subscription returned. These are operator observations with synthetic input, separate from the full story tests.
+
+| Read finishes | Original delivery placement | Delivery inside the read |
+|---|---|---|
+| During subscription | Completion only | 8, completion |
+| After subscription | 8, completion | 8, completion |
+
+The new Rust test `story_more_lists::update_reads_deliver_the_story_before_completion_on_either_side_of_subscription` drives both schedules through the production helper. It asserts where the read ran, its position relative to subscription return, the value and completion, and the receiving queue. The two existing story tests still require exact server and cached reactions, pinned order, folders, loading flags, equality and two or three exact RPCs. One opens the refresh before the update. The other holds it until the replacement request is observed. The bridge now throws with the action and observed state or request count when a wait fails.
+
+### Verification on the updated sources
+
+The offline instrumented build used the unchanged local manifest patch. SwiftPM stopped one incremental compile when a documentation comment moved during compilation. Verification used the completed build on stable sources. The `StoryListContext.swift` row in `files.csv` changed from 3,973 to 3,943 lines with SHA-256 `d6de7bc51ad8f57771558238ac0bc37e4ccacc3bf4315a5e00b14cc86acf0e71`. All 1,593 inventory rows and 104 extraction hashes matched. No standalone replay extracts this file. All 20 Python harness tests passed and the historical gap inventory reconciled against 4,411 discovered tests, including 4,372 linked. Historical coverage totals and source coordinates remain tied to their original run.
+
+Use the [offline build](verification.md) and `stress` function below with fresh output directories.
+
+```bash
+stress focus story_more_lists::a_cached_profile_list_shows_pins_in_their_order_then_newest_first story_more_lists::a_reaction_during_a_cached_profile_refresh_restarts_only_the_in_flight_request story_more_lists::update_reads_deliver_the_story_before_completion_on_either_side_of_subscription --rounds 10 --threads 3
+stress modules core_chan:: r5_review:: story_more_lists:: z4b_release:: --rounds 3 --threads 8
+```
+
+[All attempts and process exits](story-reaction-fix.csv) show **30/30** focused passes in ten three-thread rounds and **126/126** passes in three eight-thread rounds. All 41 previous IDs ran in each wide round, plus the new ordering test. This includes all 20 channel cases. No ignored tests, retries or increased deadlines. All 13 processes exited zero. The final Swift executable had SHA-256 `618cda0fe7ca8c3b04cd0fed06fb18bdf86bfc37517fe1f7b824166e231065ea` and the Rust runner `b3b715b7a6b4d755d3dac47ae832d86bf9bc1de6b7ebd9a2b3b78782078c9df1`.
+
 ## Channel lookup fix
 
 At base `49217956da`, the six corrected schedules on the pre-fix executable (`db692560d8a8041a80d172edb69e469414af65f797873ac9e580a74273c6543a`) passed four and failed two, exit 101. Both failures had a usable chat in the push. One stored peer was missing and the other lacked an access hash. Neither issued the required request. The [original wider failures](channel-lookup.csv) remain unchanged.
@@ -49,7 +81,7 @@ The 60 focused raw profiles recorded 20 carries at `SyncCoreChannelExecutors.swi
 
 In round 2, `story_more_lists::a_cached_profile_list_shows_pins_in_their_order_then_newest_first` failed at `story_more_lists.rs:257`. In round 3, `story_more_lists::a_reaction_during_a_cached_profile_refresh_restarts_only_the_in_flight_request` failed at line 289. In both server lists, story 8 had no reaction where Rust required 🔥. Both IDs passed all six historical eight-thread rounds in [concurrency.csv](concurrency.csv) and [channel-lookup.csv](channel-lookup.csv). The incremental build replaced the earlier executable, so this is a historical comparison.
 
-The last profiles in rounds 2 and 3 were written 19 and 59 seconds after the preceding profiles. Both hit `LinkedStoryMoreLists.swift:177` once and recorded zero hits in `SyncCoreChannelExecutors.swift`, `SyncCoreExecutors.swift`, `ChannelPolling.swift`, `ChatListViewState.swift` and the changed lines of `InvalidatedMessageHistoryTagsSummaryTable.swift:23`, `MessageHistoryTable.swift:1287` and `SqliteValueBox.swift:1837`. The empty cache initializer at `AccountStateManager.swift:211` ran once. Timing and injection counters support attribution but do not identify a test by name. There is no direct execution evidence implicating the channel logic. The cause remains open.
+The last profiles in rounds 2 and 3 were written 19 and 59 seconds after the preceding profiles. Both hit `LinkedStoryMoreLists.swift:177` once and recorded zero hits in `SyncCoreChannelExecutors.swift`, `SyncCoreExecutors.swift`, `ChannelPolling.swift`, `ChatListViewState.swift` and the changed lines of `InvalidatedMessageHistoryTagsSummaryTable.swift:23`, `MessageHistoryTable.swift:1287` and `SqliteValueBox.swift:1837`. The empty cache initializer at `AccountStateManager.swift:211` ran once. Timing and injection counters support attribution but do not identify a test by name. There is no direct execution evidence implicating the channel logic. The [subsequent investigation](#story-reaction-delivery-fix) reproduced a lost update at the story read boundary.
 
 ## Historical baseline at `6e7316a65a`
 

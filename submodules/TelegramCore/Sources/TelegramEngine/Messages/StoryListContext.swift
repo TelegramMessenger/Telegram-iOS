@@ -633,6 +633,15 @@ public struct StoryListContextState: Equatable {
         }
     }
     
+    fileprivate mutating func sortByPinsAndDate() {
+        let pins = self.pinnedIds
+        self.items.sort { lhs, rhs in
+            let left = pins.firstIndex(of: lhs.storyItem.id) ?? Int.max
+            let right = pins.firstIndex(of: rhs.storyItem.id) ?? Int.max
+            return left == right ? lhs.storyItem.timestamp > rhs.storyItem.timestamp : left < right
+        }
+    }
+
     public var peerReference: PeerReference?
     public var items: [Item]
     public var availableLanguages: [Language]
@@ -684,6 +693,10 @@ public protocol StoryListContext: AnyObject {
     var state: Signal<State, NoError> { get }
     
     func loadMore(completion: (() -> Void)?)
+}
+
+func storyListReadAfterInitialization<T>(_ initialized: ValuePromise<Bool>, queue: Queue, read: @escaping () -> Signal<T, NoError>) -> Signal<T, NoError> {
+    initialized.get() |> filter { $0 } |> take(1) |> mapToSignal { _ in read() |> deliverOn(queue) }
 }
 
 /// The completion of a story list's `loadMore` that has nothing left to load. It runs on the list's queue after the call
@@ -1521,22 +1534,7 @@ public final class PeerStoryListContext: StoryListContext {
                 }
 
                 var updatedState = State(peerReference: peerReference, items: items, availableLanguages: [], availableFolders: folders, pinnedIds: pinnedIds, totalCount: totalCount, loadMoreToken: AnyHashable(0 as Int), isCached: true, hasCache: hasCache, allEntityFiles: allEntityFiles, isLoading: false, isCacheRead: true)
-                if self.folderId == nil {
-                    updatedState.items.sort(by: { lhs, rhs in
-                        let lhsPinned = updatedState.pinnedIds.firstIndex(of: lhs.storyItem.id)
-                        let rhsPinned = updatedState.pinnedIds.firstIndex(of: rhs.storyItem.id)
-
-                        if let lhsPinned, let rhsPinned {
-                            if lhsPinned != rhsPinned {
-                                return lhsPinned < rhsPinned
-                            }
-                        } else if (lhsPinned == nil) != (rhsPinned == nil) {
-                            return lhsPinned != nil
-                        }
-
-                        return lhs.storyItem.timestamp > rhs.storyItem.timestamp
-                    })
-                }
+                if self.folderId == nil { updatedState.sortByPinsAndDate() }
                 self.loadAfterUpdates = true
                 self.isInitialized = true
                 self.stateValue = updatedState
@@ -1609,12 +1607,6 @@ public final class PeerStoryListContext: StoryListContext {
                         |> map(Optional.init)
                     }
                 }
-
-                #if DEBUG
-                if folderId != nil {
-                    //signal = signal |> delay(2.0, queue: queue)
-                }
-                #endif
 
                 return combineLatest(
                     signal
@@ -1804,15 +1796,7 @@ public final class PeerStoryListContext: StoryListContext {
                 if let folders = page.folders { updatedState.availableFolders = folders }
                 if let pinnedIds = page.pinnedIds { updatedState.pinnedIds = pinnedIds }
                 if let peerReference = page.peerReference { updatedState.peerReference = peerReference }
-                if self.folderId == nil {
-                    updatedState.items.sort { lhs, rhs in
-                        let lhsPinned = updatedState.pinnedIds.firstIndex(of: lhs.storyItem.id)
-                        let rhsPinned = updatedState.pinnedIds.firstIndex(of: rhs.storyItem.id)
-                        if let lhsPinned, let rhsPinned, lhsPinned != rhsPinned { return lhsPinned < rhsPinned }
-                        if (lhsPinned == nil) != (rhsPinned == nil) { return lhsPinned != nil }
-                        return lhs.storyItem.timestamp > rhs.storyItem.timestamp
-                    }
-                }
+                if self.folderId == nil { updatedState.sortByPinsAndDate() }
                 updatedState.loadMoreToken = page.nextOffset.map(AnyHashable.init)
                 updatedState.totalCount = page.nextOffset == nil ? updatedState.items.count : max(page.totalCount, updatedState.items.count)
                 updatedState.allEntityFiles.merge(page.entityFiles, uniquingKeysWith: { _, current in current })
@@ -1875,10 +1859,7 @@ public final class PeerStoryListContext: StoryListContext {
             |> deliverOn(queue)
             |> beforeNext { [weak self] _ in self?.beginStoryUpdate() }
             |> mapToQueue { [weak self] updates -> Signal<Never, NoError> in
-                return initializationPromise.get()
-                |> filter { $0 }
-                |> take(1)
-                |> mapToSignal { _ in
+                return storyListReadAfterInitialization(initializationPromise, queue: queue) {
                     return account.postbox.transaction { transaction -> ([PeerId: Peer], [MediaId: TelegramMediaFile]) in
                         var peers: [PeerId: Peer] = [:]
                         var entityIds = Set<MediaId>()
@@ -1922,7 +1903,6 @@ public final class PeerStoryListContext: StoryListContext {
                         return (peers, _internal_storyEntityFiles(ids: entityIds, transaction: transaction))
                     }
                 }
-                |> deliverOn(queue)
                 |> mapToSignal { [weak self] peers, entityFiles -> Signal<Never, NoError> in
                     guard let self else { return .complete() }
                     var state = self.stateValue
@@ -2077,17 +2057,7 @@ public final class PeerStoryListContext: StoryListContext {
                             break
                         }
                     }
-                    if changed && hasStructuralUpdate {
-                        if self.folderId == nil {
-                            state.items.sort { lhs, rhs in
-                                let lhsPinned = state.pinnedIds.firstIndex(of: lhs.storyItem.id)
-                                let rhsPinned = state.pinnedIds.firstIndex(of: rhs.storyItem.id)
-                                if let lhsPinned, let rhsPinned, lhsPinned != rhsPinned { return lhsPinned < rhsPinned }
-                                if (lhsPinned == nil) != (rhsPinned == nil) { return lhsPinned != nil }
-                                return lhs.storyItem.timestamp > rhs.storyItem.timestamp
-                            }
-                        }
-                    }
+                    if changed && hasStructuralUpdate && self.folderId == nil { state.sortByPinsAndDate() }
                     if reloadAlbum {
                         self.loadOperationId = nil
                         self.isLoadingMore = true

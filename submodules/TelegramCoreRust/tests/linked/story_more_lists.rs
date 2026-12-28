@@ -220,6 +220,24 @@ fn reacted_items() -> Value {
 }
 
 #[test]
+fn update_reads_deliver_the_story_before_completion_on_either_side_of_subscription() {
+    let early = json!(["read", true, false]);
+    let ready = json!(["subscribed"]);
+    let value = json!([8, true]);
+    let done = json!(["done", true]);
+    assert_eq!(
+        run(json!([
+            ["readDelivery", true, 8],
+            ["readDelivery", false, 8]
+        ])),
+        vec![
+            json!([early, ready, value, done]),
+            json!([ready, early, value, done]),
+        ]
+    );
+}
+
+#[test]
 fn a_cached_profile_list_shows_pins_in_their_order_then_newest_first() {
     let mut actions = reopen_profile(page());
     actions.extend([
