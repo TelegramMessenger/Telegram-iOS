@@ -9,13 +9,14 @@ use std::time::{Duration, Instant};
 use postbox_core::media_cipher::{MediaEncryption, MediaKey, HEADER_SIZE};
 use postbox_core::media_content::{AppendWriter, MediaCursor, ProtectedFolders};
 use postbox_core::media_leases::{Lease, PlaintextLeases};
+use postbox_core::media_sweep::remove_unreadable_files;
 use postbox_sqlite::system::process_start;
 use serde_json::{json, Value};
 
 use crate::media::{contents, payload};
 use crate::{bytes, hex, list, long, text, unsupported};
 
-fn encryption(id: u32, key: [u8; 32], encrypts_writes: bool) -> Arc<MediaEncryption> {
+pub fn encryption(id: u32, key: [u8; 32], encrypts_writes: bool) -> Arc<MediaEncryption> {
     Arc::new(MediaEncryption::new(move || Some(MediaKey { id, key }), encrypts_writes))
 }
 
@@ -27,7 +28,7 @@ fn optional(bytes: Option<Vec<u8>>) -> Value {
     json!(bytes.map(|bytes| hex(&bytes)))
 }
 
-fn read(encryption: &MediaEncryption, path: &Path) -> Value {
+pub fn read(encryption: &MediaEncryption, path: &Path) -> Value {
     optional(encryption.open(path).ok().and_then(|reader| reader.read_all()))
 }
 
@@ -55,20 +56,20 @@ fn relative(path: &Path, root: &Path) -> Value {
     json!(path.strip_prefix(root).unwrap_or(path))
 }
 
-fn names(folder: &Path) -> Vec<String> {
+pub fn names(folder: &Path) -> Vec<String> {
     let entries = fs::read_dir(folder).expect("folder");
     let mut names: Vec<_> = entries.map(|entry| entry.expect("entry").file_name().into_string().unwrap()).collect();
     names.sort_unstable();
     names
 }
 
-fn new_folder(root: &Path, name: &str) -> PathBuf {
+pub fn new_folder(root: &Path, name: &str) -> PathBuf {
     let folder = root.join(name);
     fs::create_dir_all(&folder).expect("folder");
     folder
 }
 
-fn put(path: PathBuf, bytes: &[u8]) -> PathBuf {
+pub fn put(path: PathBuf, bytes: &[u8]) -> PathBuf {
     fs::write(&path, bytes).expect("file");
     path
 }
@@ -142,6 +143,10 @@ impl Fixture {
         path
     }
 
+    fn header(&self, path: &Path) -> Value {
+        json!(hex(&fs::read(path).expect("file")[..8]))
+    }
+
     fn leases(&self, grace: Duration) -> PlaintextLeases {
         PlaintextLeases::new(&self.root.join("leases"), grace)
     }
@@ -150,6 +155,7 @@ impl Fixture {
 pub fn scenario(directory: &str, name: &str) -> Vec<Value> {
     let own = match name {
         "content_append_writer" => spread_key(6, 7),
+        "content_protected_dirs" => spread_key(3, 4),
         _ => spread_key(1, 1),
     };
     let mut files = Fixture::new(directory, name, own.clone());
@@ -373,6 +379,35 @@ pub fn scenario(directory: &str, name: &str) -> Vec<Value> {
             fs::copy(&path, &copied).expect("file");
             let writer = AppendWriter::open(&files.folders.encryption(&copied), &copied).ok();
             reads.push(json!(writer.map(|writer| writer.is_encrypted())));
+            reads
+        }
+        "content_protected_dirs" => {
+            let folder = new_folder(&root, "Wallpapers");
+            let (legacy, fresh) = (payload(20_000, 7), payload(5000, 3));
+            let old = put(folder.join("legacy.png"), &legacy);
+            put(folder.join(".hidden"), &[1]);
+            let outside = root.join("outside.png");
+            let other = files.folders.encryption(&outside);
+            let mut reads = vec![json!(other.write(&legacy, &outside).is_ok()), files.header(&outside)];
+            files.folders.add(&folder, &own);
+            let own = files.folders.encryption(&old);
+            let new = folder.join("fresh.png");
+            reads.extend([json!(own.write(&fresh, &new).is_ok()), files.header(&new), read(&own, &new)]);
+            reads.extend([files.header(&old), read(&own, &old), json!(own.encrypt_plain_files(&folder))]);
+            reads.extend([files.header(&old), read(&own, &old), contents(&folder.join(".hidden"))]);
+            reads.extend([json!(own.encrypt_plain_files(&folder)), json!(names(&folder))]);
+            let keyless = new_folder(&root, "keyless");
+            let unused = Arc::new(MediaEncryption::default());
+            files.folders.add(&keyless, &unused);
+            let path = keyless.join("a.png");
+            let plain = files.folders.encryption(&path);
+            reads.extend([json!(plain.write(&fresh, &path).is_ok()), files.header(&path)]);
+            reads.extend([
+                json!(plain.encrypt_plain_files(&keyless)),
+                json!(remove_unreadable_files(&plain, &keyless)),
+                json!(path.exists()),
+            ]);
+            reads.extend([read(&other, &outside), read(&plain, &path)]);
             reads
         }
         name => unsupported(name),

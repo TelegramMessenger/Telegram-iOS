@@ -23,7 +23,7 @@ fn create_new(path: &Path) -> io::Result<File> {
     OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
 }
 
-fn replace_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+pub(crate) fn replace_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     let temporary = path.with_file_name(format!(".{}.tgexport", random_name()));
     let result =
         create_new(&temporary).and_then(|mut file| write(&mut file)).and_then(|()| fs::rename(&temporary, path));

@@ -9,10 +9,14 @@ mod apple {
     use std::ptr;
 
     const CURRENT_FOLDER: c_int = -2;
+    const LOCAL_VOLUME: u32 = 0x1000;
+    const FLAGS_WORD: usize = 8;
     const PROCESS_BY_ID: [c_int; 3] = [1, 14, 1];
 
     extern "C" {
         fn fclonefileat(source: c_int, folder: c_int, destination: *const c_char, flags: c_uint) -> c_int;
+        #[cfg_attr(all(target_os = "macos", target_arch = "x86_64"), link_name = "statfs$INODE64")]
+        fn statfs(path: *const c_char, info: *mut u32) -> c_int;
         fn sysctl(
             name: *mut c_int,
             name_length: c_uint,
@@ -32,6 +36,14 @@ mod apple {
         }
     }
 
+    pub fn is_local_volume(path: &Path) -> bool {
+        let Ok(path) = CString::new(path.as_os_str().as_bytes()) else { return false };
+        let mut info = [0_u64; 512];
+        // SAFETY: the path ends with a zero, and the buffer is larger and more aligned than `struct statfs`.
+        let status = unsafe { statfs(path.as_ptr(), info.as_mut_ptr().cast()) };
+        status == 0 && (info[FLAGS_WORD] as u32) & LOCAL_VOLUME != 0
+    }
+
     pub fn process_start(process: i32) -> Option<i64> {
         let mut name = [PROCESS_BY_ID[0], PROCESS_BY_ID[1], PROCESS_BY_ID[2], process];
         let mut info = [0_i64; 128];
@@ -44,7 +56,12 @@ mod apple {
 }
 
 #[cfg(target_vendor = "apple")]
-pub use apple::{clone_file, process_start};
+pub use apple::{clone_file, is_local_volume, process_start};
+
+#[cfg(not(target_vendor = "apple"))]
+pub fn is_local_volume(_: &std::path::Path) -> bool {
+    true
+}
 
 #[cfg(not(target_vendor = "apple"))]
 pub fn clone_file(_: &std::fs::File, _: &std::path::Path) -> std::io::Result<()> {

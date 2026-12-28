@@ -9,8 +9,12 @@ use postbox_sqlite::crypto::{hmac_sha256, random_bytes, AesCtr};
 
 pub const HEADER_SIZE: usize = 64;
 
-const MAGIC: &[u8; 8] = b"TGMBENC1";
+pub(crate) const SIGNATURE_SIZE: usize = 8;
+
+const MAGIC: &[u8; SIGNATURE_SIZE] = b"TGMBENC1";
 const FORMAT_VERSION: u8 = 1;
+const MARKER_VERSION: u8 = 1;
+const MARKER_SIZE: usize = 56;
 const CHUNK: usize = 1024 * 1024;
 
 pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -70,10 +74,30 @@ impl Keystream {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerKind {
+    Migrated,
+    Unreadable,
+}
+
+impl MarkerKind {
+    fn magic(self) -> &'static [u8; SIGNATURE_SIZE] {
+        match self {
+            Self::Migrated => b"TGMBMIG1",
+            Self::Unreadable => b"TGMBUNR1",
+        }
+    }
+}
+
+fn is_same_code(code: &[u8; 32], other: &[u8]) -> bool {
+    code.iter().zip(other).fold(0, |difference, (a, b)| difference | (a ^ b)) == 0
+}
+
 pub struct FileCipher {
     key_id: u32,
     content_key: [u8; 32],
     header_key: [u8; 32],
+    marker_key: [u8; 32],
 }
 
 impl FileCipher {
@@ -82,7 +106,28 @@ impl FileCipher {
             key_id: key.id,
             content_key: hmac_sha256(&key.key, b"telegram.mediabox.v1.content"),
             header_key: hmac_sha256(&key.key, b"telegram.mediabox.v1.header"),
+            marker_key: hmac_sha256(&key.key, b"telegram.mediabox.v1.migration"),
         }
+    }
+
+    pub fn marker(&self, kind: MarkerKind, watermark: i64) -> [u8; MARKER_SIZE] {
+        let mut marker = [0; MARKER_SIZE];
+        marker[..8].copy_from_slice(kind.magic());
+        marker[8..10].copy_from_slice(&[MARKER_VERSION, FORMAT_VERSION]);
+        marker[12..16].copy_from_slice(&self.key_id.to_le_bytes());
+        marker[16..24].copy_from_slice(&watermark.to_le_bytes());
+        let code = hmac_sha256(&self.marker_key, &marker[..24]);
+        marker[24..].copy_from_slice(&code);
+        marker
+    }
+
+    pub fn read_marker(&self, kind: MarkerKind, bytes: &[u8]) -> Option<i64> {
+        let marker: &[u8; MARKER_SIZE] = bytes.try_into().ok()?;
+        let is_known = marker[..8] == *kind.magic()
+            && marker[8..12] == [MARKER_VERSION, FORMAT_VERSION, 0, 0]
+            && marker[12..16] == self.key_id.to_le_bytes();
+        let is_genuine = is_same_code(&hmac_sha256(&self.marker_key, &marker[..24]), &marker[24..]);
+        (is_known && is_genuine).then(|| i64::from_le_bytes(std::array::from_fn(|index| marker[16 + index])))
     }
 
     pub fn new_header(&self) -> ([u8; HEADER_SIZE], Keystream) {
@@ -103,8 +148,8 @@ impl FileCipher {
             && header[8..12] == [FORMAT_VERSION, 0, 0, 0]
             && header[12..16] == self.key_id.to_le_bytes();
         let code = hmac_sha256(&self.header_key, &header[..32]);
-        let difference = code.iter().zip(&header[32..]).fold(0, |difference, (a, b)| difference | (a ^ b));
-        (is_known && difference == 0).then(|| Keystream::new(self.content_key, header[16..32].try_into().unwrap()))
+        (is_known && is_same_code(&code, &header[32..]))
+            .then(|| Keystream::new(self.content_key, header[16..32].try_into().unwrap()))
     }
 }
 
@@ -114,7 +159,7 @@ pub(crate) enum FileFormat {
     Unavailable,
 }
 
-fn read_up_to(file: &File, bytes: &mut [u8], offset: u64) -> io::Result<usize> {
+pub(crate) fn read_up_to(file: &File, bytes: &mut [u8], offset: u64) -> io::Result<usize> {
     let mut total = 0;
     while total < bytes.len() {
         match file.read_at(&mut bytes[total..], offset + total as u64) {

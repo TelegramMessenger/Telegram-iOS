@@ -7,6 +7,7 @@ mod lists;
 mod media;
 mod queries;
 mod storage;
+mod sweep;
 
 use std::cell::RefCell;
 use std::io::{self, BufRead, Write};
@@ -216,11 +217,16 @@ impl Probe {
             "content" => Ok(content::run(&self.directory, op)),
             "leasenext" => Ok(content::lease_race(&self.directory, op)),
             "medialast" if op[1] == "truncate" => Ok(content::failed_export(&self.directory, op)),
+            "medialast" if op[1] == "expired" => Ok(sweep::dropped_key(&self.directory, op)),
+            "protected" if op[1] == "content-recovery" => Ok(sweep::recovery(&self.directory)),
             "protected" if op[1] == "leases" => Ok(content::recreated_leases(&self.directory)),
             "mediagaps" if op[1] == "cursor" => Ok(content::cursor(&self.directory, op)),
             "mediaaudit" if op[1] == "copy" => Ok(content::temporary_copy(&self.directory, op)),
             "files" => Ok(files::run(&self.directory, op)),
             "fileaudit" if op[1] == "stats" => Ok(files::stats(&self.directory)),
+            "fileaudit" if op[1] == "access" => Ok(sweep::access()),
+            "fileaudit" if op[1] == "journal" => Ok(sweep::launches(&self.directory)),
+            "purge" => Ok(sweep::run(&self.directory, op)),
             "p2mediab" if ["scan_", "cleanup_"].iter().any(|prefix| text(&op[1]).starts_with(prefix)) => {
                 Ok(files::cleanup(&self.directory, text(&op[1])))
             }
