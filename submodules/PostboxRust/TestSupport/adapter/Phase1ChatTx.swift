@@ -387,7 +387,7 @@ func phase1ChatTxProbe(_ op: [Any]) -> [Any] {
             return tx.getMessageGroup(danglingId) == nil
         })
         let messageAtIdIsNil = first(box.messageAtId(danglingId)) == nil
-        let clearedOk: Bool = first(box.transaction { tx -> Bool in
+        let remaining: [Int] = first(box.transaction { tx -> [Int] in
             let db = tx.postboxImpl!
             db.messageHistoryIndexTable.valueBox.remove(
                 db.messageHistoryIndexTable.table,
@@ -399,10 +399,12 @@ func phase1ChatTxProbe(_ op: [Any]) -> [Any] {
             let rawKey = p1MessageHistoryKey(phantomIndex, extraByte: 1)
             db.messageHistoryTable.valueBox.set(db.messageHistoryTable.table, key: rawKey, value: MemoryBuffer())
             tx.clearHistory(holePeer, threadId: nil, minTimestamp: 400, maxTimestamp: 600, namespaces: .all, forEachMedia: nil)
+            func size() -> Int { db.messageHistoryTable.valueBox.get(db.messageHistoryTable.table, key: rawKey)?.length ?? -1 }
+            let afterClear = size()
             db.messageHistoryTable.valueBox.remove(db.messageHistoryTable.table, key: rawKey, secure: false)
-            return true
+            return [afterClear, size()]
         })
-        return [groupIsNil, messageAtIdIsNil, clearedOk]
+        return [groupIsNil, messageAtIdIsNil, remaining]
 
     default:
         fatalError("unknown phase1ChatTxProbe: \(op)")

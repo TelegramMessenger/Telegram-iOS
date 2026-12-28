@@ -1,0 +1,41 @@
+Superseded run, before the pending notice guard and all-step rollback case
+conformance exit 1
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 6632 filtered out; finished in 301.23s
+test phase1_media::encryption_migration_handles_cross_device_rename_suspension_and_secondary_link_failure ... FAILED
+$work/swift/debug/PostboxProbe signal: 5 (SIGTRAP) at batch starting {"case":"P1M07","expect":{"events":[],"reads":[false,false,1,0,1],"status":"ok"},"op":["p1media","migration_edge_cases"],"step":1,"version":1}
+test result: FAILED. 6631 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 323.65s
+guards exit 0
+test result: ok. 212 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.13s
+regressions exit 0
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
+traces exit 1
+Corpus changed. Inspect the following tests before accepting changes: ['recovery_boundaries.each_in_place_upgrade_preserves_the_prior_schema_when_closed_before_commit']
+PostboxProbe/Phase1Media.swift:411: Fatal error: migration2 timeout
+
+Seed generator and build integration failures, excluded from evidence
+pilot
+test d08 ... FAILED
+test d10 ... FAILED
+test d14 ... FAILED
+test result: FAILED. 12 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.41s
+wave1
+test d11 ... FAILED
+test d03 ... FAILED
+test d05 ... FAILED
+test d06 ... FAILED
+test d09 ... FAILED
+test d01 ... FAILED
+test d12 ... FAILED
+test d04 ... FAILED
+test d07 ... FAILED
+test d02 ... FAILED
+test d13 ... FAILED
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+test result: FAILED. 1 passed; 11 failed; 0 ignored; 0 measured; 3 filtered out; finished in 194.92s
+wave2
+test d10 ... FAILED
+test d14 ... FAILED
+test d08 ... FAILED
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 12 filtered out; finished in 94.84s
+D11 failed to spawn during relinking. No seed receipt was produced for its spawn error.
+See seed-failures.json for retained prefixes and all 13 signal 9 exit records.

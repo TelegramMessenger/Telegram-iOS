@@ -1,6 +1,38 @@
 // Phase 1 D02 Storage & recovery conformance tests
 use super::*;
 
+fn p1storage_observe(
+    id: &str,
+    operation: &str,
+    reads: Value,
+    normalize: impl Fn(&[Value]) -> Value,
+) {
+    let mut rows = vec![];
+    push(
+        &mut rows,
+        id,
+        json!(["p1storage", operation]),
+        reads,
+        json!([]),
+    );
+    export_rows(&rows);
+    let want = expected(&rows);
+    for exe in backend_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("db")).unwrap();
+        let mut replies = run_batch(&exe, dir.path(), &rows);
+        let observed = replies[0]["reads"]
+            .as_array()
+            .expect("raw storage observations");
+        replies[0]["reads"] = normalize(observed);
+        compare(&want, &replies).unwrap_or_else(|error| panic!("{exe}: {error}"));
+    }
+}
+
+fn unavailable(code: u32) -> String {
+    format!("Database unavailable (sqlite result {code}), files left untouched")
+}
+
 #[test]
 fn mapped_file_raw_read_and_write() {
     let mut rows = vec![];
@@ -34,15 +66,16 @@ fn coding_parse_data_raw_empty_data() {
 
 #[test]
 fn sqlite_non_utf8_error_messages() {
-    let mut rows = vec![];
-    push(
-        &mut rows,
+    p1storage_observe(
         "P1-D02-non-utf8-errors",
-        json!(["p1storage", "non-utf8-errors"]),
+        "non-utf8-errors",
         json!([true, true, false, 19]),
-        json!([]),
+        |reads| {
+            assert_eq!(reads.len(), 4);
+            assert_eq!(reads[0], 1, "expected SQLITE_ERROR for the select");
+            json!([true, reads[1].is_null(), reads[2], reads[3]])
+        },
     );
-    check(rows);
 }
 
 #[test]
@@ -65,7 +98,12 @@ fn open_probe_unavailable_and_cantopen() {
         &mut rows,
         "P1-D02-open-probe-unavailable",
         json!(["p1storage", "open-probe-unavailable"]),
-        json!([true, true, true, true]),
+        json!([
+            [false, [unavailable(14)]],
+            [false, true, [unavailable(5)]],
+            [false, true, [unavailable(14)]],
+            [false, true, [unavailable(14)]]
+        ]),
         json!([]),
     );
     check(rows);
@@ -78,7 +116,11 @@ fn open_fresh_encryption_recovery() {
         &mut rows,
         "P1-D02-open-fresh-recovery",
         json!(["p1storage", "open-fresh-recovery"]),
-        json!([true, true, true]),
+        json!([
+            [false, true, [unavailable(14)]],
+            [false, true, ["Encryption setup failed"]],
+            [true, true, ["Encryption setup failed"]]
+        ]),
         json!([]),
     );
     check(rows);
@@ -91,7 +133,18 @@ fn open_probe_trystep_failures() {
         &mut rows,
         "P1-D02-open-trystep-failures",
         json!(["p1storage", "open-trystep-failures"]),
-        json!([true, true]),
+        json!([
+            [false, true, ["probeEncryption: tryStep result is 11"]],
+            [
+                false,
+                true,
+                [
+                    "probeEncryption: tryStep result is 5",
+                    "probeEncryption: database locked by another connection (5), retrying once",
+                    "probeEncryption: tryStep result is 5"
+                ]
+            ]
+        ]),
         json!([]),
     );
     check(rows);
@@ -99,15 +152,20 @@ fn open_probe_trystep_failures() {
 
 #[test]
 fn sqlite_open_nil_pagesize_and_close_skip() {
-    let mut rows = vec![];
-    push(
-        &mut rows,
+    p1storage_observe(
         "P1-D02-auto-ext-edge",
-        json!(["p1storage", "auto-ext-edge"]),
+        "auto-ext-edge",
         json!([0, true]),
-        json!([]),
+        |reads| {
+            assert_eq!(reads.len(), 3);
+            assert_eq!(reads[1], true, "expected the database to reopen");
+            assert_eq!(
+                reads[2],
+                "Reencryption skipped: the connection could not be closed"
+            );
+            json!([reads[0], true])
+        },
     );
-    check(rows);
 }
 
 #[test]
@@ -117,7 +175,7 @@ fn probe_encryption_slow_warning() {
         &mut rows,
         "P1-D02-slow-probe-warning",
         json!(["p1storage", "slow-probe-warning"]),
-        json!([true, true]),
+        json!([true, ["probeEncryption: still waiting after 15 s"]]),
         json!([]),
     );
     check(rows);

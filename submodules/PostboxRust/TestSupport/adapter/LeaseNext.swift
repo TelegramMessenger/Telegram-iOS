@@ -23,7 +23,8 @@ func leasenextProbe(_ op: [Any]) -> [Any] {
         Thread.sleep(forTimeInterval: 0.35)
         let retained = files.contents(atPath: second.path).map(hex)
         second.release()
-        return [observer == nil, first.path != second.path, files.contents(atPath: first.path).map(hex) as Any,
+        let paths = [first.path, second.path].map { $0.replacingOccurrences(of: root + "/", with: "", options: .anchored).components(separatedBy: "/") }
+        return [observer == nil, paths, files.contents(atPath: first.path).map(hex) as Any,
             retained as Any, files.contents(atPath: second.path).map(hex) as Any, files.contents(atPath: source).map(hex) as Any]
     }
     let store = MediaBoxPlaintextLeaseStore(rootPath: root + "/leases")

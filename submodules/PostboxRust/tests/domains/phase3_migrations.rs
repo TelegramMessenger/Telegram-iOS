@@ -1809,7 +1809,18 @@ fn p3mig_busy_exclusive_lock_blocks_temporary_open_and_subsequent_owner_migrates
         ]),
         json!([]),
     );
-    check(rows);
+    super::phase3_storage_format::check_observed(rows, |reads| {
+        let busy = reads[0].as_array().unwrap();
+        assert_eq!(busy.len(), 4);
+        let mut normalized = reads.to_vec();
+        normalized[0] = json!([
+            busy[0] == json!([true, true, true]),
+            busy[1],
+            busy[2],
+            busy[3] == json!([true, true])
+        ]);
+        json!(normalized)
+    });
 }
 
 #[test]

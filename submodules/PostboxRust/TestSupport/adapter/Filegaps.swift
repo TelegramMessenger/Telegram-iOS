@@ -320,14 +320,14 @@ private func fileGapBatches(root: String) -> [Any] {
     let outside = root + "/outside"
     try! fm.linkItem(atPath: path, toPath: outside)
     func stopped(batchSize: Int) -> [Any] {
-        var callbacks = 0
+        var batches: [[[Any]]] = []
         var unchanged = 0
         let scanResult = MediaBox.scanMigrationGroups(directory: scan, changedSince: nil, unchanged: &unchanged,
             environment: MediaBoxEncryptionMigrationEnvironment(), batchSize: batchSize) { batch in
-            callbacks += batch.count
+            batches.append(batch.map { [$0.primaryName, $0.names, $0.size] as [Any] })
             return false
         }
-        return [scanResult == .stopped, callbacks, unchanged]
+        return [String(describing: scanResult), batches, unchanged]
     }
     let fullBatch = stopped(batchSize: 1)
     let tailBatch = stopped(batchSize: 2)

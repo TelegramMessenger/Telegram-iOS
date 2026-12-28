@@ -44,6 +44,13 @@ MEMBER_DECL_RE = re.compile(
 )
 TYPE_KINDS = {"struct", "class", "enum", "protocol", "actor", "extension", "typealias"}
 EXEC_KINDS = {"func", "init", "subscript"}
+NO_OP_CASES = {
+    ("Sources/Table.swift", 14, "Table.clearMemoryCache"): "noop_invariants.base_cache_clear_preserves_entries_and_silence",
+    ("Sources/Table.swift", 17, "Table.ageMemoryCache"): "noop_invariants.base_cache_age_preserves_entries_and_silence",
+    ("Sources/Table.swift", 28, "Table.beforeCommit"): "noop_invariants.base_before_commit_preserves_entries_and_silence",
+    ("Sources/SqliteValueBox.swift", 750, "SqliteValueBox.beginStats"): "noop_invariants.begin_statistics_preserves_entries_and_silence",
+    ("Sources/SqliteValueBox.swift", 753, "SqliteValueBox.endStats"): "noop_invariants.end_statistics_preserves_entries_and_silence",
+}
 
 
 def strip_comments_and_strings(text: str) -> str:
@@ -154,6 +161,7 @@ def find_decl_end_line(clean_lines: list[str], start_idx: int) -> tuple[int, boo
 def parse_swift_public_decls(rel_path: str, raw_text: str) -> list[dict]:
     clean = strip_comments_and_strings(raw_text)
     clean_lines = clean.splitlines()
+    raw_lines = raw_text.splitlines()
     decls: list[dict] = []
     # Stack entries: (target_depth_inside_scope, kind, name, is_public_ext, is_protocol)
     scopes: list[tuple[int, str, str, bool, bool]] = []
@@ -198,6 +206,11 @@ def parse_swift_public_decls(rel_path: str, raw_text: str) -> list[dict]:
             is_executable = (
                 matched_kind in EXEC_KINDS or is_computed_var
             ) and not in_proto
+            has_empty_body = False
+            if is_executable and has_body:
+                signature = "\n".join(clean_lines[idx:end_line])
+                original = "\n".join(raw_lines[idx:end_line])
+                has_empty_body = bool(re.fullmatch(r"\s*}\s*", original[signature.index("{") + 1:]))
 
             decls.append(
                 {
@@ -208,6 +221,7 @@ def parse_swift_public_decls(rel_path: str, raw_text: str) -> list[dict]:
                     "symbol": symbol,
                     "leaf": name,
                     "is_executable": is_executable,
+                    "has_empty_body": has_empty_body,
                 }
             )
 
@@ -247,7 +261,10 @@ def parse_swift_public_decls(rel_path: str, raw_text: str) -> list[dict]:
 
 
 def checked_evidence(declarations, cases, links, *, require_review=False):
-    executable = {(r["file"], r["line"], r["symbol"]) for r in declarations if r["is_executable"]}
+    executable = {
+        (r["file"], r["line"], r["symbol"]): r for r in declarations if r["is_executable"]
+    }
+    invariant_cases = set(NO_OP_CASES.values())
     reviewed = set()
     evidence = {}
     for row in links:
@@ -257,7 +274,20 @@ def checked_evidence(declarations, cases, links, *, require_review=False):
         reviewed.add(key)
         if not (row.get("observation") or "").strip():
             raise ValueError(f"Missing observation or blocker: {key}")
-        case = row["rust_case"]
+        direct_case = row["rust_case"]
+        invariant_case = row.get("invariant_case", "")
+        allowed_invariant = NO_OP_CASES.get(key)
+        declaration = executable[key]
+        empty_function = declaration.get("kind") == "func" and declaration.get("has_empty_body")
+        if direct_case and (allowed_invariant or empty_function or direct_case in invariant_cases):
+            raise ValueError(f"No-op invariant cannot supply direct evidence: {key}")
+        if invariant_case and (
+            direct_case
+            or invariant_case != allowed_invariant
+            or not declaration["has_empty_body"]
+        ):
+            raise ValueError(f"Invalid no-op invariant evidence: {key}")
+        case = direct_case or invariant_case
         if case == "":
             continue
         module, _, name = case.rpartition(".")
@@ -268,9 +298,10 @@ def checked_evidence(declarations, cases, links, *, require_review=False):
             rf"#\[test\]\s*fn\s+{re.escape(name)}\s*\(", (SUITE_ROOT / source).read_text()
         ):
             raise ValueError(f"Missing Rust test: {case}")
-        evidence[key] = f"{source}::{name}"
-    if require_review and executable != reviewed:
-        raise ValueError(f"Missing declaration reviews: {sorted(executable - reviewed)}")
+        status = "observable-no-op" if invariant_case else "mapped"
+        evidence[key] = status, f"{source}::{name}"
+    if require_review and executable.keys() != reviewed:
+        raise ValueError(f"Missing declaration reviews: {sorted(executable.keys() - reviewed)}")
     return evidence
 
 
@@ -292,17 +323,17 @@ def classify_declarations() -> list[dict]:
     rows = []
     for d in declarations:
         key = d["file"], d["line"], d["symbol"]
-        status = "type-only"
-        if d["is_executable"]:
-            status = "mapped" if key in evidence else "unverified"
+        default_status = "unverified" if d["is_executable"] else "type-only"
+        status, test = evidence.get(key, (default_status, ""))
         rows.append(dict(domain=sources[d["file"]], file=d["file"], line=str(d["line"]),
                          kind=d["kind"], symbol=d["symbol"], status=status,
-                         covering_test=evidence.get(key, "")))
+                         covering_test=test if status == "mapped" else "",
+                         invariant_test=test if status == "observable-no-op" else ""))
     return rows
 
 
 def write_csv(rows: list[dict], path: Path) -> None:
-    fields = ["domain", "file", "line", "kind", "symbol", "status", "covering_test"]
+    fields = ["domain", "file", "line", "kind", "symbol", "status", "covering_test", "invariant_test"]
     with path.open("w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
         writer.writeheader()
@@ -316,21 +347,47 @@ def write_report(rows: list[dict], path: Path) -> None:
         "",
         "[Declaration inventory](../resources/public_api.csv) · [Reviewed links](../resources/api_evidence.csv) · [Case counters](api-profiles.csv) · [Execution](STATUS.md)",
         "",
-        "Every executable declaration has a review. A blank case records a specific gap.",
-        "Mapped rows identify the overload, a Rust case and the observation under review.",
-        "The verifier checks the test declaration and behavior catalog. These links do not prove every",
-        "input, execution or assertion. Unverified declarations may have incidental coverage.",
-        "The inventory uses a Swift source scanner. It does not resolve conditional compilation or types.",
+        "Each executable declaration is keyed by source file, line, and symbol. Mapped rows",
+        "cite a Rust assertion about the declaration’s result or effect. A blank pair of case",
+        "fields records an evidence gap. The verifier checks the ledger against the Swift",
+        "source inventory, Rust test declarations, and behavior catalog. Per-case source",
+        "counters provide a separate execution check. The source scanner leaves overload type",
+        "resolution and conditional compilation to review.",
         "",
-        "| Domain | Executable | Named case | Unverified | Declaration only |",
-        "|---|---:|---:|---:|---:|",
+        "The audit reconciled all 1,132 declaration reviews with the source inventory",
+        "and the 1,127 archived profile links. The archived run recorded 1,098 declaration",
+        "counters and 29 body or accessor counters across 302 Rust tests. Two ledger",
+        "decisions changed after tracing the Swift observations into Rust expectations.",
+        "",
+        "- `NoticeTable.clearMemoryCache` has a clean-cache conformance assertion and a",
+        "  [paired Debug guard](../tests/guards/current_bugs.rs). The guard requires the",
+        "  clean reply followed by the exact assertion when the pending key is retained.",
+        "- `SimpleDictionary.init(_:)` now cites the peer-map equality test. The original",
+        "  test expects unequal results for every map-backed instance, which also holds",
+        "  if initialization drops the input. The peer-map case observes matching and",
+        "  differing maps. See the current profile ledger for execution.",
+        "",
+        "Five empty hooks have observable no-op contracts. Their Rust fixtures check exact",
+        "table metadata, row bytes and counts around the call, silence during the call, and",
+        "committed values after restart. The strict gate accepts only the designated invariant",
+        "for each of these declarations while its body is empty. Each uses `invariant_case`",
+        "in the ledger and `invariant_test` in the inventory. The `rust_case` and",
+        "`covering_test` fields stay empty, so these contracts confer zero execution credit.",
+        "Omitting an empty hook can yield the same observations. The synthetic controls",
+        "check that the comparator rejects changed observations.",
+        "",
+        "| Domain | Executable | Direct mappings | Observable no-ops | Unverified | Declaration only |",
+        "|---|---:|---:|---:|---:|---:|",
     ]
     totals = Counter()
     for domain, label in DOMAIN_NAMES.items():
-        mapped, missing, types = (counts[domain, status] for status in ("mapped", "unverified", "type-only"))
-        totals.update(mapped=mapped, missing=missing, types=types)
-        lines.append(f"| {domain} {label} | {mapped + missing} | {mapped} | {missing} | {types} |")
-    lines.append(f"| Total | {totals['mapped'] + totals['missing']} | {totals['mapped']} | {totals['missing']} | {totals['types']} |")
+        mapped, invariants, missing, types = (
+            counts[domain, status] for status in ("mapped", "observable-no-op", "unverified", "type-only")
+        )
+        executable = mapped + invariants + missing
+        totals.update(executable=executable, mapped=mapped, invariants=invariants, missing=missing, types=types)
+        lines.append(f"| {domain} {label} | {executable} | {mapped} | {invariants} | {missing} | {types} |")
+    lines.append(f"| Total | {totals['executable']} | {totals['mapped']} | {totals['invariants']} | {totals['missing']} | {totals['types']} |")
     path.write_text("\n".join(lines) + "\n")
 
 
@@ -348,7 +405,9 @@ def main() -> None:
             sys.exit("Stale API inventory or unsupported evidence. Review before running --generate.")
     write_report(rows, SUITE_ROOT / "reports/public-api.md")
     counts = Counter(r["status"] for r in rows)
-    print(f"{len(rows)} declarations, {counts['mapped']} named mappings, {counts['type-only']} type-only, {counts['unverified']} unverified")
+    print(f"{len(rows)} declarations, {counts['mapped']} direct mappings, "
+          f"{counts['observable-no-op']} observable no-ops, {counts['type-only']} type-only, "
+          f"{counts['unverified']} unverified")
     if args.strict and counts["unverified"]:
         sys.exit("Incomplete public API evidence")
 

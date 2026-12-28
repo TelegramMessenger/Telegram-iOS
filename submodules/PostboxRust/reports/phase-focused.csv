@@ -1,0 +1,27 @@
+pid,relative_ns,event
+19795,0,begin P1M07 1
+19795,275103334,P1M07 setup representations=1000
+19795,275132667,P1M07 migration1 submit
+19795,275178459,P1M07 migration1 wait entry
+19795,293625834,P1M07 migration1 willCommit start res:0
+19795,293675625,P1M07 migration1 willCommit end
+19795,294770709,P1M07 migration1 signal encrypted=0 deferred=1 failed=0
+19795,294797250,P1M07 migration1 wait success
+19795,335369250,P1M07 setup aliases=120 blockedIndex=63
+19795,335400542,P1M07 migration2 submit
+19795,335433792,P1M07 migration2 wait entry
+19795,337870292,P1M07 migration2 willCommit start res
+19795,338002334,P1M07 migration2 willCommit end
+19795,491226875,P1M07 migration2 signal encrypted=1 deferred=0 failed=0
+19795,491263000,P1M07 migration2 wait success
+19795,493364792,observed
+20989,0,begin P2C-PITR-06 69
+20989,1507334,P2C-PITR-06 removeIn threadOwn batch 0..<464 of 464 subscribe
+20989,1523584,P2C-PITR-06 removeIn threadOwn batch 0..<464 of 464 wait entry (30s)
+20989,1570209,P2C-PITR-06 removeIn threadOwn batch 0..<464 of 464 transaction callback start
+20989,1765531459,P2C-PITR-06 removeIn threadOwn batch 0..<464 of 464 transaction callback end
+20989,1791289834,P2C-PITR-06 removeIn threadOwn batch 0..<464 of 464 result callback start
+20989,1791330250,P2C-PITR-06 removeIn threadOwn batch 0..<464 of 464 signaling completion semaphore
+20989,1791337417,P2C-PITR-06 removeIn threadOwn batch 0..<464 of 464 result callback end
+20989,1791348042,P2C-PITR-06 removeIn threadOwn batch 0..<464 of 464 wait success
+20989,1798851292,observed

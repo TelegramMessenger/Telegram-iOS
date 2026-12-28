@@ -86,11 +86,11 @@ private func auditRefresh() -> [Any] {
         let postbox = tx.postboxImpl!
         let firstRefresh = views.map { $0.refreshDueToExternalTransaction(postbox: postbox) }
         let secondRefresh = views.map { $0.refreshDueToExternalTransaction(postbox: postbox) }
-        let drafts = views[4].immutableView() as! AllTypingDraftsView
+        let draftKeys = (views[4].immutableView() as! AllTypingDraftsView).keys.map { [$0.peerId.toInt64(), $0.threadId as Any] }
         let associated = views[5].immutableView() as! AssociatedPeerIdsView
         let message = (views[6].immutableView() as! TypingDraftsView).typingDraft!
         let multiple = MutableMultiplePeersView(peerIds: [owner], getPeer: { postbox.peerTable.get($0) }, getPeerPresence: { _ in nil })
-        return [firstRefresh, secondRefresh, drafts.keys.count, drafts.keys.contains(location),
+        return [firstRefresh, secondRefresh, draftKeys,
                 associated.associatedPeerIds[owner]?.map { $0.toInt64() }.sorted() ?? [],
                 [message.text, message.author!.id.toInt64(), auditOptional(message.threadId), message.timestamp] as [Any],
                 multiple.replay(updatedPeers: [:], updatedPeerPresences: [:])]

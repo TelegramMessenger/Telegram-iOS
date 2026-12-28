@@ -44,21 +44,10 @@ private final class P2CCustomTagsAttribute: MessageAttribute {
 
     let names: [String]
 
-    init(names: [String]) {
-        self.names = names
-    }
-
-    init(decoder: PostboxDecoder) {
-        self.names = decoder.decodeStringArrayForKey("t")
-    }
-
-    func encode(_ encoder: PostboxEncoder) {
-        encoder.encodeStringArray(self.names, forKey: "t")
-    }
-
-    static func tag(_ name: String) -> MemoryBuffer {
-        return MemoryBuffer(data: name.data(using: .utf8)!)
-    }
+    init(names: [String]) { self.names = names }
+    init(decoder: PostboxDecoder) { names = decoder.decodeStringArrayForKey("t") }
+    func encode(_ encoder: PostboxEncoder) { encoder.encodeStringArray(names, forKey: "t") }
+    static func tag(_ name: String) -> MemoryBuffer { MemoryBuffer(data: Data(name.utf8)) }
 }
 
 private let p2cNamespace: MessageId.Namespace = 0
@@ -81,19 +70,9 @@ private func p2cStoreMessage(
     customTags: [String] = []
 ) -> StoreMessage {
     return StoreMessage(
-        id: id,
-        customStableId: nil,
-        globallyUniqueId: nil,
-        groupingKey: nil,
-        threadId: threadId,
-        timestamp: timestamp,
-        flags: flags,
-        tags: tags,
-        globalTags: globalTags,
-        localTags: [],
-        forwardInfo: nil,
-        authorId: nil,
-        text: text,
+        id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil,
+        threadId: threadId, timestamp: timestamp, flags: flags, tags: tags, globalTags: globalTags,
+        localTags: [], forwardInfo: nil, authorId: nil, text: text,
         attributes: customTags.isEmpty ? [] : [P2CCustomTagsAttribute(names: customTags)],
         media: media
     )
@@ -277,16 +256,31 @@ private final class P2CPostboxFixture {
     }
 
     @discardableResult
-    func transaction<T>(_ f: @escaping (Transaction) -> T) -> T {
+    func transaction<T>(trace: String? = nil, _ f: @escaping (Transaction) -> T) -> T {
         let semaphore = DispatchSemaphore(value: 0)
         var result: T?
-        let disposable = self.postbox.transaction(f).start(next: { value in
+        let body = trace.map { trace in
+            { (tx: Transaction) -> T in
+                phaseTrace("\(trace) transaction callback start")
+                defer { phaseTrace("\(trace) transaction callback end") }
+                return f(tx)
+            }
+        } ?? f
+        if let trace { phaseTrace("\(trace) subscribe") }
+        let disposable = self.postbox.transaction(body).start(next: { value in
+            if let trace { phaseTrace("\(trace) result callback start") }
             result = value
+            if let trace { phaseTrace("\(trace) signaling completion semaphore") }
             semaphore.signal()
+            if let trace { phaseTrace("\(trace) result callback end") }
         })
-        if semaphore.wait(timeout: .now() + 30.0) == .timedOut {
+        let deadline = DispatchTime.now() + 30.0
+        if let trace { phaseTrace("\(trace) wait entry (30s)") }
+        if semaphore.wait(timeout: deadline) == .timedOut {
+            if let trace { phaseTrace("\(trace) wait timeout") }
             fatalError("p2c transaction timed out")
         }
+        if let trace { phaseTrace("\(trace) wait success") }
         disposable.dispose()
         return result!
     }
@@ -711,19 +705,18 @@ private enum P2CIndexMoves {
             f.transaction { tx -> Void in
                 tx.addHole(peerId: peer, threadId: nil, namespace: p2cNamespace, space: .everywhere, range: 25 ... 30)
             }
-            let preThreadNonEmpty = !threadHoles(f, 5).intersection(IndexSet(integersIn: 11 ... 14)).isEmpty
+            let threadBefore = threadHoles(f, 5)
             let customBefore = customHoles(f, "a")
-            let preCustomNonEmpty = !customBefore.intersection(IndexSet(integersIn: 11 ... 14)).isEmpty
             f.transaction { tx -> Void in
                 tx.clearHistoryToTop(peer, namespace: p2cNamespace, top: 20, forEachMedia: nil)
             }
             return [
-                preThreadNonEmpty,
-                preCustomNonEmpty,
+                P2CTrustedRows.rangesJson(threadBefore),
+                P2CTrustedRows.rangesJson(customBefore),
                 p2cFormatIndexSet(holes(f)),
                 p2cFormatIndexSet(holes(f, .tag(media))),
                 p2cFormatIndexSet(threadHoles(f, 5).intersection(IndexSet(integersIn: 1 ... 20))),
-                customHoles(f, "a") == customBefore,
+                P2CTrustedRows.rangesJson(customHoles(f, "a")),
                 anchor(f),
                 isStored(f, 15),
                 isStored(f, 20)
@@ -824,7 +817,6 @@ private enum P2CProvedIndex {
     static let peerA = p2cPeerId(1)
     static let peerB = p2cPeerId(2)
     static let peerC = p2cPeerId(3)
-    static let storeRules: Set<PostboxIndexRule> = [.random, .inOrder, .upper, .fill]
 
     struct Chat {
         let peerId: PeerId
@@ -834,35 +826,30 @@ private enum P2CProvedIndex {
 
     typealias Step = (Transaction) -> Void
 
-    struct Decision {
-        let rule: PostboxIndexRule
-        let peerId: PeerId
-        let namespace: MessageId.Namespace
-        let read: PostboxIndexView
-        let prims: [SyncIndexPrim]
-
-        var described: [String] { prims.map(p2cDescribePrim) }
-
-        var view: SyncIndexStoreView {
-            switch read {
-            case let .store(v): return v
-            case let .fill(r): return SyncIndexStoreView(anchor: r.anchor, newest: r.newest, lowestAboveAnchor: r.lowestAboveAnchor, lowestAboveBatch: nil, threads: [], items: r.items)
-            default: return SyncIndexStoreView(anchor: nil, newest: nil, lowestAboveAnchor: nil, lowestAboveBatch: nil, threads: [], items: [])
-            }
+    final class Decisions {
+        private let lock = NSLock()
+        private var recorded: [PostboxIndexDecision] = []
+        func record(_ decision: PostboxIndexDecision) {
+            lock.lock(); recorded.append(decision); lock.unlock()
+        }
+        var all: [PostboxIndexDecision] {
+            lock.lock(); defer { lock.unlock() }; return recorded
         }
     }
 
-    final class Decisions {
-        private let lock = NSLock()
-        private var recorded: [Decision] = []
-        func record(_ d: PostboxIndexDecision) {
-            lock.lock()
-            recorded.append(Decision(rule: d.rule, peerId: d.peerId, namespace: d.namespace, read: d.view, prims: d.prims))
-            lock.unlock()
+    static func decisionJson(_ decision: PostboxIndexDecision) -> [Any] {
+        let read: [Any]
+        switch decision.view {
+        case let .store(v): read = ["store", P2CTrustedRows.storeJson(v)]
+        case let .fill(v): read = ["fill", P2CTrustedRows.fillJson(v)]
+        case let .anchor(v): read = ["anchor", P2CTrustedRows.anchorJson(v)]
+        case let .mark(v): read = ["mark", P2CTrustedRows.markJson(v)]
+        case let .start(v): read = ["start", v.spaces.map(P2CTrustedRows.spaceJson)]
+        case let .clear(v): read = ["clear", P2CTrustedRows.clearJson(v)]
+        case let .space(v): read = ["space", P2CTrustedRows.spaceJson(v)]
+        case let .threads(v): read = ["threads", P2CTrustedRows.threadsJson(v)]
         }
-        var all: [Decision] {
-            lock.lock(); defer { lock.unlock() }; return recorded
-        }
+        return ["\(decision.rule)", decision.peerId.id._internalGetInt64Value(), decision.namespace, read, decision.prims.map(p2cDescribePrim)]
     }
 
     final class Report {
@@ -993,12 +980,12 @@ private enum P2CProvedIndex {
         return f.transaction { tx in text(tx, chats: chats) }
     }
 
-    static func compareBothRules(seed: SeedConfiguration = seed(), chats: [Chat], steps: [Step], of rules: Set<PostboxIndexRule> = storeRules) -> (equal: Bool, swiftAsked: Int, decisions: [Decision], text: String) {
+    static func compareBothRules(seed: SeedConfiguration = seed(), chats: [Chat], steps: [Step]) -> [Any] {
         let swiftD = Decisions()
         let leanD = Decisions()
         let swiftText = run(.swift, seed: seed, chats: chats, steps: steps, observer: swiftD.record)
         let leanText = run(.lean, seed: seed, chats: chats, steps: steps, observer: leanD.record)
-        return (swiftText == leanText, swiftD.all.count, leanD.all.filter { rules.contains($0.rule) }, leanText)
+        return [swiftText, leanText, swiftD.all.map(decisionJson), leanD.all.map(decisionJson)]
     }
 
     static func everyRuleScenario() -> (seed: SeedConfiguration, chats: [Chat], steps: [Step]) {
@@ -1044,12 +1031,11 @@ private enum P2CProvedIndex {
         return (cfg, [Chat(peerId: a, threads: [1]), Chat(peerId: b), Chat(peerId: c)], steps)
     }
 
-    final class DecisionCount {
+    final class RuleRecorder {
         private let lock = NSLock()
-        private var counts: [PostboxIndexRule: Int] = [:]
-        func add(_ rule: PostboxIndexRule) { lock.lock(); counts[rule, default: 0] += 1; lock.unlock() }
-        func value(_ rule: PostboxIndexRule) -> Int { lock.lock(); defer { lock.unlock() }; return counts[rule] ?? 0 }
-        var total: Int { lock.lock(); defer { lock.unlock() }; return counts.values.reduce(0, +) }
+        private var recorded: [String] = []
+        func add(_ rule: PostboxIndexRule) { lock.lock(); recorded.append("\(rule)"); lock.unlock() }
+        var all: [String] { lock.lock(); defer { lock.unlock() }; return recorded }
     }
 
     static func benchmarkSeed() -> SeedConfiguration {
@@ -1110,22 +1096,13 @@ private enum P2CProvedIndex {
         switch name {
         case "sbs-checked-every-rule":
             let (cfg, chats, steps) = everyRuleScenario()
-            let lock = NSLock()
-            var leanRules: [String] = []
-            let _ = run(.lean, seed: cfg, chats: chats, steps: steps, observer: { d in
-                lock.lock(); leanRules.append("\(d.rule)"); lock.unlock()
-            })
+            let lean = Decisions()
+            let leanText = run(.lean, seed: cfg, chats: chats, steps: steps, observer: lean.record)
             let swiftText = run(.swift, seed: cfg, chats: chats, steps: steps)
             let report = Report()
-            let checkedText = run(.checked, seed: cfg, chats: chats, steps: steps, hooks: report.hooks())
-            let checkedRules = report.checked.map { "\($0)" }
-            return [
-                report.failures.count,
-                checkedRules == leanRules,
-                Set(report.checked) == Set(PostboxIndexRule.allCases),
-                checkedRules.count,
-                checkedText == swiftText
-            ]
+            let checked = Decisions()
+            let checkedText = run(.checked, seed: cfg, chats: chats, steps: steps, hooks: report.hooks(), observer: checked.record)
+            return [report.failures, report.checked.map { "\($0)" }, swiftText, checkedText, checked.all.map(decisionJson), leanText, lean.all.map(decisionJson)]
         case "sbs-checked-seeds-fresh-space-once":
             let chats = [Chat(peerId: peerA, threads: [1])]
             let steps: [Step] = [
@@ -1135,14 +1112,9 @@ private enum P2CProvedIndex {
             let cfg = seed()
             let swiftText = run(.swift, seed: cfg, chats: chats, steps: steps)
             let report = Report()
-            let checkedText = run(.checked, seed: cfg, chats: chats, steps: steps, hooks: report.hooks())
-            return [
-                report.failures.count,
-                report.checked.contains(.fill),
-                checkedText == swiftText,
-                checkedText.contains("thread 1 own"),
-                !checkedText.contains("t2 unseeded")
-            ]
+            let checked = Decisions()
+            let checkedText = run(.checked, seed: cfg, chats: chats, steps: steps, hooks: report.hooks(), observer: checked.record)
+            return [report.failures, report.checked.map { "\($0)" }, swiftText, checkedText, checked.all.map(decisionJson)]
         case "sbs-checked-repeated-id-two-threads-unchecked":
             let chats = [Chat(peerId: peerA, threads: [7, 8])]
             let steps: [Step] = [
@@ -1158,13 +1130,9 @@ private enum P2CProvedIndex {
             let cfg = seed()
             let swiftText = run(.swift, seed: cfg, chats: chats, steps: steps)
             let report = Report()
-            let checkedText = run(.checked, seed: cfg, chats: chats, steps: steps, hooks: report.hooks())
-            return [
-                report.failures.count,
-                report.checked.contains(.inOrder),
-                report.checked.contains(.random),
-                checkedText == swiftText
-            ]
+            let checked = Decisions()
+            let checkedText = run(.checked, seed: cfg, chats: chats, steps: steps, hooks: report.hooks(), observer: checked.record)
+            return [report.failures, report.checked.map { "\($0)" }, swiftText, checkedText, checked.all.map(decisionJson)]
         case "sbs-checked-only-anchored":
             let report = Report()
             let _ = run(.checked, seed: seed(), chats: [Chat(peerId: peerA)], steps: [
@@ -1231,39 +1199,35 @@ private enum P2CProvedIndex {
                 full2
             ]
         case "pir-view-anchor-after-seed":
-            let r = compareBothRules(seed: seed(initialAnchor: { _ in .id(3) }), chats: [Chat(peerId: peerA)], steps: [
+            return compareBothRules(seed: seed(initialAnchor: { _ in .id(3) }), chats: [Chat(peerId: peerA)], steps: [
                 clean(peerA),
                 store(peerA, [7], .Random)
             ])
-            return [r.equal, r.swiftAsked, r.decisions.count, r.decisions.first?.view.anchor as Any, r.decisions.first?.view.newest as Any, r.decisions.first?.described ?? [], r.text.contains("main [4-6]"), r.text.contains("anchor 3")]
         case "pir-view-newest-before-rows":
-            let r = compareBothRules(chats: [Chat(peerId: peerA)], steps: [
+            return compareBothRules(chats: [Chat(peerId: peerA)], steps: [
                 clean(peerA),
                 store(peerA, Array(1 ... 10), .InOrder),
                 rename(peerA, to: 12),
                 store(peerA, [20], .Random)
             ])
-            return [r.equal, r.swiftAsked, r.decisions.count, r.decisions[1].view.anchor as Any, r.decisions[1].view.newest as Any, r.decisions[1].view.lowestAboveAnchor as Any, r.decisions[1].described, r.text.contains("main [13-19]"), r.text.contains("anchor 12")]
         case "pir-view-lowest-hole-above-anchor":
-            let r = compareBothRules(chats: [Chat(peerId: peerA)], steps: [
+            return compareBothRules(chats: [Chat(peerId: peerA)], steps: [
                 clean(peerA),
                 store(peerA, Array(1 ... 10), .InOrder),
                 rename(peerA, to: 14),
                 addMainHole(peerA, 12 ... 13),
                 store(peerA, [30], .Random)
             ])
-            return [r.equal, r.swiftAsked, r.decisions.count, r.decisions[1].view.anchor as Any, r.decisions[1].view.newest as Any, r.decisions[1].view.lowestAboveAnchor as Any, r.decisions[1].described, r.text.contains("main [12-29]"), r.text.contains("anchor 11")]
         case "pir-view-lowest-hole-above-batch":
-            let r = compareBothRules(chats: [Chat(peerId: peerA)], steps: [
+            return compareBothRules(chats: [Chat(peerId: peerA)], steps: [
                 clean(peerA),
                 store(peerA, Array(1 ... 5), .InOrder),
                 store(peerA, [20], .Random),
                 removeMainHole(peerA, 11 ... 13),
                 store(peerA, Array(6 ... 10), .InOrder)
             ])
-            return [r.equal, r.swiftAsked, r.decisions.count, r.decisions[2].view.anchor as Any, r.decisions[2].view.newest as Any, r.decisions[2].view.lowestAboveAnchor as Any, r.decisions[2].view.lowestAboveBatch as Any, r.decisions[2].described, r.text.contains("main [14-19]"), r.text.contains("anchor 13")]
         case "pir-view-threads-and-marks-without-anchor":
-            let r = compareBothRules(chats: [Chat(peerId: peerA, threads: [7, 9, 11])], steps: [
+            return compareBothRules(chats: [Chat(peerId: peerA, threads: [7, 9, 11])], steps: [
                 clean(peerA),
                 store([message(peerA, 2, thread: 7), message(peerA, 5, tags: tagA, thread: 7)], .Random),
                 seedThreadTag(peerA, 7, tagA),
@@ -1275,89 +1239,56 @@ private enum P2CProvedIndex {
                 clean(peerA, threads: [9]),
                 store([message(peerA, 10, thread: 7), message(peerA, 11), message(peerA, 12, thread: 11)], .InOrder)
             ])
-            return [
-                r.equal,
-                r.swiftAsked,
-                r.decisions.count,
-                r.decisions[0].view.threads.count,
-                r.decisions[0].view.lowestAboveBatch as Any,
-                r.decisions[1].view.anchor as Any,
-                r.decisions[1].view.threads.map { "\($0.thread):\($0.mark)" },
-                Array(r.decisions[1].described.prefix(7)),
-                r.text.contains("thread 7 own [4-9] t2 [1-9]"),
-                r.text.contains("thread 9 own [1-9]")
-            ]
         case "pir-apply-adds-below-message-every-space":
             let tags: MessageTags = [tagA, tagB, tagC]
-            let r = compareBothRules(chats: [Chat(peerId: peerA, threads: [7])], steps: [
+            return compareBothRules(chats: [Chat(peerId: peerA, threads: [7])], steps: [
                 clean(peerA),
                 store(peerA, Array(1 ... 3), .InOrder),
                 seedThreadTag(peerA, 7, tagA),
                 clean(peerA, threads: [7]),
                 store([message(peerA, 9, tags: tags, thread: 7)], .Random)
             ])
-            return [
-                r.equal,
-                r.swiftAsked,
-                r.decisions.count,
-                r.decisions.last!.view.items.map { $0.tags },
-                r.decisions.last!.described,
-                r.text.contains("main [4-8] t2 [4-8] t4 [4-8] t8 []; thread 7 own [4-8] t2 [4-8] t4 unseeded t8 unseeded")
-            ]
         case "pir-apply-add-everywhere-records-addition":
-            let r = compareBothRules(chats: [Chat(peerId: peerA)], steps: [
+            return compareBothRules(chats: [Chat(peerId: peerA)], steps: [
                 clean(peerA),
                 store(peerA, [5, 6], .InOrder)
             ])
-            return [r.equal, r.swiftAsked, r.decisions.count, r.decisions.first?.described.first as Any, r.text.contains("main [1-4] t2 [1-4] t4 [1-4]"), r.text.hasSuffix("hole additions 1")]
         case "pir-apply-removes-over-in-order-batch":
-            let r = compareBothRules(chats: [Chat(peerId: peerA, threads: [7])], steps: [
+            return compareBothRules(chats: [Chat(peerId: peerA, threads: [7])], steps: [
                 clean(peerA),
                 store(peerA, Array(1 ... 3), .InOrder),
                 seedThreadTag(peerA, 7, tagA),
                 store([message(peerA, 10, tags: tagA, thread: 7)], .Random),
                 store((4 ... 10).map { id in id == 6 || id == 10 ? message(peerA, id, tags: tagA, thread: 7) : message(peerA, id) }, .InOrder)
             ])
-            return [
-                r.equal,
-                r.swiftAsked,
-                r.decisions.count,
-                r.decisions.last!.view.items.map { $0.stored },
-                r.decisions.last!.described,
-                r.text.contains("main [] t2 [] t4 [] t8 []; thread 7 own [1-3,11-60,\(p2cTop - 59)-\(p2cTop)] t2 [1-3,11-60,")
-            ]
         case "pir-apply-set-anchor":
-            let r = compareBothRules(chats: [Chat(peerId: peerA)], steps: [
+            return compareBothRules(chats: [Chat(peerId: peerA)], steps: [
                 clean(peerA),
                 store(peerA, Array(1 ... 3), .InOrder),
                 rename(peerA, to: 6),
                 store(peerA, [6], .Random)
             ])
-            return [r.equal, r.swiftAsked, r.decisions.count, r.decisions.last!.view.items.map { $0.stored }, r.decisions.last!.described, r.text.contains("main []"), r.text.contains("anchor 6")]
         case "pir-apply-empty-range-writes-nothing":
-            let r = compareBothRules(chats: [Chat(peerId: peerA, threads: [7]), Chat(peerId: peerB, threads: [8])], steps: [
+            return compareBothRules(chats: [Chat(peerId: peerA, threads: [7]), Chat(peerId: peerB, threads: [8])], steps: [
                 clean(peerA),
                 clean(peerB),
                 store([message(peerA, 1, tags: tagA, thread: 7)], .Random),
                 store([message(peerB, 1), message(peerB, 2, thread: 8)], .InOrder)
             ])
-            return [r.equal, r.swiftAsked, r.decisions.count, r.decisions.first!.described, r.text.contains("thread 7 uninitialized"), r.text.contains("thread 8 uninitialized"), r.text.hasSuffix("hole additions 0")]
         case "pir-every-rule-kind-decided-by-lean":
             let (cfg, chats, steps) = everyRuleScenario()
-            let r = compareBothRules(seed: cfg, chats: chats, steps: steps, of: Set(PostboxIndexRule.allCases))
-            return [r.equal, r.swiftAsked, r.decisions.map { "\($0.rule)" }, Set(r.decisions.map { $0.rule }) == Set(PostboxIndexRule.allCases)]
+            return compareBothRules(seed: cfg, chats: chats, steps: steps)
         case "pir-fill-mark-raise-initializes-thread":
-            let r = compareBothRules(chats: [Chat(peerId: peerA, threads: [2, 3])], steps: [
+            return compareBothRules(chats: [Chat(peerId: peerA, threads: [2, 3])], steps: [
                 clean(peerA),
                 { tx in
                     let _ = tx.raiseMessageHistoryThreadFillMark(peerId: peerA, threadId: 2, namespace: p2cNamespace, closed: IndexSet(integersIn: 5 ... 6), to: 6)
                     let _ = tx.raiseMessageHistoryThreadFillMark(peerId: peerA, threadId: 3, namespace: p2cNamespace, closed: IndexSet(integersIn: 1 ... 6), to: 6)
                 }
-            ], of: [.raiseMark])
-            return [r.equal, r.swiftAsked, r.decisions.map { $0.described }, r.text.contains("thread 2 own [1-60,"), r.text.contains("thread 3 uninitialized")]
+            ])
         case "pir-mixed-batch-decides-per-chat":
             let local = message(peerA, 3, namespace: p2cLocalNamespace)
-            let r = compareBothRules(chats: [Chat(peerId: peerA), Chat(peerId: peerB), Chat(peerId: peerA, namespace: p2cLocalNamespace)], steps: [
+            return compareBothRules(chats: [Chat(peerId: peerA), Chat(peerId: peerB), Chat(peerId: peerA, namespace: p2cLocalNamespace)], steps: [
                 clean(peerA),
                 clean(peerB),
                 store([message(peerA, 5), message(peerB, 4), local, message(peerA, 9)], .Random),
@@ -1365,12 +1296,8 @@ private enum P2CProvedIndex {
                 store([message(peerA, 14), message(peerB, 8), local], .UpperHistoryBlock),
                 store([message(peerA, 12), message(peerB, 6)], .Fill(.everywhere, threadId: nil, range: 6 ... 13))
             ])
-            func groups(_ s: ArraySlice<Decision>) -> [String] {
-                return s.map { "\($0.rule) \($0.peerId.id._internalGetInt64Value())/\($0.namespace): \($0.view.items.map { $0.id })" }.sorted()
-            }
-            return [r.equal, r.swiftAsked, r.decisions.count, groups(r.decisions.prefix(2)), groups(r.decisions.dropFirst(2).prefix(2)), groups(r.decisions.dropFirst(4).prefix(2)), groups(r.decisions.dropFirst(6))]
         case "pir-edge-ids-write-nothing-extra":
-            let r = compareBothRules(chats: [Chat(peerId: peerA)], steps: [
+            return compareBothRules(chats: [Chat(peerId: peerA)], steps: [
                 clean(peerA),
                 store(peerA, Array(1 ... 5), .InOrder),
                 store(peerA, [5], .Random),
@@ -1378,11 +1305,10 @@ private enum P2CProvedIndex {
                 store(peerA, [p2cTop], .Random),
                 store(peerA, [p2cTop], .InOrder)
             ])
-            return [r.equal, r.swiftAsked, r.decisions.map { $0.described }, r.text.contains("stored [1-6,\(p2cTop)] main [] t2 [] t4 [] t8 []"), r.text.contains("anchor \(p2cTop)")]
         case "pir-thread-ids-round-trip":
             let big: Int64 = (1 << 40) + 7
             let newTopic = Message.newTopicThreadId
-            let r = compareBothRules(seed: seed(noThreadHoles: [newTopic]), chats: [Chat(peerId: peerA, threads: [big, newTopic]), Chat(peerId: peerB, threads: [big])], steps: [
+            return compareBothRules(seed: seed(noThreadHoles: [newTopic]), chats: [Chat(peerId: peerA, threads: [big, newTopic]), Chat(peerId: peerB, threads: [big])], steps: [
                 clean(peerA),
                 store(peerA, Array(1 ... 3), .InOrder),
                 { tx in let _ = tx.getHoles(peerId: peerA, threadId: big, namespace: p2cNamespace, space: .everywhere, in: 1 ... 60) },
@@ -1393,35 +1319,24 @@ private enum P2CProvedIndex {
                 clean(peerB, threads: [big]),
                 store(peerB, [10], .InOrder)
             ])
-            return [
-                r.equal,
-                r.swiftAsked,
-                r.decisions.count,
-                r.decisions[1].view.items.map { Int64(bitPattern: $0.thread) },
-                r.decisions[3].view.threads.map { Int64(bitPattern: $0.thread) },
-                r.text.contains("peer 1 ns 0: stored [1-3,9-10] main [4-9] t2 [] t4 [] t8 []; thread \(big) own [4-8]"),
-                r.text.contains("thread \(newTopic) uninitialized"),
-                r.text.contains("peer 2 ns 0: stored [3,10] main [1-9] t2 [1-9] t4 [1-9] t8 []; thread \(big) own [1-9]")
-            ]
         case "pir-newest-highest-id-whatever-date":
-            let r = compareBothRules(chats: [Chat(peerId: peerA)], steps: [
+            return compareBothRules(chats: [Chat(peerId: peerA)], steps: [
                 clean(peerA),
                 store(peerA, Array(1 ... 10), .InOrder),
                 store([message(peerA, 11, timestamp: 5)], .Random)
             ])
-            return [r.equal, r.swiftAsked, r.decisions.last!.described, r.text.hasSuffix("anchor 11\nhole additions 0")]
         case "pir-benchmark-large-chat":
             let peer = peerA
             let setupTop: Int32 = 2_100
             let gaps: Int32 = 20
             let rounds = 10
-            let (swiftCount, leanCount) = (DecisionCount(), DecisionCount())
+            let (swiftCount, leanCount) = (RuleRecorder(), RuleRecorder())
             let swiftChannel = P2CPostboxFixture(name: "p2c-bench-large-swift", seedConfiguration: benchmarkSeed(), indexRules: .swift, indexDecisionObserver: { swiftCount.add($0.rule) })
             let leanChannel = P2CPostboxFixture(name: "p2c-bench-large-lean", seedConfiguration: benchmarkSeed(), indexRules: .lean, indexDecisionObserver: { leanCount.add($0.rule) })
             defer { swiftChannel.close(); leanChannel.close() }
             benchmarkChat(swiftChannel, peer, top: setupTop, gaps: gaps)
             benchmarkChat(leanChannel, peer, top: setupTop, gaps: gaps)
-            let leanBefore = leanCount.value(.random) + leanCount.value(.inOrder)
+            let leanBefore = leanCount.all.count
             var top = setupTop
             for round in 0 ..< rounds {
                 let page = ((top + 1) ... (top + 100)).map { benchmarkPost(peer, $0) }
@@ -1433,12 +1348,7 @@ private enum P2CProvedIndex {
             }
             let swiftState = benchmarkState(swiftChannel, peer, upTo: top + 200)
             let leanState = benchmarkState(leanChannel, peer, upTo: top + 200)
-            return [
-                swiftCount.total,
-                leanCount.value(.random) + leanCount.value(.inOrder) - leanBefore,
-                swiftState.hasPrefix("anchor \(top) main [100,200,"),
-                leanState == swiftState
-            ]
+            return [swiftCount.all, Array(leanCount.all.prefix(leanBefore)), Array(leanCount.all.dropFirst(leanBefore)), swiftState, leanState]
         case "pir-benchmark-every-rule":
             let peer = peerA
             let setupTop: Int32 = 2_100
@@ -1446,31 +1356,26 @@ private enum P2CProvedIndex {
             let rounds = 4
             let clearRounds = 2
             let commentThread: Int64 = 2
-            let (swiftCount, leanCount) = (DecisionCount(), DecisionCount())
+            let (swiftCount, leanCount) = (RuleRecorder(), RuleRecorder())
             let swiftChannel = P2CPostboxFixture(name: "p2c-bench-every-swift", seedConfiguration: benchmarkSeed(), indexRules: .swift, indexDecisionObserver: { swiftCount.add($0.rule) })
             let leanChannel = P2CPostboxFixture(name: "p2c-bench-every-lean", seedConfiguration: benchmarkSeed(), indexRules: .lean, indexDecisionObserver: { leanCount.add($0.rule) })
             defer { swiftChannel.close(); leanChannel.close() }
             benchmarkChat(swiftChannel, peer, top: setupTop, gaps: gaps)
             benchmarkChat(leanChannel, peer, top: setupTop, gaps: gaps)
-            var undecided: [String] = []
-            var unwritten: [String] = []
-            var order: [(name: String, fixture: P2CPostboxFixture, count: DecisionCount)] = []
-            func runMove(_ key: String, _ rule: PostboxIndexRule, prepare: ((P2CPostboxFixture) -> Void)? = nil, wrote: ((Transaction) -> Bool)? = nil, _ step: @escaping Step) {
+            var moves: [[Any]] = []
+            var raised: [Bool] = []
+            var order: [(name: String, fixture: P2CPostboxFixture, count: RuleRecorder)] = []
+            func runMove(_ key: String, _ rule: PostboxIndexRule, prepare: ((P2CPostboxFixture) -> Void)? = nil, wrote: ((Transaction) -> [Any])? = nil, _ step: @escaping Step) {
                 for side in order {
                     prepare?(side.fixture)
-                    let before = side.count.value(rule)
+                    let before = side.count.all.count
                     side.fixture.transaction(step)
-                    if side.name == "lean" && side.count.value(rule) == before {
-                        undecided.append(key)
-                    }
-                    if let wrote, !side.fixture.transaction({ wrote($0) }) {
-                        unwritten.append("\(key) \(side.name)")
-                    }
+                    let decisions = Array(side.count.all.dropFirst(before))
+                    moves.append([key, "\(rule)", side.name, decisions, wrote.map { observe in side.fixture.transaction(observe) } as Any])
                 }
             }
             var next = setupTop + 1
             var threads: [Int64] = [1, commentThread]
-            var unraised = 0
             for round in 0 ..< rounds {
                 let r = Int32(round)
                 order = round % 2 == 0 ? [("swift", swiftChannel, swiftCount), ("lean", leanChannel, leanCount)] : [("lean", leanChannel, leanCount), ("swift", swiftChannel, swiftCount)]
@@ -1480,8 +1385,9 @@ private enum P2CProvedIndex {
                 runMove("inOrder", .inOrder, store([benchmarkPost(peer, next)], .InOrder))
                 next += 1
                 runMove("sentInPlace", .sentInPlace, prepare: { [next] f in f.transaction(rename(peer, to: next)) }, wrote: { [next] tx in
-                    if case .id(next)? = tx.getMessageHistoryAnchor(peerId: peer, namespace: p2cNamespace) { return true }
-                    return false
+                    let anchor = tx.getMessageHistoryAnchor(peerId: peer, namespace: p2cNamespace)
+                    if case let .id(id)? = anchor { return [id, next] }
+                    return [NSNull(), next]
                 }, sentInPlace(peer, next, sequenced: true))
                 next += 1
                 runMove("upper", .upper, store([benchmarkPost(peer, next + 9)], .UpperHistoryBlock))
@@ -1493,9 +1399,7 @@ private enum P2CProvedIndex {
                 })
                 next += 5
                 runMove("raiseMark", .raiseMark, { [next] tx in
-                    if !tx.raiseMessageHistoryThreadFillMark(peerId: peer, threadId: commentThread, namespace: p2cNamespace, closed: IndexSet(integersIn: Int(next) ... Int(next + 9)), to: next + 9) {
-                        unraised += 1
-                    }
+                    raised.append(tx.raiseMessageHistoryThreadFillMark(peerId: peer, threadId: commentThread, namespace: p2cNamespace, closed: IndexSet(integersIn: Int(next) ... Int(next + 9)), to: next + 9))
                 })
                 let added = 601 + r * 20
                 runMove("addHole", .addHole, { tx in
@@ -1532,18 +1436,15 @@ private enum P2CProvedIndex {
                     tx.clearHistory(cleared, threadId: nil, minTimestamp: nil, maxTimestamp: nil, namespaces: .just(Set([p2cNamespace])), forEachMedia: nil)
                 })
             }
-            let missingRules = PostboxIndexRule.allCases.filter { leanCount.value($0) == 0 }.map { "\($0)" }
             let swiftState = benchmarkState(swiftChannel, peer, upTo: next + 200, threads: threads)
             let leanState = benchmarkState(leanChannel, peer, upTo: next + 200, threads: threads)
-            var clearedMatches = true
+            var cleared: [[String]] = []
             for round in 0 ..< clearRounds {
                 for chat in [p2cPeerId(10_000 + Int64(round)), p2cPeerId(20_000 + Int64(round))] {
-                    if benchmarkState(swiftChannel, chat, upTo: 400) != benchmarkState(leanChannel, chat, upTo: 400) {
-                        clearedMatches = false
-                    }
+                    cleared.append([benchmarkState(swiftChannel, chat, upTo: 400), benchmarkState(leanChannel, chat, upTo: 400)])
                 }
             }
-            return [undecided, unraised, unwritten, swiftCount.total, missingRules, leanState == swiftState, clearedMatches]
+            return [moves, raised, swiftCount.all, leanCount.all, swiftState, leanState, cleared]
         default:
             fatalError("unknown pir op \(name)")
         }
@@ -1750,7 +1651,7 @@ private enum P2CCountersIndex {
             let statsAfter = f.transaction { $0.getMessageCounterStats(key) }
             let holesAfter = f.transaction { $0.getMessageCounterHoles(key) }
             let changed = f.transaction { $0.messageCounterChanged(key, since: mark) }
-            return [beforeVer != nil, beforeVer != afterVer, statsAfter == statsBefore, p2cHolesJson(holesAfter), changed]
+            return [beforeVer as Any, afterVer as Any, p2cStatsJson(statsBefore), p2cStatsJson(statsAfter), p2cHolesJson(holesAfter), changed]
         case "mci-change-in-checking-tx-not-seen":
             reset(100, 3)
             let mark = f.transaction { $0.messageCounterChangeMark() }
@@ -1767,7 +1668,7 @@ private enum P2CCountersIndex {
             let afterMember = f.transaction { $0.getMessageCounterVersion(key) }
             f.transaction { $0.setMessageCounterConfirmed(key, confirmed: false) }
             let afterConfirm = f.transaction { $0.getMessageCounterVersion(key) }
-            return [afterReset != nil, afterMember != afterReset, afterConfirm == afterMember]
+            return [afterReset as Any, afterMember as Any, afterConfirm as Any]
         case "mci-member-stops-counts-minus-one":
             reset(100, 3)
             setMember(120, true)
@@ -1841,11 +1742,11 @@ private enum P2CCountersReference {
             let second = msg(peerId: peerId, id: 130, isMember: true)
             f.transaction { tx in let _ = tx.addMessages([second], location: .Random) }
             let finalCount = f.transaction { $0.getMessageCounterStats(key)?.count }
-            return [p2cStatsJson(before), afterStats == before, p2cHolesJson(afterHoles), finalCount as Any]
+            return [p2cStatsJson(before), p2cStatsJson(afterStats), p2cHolesJson(afterHoles), finalCount as Any]
         case "mcr-random-sessions":
-            var totalSteps = 0
-            var failures: [String] = []
+            var sessions: [[Any]] = []
             for seed in 1 ... 120 {
+                var observations: [[Any]] = []
                 var random = Random(state: UInt64(seed) &* 0x9E3779B97F4A7C15)
                 let peerId = p2cPeerId(Int64(1000 + seed))
                 let key = MessageCounterKey(peerId: peerId, threadId: nil, kind: .mention)
@@ -1921,39 +1822,14 @@ private enum P2CCountersReference {
                         }
                         stored.formUnion(members)
                     }
-                    totalSteps += 1
                     let (stats, holes, members) = f.transaction { tx in
                         (tx.getMessageCounterStats(key), tx.getMessageCounterHoles(key), tx.getMessageCounterMembers(key, from: Int32.min, limit: 0))
                     }
-                    guard let stats else {
-                        failures.append("seed \(seed) step \(step): nil stats")
-                        break
-                    }
-                    if stats.count < stats.knownMembers { failures.append("seed \(seed) step \(step): count < known") }
-                    if holes.isEmpty && stats.count != stats.knownMembers { failures.append("seed \(seed) step \(step): no holes but count != known") }
-                    if Int(stats.knownMembers) != members.count { failures.append("seed \(seed) step \(step): known != members.count") }
-                    if stats.lowest != members.first { failures.append("seed \(seed) step \(step): lowest mismatch") }
-                    if members != members.sorted() { failures.append("seed \(seed) step \(step): members unsorted") }
-                    for (lhs, rhs) in zip(holes, holes.dropFirst()) where lhs.upperBound >= rhs.lowerBound {
-                        failures.append("seed \(seed) step \(step): holes overlap")
-                    }
-                    let serverMembers = server.filter { $0.value }.keys.sorted()
-                    if stats.confirmed && Int(stats.count) != serverMembers.count {
-                        failures.append("seed \(seed) step \(step): confirmed count mismatch")
-                    }
-                    if !Set(members).isSubset(of: Set(serverMembers)) {
-                        failures.append("seed \(seed) step \(step): extra member")
-                    }
-                    for id in 1 ... max(maxId, 1) where !holes.contains(where: { $0.contains(id) }) {
-                        if members.contains(id) != (server[id] ?? false) {
-                            failures.append("seed \(seed) step \(step): outside hole mismatch id \(id)")
-                        }
-                    }
-                    if !failures.isEmpty { break }
+                    observations.append([step, p2cStatsJson(stats), p2cHolesJson(holes), members])
                 }
-                if !failures.isEmpty { break }
+                sessions.append([seed, observations])
             }
-            return [totalSteps, totalSteps > 120 * 30, failures]
+            return sessions
         default:
             fatalError("unknown mcr op \(name)")
         }
@@ -2137,7 +2013,7 @@ private enum P2CNonMemberChannel {
             let stateAfter = f.transaction { tx in tx.getPeerReadStates(channel.id)?.first(where: { $0.0 == p2cNamespace })?.1 }
             store(f, 7 ... 7, location: .UpperHistoryBlock)
             let unreadAfter = f.transaction { $0.getCombinedPeerReadState(channel.id)?.count }
-            return [p2cReadStateJson(stateAfter), stateAfter == server, unreadAfter as Any]
+            return [p2cReadStateJson(stateAfter), p2cReadStateJson(server), unreadAfter as Any]
         default:
             fatalError("unknown nmc op \(name)")
         }
@@ -2271,34 +2147,13 @@ private enum P2CThreadTagHoles {
     }
 }
 
-// MARK: - Group 10: ProvedIndexTrustedRowsTests (8) + Exact Mirror of Model/IndexAbs.lean
-
 private enum P2CTrustedRows {
     static let tagBits: [UInt32] = [1, 2, 4, 8, 16, 64, 128, 256, 512, 1024, 4096, 8192, 16384]
-    static let hTags: [UInt64] = tagBits.map(UInt64.init)
     static let topU64: UInt64 = UInt64(p2cTop)
     static let thread: Int64 = 11
     static let farThread: Int64 = (1 << 40) + 3
     static let customA = "a"
     static let customB = "b"
-
-    struct ModelSpace: Equatable, Hashable {
-        var thread: UInt64
-        var tag: UInt64
-        var custom: UInt64
-
-        static let main = ModelSpace(thread: 0, tag: 0, custom: 0)
-        var isMain: Bool { thread == 0 && tag == 0 && custom == 0 }
-        var isCustom: Bool { custom > 0 }
-        var hasThread: Bool { thread != 0 || custom != 0 }
-        var threadTag: Bool { hasThread && tag != 0 }
-        var text: String { "\(thread)/\(tag)/\(custom)" }
-    }
-
-    struct ThreadKey: Equatable, Hashable {
-        var thread: UInt64
-        var custom: UInt64
-    }
 
     struct HoleMsg {
         var id: UInt64
@@ -2306,429 +2161,48 @@ private enum P2CTrustedRows {
         var tags: UInt64
         var custom: [UInt64]
 
-        func threads() -> [ThreadKey] {
-            var out: [ThreadKey] = []
-            if thread != 0 { out.append(ThreadKey(thread: thread, custom: 0)) }
-            for c in custom {
-                out.append(ThreadKey(thread: 0, custom: c + 1))
-                if thread != 0 { out.append(ThreadKey(thread: thread, custom: c + 1)) }
-            }
-            return out
-        }
-
-        func tagList() -> [UInt64] {
-            hTags.filter { (tags & $0) != 0 }
-        }
-
-        func spaces() -> [ModelSpace] {
-            let ts = tagList()
-            var out: [ModelSpace] = [.main]
-            for tk in threads() {
-                out.append(ModelSpace(thread: tk.thread, tag: 0, custom: tk.custom))
-                for t in ts {
-                    out.append(ModelSpace(thread: tk.thread, tag: t, custom: tk.custom))
-                }
-            }
-            for t in ts {
-                out.append(ModelSpace(thread: 0, tag: t, custom: 0))
-            }
-            return out
-        }
+        var json: [Any] { [id, thread, tags, custom] }
     }
 
     struct AbsSpace {
-        var space: ModelSpace
-        var holes: [(UInt64, UInt64)]
-    }
+        var space: SyncIndexSpace
+        var holes: [[UInt64]]
 
-    struct AbsMark {
-        var thread: ThreadKey
-        var mark: UInt64
+        var json: [Any] { [spaceJson(space), holes] }
     }
 
     struct AbsStore {
         var msgs: [HoleMsg]
         var anchor: UInt64?
-        var main: [(UInt64, UInt64)]
+        var main: [[UInt64]]
         var spaces: [AbsSpace]
-        var marks: [AbsMark]
+        var marks: [[UInt64]]
 
-        func toHStore() -> HStore {
-            HStore(
-                stored: msgs.map { $0.id },
-                holes: main,
-                synced: anchor,
-                spaceHoles: spaces.map { ($0.space, $0.holes) },
-                marks: marks.map { ($0.thread, $0.mark) }
-            )
-        }
-
-        func msgOf(_ batch: [HoleMsg], _ id: UInt64) -> HoleMsg? {
-            if let m = batch.first(where: { $0.id == id }) { return m }
-            if let m = msgs.first(where: { $0.id == id }) { return m }
-            return nil
+        var json: [Any] {
+            let ordered = spaces.sorted { ($0.space.thread, $0.space.tag, $0.space.custom) < ($1.space.thread, $1.space.tag, $1.space.custom) }
+            return [msgs.map { $0.json }, anchor as Any, main, ordered.map { $0.json }, marks.sorted { $0[0] < $1[0] }]
         }
     }
 
-    static let tagSpaces: [ModelSpace] = hTags.map { ModelSpace(thread: 0, tag: $0, custom: 0) }
-    static func threadTagSpaces(_ tk: ThreadKey) -> [ModelSpace] {
-        hTags.map { ModelSpace(thread: tk.thread, tag: $0, custom: tk.custom) }
+    static func spaceJson(_ v: SyncIndexSpace) -> [UInt64] { [v.thread, v.tag, v.custom] }
+    static func threadsJson(_ v: [SyncIndexThreadMark]) -> [[UInt64]] { v.map { [$0.thread, $0.custom, $0.mark] } }
+    static func itemJson(_ v: SyncIndexItem) -> [Any] { [v.id, v.stored, v.thread, v.tags, v.custom] }
+    static func anchorJson(_ v: SyncIndexAnchorView) -> [Any] { [v.anchor as Any, v.newest as Any, v.lowestAbove as Any] }
+    static func markJson(_ v: SyncIndexMarkRead) -> [Any] { [v.anchor as Any, v.mark, v.closed.map { [$0.lo, $0.hi] }, v.holes.map { [$0.lo, $0.hi] }] }
+    static func storeJson(_ v: SyncIndexStoreView) -> [Any] {
+        [v.anchor as Any, v.newest as Any, v.lowestAboveAnchor as Any, v.lowestAboveBatch as Any, threadsJson(v.threads), v.items.map(itemJson)]
     }
-    static func threadSpaces(_ tk: ThreadKey) -> [ModelSpace] {
-        [ModelSpace(thread: tk.thread, tag: 0, custom: tk.custom)] + threadTagSpaces(tk)
+    static func fillJson(_ v: SyncIndexFillRead) -> [Any] {
+        [v.anchor as Any, v.newest as Any, v.lowestAboveAnchor as Any, spaceJson(v.space), v.spaceNewest as Any, v.mark, [v.closed.lo, v.closed.hi], v.items.map(itemJson)]
     }
-
-    static func subtractRange(_ holes: [(UInt64, UInt64)], _ a: UInt64, _ b: UInt64) -> [(UInt64, UInt64)] {
-        var out: [(UInt64, UInt64)] = []
-        out.reserveCapacity(holes.count)
-        for h in holes {
-            if h.1 < a || b < h.0 {
-                out.append(h)
-            } else {
-                if h.0 < a { out.append((h.0, a - 1)) }
-                if b < h.1 { out.append((b + 1, h.1)) }
-            }
-        }
-        return out
+    static func clearJson(_ v: SyncIndexClearView) -> [Any] {
+        [v.anchor as Any, v.newest as Any, threadsJson(v.threads), v.items.map(itemJson)]
     }
-
-    static func uncovered(_ holes: [(UInt64, UInt64)], _ lo: UInt64, _ hi: UInt64) -> [(UInt64, UInt64)] {
-        guard lo <= hi else { return [] }
-        var acc: [(UInt64, UInt64)] = [(lo, hi)]
-        for h in holes {
-            acc = subtractRange(acc, h.0, h.1)
-            if acc.isEmpty { break }
-        }
-        return acc
+    static func snapshotJson(_ v: PostboxIndexSnapshot) -> [Any] {
+        let spaces = v.spaces.sorted { ($0.key.thread, $0.key.tag, $0.key.custom) < ($1.key.thread, $1.key.tag, $1.key.custom) }
+        let holes: [[Any]] = spaces.map { [[$0.key.thread, $0.key.tag, $0.key.custom], rangesJson($0.value)] }
+        return [v.anchor as Any, rangesJson(v.main), holes, v.marks.sorted { $0.key < $1.key }.map { [$0.key, $0.value] }]
     }
-
-    static func lowestHoledAbove(_ holes: [(UInt64, UInt64)], _ a: UInt64) -> UInt64? {
-        var acc: UInt64? = nil
-        for h in holes {
-            if h.0 <= h.1 && a < h.1 {
-                let l = max(h.0, a + 1)
-                acc = acc.map { min($0, l) } ?? l
-            }
-        }
-        return acc
-    }
-
-    static func normRanges(_ l: [(UInt64, UInt64)]) -> [(UInt64, UInt64)] {
-        let sorted = l.filter { $0.0 <= $0.1 }.sorted { $0.0 < $1.0 }
-        var acc: [(UInt64, UInt64)] = []
-        for r in sorted {
-            if let last = acc.last, r.0 <= last.1 + 1 {
-                acc[acc.count - 1] = (last.0, max(last.1, r.1))
-            } else {
-                acc.append(r)
-            }
-        }
-        return acc
-    }
-
-    static func sortedNats(_ l: [UInt64]) -> [UInt64] {
-        var s = l.sorted()
-        var out: [UInt64] = []
-        for v in s where out.last != v { out.append(v) }
-        s.removeAll()
-        return out
-    }
-
-    static func sortedStrings(_ l: [String]) -> [String] {
-        let s = l.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
-        var out: [String] = []
-        for v in s where out.last != v { out.append(v) }
-        return out
-    }
-
-    static func rangesText(_ l: [(UInt64, UInt64)]) -> String {
-        "[" + normRanges(l).map { $0.0 == $0.1 ? "\($0.0)" : "\($0.0)-\($0.1)" }.joined(separator: ",") + "]"
-    }
-
-    static func optText(_ v: UInt64?) -> String { v.map(String.init) ?? "-" }
-    static func natsText(_ l: [UInt64]) -> String { "[" + l.map(String.init).joined(separator: ",") + "]" }
-
-    static func itemText(_ i: SyncIndexItem) -> String {
-        "\(i.id):\(i.stored):\(i.thread):\(natsText(sortedNats(i.tags))):\(natsText(sortedNats(i.custom)))"
-    }
-
-    static func threadsText(_ l: [SyncIndexThreadMark]) -> String {
-        "[" + sortedStrings(l.map { "\($0.thread)/\($0.custom):\($0.mark)" }).joined(separator: ",") + "]"
-    }
-
-    static func storeViewText(_ v: SyncIndexStoreView, anchorFacts: Bool, batchFacts: Bool) -> String {
-        var s = "anchor=\(optText(v.anchor))"
-        if anchorFacts { s += " newest=\(optText(v.newest)) aboveAnchor=\(optText(v.lowestAboveAnchor))" }
-        if batchFacts { s += " aboveBatch=\(optText(v.lowestAboveBatch)) threads=\(threadsText(v.threads))" }
-        s += " items=[" + v.items.map(itemText).joined(separator: ",") + "]"
-        return s
-    }
-
-    static func fillReadText(_ v: SyncIndexFillRead) -> String {
-        let floor = max(max(v.anchor ?? 0, v.spaceNewest ?? 0), v.mark)
-        return "anchor=\(optText(v.anchor)) newest=\(optText(v.newest)) aboveAnchor=\(optText(v.lowestAboveAnchor)) space=\(v.space.thread)/\(v.space.tag)/\(v.space.custom) floor=\(floor) mark=\(v.mark) closed=\(v.closed.lo)-\(v.closed.hi) items=[" + v.items.map(itemText).joined(separator: ",") + "]"
-    }
-
-    static func anchorViewText(_ v: SyncIndexAnchorView) -> String {
-        "anchor=\(optText(v.anchor)) newest=\(optText(v.newest)) above=\(optText(v.lowestAbove))"
-    }
-
-    static func markReadText(_ v: SyncIndexMarkRead) -> String {
-        "anchor=\(optText(v.anchor)) mark=\(v.mark) closed=\(rangesText(v.closed.map { ($0.lo, $0.hi) })) holes=\(rangesText(v.holes.map { ($0.lo, $0.hi) }))"
-    }
-
-    static func startViewText(_ v: SyncIndexStartView) -> String {
-        "spaces=[" + sortedStrings(v.spaces.map { "\($0.thread)/\($0.tag)/\($0.custom)" }).joined(separator: ",") + "]"
-    }
-
-    static func clearViewText(_ v: SyncIndexClearView) -> String {
-        let sortedItems = v.items.sorted { $0.id < $1.id }
-        return "anchor=\(optText(v.anchor)) newest=\(optText(v.newest)) threads=\(threadsText(v.threads)) items=[" + sortedItems.map(itemText).joined(separator: ",") + "]"
-    }
-
-    struct HStore {
-        var stored: [UInt64]
-        var holes: [(UInt64, UInt64)]
-        var synced: UInt64?
-        var spaceHoles: [(ModelSpace, [(UInt64, UInt64)])]
-        var marks: [(ThreadKey, UInt64)]
-
-        func holesIn(_ sp: ModelSpace) -> [(UInt64, UInt64)] {
-            if sp.isMain { return holes }
-            return spaceHoles.first(where: { $0.0 == sp })?.1 ?? [(UInt64(1), topU64)]
-        }
-
-        func withHolesIn(_ sp: ModelSpace, _ l: [(UInt64, UInt64)]) -> HStore {
-            var copy = self
-            if sp.isMain {
-                copy.holes = l
-            } else if let idx = copy.spaceHoles.firstIndex(where: { $0.0 == sp }) {
-                copy.spaceHoles[idx] = (sp, l)
-            } else {
-                copy.spaceHoles.append((sp, l))
-            }
-            return copy
-        }
-
-        func seeded(_ sp: ModelSpace) -> Bool {
-            spaceHoles.contains(where: { $0.0 == sp })
-        }
-
-        func reaches(_ sp: ModelSpace) -> Bool {
-            !sp.threadTag || seeded(sp)
-        }
-
-        func addIn(_ sp: ModelSpace, _ lo: UInt64, _ hi: UInt64) -> HStore {
-            let cur = holesIn(sp)
-            return withHolesIn(sp, cur + uncovered(cur, lo, hi))
-        }
-
-        func removeIn(_ sp: ModelSpace, _ lo: UInt64, _ hi: UInt64) -> HStore {
-            withHolesIn(sp, subtractRange(holesIn(sp), lo, hi))
-        }
-
-        func addFanIn(_ sp: ModelSpace, _ lo: UInt64, _ hi: UInt64) -> HStore {
-            reaches(sp) ? addIn(sp, lo, hi) : self
-        }
-
-        func removeFanIn(_ sp: ModelSpace, _ lo: UInt64, _ hi: UInt64) -> HStore {
-            reaches(sp) ? removeIn(sp, lo, hi) : self
-        }
-
-        func addAllIn(_ sps: [ModelSpace], _ lo: UInt64, _ hi: UInt64) -> HStore {
-            sps.reduce(self) { $0.addIn($1, lo, hi) }
-        }
-
-        func addFanAllIn(_ sps: [ModelSpace], _ lo: UInt64, _ hi: UInt64) -> HStore {
-            sps.reduce(self) { $0.addFanIn($1, lo, hi) }
-        }
-
-        func removeFanAllIn(_ sps: [ModelSpace], _ lo: UInt64, _ hi: UInt64) -> HStore {
-            sps.reduce(self) { $0.removeFanIn($1, lo, hi) }
-        }
-
-        func removeTags(_ lo: UInt64, _ hi: UInt64) -> HStore {
-            tagSpaces.reduce(self) { $0.removeIn($1, lo, hi) }
-        }
-
-        func markOf(_ tk: ThreadKey) -> UInt64 {
-            marks.first(where: { $0.0 == tk })?.1 ?? 0
-        }
-
-        func markIn(_ sp: ModelSpace) -> UInt64 {
-            sp.hasThread && sp.tag == 0 ? markOf(ThreadKey(thread: sp.thread, custom: sp.custom)) : 0
-        }
-
-        func writtenThreads() -> [ThreadKey] {
-            spaceHoles.compactMap { $0.0.hasThread ? ThreadKey(thread: $0.0.thread, custom: $0.0.custom) : nil }
-        }
-
-        func threadMarks() -> [SyncIndexThreadMark] {
-            writtenThreads().map { SyncIndexThreadMark(thread: $0.thread, mark: markOf($0), custom: $0.custom) }
-        }
-
-        func apply(_ prim: SyncIndexPrim) -> HStore {
-            switch prim {
-            case let .add(sp, lo, hi):
-                return addFanIn(ModelSpace(thread: sp.thread, tag: sp.tag, custom: sp.custom), lo, hi)
-            case let .addIn(sp, lo, hi):
-                return addIn(ModelSpace(thread: sp.thread, tag: sp.tag, custom: sp.custom), lo, hi)
-            case let .addEverywhere(lo, hi):
-                return addIn(.main, lo, hi).addAllIn(tagSpaces, lo, hi)
-            case let .addThreadEverywhere(th, cu, lo, hi):
-                return addFanAllIn(threadSpaces(ThreadKey(thread: th, custom: cu)), lo, hi)
-            case let .addThreadTags(th, cu, lo, hi):
-                return addFanAllIn(threadTagSpaces(ThreadKey(thread: th, custom: cu)), lo, hi)
-            case let .removeEverywhere(lo, hi):
-                return removeIn(.main, lo, hi).removeTags(lo, hi)
-            case let .removeThreadEverywhere(th, cu, lo, hi):
-                return removeFanAllIn(threadSpaces(ThreadKey(thread: th, custom: cu)), lo, hi)
-            case let .removeIn(sp, lo, hi):
-                return removeIn(ModelSpace(thread: sp.thread, tag: sp.tag, custom: sp.custom), lo, hi)
-            case let .removeWritten(lo, hi):
-                var copy = self
-                copy.spaceHoles = copy.spaceHoles.map { ($0.0, $0.0.isCustom ? $0.1 : subtractRange($0.1, lo, hi)) }
-                return copy
-            case let .setAnchor(a):
-                var copy = self
-                copy.synced = a
-                return copy
-            case let .setMark(th, mk):
-                var copy = self
-                let key = ThreadKey(thread: th, custom: 0)
-                copy.marks = [(key, mk)] + copy.marks.filter { $0.0 != key }
-                return copy
-            case let .noteStored(id):
-                var copy = self
-                copy.stored.append(id)
-                return copy
-            case let .noteDeleted(id):
-                var copy = self
-                copy.stored = copy.stored.filter { $0 != id }
-                return copy
-            case .noteCleared:
-                var copy = self
-                copy.stored = []
-                return copy
-            case let .dropMarks(th):
-                var copy = self
-                if th == 0 {
-                    copy.marks = []
-                } else {
-                    let key = ThreadKey(thread: th, custom: 0)
-                    copy.marks = copy.marks.filter { $0.0 != key }
-                }
-                return copy
-            }
-        }
-
-        func absText() -> String {
-            let fullNorm: [(UInt64, UInt64)] = [(1, topU64)]
-            let spStrings = sortedStrings(spaceHoles.compactMap { entry -> String? in
-                let norm = normRanges(entry.1)
-                if norm.count == 1 && norm[0].0 == fullNorm[0].0 && norm[0].1 == fullNorm[0].1 { return nil }
-                return " \(entry.0.text)=\(rangesText(entry.1))"
-            })
-            let mkStrings = sortedStrings(marks.filter { $0.1 != 0 }.map { "\($0.0.thread):\($0.1)" })
-            return "stored=\(natsText(sortedNats(stored))) anchor=\(optText(synced)) main=\(rangesText(holes))" + spStrings.joined() + " marks=[\(mkStrings.joined(separator: ","))]"
-        }
-    }
-
-    static func item(_ s: HStore, _ a: AbsStore, _ batch: [HoleMsg], _ id: UInt64) -> SyncIndexItem {
-        let m = a.msgOf(batch, id)
-        return SyncIndexItem(
-            id: id,
-            stored: s.stored.contains(id),
-            thread: m?.thread ?? 0,
-            tags: m?.tagList() ?? [],
-            custom: m?.custom ?? []
-        )
-    }
-
-    static func absStoreText(_ a: AbsStore) -> String { a.toHStore().absText() }
-    static func absApplyText(_ a: AbsStore, _ p: SyncIndexPrim) -> String { a.toHStore().apply(p).absText() }
-
-    static func absRaiseViewText(_ a: AbsStore) -> String {
-        let s = a.toHStore()
-        return anchorViewText(SyncIndexAnchorView(anchor: s.synced, newest: s.stored.max(), lowestAbove: s.synced.flatMap { lowestHoledAbove(s.holes, $0) }))
-    }
-
-    static func absAnchorViewText(_ a: AbsStore, _ x: UInt64) -> String {
-        let s = a.toHStore()
-        return anchorViewText(SyncIndexAnchorView(anchor: s.synced, newest: s.stored.max(), lowestAbove: lowestHoledAbove(s.holes, x)))
-    }
-
-    static func absStoreViewText(_ a: AbsStore, _ batch: [HoleMsg], anchorFacts: Bool, batchFacts: Bool) -> String {
-        let s = a.toHStore()
-        let ids = batch.map { $0.id }
-        let v = SyncIndexStoreView(
-            anchor: s.synced,
-            newest: s.stored.max(),
-            lowestAboveAnchor: s.synced.flatMap { lowestHoledAbove(s.holes, $0) },
-            lowestAboveBatch: ids.max().flatMap { lowestHoledAbove(s.holes, $0) },
-            threads: s.synced == nil ? s.threadMarks() : [],
-            items: ids.map { item(s, a, batch, $0) }
-        )
-        return storeViewText(v, anchorFacts: anchorFacts, batchFacts: batchFacts)
-    }
-
-    static func absMarkViewText(_ a: AbsStore, _ th: UInt64, _ closed: [(UInt64, UInt64)]) -> String {
-        let s = a.toHStore()
-        let tk = ThreadKey(thread: th, custom: 0)
-        let v = SyncIndexMarkRead(
-            anchor: s.synced,
-            mark: s.markOf(tk),
-            closed: closed.map { SyncIndexIdRange(lo: $0.0, hi: $0.1) },
-            holes: s.holesIn(ModelSpace(thread: th, tag: 0, custom: 0)).map { SyncIndexIdRange(lo: $0.0, hi: $0.1) }
-        )
-        return markReadText(v)
-    }
-
-    static func absFillViewText(_ a: AbsStore, _ sp: SyncIndexSpace, _ page: [HoleMsg], _ closed: (UInt64, UInt64)) -> String {
-        let s = a.toHStore()
-        let msp = ModelSpace(thread: sp.thread, tag: sp.tag, custom: sp.custom)
-        let spaceNewest = s.stored.filter { id in
-            let spList = a.msgOf(page, id)?.spaces() ?? [.main]
-            return spList.contains(msp)
-        }.max()
-        let v = SyncIndexFillRead(
-            anchor: s.synced,
-            newest: s.stored.max(),
-            lowestAboveAnchor: s.synced.flatMap { lowestHoledAbove(s.holes, $0) },
-            space: sp,
-            spaceNewest: spaceNewest,
-            mark: s.markIn(msp),
-            closed: SyncIndexIdRange(lo: closed.0, hi: closed.1),
-            items: page.map { item(s, a, page, $0.id) }
-        )
-        return fillReadText(v)
-    }
-
-    static func absStartViewText(_ a: AbsStore) -> String {
-        let s = a.toHStore()
-        let sps = s.spaceHoles.map { $0.0 }.filter { !$0.isCustom }.map { SyncIndexSpace(thread: $0.thread, tag: $0.tag, custom: $0.custom) }
-        return startViewText(SyncIndexStartView(spaces: sps))
-    }
-
-    static func absThreadsText(_ a: AbsStore) -> String {
-        threadsText(a.toHStore().threadMarks())
-    }
-
-    static func absClearViewText(_ a: AbsStore, _ th: UInt64) -> String {
-        let s = a.toHStore()
-        let items: [SyncIndexItem]
-        if th == 0 {
-            items = []
-        } else {
-            let target = ModelSpace(thread: th, tag: 0, custom: 0)
-            let thIds = s.stored.filter { id in (a.msgOf([], id)?.spaces() ?? [.main]).contains(target) }
-            items = thIds.map { item(s, a, [], $0) }
-        }
-        let v = SyncIndexClearView(anchor: s.synced, newest: s.stored.max(), threads: th == 0 ? s.threadMarks() : [], items: items)
-        return clearViewText(v)
-    }
-
-    // MARK: - Trusted rows runner
 
     struct Msg {
         var id: Int32
@@ -2805,12 +2279,12 @@ private enum P2CTrustedRows {
         return set
     }
 
-    static func toPairs(_ set: IndexSet) -> [(UInt64, UInt64)] {
-        set.rangeView.map { (UInt64($0.lowerBound), UInt64($0.upperBound - 1)) }
+    static func rangesJson(_ set: IndexSet) -> [[UInt64]] {
+        set.rangeView.map { [UInt64($0.lowerBound), UInt64($0.upperBound - 1)] }
     }
 
-    static func toPairs(_ list: [ClosedRange<Int32>]) -> [(UInt64, UInt64)] {
-        list.map { (UInt64($0.lowerBound), UInt64($0.upperBound)) }
+    static func rangesJson(_ list: [ClosedRange<Int32>]) -> [[UInt64]] {
+        list.map { [UInt64($0.lowerBound), UInt64($0.upperBound)] }
     }
 
     static func storeMsg(_ peerId: PeerId, _ m: Msg) -> StoreMessage {
@@ -2844,39 +2318,39 @@ private enum P2CTrustedRows {
         var spaces: [AbsSpace] = []
         if chat.main != nil {
             for bit in tagBits {
-                spaces.append(AbsSpace(space: ModelSpace(thread: 0, tag: UInt64(bit), custom: 0), holes: toPairs(chat.tagOverrides[bit] ?? chat.tagHoles)))
+                spaces.append(AbsSpace(space: SyncIndexSpace(thread: 0, tag: UInt64(bit), custom: 0), holes: rangesJson(chat.tagOverrides[bit] ?? chat.tagHoles)))
             }
         }
         for (threadId, own) in chat.threads {
-            spaces.append(AbsSpace(space: ModelSpace(thread: UInt64(bitPattern: threadId), tag: 0, custom: 0), holes: toPairs(own)))
+            spaces.append(AbsSpace(space: SyncIndexSpace(thread: UInt64(bitPattern: threadId), tag: 0, custom: 0), holes: rangesJson(own)))
         }
         for (threadId, tags) in chat.threadTags {
             for (bit, holes) in tags {
-                spaces.append(AbsSpace(space: ModelSpace(thread: UInt64(bitPattern: threadId), tag: UInt64(bit), custom: 0), holes: toPairs(holes)))
+                spaces.append(AbsSpace(space: SyncIndexSpace(thread: UInt64(bitPattern: threadId), tag: UInt64(bit), custom: 0), holes: rangesJson(holes)))
             }
         }
         for (space, holes) in chat.customs {
             let id = impl.messageCustomTagIdTable.existingId(tag: P2CCustomTagsAttribute.tag(space.name)) ?? 0
-            spaces.append(AbsSpace(space: ModelSpace(thread: space.thread.map { UInt64(bitPattern: $0) } ?? 0, tag: UInt64(space.tag ?? 0), custom: UInt64(max(0, id)) + 1), holes: toPairs(holes)))
+            spaces.append(AbsSpace(space: SyncIndexSpace(thread: space.thread.map { UInt64(bitPattern: $0) } ?? 0, tag: UInt64(space.tag ?? 0), custom: UInt64(max(0, id)) + 1), holes: rangesJson(holes)))
         }
         return AbsStore(
             msgs: chat.messages.map { holeMsg($0, impl) },
             anchor: chat.anchor.map { UInt64($0) },
-            main: chat.main.map(toPairs) ?? [(UInt64(1), topU64)],
+            main: chat.main.map(rangesJson) ?? [[1, topU64]],
             spaces: spaces,
-            marks: chat.marks.map { AbsMark(thread: ThreadKey(thread: UInt64(bitPattern: $0.key), custom: 0), mark: UInt64($0.value)) }
+            marks: chat.marks.map { [UInt64(bitPattern: $0.key), UInt64($0.value)] }
         )
     }
 
     static func abs(_ tx: Transaction, _ impl: PostboxImpl, _ peerId: PeerId) -> AbsStore {
         let seed = impl.seedConfiguration
-        let full: [(UInt64, UInt64)] = [(1, topU64)]
+        let full: [[UInt64]] = [[1, topU64]]
         let holeTags = (seed.messageHoles[peerId.namespace]?[p2cNamespace] ?? []).sorted(by: { $0.rawValue < $1.rawValue })
         func threadHoles(_ threadId: Int64?) -> Bool {
             seed.messageThreadHoles(peerId.namespace, threadId)?.contains(p2cNamespace) ?? false
         }
-        func holes(_ threadId: Int64?, _ space: MessageHistoryHoleSpace) -> [(UInt64, UInt64)] {
-            toPairs(tx.getHoles(peerId: peerId, threadId: threadId, namespace: p2cNamespace, space: space, in: 1 ... p2cTop))
+        func holes(_ threadId: Int64?, _ space: MessageHistoryHoleSpace) -> [[UInt64]] {
+            rangesJson(tx.getHoles(peerId: peerId, threadId: threadId, namespace: p2cNamespace, space: space, in: 1 ... p2cTop))
         }
         let msgs = tx.messageIdsInRange(peerId: peerId, namespace: p2cNamespace, range: 1 ... p2cTop, limit: 10_000).compactMap { id -> HoleMsg? in
             tx.getMessage(id).map { holeMsg($0, impl) }
@@ -2889,33 +2363,33 @@ private enum P2CTrustedRows {
         var spaces: [AbsSpace] = []
         if initialized {
             for tag in holeTags {
-                spaces.append(AbsSpace(space: ModelSpace(thread: 0, tag: UInt64(tag.rawValue), custom: 0), holes: holes(nil, .tag(tag))))
+                spaces.append(AbsSpace(space: SyncIndexSpace(thread: 0, tag: UInt64(tag.rawValue), custom: 0), holes: holes(nil, .tag(tag))))
             }
         }
         let threadIds = impl.messageHistoryThreadsTable.threadIds(peerId: peerId, namespace: p2cNamespace).union(impl.messageHistoryMetadataTable.threadIdsWithInitializedHoleIndex(peerId: peerId))
         for threadId in threadIds.sorted() where threadHoles(threadId) {
             let th = UInt64(bitPattern: threadId)
             let own = impl.messageHistoryMetadataTable.isThreadHoleIndexInitialized(peerId: peerId, threadId: threadId) ? holes(threadId, .everywhere) : full
-            spaces.append(AbsSpace(space: ModelSpace(thread: th, tag: 0, custom: 0), holes: own))
+            spaces.append(AbsSpace(space: SyncIndexSpace(thread: th, tag: 0, custom: 0), holes: own))
             let seeded = impl.messageHistoryMetadataTable.threadTagHoleIndexSeededTags(peerId: peerId, threadId: threadId)
             for tag in holeTags where seeded.contains(tag) {
-                spaces.append(AbsSpace(space: ModelSpace(thread: th, tag: UInt64(tag.rawValue), custom: 0), holes: holes(threadId, .tag(tag))))
+                spaces.append(AbsSpace(space: SyncIndexSpace(thread: th, tag: UInt64(tag.rawValue), custom: 0), holes: holes(threadId, .tag(tag))))
             }
         }
         for space in impl.messageHistoryMetadataTable.initializedCustomTagSpaces(peerId: peerId) where threadHoles(space.threadId) {
             guard let tag = impl.messageCustomTagIdTable.tag(id: space.tag) else { continue }
             let covered = tx.getCustomTagHoles(peerId: peerId, threadId: space.threadId, namespace: p2cNamespace, tag: tag, regularTag: nil, in: 1 ... p2cTop)
-            spaces.append(AbsSpace(space: ModelSpace(thread: space.threadId.map { UInt64(bitPattern: $0) } ?? 0, tag: 0, custom: UInt64(max(0, space.tag)) + 1), holes: toPairs(covered)))
+            spaces.append(AbsSpace(space: SyncIndexSpace(thread: space.threadId.map { UInt64(bitPattern: $0) } ?? 0, tag: 0, custom: UInt64(max(0, space.tag)) + 1), holes: rangesJson(covered)))
         }
         for space in impl.messageHistoryMetadataTable.initializedCustomTagWithTagSpaces(peerId: peerId) where threadHoles(space.threadId) {
             guard let tag = impl.messageCustomTagIdTable.tag(id: space.tag) else { continue }
             let covered = tx.getCustomTagHoles(peerId: peerId, threadId: space.threadId, namespace: p2cNamespace, tag: tag, regularTag: MessageTags(rawValue: space.regularTag), in: 1 ... p2cTop)
-            spaces.append(AbsSpace(space: ModelSpace(thread: space.threadId.map { UInt64(bitPattern: $0) } ?? 0, tag: UInt64(space.regularTag), custom: UInt64(max(0, space.tag)) + 1), holes: toPairs(covered)))
+            spaces.append(AbsSpace(space: SyncIndexSpace(thread: space.threadId.map { UInt64(bitPattern: $0) } ?? 0, tag: UInt64(space.regularTag), custom: UInt64(max(0, space.tag)) + 1), holes: rangesJson(covered)))
         }
-        var marks: [AbsMark] = []
+        var marks: [[UInt64]] = []
         for threadId in threadIds.union([thread, farThread]).sorted() {
             if let mark = impl.messageHistoryMetadataTable.threadFillMark(peerId: peerId, threadId: threadId, namespace: p2cNamespace), mark < Int32.max {
-                marks.append(AbsMark(thread: ThreadKey(thread: UInt64(bitPattern: threadId), custom: 0), mark: UInt64(max(0, mark))))
+                marks.append([UInt64(bitPattern: threadId), UInt64(max(0, mark))])
             }
         }
         return AbsStore(msgs: msgs, anchor: anchor, main: initialized ? holes(nil, .everywhere) : full, spaces: spaces, marks: marks)
@@ -2925,8 +2399,7 @@ private enum P2CTrustedRows {
         let fixture: P2CPostboxFixture
         private let holder: Atomic<[SyncIndexStoreView]>
         var nextPeer: Int64 = 1
-        var mismatches: [String] = []
-        var compared = 0
+        var reads: [[Any]] = []
 
         init(name: String) {
             let cfg = p2cMakeSeed(
@@ -2947,15 +2420,7 @@ private enum P2CTrustedRows {
         func close() { fixture.close() }
         func newPeer() -> PeerId { nextPeer += 1; return p2cPeerId(nextPeer) }
 
-        func expect(_ postbox: String, _ model: String, _ what: @autoclosure () -> String) {
-            compared += 1
-            if postbox != model && mismatches.count < 8 {
-                mismatches.append("\(what()) | Postbox \(postbox) | model \(model)")
-            }
-        }
-
-        @discardableResult
-        func build(_ chat: Chat, _ peerId: PeerId, _ tx: Transaction, _ impl: PostboxImpl) -> AbsStore {
+        func build(_ chat: Chat, _ peerId: PeerId, _ tx: Transaction, _ impl: PostboxImpl) {
             impl.messageHistoryAnchorTable.set(peerId: peerId, namespace: p2cNamespace, anchor: .id(p2cTop))
             if !chat.messages.isEmpty {
                 let _ = tx.addMessages(chat.messages.map { storeMsg(peerId, $0) }, location: .Random)
@@ -3010,34 +2475,22 @@ private enum P2CTrustedRows {
             }
             let _ = takeViews()
             let built = abs(tx, impl, peerId)
-            var wrong: [String] = []
-            let t1 = absStoreText(built)
-            let t2 = absStoreText(designed(chat, impl))
-            if t1 != t2 { wrong.append("built \(t1) vs designed \(t2)") }
             let metadata = impl.messageHistoryMetadataTable
-            if metadata.isInitialized(peerId) != (chat.main != nil) { wrong.append("main init") }
-            let thSet = Set(metadata.threadIdsWithInitializedHoleIndex(peerId: peerId))
-            if thSet != Set(chat.threads.keys).union(chat.threadTags.keys) { wrong.append("threads init") }
-            for threadId in thSet {
-                let seeded = metadata.threadTagHoleIndexSeededTags(peerId: peerId, threadId: threadId)
-                if seeded.rawValue != (chat.threadTags[threadId] ?? [:]).keys.reduce(0, |) { wrong.append("seeded \(threadId)") }
+            let initialized = metadata.threadIdsWithInitializedHoleIndex(peerId: peerId)
+            let seeded = initialized.sorted().map { [$0, Int64(metadata.threadTagHoleIndexSeededTags(peerId: peerId, threadId: $0).rawValue)] }
+            let threadInputs: [Any] = [chat.threads.keys.sorted(), chat.threadTags.map { [$0.key, $0.value.keys.sorted()] as [Any] }]
+            let customs = metadata.initializedCustomTagSpaces(peerId: peerId).map { "\($0.threadId ?? 0)/\($0.tag)/-" } + metadata.initializedCustomTagWithTagSpaces(peerId: peerId).map { "\($0.threadId ?? 0)/\($0.tag)/\($0.regularTag)" }
+            let customInputs = chat.customs.keys.map { space in
+                [space.thread as Any, impl.messageCustomTagIdTable.existingId(tag: P2CCustomTagsAttribute.tag(space.name)) as Any, space.tag as Any] as [Any]
             }
-            let customs = Set(metadata.initializedCustomTagSpaces(peerId: peerId).map { "\($0.threadId ?? 0)/\($0.tag)/-" } + metadata.initializedCustomTagWithTagSpaces(peerId: peerId).map { "\($0.threadId ?? 0)/\($0.tag)/\($0.regularTag)" })
-            let designedCustoms = Set(chat.customs.keys.map { space in
-                "\(space.thread ?? 0)/\(impl.messageCustomTagIdTable.existingId(tag: P2CCustomTagsAttribute.tag(space.name)) ?? -1)/\(space.tag.map { "\($0)" } ?? "-")"
-            })
-            if customs != designedCustoms { wrong.append("customs init") }
-            if !wrong.isEmpty && mismatches.count < 8 {
-                mismatches.append("build \(peerId): " + wrong.joined(separator: "; "))
-            }
-            return built
+            reads.append(["build", built.json, designed(chat, impl).json, metadata.isInitialized(peerId), chat.main != nil, seeded, threadInputs, customs.sorted(), customInputs])
         }
 
-        func run<Case>(_ cases: [Case], perTransaction: Int = 500, _ body: @escaping (Transaction, PostboxImpl, Case) -> Void) {
+        func run<Case>(_ cases: [Case], perTransaction: Int = 500, trace: String? = nil, _ body: @escaping (Transaction, PostboxImpl, Case) -> Void) {
             var start = 0
             while start < cases.count {
                 let chunk = Array(cases[start ..< min(cases.count, start + perTransaction)])
-                fixture.transaction { tx in
+                fixture.transaction(trace: trace.map { "\($0) batch \(start)..<\(start + chunk.count) of \(cases.count)" }) { tx in
                     guard let impl = tx.postboxImpl else { fatalError("no postboxImpl") }
                     for item in chunk { body(tx, impl, item) }
                 }
@@ -3079,24 +2532,14 @@ private enum P2CTrustedRows {
         return chat
     }
 
-    static func sweep(_ target: Target, n: Int32, _ make: @escaping (UInt64, UInt64, UInt64, UInt64) -> SyncIndexPrim) -> [PrimitiveCase] {
-        var cases: [PrimitiveCase] = []
-        for holes in target == .none ? [[]] : subsets(n: n) {
-            for (lo, hi) in ranges(n: UInt64(n) + 1) {
-                cases.append(PrimitiveCase(target: target, holes: holes, make: { a, b in make(a, b, lo, hi) }))
-            }
-        }
-        return cases
-    }
-
     static func sp(_ thread: Int64, _ tag: UInt64, _ custom: UInt64) -> SyncIndexSpace {
         SyncIndexSpace(thread: UInt64(bitPattern: thread), tag: tag, custom: custom)
     }
 
-    static func comparePrimitives(_ runner: Runner, _ cases: [PrimitiveCase]) -> [Any] {
-        runner.run(cases) { tx, impl, item in
+    static func comparePrimitives(_ runner: Runner, _ cases: [PrimitiveCase], trace: String? = nil) -> [Any] {
+        runner.run(cases, trace: trace) { tx, impl, item in
             let peerId = runner.newPeer()
-            let before = runner.build(primitiveChat(item.target, item.holes), peerId, tx, impl)
+            runner.build(primitiveChat(item.target, item.holes), peerId, tx, impl)
             let a = UInt64(impl.messageCustomTagIdTable.get(tag: P2CCustomTagsAttribute.tag(customA))) + 1
             let b = UInt64(impl.messageCustomTagIdTable.get(tag: P2CCustomTagsAttribute.tag(customB))) + 1
             let prim = item.make(a, b)
@@ -3105,16 +2548,15 @@ private enum P2CTrustedRows {
             predicted.apply(prim)
             impl.apply([prim], peerId: peerId, namespace: p2cNamespace)
             let after = abs(tx, impl, peerId)
-            runner.expect(absStoreText(after), absApplyText(before, prim), "\(prim) on \(item.target)")
-            runner.expect(predicted.differences(from: impl.indexSnapshot(peerId: peerId, namespace: p2cNamespace)).joined(separator: "; "), "", "snapshot \(prim)")
+            runner.reads.append(["apply", after.json, p2cDescribePrim(prim), snapshotJson(predicted), snapshotJson(impl.indexSnapshot(peerId: peerId, namespace: p2cNamespace))])
         }
-        return [runner.compared, runner.mismatches]
+        return runner.reads
     }
 
-    static func sweepSlice(_ target: Target, n: Int32, start: Int, end: Int, _ make: @escaping (UInt64, UInt64, UInt64, UInt64) -> SyncIndexPrim) -> [PrimitiveCase] {
+    static func sweep(_ target: Target, n: Int32, slice: Range<Int>? = nil, _ make: @escaping (UInt64, UInt64, UInt64, UInt64) -> SyncIndexPrim) -> [PrimitiveCase] {
         let allHoles = target == .none ? [[]] : subsets(n: n)
         var cases: [PrimitiveCase] = []
-        for holes in allHoles[start ..< end] {
+        for holes in allHoles[slice ?? allHoles.indices] {
             for (lo, hi) in ranges(n: UInt64(n) + 1) {
                 cases.append(PrimitiveCase(target: target, holes: holes, make: { a, b in make(a, b, lo, hi) }))
             }
@@ -3145,24 +2587,20 @@ private enum P2CTrustedRows {
                 chat.main = holes
                 chat.messages = (Int32(1) ... 12).filter { !covered.contains(Int($0)) && ($0 + Int32(index)) % 3 != 0 }.map { Msg(id: $0) }
                 chat.anchor = index % 4 == 0 ? nil : Int32((index / 4) % 13)
-                let built = runner.build(chat, peerId, tx, impl)
+                runner.build(chat, peerId, tx, impl)
                 var tableAnchor: Int32?
                 if case let .id(id)? = impl.messageHistoryAnchorTable.get(peerId: peerId, namespace: p2cNamespace) { tableAnchor = id }
-                runner.expect(anchorViewText(impl.anchorView(peerId: peerId, namespace: p2cNamespace, above: tableAnchor)), absRaiseViewText(built), "raise \(index)")
+                runner.reads.append(["anchor", anchorJson(impl.anchorView(peerId: peerId, namespace: p2cNamespace, above: tableAnchor)), tableAnchor as Any])
                 for x in Int32(0) ... 13 {
-                    runner.expect(anchorViewText(impl.anchorView(peerId: peerId, namespace: p2cNamespace, above: x)), absAnchorViewText(built, UInt64(x)), "anchor \(x) \(index)")
+                    runner.reads.append(["anchor", anchorJson(impl.anchorView(peerId: peerId, namespace: p2cNamespace, above: x)), x])
                 }
                 let batch = Msg(id: Int32(1 + index % 13))
                 let inOrder = (index / 13) % 2 == 1
                 let _ = tx.addMessages([storeMsg(peerId, batch)], location: inOrder ? .InOrder : .Random)
                 let asked = runner.takeViews()
-                guard asked.count == 1 else {
-                    runner.mismatches.append("store \(batch.id): \(asked.count) views")
-                    return
-                }
-                runner.expect(storeViewText(asked[0], anchorFacts: true, batchFacts: inOrder), absStoreViewText(built, [holeMsg(batch, impl)], anchorFacts: true, batchFacts: inOrder), "store \(index)")
+                runner.reads.append(["store", asked.map(storeJson), holeMsg(batch, impl).json, inOrder])
             }
-            return [runner.compared, runner.mismatches]
+            return runner.reads
         case "pitr-mark-read":
             let runner = Runner(name: "p2c-pitr-mark-read")
             defer { runner.close() }
@@ -3180,16 +2618,16 @@ private enum P2CTrustedRows {
                 }
                 if index % 3 != 0 { chat.marks[thread] = Int32((index / 3) % 13) }
                 chat.anchor = index % 5 == 0 ? nil : Int32((index / 5) % 13)
-                let built = runner.build(chat, peerId, tx, impl)
+                runner.build(chat, peerId, tx, impl)
                 var closed = IndexSet()
                 if index % 7 != 0 {
                     let lo = 1 + index % 12
                     closed.insert(integersIn: lo ... min(12, lo + (index / 12) % 4))
                 }
                 let read = impl.markRead(peerId: peerId, threadId: thread, namespace: p2cNamespace, closed: closed)
-                runner.expect(markReadText(read), absMarkViewText(built, UInt64(thread), toPairs(closed)), "mark \(index)")
+                runner.reads.append(["mark", markJson(read), thread, rangesJson(closed)])
             }
-            return [runner.compared, runner.mismatches]
+            return runner.reads
         case "pitr-fill-read":
             let runner = Runner(name: "p2c-pitr-fill-read")
             defer { runner.close() }
@@ -3246,7 +2684,7 @@ private enum P2CTrustedRows {
                 case let .tag(tag):
                     let _ = tx.getHoles(peerId: peerId, threadId: threadId, namespace: p2cNamespace, space: .tag(tag), in: 1 ... 12)
                 }
-                let built = abs(tx, impl, peerId)
+                let state = abs(tx, impl, peerId)
                 let anchor = impl.messageHistoryAnchor(transaction: tx, peerId: peerId, namespace: p2cNamespace) ?? .none
                 let newest = impl.getTopPeerMessageIndex(peerId: peerId, namespace: p2cNamespace)?.id.id
                 var floor: Int32 = 0
@@ -3263,9 +2701,9 @@ private enum P2CTrustedRows {
                     preexisting.insert(MessageId(peerId: peerId, namespace: p2cNamespace, id: m.id))
                 }
                 let read = impl.fillRead(peerId: peerId, namespace: p2cNamespace, anchor: anchor, newest: newest, space: space, threadId: threadId, spaceNewest: spaceNewest, range: range, messages: page.map { storeMsg(peerId, $0) }, preexisting: preexisting)
-                runner.expect(fillReadText(read), absFillViewText(built, read.space, page.map { holeMsg($0, impl) }, (UInt64(range.lowerBound), UInt64(range.upperBound))), "fill \(index)")
+                runner.reads.append(["fill", fillJson(read), state.json, page.map { holeMsg($0, impl).json }, [UInt64(range.lowerBound), UInt64(range.upperBound)], spaceIndex])
             }
-            return [runner.compared, runner.mismatches]
+            return runner.reads
         case "pitr-space-reads":
             let runner = Runner(name: "p2c-pitr-space-reads")
             defer { runner.close() }
@@ -3315,16 +2753,16 @@ private enum P2CTrustedRows {
                 chat.customIds = [customA, customB]
                 chat.marks = marks[mark]
                 chat.anchor = anchor
-                let built = runner.build(chat, peerId, tx, impl)
-                runner.expect(startViewText(impl.startView(peerId: peerId, namespace: p2cNamespace)), absStartViewText(built), "start")
-                runner.expect(threadsText(impl.leanThreadMarks(peerId: peerId, namespace: p2cNamespace)), absThreadsText(built), "threads")
-                runner.expect(clearViewText(impl.clearView(transaction: tx, peerId: peerId, namespace: p2cNamespace, threadId: nil, indices: [])), absClearViewText(built, 0), "clear")
+                runner.build(chat, peerId, tx, impl)
+                runner.reads.append(["start", impl.startView(peerId: peerId, namespace: p2cNamespace).spaces.map(spaceJson)])
+                runner.reads.append(["threads", threadsJson(impl.leanThreadMarks(peerId: peerId, namespace: p2cNamespace))])
+                runner.reads.append(["clear", clearJson(impl.clearView(transaction: tx, peerId: peerId, namespace: p2cNamespace, threadId: nil, indices: [])), 0])
                 for threadId in [thread, farThread] {
                     let indices = tx.messageIdsInRange(peerId: peerId, namespace: p2cNamespace, range: 1 ... 12, limit: 100).compactMap { tx.getMessage($0) }.filter { $0.threadId == threadId }.map { $0.index }
-                    runner.expect(clearViewText(impl.clearView(transaction: tx, peerId: peerId, namespace: p2cNamespace, threadId: threadId, indices: indices)), absClearViewText(built, UInt64(bitPattern: threadId)), "clear \(threadId)")
+                    runner.reads.append(["clear", clearJson(impl.clearView(transaction: tx, peerId: peerId, namespace: p2cNamespace, threadId: threadId, indices: indices)), UInt64(bitPattern: threadId)])
                 }
             }
-            return [runner.compared, runner.mismatches]
+            return runner.reads
         case "pitr-one-space":
             let runner = Runner(name: "p2c-pitr-one-space")
             defer { runner.close() }
@@ -3338,19 +2776,14 @@ private enum P2CTrustedRows {
             default: fatalError("unknown make \(makeName)")
             }
             var cases: [PrimitiveCase] = []
+            let trace = tracingPhases ? "P2C-PITR-06 \(makeName) \(groupName)" : nil
             switch groupName {
-            case "main":
-                let s = (op[4] as! NSNumber).intValue
-                let e = (op[5] as! NSNumber).intValue
-                cases += sweepSlice(.main, n: 6, start: s, end: e) { _, _, lo, hi in make(sp(0, 0, 0), lo, hi) }
-            case "threadOwn":
-                let s = (op[4] as! NSNumber).intValue
-                let e = (op[5] as! NSNumber).intValue
-                cases += sweepSlice(.threadOwn, n: 6, start: s, end: e) { _, _, lo, hi in make(sp(thread, 0, 0), lo, hi) }
-            case "custom":
-                let s = (op[4] as! NSNumber).intValue
-                let e = (op[5] as! NSNumber).intValue
-                cases += sweepSlice(.custom, n: 6, start: s, end: e) { a, _, lo, hi in make(sp(0, 0, a), lo, hi) }
+            case "main", "threadOwn", "custom":
+                let slice = (op[4] as! Int)..<(op[5] as! Int)
+                let target: Target = groupName == "main" ? .main : groupName == "threadOwn" ? .threadOwn : .custom
+                cases += sweep(target, n: 6, slice: slice) { a, _, lo, hi in
+                    make(sp(target == .threadOwn ? thread : 0, 0, target == .custom ? a : 0), lo, hi)
+                }
             case "other1":
                 cases += sweep(.tag, n: 4) { _, _, lo, hi in make(sp(0, 4, 0), lo, hi) }
                 cases += sweep(.threadTag, n: 4) { _, _, lo, hi in make(sp(thread, 4, 0), lo, hi) }
@@ -3367,7 +2800,7 @@ private enum P2CTrustedRows {
             default:
                 fatalError("unknown one-space group \(groupName)")
             }
-            return comparePrimitives(runner, cases)
+            return comparePrimitives(runner, cases, trace: trace)
         case "pitr-many-space":
             let runner = Runner(name: "p2c-pitr-many-space")
             defer { runner.close() }

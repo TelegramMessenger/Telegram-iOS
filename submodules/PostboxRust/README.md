@@ -1,3 +1,21 @@
+## Behavioral evidence on the current Swift implementation
+
+The [per-overload audit](reports/overloads.md) reviewed 1,132 executable declarations and identified a filtered-range limit discrepancy. The [evidence table](reports/overload-evidence.csv) records the assertion and the remaining gap for each overload. API-PARTITIONS remains open.
+
+The [filtered scan and Hashable run](reports/filtered-pages.md) passed 6,658 conformance tests, 213 guards and four unchanged regressions. Rust rejected 4,808 comparator changes across 520 distinct replies.
+
+**The [history merge run](reports/history-merge.md) passed 6,643 conformance tests, 213 guards and four regressions.** Both previously variable lines ran in every isolated launch and the full suite.
+
+The [phase investigation](reports/phase-review.md) passed all 6,637 conformance tests once, 213 guards and four unchanged regressions. The two prior timeouts and the earlier P2MB44 SQLite assertion remain unexplained. The [adapter report](reports/adapter-review.md) preserves the earlier runs and the 118 group controls.
+
+Run `python3 -B scripts/behavior_run.py` from this directory. It builds an isolated offline probe, prints the evidence directory, runs the complete conformance, diagnostic, regression, seeded model, seed partition, page recovery and disposable fault suites, and exits unsuccessfully while any strict obligation is open. Use `python3 -B scripts/verify_behavior.py <directory>` to validate the real Swift comparisons separately. Add `--strict` for the unresolved obligations. The [execution review](reports/behavior-review.md) distinguishes the scopes.
+
+`resources/behavior-scope.json` pins Swift sources and reference tests, Rust oracles, adapter inputs, schema and behavior registers, and the exact guard and regression names. `scripts/behavior_scope.py --print` and `scripts/outcome_inventory.py --print` emit proposed inventories for independent review. Neither verifier refreshes its baseline. Every change to an expectation or API link requires a new full run. `scripts/test_verify_behavior.py` checks the verifier against deliberately incomplete and incorrect receipts.
+
+See the [seed partition review](reports/seed-partitions.md), [extended model inventory](reports/extended-review.md) and [migration process interruption evidence](reports/page-crash.md) for the new targets and their limits.
+
+The [boolean review](reports/boolean-review.md) links all 283 original replies to their source of truth. Rust rejected 62 individually altered observations across 58 tests. The [nested review](reports/nested-review.md) verifies the first eight groups. The [adapter review](reports/adapter-review.md) records one rejected mutation for each of the other 118. These mutation checks predate the traced run.
+
 # Rust tests for Postbox
 
 **Decision to make before the rewrite** · Can a replacement open our existing data, perform the same operations and produce precisely the same observations?
@@ -78,7 +96,7 @@ The [measurement details](reports/metrics.json) come from the instrumented Swift
 
 For a focused repeat, run `./run.sh targets`. It runs the named Swift-backed Rust cases for the [original 46 lines](resources/targets.csv) separately, checks their trace checksums, verifies child profiles and writes [per-case hits](reports/individual.csv). It fails on any lost expected hit. It leaves the full coverage report unchanged. Full runs also write [the 46 results](reports/target-results.csv) directly from the complete profile. Neither view removes lines from the denominator.
 
-The [Swift runner](scripts/parallel.py) starts the database timeout and scheduled maintenance cases alongside the rest of the suite. It checks that the two groups cover every discovered Rust test exactly once, validates both pass counts and uses one trace directory for checksum verification. The five-minute lock deadlines remain unchanged.
+The [Swift runner](scripts/parallel.py) starts the database timeout and scheduled maintenance cases alongside the rest of the suite. It checks that the three groups cover every discovered Rust test exactly once, validates both pass counts and uses one trace directory for checksum verification. The five-minute lock deadlines remain unchanged.
 
 Allow at least five minutes and 12 GB of temporary disk space for a full coverage run. The runner keeps the merged profile and removes raw counters after a successful report. Use `POSTBOX_KEEP_RAW=1` to retain the individual profiles. Two separate child processes hold a database lock until the production 300-second timeout. The owner must still open and read the committed row. A standalone migration must return SQLite busy and leave that row intact. The cache test waits one five-minute maintenance interval. A fourth case verifies the scheduled 30-second media cleanup. Only these four tests receive longer child deadlines. Set `POSTBOX_ISOLATED_BUILD=1` for an independent build directory when running concurrent checks.
 

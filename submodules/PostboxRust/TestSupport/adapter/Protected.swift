@@ -78,7 +78,7 @@ private func protectedLegacyTransfer(_ mode: String, root: String) -> [Any] {
         switch mode {
         case "copy":
             transfer?.putNext(.copyLocalItem(ProtectedCopyItem(data: nil)))
-            untouched = !fm.fileExists(atPath: complete) && fm.fileExists(atPath: path) && completions == 0
+            untouched = [fm.fileExists(atPath: complete), fm.fileExists(atPath: path), completions] as [Any]
             transfer?.putNext(.copyLocalItem(ProtectedCopyItem(data: payload)))
         case "move":
             try! payload.write(to: URL(fileURLWithPath: sourcePath))
@@ -245,7 +245,7 @@ private func protectedMigrationRecovery(root: String) -> [Any] {
     let recovered = [retainedPath, livePath].map { path in
         [MediaBoxContent.isEncrypted(path: path) as Any, protectedHex(MediaBoxContent.read(path: path))]
     }
-    return [[result.encrypted, result.alreadyEncrypted + result.unchanged, result.deferred, result.failed,
+    return [[result.encrypted, [result.alreadyEncrypted, result.unchanged] as [Int], result.deferred, result.failed,
             result.removedStalePartials, result.removedUnreadable], removedPaths, recovered,
         media.isResourceStorageSuspended(retired)]
 }
@@ -276,7 +276,7 @@ private func protectedMigrationGroups(root: String) -> [Any] {
         stoppedAt += batch.count
         return false
     }
-    return [inventory, quiet == .finished, skipped, stopped == .stopped, stoppedAt,
+    return [inventory, String(describing: quiet), skipped, String(describing: stopped), stoppedAt,
         MediaBox.migrationGroups(directory: root + "/missing").count]
 }
 

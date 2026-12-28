@@ -127,7 +127,7 @@ private func p1mediaCopyPlainFallback() -> [Any] {
     let sysSrc = "/System/Library/CoreServices/SystemVersion.plist"
     let dst1 = root + "/sys.plist"
     try! MediaBoxContent.copyItem(atPath: sysSrc, toPath: dst1)
-    let crossVolMatch = (try? Data(contentsOf: URL(fileURLWithPath: sysSrc))) == (try? Data(contentsOf: URL(fileURLWithPath: dst1)))
+    let copied = hex(try! Data(contentsOf: URL(fileURLWithPath: dst1)))
 
     let dst2 = root + "/nullcopy"
     var nullFailed = false
@@ -142,12 +142,12 @@ private func p1mediaCopyPlainFallback() -> [Any] {
     let dst3 = root + "/race.dst"
     precondition(mkfifo(fifoPath, 0o600) == 0)
     let copyDone = DispatchSemaphore(value: 0)
-    var eexistCaught = false
+    var copyError: Int?
     DispatchQueue.global(qos: .userInteractive).async {
         do {
             try MediaBoxContent.copyItem(atPath: fifoPath, toPath: dst3)
         } catch let error as CocoaError {
-            eexistCaught = error.code == .fileWriteFileExists
+            copyError = error.code.rawValue
         } catch {
         }
         copyDone.signal()
@@ -160,7 +160,7 @@ private func p1mediaCopyPlainFallback() -> [Any] {
     }
     copyDone.wait()
 
-    return [crossVolMatch, nullFailed, dst2Exists, eexistCaught]
+    return [copied, nullFailed, dst2Exists, copyError as Any, hex(try! Data(contentsOf: URL(fileURLWithPath: dst3)))]
 }
 
 private func p1mediaV2EncryptedErrors() -> [Any] {
@@ -248,7 +248,7 @@ private func p1mediaV2EncryptedErrors() -> [Any] {
         }
         fileC.internalStore(data: Data([9, 9, 9, 9]), range: 0..<4)
         let afterC = try! Data(contentsOf: URL(fileURLWithPath: partC))
-        reads.append(afterC != beforeC)
+        reads.append([hex(beforeC), hex(afterC)])
 
         _ = setrlimit(RLIMIT_FSIZE, &oldLimit)
         _ = signal(SIGXFSZ, prevSig)
@@ -275,7 +275,7 @@ private func p1mediaV2EncryptedErrors() -> [Any] {
         }
         fileD.internalStore(data: Data([8, 8, 8, 8]), range: 0..<4)
         let afterD = try! Data(contentsOf: URL(fileURLWithPath: partD))
-        reads.append(afterD != beforeD)
+        reads.append([hex(beforeD), hex(afterD)])
     }
 
     return reads
@@ -312,7 +312,7 @@ private func p1mediaPartialDeinitError() -> [Any] {
     return [fired]
 }
 
-private func p1mediaMigrationEdgeCases() -> [Any] {
+private func p1mediaMigrationEdgeCases(_ op: [Any]) -> [Any] {
     let root = p1mediaTempDir("migration")
     let shareDiff = MediaBox.migrationDirectoriesShareDevice([root, "/dev"])
 
@@ -327,95 +327,64 @@ private func p1mediaMigrationEdgeCases() -> [Any] {
         }
     }
 
-    var res1 = MediaBoxEncryptionMigrationResult()
     let key = MediaBoxEncryptionKey(id: 73, key: Data(repeating: 73, count: 32))!
-    let delaysUs: [useconds_t] = [1_500, 3_500, 7_000, 12_000]
-    for (idx, delayUs) in delaysUs.enumerated() {
-        let boxDir1 = root + "/mb1_\(idx)"
-        let media1 = MediaBox(basePath: boxDir1, isMainProcess: true)
-        media1.encryptionKeyProvider = { key }
-        media1.encryptWrites = true
-        let cacheDir = boxDir1 + "/cache"
-        try! FileManager.default.createDirectory(atPath: cacheDir, withIntermediateDirectories: true)
-        let baseRep = cacheDir + "/res:0"
-        try! Data(repeating: 0x22, count: 64).write(to: URL(fileURLWithPath: baseRep))
-        for i in 1 ..< 1000 {
-            precondition(link(baseRep, cacheDir + "/res:\(i)") == 0)
-        }
-        let sem1 = DispatchSemaphore(value: 0)
-        var trial = MediaBoxEncryptionMigrationResult()
-        withExtendedLifetime(media1) {
-            media1.migrateExistingFilesToEncryption(willCommit: { _ in
-                DispatchQueue.global(qos: .userInteractive).async {
-                    usleep(delayUs)
-                    _ = media1.resourceStorageAccess.invalidate(["res"])
-                }
-            }, completion: { r in
-                trial = r
-                sem1.signal()
-            })
-            guard sem1.wait(timeout: .now() + 15) == .success else { fatalError("migration1 timeout") }
-        }
-        if trial.deferred > 0 {
-            res1 = trial
-        }
+    let payload = bytes(op[2] as! String)
+    let representations = op[3] as! Int
+    let aliases = op[4] as! Int
+    let blocked = op[5] as! Int
+    let media1 = MediaBox(basePath: root + "/mb1", isMainProcess: true)
+    media1.encryptionKeyProvider = { key }
+    media1.encryptWrites = true
+    let baseRep = media1.basePath + "/cache/res:0"
+    try! Data(payload).write(to: URL(fileURLWithPath: baseRep))
+    for i in 1 ..< representations {
+        precondition(link(baseRep, media1.basePath + "/cache/res:\(i)") == 0)
     }
-
-    let boxDir2 = root + "/mb2"
-    let media2 = MediaBox(basePath: boxDir2, isMainProcess: true)
+    var events: [String] = []
+    func migrate(_ media: MediaBox, _ label: String, _ beforeCommit: @escaping () -> Void) -> MediaBoxEncryptionMigrationResult {
+        let done = DispatchSemaphore(value: 0)
+        var result = MediaBoxEncryptionMigrationResult()
+        phaseTrace("P1M07 \(label) submit")
+        media.migrateExistingFilesToEncryption(willCommit: { path in
+            let name = (path as NSString).lastPathComponent
+            phaseTrace("P1M07 \(label) willCommit start \(name)")
+            events.append(name)
+            beforeCommit()
+            phaseTrace("P1M07 \(label) willCommit end")
+        }, completion: { value in
+            result = value
+            phaseTrace("P1M07 \(label) signal encrypted=\(value.encrypted) deferred=\(value.deferred) failed=\(value.failed)")
+            done.signal()
+        })
+        let deadline = DispatchTime.now() + 15
+        phaseTrace("P1M07 \(label) wait entry")
+        guard done.wait(timeout: deadline) == .success else {
+            phaseTrace("P1M07 \(label) wait timeout")
+            fatalError("\(label) timeout")
+        }
+        phaseTrace("P1M07 \(label) wait success")
+        return result
+    }
+    phaseTrace("P1M07 setup representations=\(representations)")
+    let res1 = migrate(media1, "migration1") { _ = media1.resourceStorageAccess.invalidate(["res"]) }
+    let prior = try! Data(contentsOf: URL(fileURLWithPath: baseRep))
+    let media2 = MediaBox(basePath: root + "/mb2", isMainProcess: true)
     media2.encryptionKeyProvider = { key }
     media2.encryptWrites = true
-    let primary = boxDir2 + "/res"
-    try! Data(repeating: 0x33, count: 64).write(to: URL(fileURLWithPath: primary))
-    var origInfo = stat()
-    precondition(lstat(primary, &origInfo) == 0)
-    let origIno = origInfo.st_ino
-    var secondaryPaths: [String] = []
-    for i in 0 ..< 120 {
-        let p = boxDir2 + String(format: "/res_%04d", i)
-        precondition(link(primary, p) == 0)
-        secondaryPaths.append(p)
-    }
-    let sem2 = DispatchSemaphore(value: 0)
-    var res2 = MediaBoxEncryptionMigrationResult()
-    var replacedDir: String?
-    let stopWatcher = Atomic<Bool>(value: false)
-    let watcherDone = DispatchSemaphore(value: 0)
-    withExtendedLifetime(media2) {
-        media2.migrateExistingFilesToEncryption(willCommit: { _ in
-            DispatchQueue.global(qos: .userInteractive).async {
-                defer { watcherDone.signal() }
-                while !stopWatcher.with({ $0 }) {
-                    var cur = stat()
-                    if lstat(primary, &cur) == 0 && cur.st_ino != origIno {
-                        for candidate in secondaryPaths.reversed() {
-                            var s = stat()
-                            if lstat(candidate, &s) == 0 && s.st_ino == origIno {
-                                unlink(candidate)
-                                if mkdir(candidate, 0o700) == 0 {
-                                    replacedDir = candidate
-                                }
-                                break
-                            }
-                        }
-                        break
-                    }
-                    usleep(50)
-                }
-            }
-        }, completion: { r in
-            _ = stopWatcher.swap(true)
-            res2 = r
-            sem2.signal()
-        })
-        guard sem2.wait(timeout: .now() + 15) == .success else { fatalError("migration2 timeout") }
-    }
-    watcherDone.wait()
-    if let replacedDir {
-        rmdir(replacedDir)
-    }
-
-    return [shareDiff, renameBlocked, res1.deferred, res1.encrypted, res2.encrypted]
+    let primary = media2.basePath + "/res"
+    try! payload.write(to: URL(fileURLWithPath: primary))
+    let names = (0 ..< aliases).map { primary + String(format: "_%04d", $0) }
+    for name in names { precondition(link(primary, name) == 0) }
+    let blocker = names[blocked] + MediaBox.migrationStagingSuffix
+    phaseTrace("P1M07 setup aliases=\(aliases) blockedIndex=\(blocked)")
+    let res2 = migrate(media2, "migration2") { precondition(mkdir(blocker, 0o700) == 0) }
+    let missing = names.indices.filter { !FileManager.default.fileExists(atPath: names[$0]) }
+    var info = stat()
+    precondition(lstat(primary, &info) == 0)
+    let removed = rmdir(blocker)
+    let staged = try! FileManager.default.contentsOfDirectory(atPath: media2.basePath).filter { $0.hasSuffix(MediaBox.migrationStagingSuffix) }
+    guard case let .reader(reader) = media2.encryption.openReader(path: primary) else { return [events] }
+    return [shareDiff, renameBlocked, res1.deferred, res1.encrypted, res2.encrypted, events, hex(prior), missing, Int(info.st_nlink), removed, staged, hex(reader.readData(offset: 0, count: payload.count))] as [Any]
 }
 
 private func p1mediaMediaBoxLifecycle() -> [Any] {
@@ -465,7 +434,7 @@ private func p1mediaMediaBoxLifecycle() -> [Any] {
     }
     usleep(50_000)
 
-    return [staleRemoved >= 0 && staleRemoved < 200, true]
+    return [staleRemoved, hex(try! Data(contentsOf: URL(fileURLWithPath: root + "/mb/item1")))]
 }
 
 private func p1mediaCleanupCancel() -> [Any] {
@@ -506,7 +475,7 @@ private func p1mediaCleanupCancel() -> [Any] {
     cleanup.setMaxStoreTimes(general: 1001, shortLived: 1000, gigabytesLimit: 0)
     cleanup.setMaxStoreTimes(general: Int32.max, shortLived: Int32.max, gigabytesLimit: Int32.max)
     usleep(100_000)
-    let remaining = (try? FileManager.default.contentsOfDirectory(atPath: totalDir).count) ?? 0
+    let remaining = try! FileManager.default.contentsOfDirectory(atPath: totalDir).count
 
     let totalDir2 = root + "/total2"
     try! FileManager.default.createDirectory(atPath: totalDir2, withIntermediateDirectories: true)
@@ -533,7 +502,7 @@ private func p1mediaCleanupCancel() -> [Any] {
     usleep(5_000)
     cleanup2.setMaxStoreTimes(general: Int32.max, shortLived: Int32.max, gigabytesLimit: Int32.max)
     usleep(200_000)
-    return [remaining > 0]
+    return [remaining]
 }
 
 func phase1MediaProbe(_ op: [Any]) -> [Any] {
@@ -544,7 +513,7 @@ func phase1MediaProbe(_ op: [Any]) -> [Any] {
     case "copy_plain_fallback": return p1mediaCopyPlainFallback()
     case "v2_encrypted_errors": return p1mediaV2EncryptedErrors()
     case "partial_deinit_error": return p1mediaPartialDeinitError()
-    case "migration_edge_cases": return p1mediaMigrationEdgeCases()
+    case "migration_edge_cases": return p1mediaMigrationEdgeCases(op)
     case "mediabox_lifecycle": return p1mediaMediaBoxLifecycle()
     case "cleanup_cancel": return p1mediaCleanupCancel()
     default: fatalError("unknown phase1MediaProbe op: \(op)")

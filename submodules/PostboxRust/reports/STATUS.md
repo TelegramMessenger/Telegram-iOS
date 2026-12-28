@@ -2,7 +2,27 @@
 
 [Current coverage by domain](progress.md) · [Uncovered lines](misses.csv) · [Trace index](../resources/corpus.csv) · [Regression tests](../tests/regressions.rs)
 
-## Verification on December 28, 2026
+## Current Swift run at 3c1574a8b6
+
+The [overload review](overloads.md) found 111 complete reviews for the listed outcomes, 1,021 partial reviews and no wholly unresolved rows. The [filtered scan and hash review](filtered-pages.md) found 16 key-only overages and verified the equal-key law for 45 pairs. The review keeps API-PARTITIONS open.
+
+The [seed partition audit](seed-partitions.md) records 99 checked cells and six unsupported cells across 15 models. The 46 additional schedules are separate from the existing 15,000 generated sequences.
+
+The [filtered scan and Hashable run](filtered-pages.md) passed 6,658 conformance tests, 213 guards and four unchanged regressions. Rust rejected 4,808 comparator changes across 520 distinct replies.
+
+**The [history merge run](history-merge.md) passed 6,643 conformance tests, 213 guards and four regressions.** Both previously variable lines ran in every isolated launch and the full suite. The prior P2C-PITR-06 transaction timeout, P1M07 second migration timeout and P2MB44 SQLite assertion are still unexplained. The [failure record](adapter-failures.md) preserves each separately. Behavioral sign-off remains open.
+
+The [API inventory](public-api.md) maps 1,127 declarations to 302 conformance tests and five empty hooks to [observable invariants](../tests/domains/noop_invariants.rs). These five cases check binary and compact layouts, metadata, silence, present and absent keys, counts and reopened values. They cannot distinguish an empty implementation from omission. A separate pending-write assertion now distinguishes the NoticeTable override. The API verifier has 15 tests and the behavior verifier has 12.
+
+The [extended run](extended-review.md) verified 15,000 sequences, 141,703 operations and 768 explicit process reopens. [Page recovery](page-crash.md) verified three real process interruptions and two simulated damage cases. The [boolean review](boolean-review.md) moved 59 Swift decisions and three additional observations into Rust checks. The [nested review](nested-review.md) verifies the first eight groups. The [adapter review](adapter-review.md) records one rejected mutation for each of the other 118. These results predate the phase investigation.
+
+All 13 registered upgrades have a Rust mapping. [Recovery cases](recovery-audit.md) include uncommitted close at each of the 12 in-place steps. The [separate fault run](fault-audit.md) passed 20 tests with counters at all 22 copied sites. No modified-copy hit contributes to the real implementation totals.
+
+[Prior execution receipts](adapter-execution.txt) separate the failed runs. The isolated run emitted all 6,636 frozen traces and 6,635 complete comparison files. All completed comparisons matched their previous digests. P1M07 produced no reply. The [previous baseline](behavior-review.md) predates these changes. Line coverage from an incomplete run is diagnostic only.
+
+## Historical run on December 28, 2026 at 49217956da
+
+The following sections describe the earlier run and its backlog. The current evidence above supersedes its test counts and API decisions.
 
 **The rewrite remains blocked by coverage and compatibility gaps.** The [run log](verification.txt) identifies the Swift Debug probe built on arm64 macOS from GitLab base `49217956da` with the four local [production fixes](../docs/regressions.md). The [baseline](../resources/baseline.csv) pins 244 Swift sources, the Postbox manifest and the synthetic peer fixture.
 

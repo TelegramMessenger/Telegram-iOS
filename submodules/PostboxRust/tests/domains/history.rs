@@ -176,3 +176,54 @@ fn history_gap_clipping_cached_anchor_and_fill() {
     step(json!(["history", 3, "view", 3, 8, true, [], []]), filled);
     check(rows);
 }
+
+#[test]
+fn history_interleaves_namespaces_above_anchor_without_duplicates() {
+    let mut rows = vec![];
+    let mut step = |op, reads| push(&mut rows, "HV04", op, reads, json!([]));
+    let ordered: Vec<[i32; 3]> = (0..20)
+        .map(|rank| [rank % 2, 1 + rank / 2, 100 + rank])
+        .collect();
+    let mut inserts: Vec<_> = ordered
+        .iter()
+        .map(|&[ns, id, time]| [id, time, ns])
+        .collect();
+    inserts.sort_by_key(|&[id, _, ns]| (1 - ns, id));
+    step(json!(["history", 0, "insert", inserts]), json!([]));
+    for limit in [7, 8, 20] {
+        step(
+            json!(["history", 0, "view", "lower", limit, true, [], [], [0, 1]]),
+            json!([
+                "lower",
+                &ordered[..limit],
+                null,
+                ordered.get(limit),
+                false,
+                false,
+                false,
+                false,
+                false
+            ]),
+        );
+    }
+    export_rows(&rows);
+    let want = expected(&rows);
+    for exe in backend_paths() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("db")).unwrap();
+        let mut replies = run_batch(&exe, root.path(), &rows);
+        compare(&want, &replies).unwrap_or_else(|error| panic!("{exe}: {error}"));
+        for reply in &replies[1..] {
+            let entries = reply["reads"][1].as_array().unwrap();
+            let mut ids = std::collections::BTreeSet::new();
+            for entry in entries {
+                let [namespace, id, _]: [i32; 3] = serde_json::from_value(entry.clone()).unwrap();
+                assert!(ids.insert((namespace, id)), "duplicate {namespace}/{id}");
+            }
+        }
+        replies[1]["reads"][1].as_array_mut().unwrap().swap(2, 3);
+        assert!(compare(&want, &replies)
+            .unwrap_err()
+            .starts_with("\"HV04\"/2 "));
+    }
+}

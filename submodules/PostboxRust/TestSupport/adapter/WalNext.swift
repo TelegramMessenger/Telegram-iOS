@@ -12,8 +12,8 @@ func walnextProbe(_ op: [Any]) -> [Any] {
     if mode == "directory" {
         try! files.createDirectory(atPath: path, withIntermediateDirectories: false)
         let result = SqliteValueBox.probeDatabaseKeyCodes(basePath: root, encryptionParameters: encryption)
-        guard let code = result.plaintextCode else { return [] }
-        return [result.state == .unavailable(code), [10, 14].contains(Int(code & 0xff)), result.currentKeyCode == nil]
+        guard case let .unavailable(code) = result.state else { return [String(describing: result.state)] }
+        return ["unavailable", code, result.plaintextCode as Any, result.currentKeyCode as Any, result.previousKeyCode as Any]
     }
 
     let source = root + "/source"

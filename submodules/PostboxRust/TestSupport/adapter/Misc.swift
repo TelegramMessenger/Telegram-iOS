@@ -31,7 +31,9 @@ func miscProbe(_ op: [Any]) -> [Any] {
         let data = (op[2] as! [String]).map(bytes)
         let buffers = data.map { MemoryBuffer(data: $0) }
         let histories = (op[3] as! [Int64]).map { MessageHistoryInput.automatic(threadId: $0, tagInfo: nil) }
-        return [data.map { a in data.map { [CodableEntry(data: a) == CodableEntry(data: $0), PreferencesEntry(data: a) == PreferencesEntry(data: $0)] } }, buffers.map { a in buffers.map { a.hashValue == $0.hashValue } }, histories.map { a in histories.map { [a == $0, a.hashValue == $0.hashValue] } }]
+        return [data.map { a in data.map { [CodableEntry(data: a) == CodableEntry(data: $0), PreferencesEntry(data: a) == PreferencesEntry(data: $0)] } },
+                buffers.map { a in buffers.map { [a.hashValue, $0.hashValue] } },
+                histories.map { a in histories.map { [a == $0, [a.hashValue, $0.hashValue]] as [Any] } }]
     case "noticeCache":
         return first(box.transaction { tx -> [Any] in
             let db = tx.postboxImpl!.valueBox, spec = NoticeTable.tableSpec(op[2] as! Int32)
@@ -39,11 +41,11 @@ func miscProbe(_ op: [Any]) -> [Any] {
             let notices = NoticeTable(valueBox: db, table: spec, useCaches: true)
             let k = NoticeEntryKey(namespace: key(op[3] as! String), key: key(op[4] as! String))
             notices.set(key: k, value: CodableEntry(data: bytes(op[5] as! String)))
-            notices.beforeCommit()
+            if op.count == 7 || (op[7] as! Bool) { notices.beforeCommit() }
             base.valueBox.set(base.table, key: key((op[3] as! String) + (op[4] as! String)), value: ReadBuffer(data: bytes(op[6] as! String)))
             notices.clearMemoryCache()
             let fresh = NoticeTable(valueBox: db, table: spec, useCaches: true)
-            return [base.table.id, base.useCaches, base.memoryCacheEntryCount, base.memoryCacheEntryLimit, notices.useCaches, notices.table.id, notices.table.keyType == .binary, notices.table.compactValuesOnCreation, hex(notices.get(key: k)!.data), hex(fresh.get(key: k)!.data)]
+            return [base.table.id, base.useCaches, base.memoryCacheEntryCount, base.memoryCacheEntryLimit, notices.useCaches, notices.table.id, notices.table.keyType.rawValue, notices.table.compactValuesOnCreation, hex(notices.get(key: k)!.data), hex(fresh.get(key: k)!.data)]
         })
     case "keyProbe":
         let probe = ValueBoxDatabaseKeyProbe(state: .unavailable(op[2] as! Int32), plaintextCode: op[3] as? Int32, currentKeyCode: op[4] as? Int32, previousKeyCode: op[5] as? Int32)
@@ -83,8 +85,13 @@ func miscProbe(_ op: [Any]) -> [Any] {
         let peer = PeerId(op[2] as! Int64)
         let original = StoredPeerChatInterfaceState(overrideChatTimestamp: op[3] as? Int32, historyScrollMessageIndex: nil, associatedMessageIds: (op[4] as! [Int32]).map { MessageId(peerId: peer, namespace: 0, id: $0) }, data: (op[5] as? String).map(bytes))
         let encoded = try! JSONEncoder().encode(original)
+        func fields(_ id: MessageId) -> [Int64] { [id.peerId.toInt64(), Int64(id.namespace), Int64(id.id)] }
         let decoded = try! JSONDecoder().decode(StoredPeerChatInterfaceState.self, from: encoded)
-        return [decoded == original, decoded.overrideChatTimestamp as Any, decoded.associatedMessageIds.map { $0.id }, decoded.data.map(hex) as Any, try! JSONSerialization.jsonObject(with: encoded)]
+        let shapes: [[Any]] = [original, decoded].map { state in
+            [state.overrideChatTimestamp as Any, state.historyScrollMessageIndex.map { [$0.timestamp, fields($0.id)] as [Any] } as Any,
+             state.associatedMessageIds.map(fields), state.data.map(hex) as Any]
+        }
+        return shapes as [Any] + [try! JSONSerialization.jsonObject(with: encoded), decoded == original]
     case "entry":
         let id = MessageId(peerId: PeerId(op[2] as! Int64), namespace: op[3] as! Int32, id: op[4] as! Int32)
         let entry = TimestampBasedMessageAttributesEntry(tag: op[5] as! UInt16, timestamp: op[6] as! Int32, messageId: id)

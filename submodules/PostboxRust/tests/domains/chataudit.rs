@@ -27,11 +27,11 @@ fn chataudit_new_group_validation_and_extra_row_read_state() {
             ),
             (
                 json!(["chataudit", ["validate"], ["include", 1]]),
-                json!([false]),
+                json!([[]]),
             ),
             (
                 json!(["chataudit", ["validate"], ["compare"], ["recount"]]),
-                json!([true, [false, true, false, 4], [3, 3, 1]]),
+                json!([[[0, 0]], [false, true, false, 4], [3, 3, 1]]),
             ),
         ],
     );

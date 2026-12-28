@@ -146,20 +146,40 @@ fn content_lease_name_reuse_last_release_and_source_purge() {
             ("  ", "file"),
             ("a:b", "a_b"),
         ] {
-            content_case(
+            let mut rows = vec![];
+            push(
+                &mut rows,
                 &format!("content-lease-{mode}-{safe}"),
-                vec![(
-                    json!(["content", mode, ["write", "00ff7f"], ["lease", requested]]),
-                    json!([
-                        true,
-                        [safe, protected, true, true, "00ff7f"],
-                        true,
-                        false,
-                        false,
-                        0
-                    ]),
-                )],
+                json!(["content", mode, ["write", "00ff7f"], ["lease", requested]]),
+                json!([
+                    true,
+                    [safe, protected, true, true, "00ff7f"],
+                    true,
+                    false,
+                    false,
+                    0
+                ]),
+                json!([]),
             );
+            export_rows(&rows);
+            let want = expected(&rows);
+            for exe in backend_paths() {
+                let root = tempfile::tempdir().unwrap();
+                fs::create_dir(root.path().join("db")).unwrap();
+                let mut replies = run_batch(&exe, root.path(), &rows);
+                let info = &mut replies[0]["reads"][1];
+                let [paths, copy, bytes] = info.as_array().unwrap().as_slice() else {
+                    panic!("invalid lease observations: {info}");
+                };
+                let [first, second, other] = paths.as_array().unwrap().as_slice() else {
+                    panic!("invalid lease paths: {paths}");
+                };
+                let [first, second, other] =
+                    [first, second, other].map(|path| path.as_str().unwrap());
+                let basename = Path::new(first).file_name().unwrap().to_str().unwrap();
+                *info = json!([basename, copy, first == second, other != second, bytes]);
+                compare(&want, &replies).unwrap_or_else(|e| panic!("{exe}: {e}"));
+            }
         }
     }
 }

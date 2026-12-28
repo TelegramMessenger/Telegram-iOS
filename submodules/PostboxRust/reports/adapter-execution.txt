@@ -1,0 +1,128 @@
+December 28, 2026, 3c1574a8b61b3bdbf023c4633292e8b2f4daa09a, macOS arm64 Swift Debug
+Offline. Real Swift implementation. Full conformance and extended tests used identical probe bytes.
+Failed full runs retained separately. No combined pass.
+Probe SHA-256 75161bc69f78471af23f0e0bcacf996d396f7ef74d61daf63dec6f21dce871d8
+resources/behavior-scope.json SHA-256 c1d66b353bf55ae2dd12c8fe38eac867015d3cccfeca7c8f81c95ff36774d5d5
+resources/corpus.csv SHA-256 d134339686586f190ab99692d9250524f8a2f1b81fe49c1933d866ea7097c590
+resources/adapter-groups.csv SHA-256 35c5ae313a49185e73178230c72fb695d85b11112c0dc8249838b0d7d16937d1
+scripts/verify_groups.py SHA-256 9b28ba2e3830097ea5f7a7de889dcb40fe0d4d60be000f46f0a709ff812672f1
+scripts/audit_group_failures.py SHA-256 ae43c3be1b7b3f722a164cfeecab6a318daed3d9f6f6d24c43d3a33345ad71ba
+scripts/check_chat_operator.py SHA-256 b5cc2160178f1cd813e8a7150716b00929d4e425d57bc4c38bf9c3826b2ca9d1
+scripts/test_verify_groups.py SHA-256 528f0df465559cabf2e0c4a8085e2194d2746ca13192dc6eef647821917c8cea
+reports/nested-inventory.csv SHA-256 b9ebd8447d2a92ca9fe1b7049590440efc2cff9d376be85aae8f9397922e7ea4
+reports/adapter-execution.csv SHA-256 e84cb87701cf0521d9420f3e90cda384a3ebecddccafaa0309af9f5cc1f0c6ff
+reports/adapter-controls.csv SHA-256 2b6bf8d408255d2f6bf336dd6c8a529a6f63a30ffd7304f15af2cad49e04c56a
+reports/adapter-operator-controls.csv SHA-256 08959754ec6d92cdf3741ecace225757b43be7d327e9975704346659984ade7a
+reports/nested-controls.csv SHA-256 317168e8a83ec8e25c47db80cd9f4678f2fc92f2a1acfa765c08e5e98575a81e
+reports/nested-execution.csv SHA-256 823103cbff9257f79a732103d788859c1ade0b8234e41757c94943a8e35b5c25
+reports/boolean-controls.csv SHA-256 90fe4c8292ad05be2368bdd2c75ece4551c481670ee749392ab62177a293a6e4
+reports/boolean-classification.csv SHA-256 988c2a81a52b59077f390487b4a4fc83b2e31048a85446447774f505d3a627ff
+reports/comparisons.csv SHA-256 eff0aa5106b78074d88c85db83e6539f17c02f0a62abef230ba75f954603bc0d
+reports/seeded.csv SHA-256 2288b72b8260f4c5cbce34b289b29e51b730cbbc46d19c0b012d0573d9e34398
+reports/pages.csv SHA-256 820141dc94f2121dd288c1fb57a5255d692e984f1ff298f4f357369546ff7533
+reports/fault-execution.txt SHA-256 4057d1ffd2fe58b93cd9463bd961987436ee29eeff7fcba863ceb17f60b1c382
+tests/regressions.rs SHA-256 2e2ea52fca5c7ce6e99f635de9cf0234b113e4bd7d1680af4b1a78040d2a86d1
+Run full
+conformance exit 1
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 6635 filtered out; finished in 3.42s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 6633 filtered out; finished in 301.24s
+test phase2_index_counters_c::pitr_one_space_primitives_are_apply ... FAILED
+$SCRATCH/swift/debug/PostboxProbe signal: 5 (SIGTRAP) at batch starting {"case":"P2C-PITR-06","expect":{"events":[],"reads":[928,[]],"status":"ok"},"op":["p2indexc","pitr-one-space","removeIn","threadOwn",0,16],"step":69,"version":1}
+test result: FAILED. 6630 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 376.74s
+PostboxProbe/Phase2IndexCountersC.swift:288: Fatal error: p2c transaction timed out
+guards exit 0
+test result: ok. 213 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.85s
+regressions exit 0
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.76s
+traces exit 0
+6636 Rust trace files, 30745 steps, 6704 fresh stores
+measure exit 0
+9454 verified Swift process profiles
+53688/54802 mapped lines (97.97%), 1114 missed, 12 files without counters
+api exit 0
+1127 API counter links, 1127 observed
+strict exit 1 ValueError: conformance command failed
+group-gate exit 1 ValueError: Failed conformance suite
+Run isolated
+conformance exit 1
+test phase1_media::encryption_migration_handles_cross_device_rename_suspension_and_secondary_link_failure ... FAILED
+$SCRATCH/swift/debug/PostboxProbe signal: 5 (SIGTRAP) at batch starting {"case":"P1M07","expect":{"events":[],"reads":[false,false,1,0,1,["res:0","res"],"33333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333",[63],120,0,[],"33333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333"],"status":"ok"},"op":["p1media","migration_edge_cases","33333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333",1000,120,63],"step":1,"version":1}
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 6635 filtered out; finished in 31.81s
+test result: ok. 6631 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 246.51s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 6633 filtered out; finished in 302.13s
+PostboxProbe/Phase1Media.swift:372: Fatal error: migration2 timeout
+guards exit 0
+test result: ok. 213 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.11s
+regressions exit 0
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+traces exit 0
+6636 Rust trace files, 30745 steps, 6704 fresh stores
+measure exit 0
+9464 verified Swift process profiles
+53687/54802 mapped lines (97.97%), 1115 missed, 12 files without counters
+api exit 0
+1127 API counter links, 1127 observed
+strict exit 1 ValueError: conformance command failed
+group-gate exit 1 ValueError: Failed conformance suite
+118 real responses changed individually and rejected by Rust
+2 real responses changed individually and rejected by Rust
+52|      2|    public static func ==(lhs: StoredPeerChatInterfaceState, rhs: StoredPeerChatInterfaceState) -> Bool {
+58 real responses changed individually and rejected by Rust
+Verified 9 baseline traces, 3 cleanup schedules and 58 rejected mutations
+Verified 9 baseline traces, 3 cleanup schedules and 58 rejected mutations
+Rejected mutation for scope
+Rejected mutation for cleanup_schedule.log
+Rejected mutation for conformance.log
+Rejected mutation for controls/0.control
+Rejected mutation for controls/controls.csv
+Rejected mutation for controls/controls.csv
+Rejected mutation for export/phase2_media_a.enc_keystream_matches_reference_unaligned_and_counter_carry.jsonl
+Rejected mutation for observed/phase2_media_a.enc_keystream_matches_reference_unaligned_and_counter_carry.jsonl
+Rejected mutation for raw_replies/phase2_media_a.enc_keystream_matches_reference_unaligned_and_counter_carry.jsonl
+Rejected mutation for raw_replies/phase2_media_a.enc_keystream_matches_reference_unaligned_and_counter_carry.jsonl
+62 real responses changed individually and rejected by Rust
+Verified 120 tests and 283 reviewed reply steps with 62 negative controls
+{('decision', 'raw'): 59, ('api', 'api'): 188, ('projection', 'projection'): 33, ('projection', 'raw'): 3}
+Verified 120 tests and 283 reviewed reply steps with 62 negative controls
+{('decision', 'raw'): 59, ('api', 'api'): 188, ('projection', 'projection'): 33, ('projection', 'raw'): 3}
+Rejected change to scope
+Rejected change to log
+Rejected change to log
+Rejected change to controls/0.control
+Rejected change to controls/controls.csv
+Rejected change to controls/controls.csv
+Rejected change to export/adapted.array_record_preserves_three_mib_between_small_chunks.jsonl
+Rejected change to observed/adapted.array_record_preserves_three_mib_between_small_chunks.jsonl
+Rejected change to observed/adapted.array_record_preserves_three_mib_between_small_chunks.jsonl
+Rejected change to raw_replies/adapted.array_record_preserves_three_mib_between_small_chunks.jsonl
+Rejected change to raw_replies/adapted.array_record_preserves_three_mib_between_small_chunks.jsonl
+3 process interruption cases and 2 simulated file damage cases verified
+15000 sequences, 141703 steps, 768 process reopens
+3 process interruption cases and 2 simulated file damage cases verified
+50 exit, metadata, row, key-set, temporary-table and neighbor mutations rejected
+90 missing, extra, reordered, status, read and event mutations rejected
+Concurrent media fetch and PN02 pairs [True, True, True, True, True, True, True, True]
+Concurrent exit codes [0, 0, 0, 0]
+Schedule group 0 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.39s
+Schedule group 1 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.41s
+Schedule group 2 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.42s
+Schedule group 3 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.42s
+Failed tests ['phase1_media.encryption_migration_handles_cross_device_rename_suspension_and_secondary_link_failure']
+Unchanged traces 6636 complete unchanged comparisons 6635
+118 diagnostic groups in 116 tests
+Conformance failed. Diagnostics only.
+verify_references 652 reviewed declarations, 652 matched, 0 partial, 0 gaps
+verify_public_api 2078 declarations, 1127 direct mappings, 5 observable no-ops, 946 type-only, 0 unverified
+verify_migrations Verified 13/13 PostboxUpgrade files (v12->v25), 13 per-upgrade Phase 5 tests, 11 chain/recovery tests, 3 lifecycle guards
+verify_storage_format Storage format verification: 22 Rust byte-level tests, 14/14 PostboxCoding tags, 35 Postbox SQLite tables, 4/4 storage layers, 15 independent Rust primitives -> reports/storage-format.md
+test_verify_behavior OK
+test_verify_public_api OK
+skips test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+Separate disposable copy only, 20 passed and 22 copied lines observed.
+Isolated run line gate exit 1
+Overall progress: 97.97%. 53687/54802 mapped Swift lines.
+Uncovered lines: 1115
+Uncovered functions: 266
+Uncovered regions: 816
+Unmeasured branches
+API counter table identical for both final runs. SHA-256 7bdd1c6cf3b7a7c806ee173f0d5b777d417d834c2cb453d8b214057ab9f29ded

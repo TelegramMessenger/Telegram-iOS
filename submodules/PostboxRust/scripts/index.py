@@ -5,8 +5,8 @@ from pathlib import Path
 domains = [
 'portable_errors coding_matrix coding_boundaries single_checks adapted codec coding codeaudit values codegaps phase3_storage_format',
 'noop_invariants portable_hooks portable_wal api_values storage_matrix database_checks storage_review durability encryption queries recovery storage storegaps storeedge sqlnext walnext snapshotnext storeaudit phase1_storage phase2_media_storage_b',
-'convert early legacy upgrades phase3_migrations',
-'api_tx preference_matrix view_checks external maintenance open states txextra postgaps viewgaps refreshgaps corelast openedge opaudit phase3_public_api',
+'recovery_boundaries convert early legacy upgrades phase3_migrations',
+'process_media api_tx preference_matrix view_checks external maintenance open states txextra postgaps viewgaps refreshgaps corelast openedge opaudit phase3_public_api',
 'hole_boundaries hole_matrix anchor holes watchers holegaps interestedge',
 'index_checks global index ordering_review tagextra tags timing taggaps taglast tagaudit rulegaps phase2_index_counters_c',
 'unread_matrix counters reindex unread badgegaps countlast countaudit',
@@ -22,6 +22,7 @@ domains = [
 tasks = {module:f'D{n:02}' for n, names in enumerate(domains,1) for module in names.split()}
 case_tasks = {'ORDR01': 'D14', 'ORDR03': 'D03', 'ORDR04': 'D03', 'CURBUG-NAMESPACE': 'D06', 'STORE-REVIEW-INTERRUPT-INSERT': 'D04'}
 case_tasks.update({
+    'REC-NONOWNER-FAILURES': 'D02',
     'D04-released-timer': 'D04', 'ERR-STRICT-BEGIN': 'D02', 'D04-postbox-release': 'D04',
     'D11-storage-release': 'D11', 'D11-open-files': 'D11',
     'REV-peer-wire': 'D10', 'REV-peer-sets': 'D10', 'REV-chat-state': 'D10',

@@ -131,10 +131,9 @@ private func cacheUsageProbe(_ op: [Any]) -> [Any] {
         return Dictionary(uniqueKeysWithValues: stats.filter { $0.value.size != 0 }.map { (String($0.key), $0.value.size) })
     }
 
-    func isFile(_ path: String) -> Bool {
+    func directoryFlag(_ path: String) -> Bool? {
         var isDirectory = ObjCBool(false)
-        return fileManager.fileExists(atPath: media.basePath + "/" + path, isDirectory: &isDirectory)
-            && !isDirectory.boolValue
+        return fileManager.fileExists(atPath: media.basePath + "/" + path, isDirectory: &isDirectory) ? isDirectory.boolValue : nil
     }
 
     switch op[1] as! String {
@@ -164,18 +163,18 @@ private func cacheUsageProbe(_ op: [Any]) -> [Any] {
         let sizes = first(media.collectResourceCacheUsage([known, draft, left, missing]))
         let partialAllocation = media.resourceUsage(id: draft)
         return [media.resourceUsage(id: known), media.fileSizeForId(known), media.resourceUsage(id: missing),
-            partialAllocation > 0 && sizes[draft] == partialAllocation && media.fileSizeForId(draft) == partialAllocation,
+            [partialAllocation, sizes[draft] as Any, media.fileSizeForId(draft)] as [Any],
             media.resourceUsageWithInfo(id: known), media.resourceUsageWithInfo(id: draft), media.resourceUsageWithInfo(id: missing),
             sizes[known] as Any, sizes[left] as Any, sizes[missing] as Any]
     case "all-usage":
-        let entries = first(media.collectAllResourceUsage()).filter { isFile($0.path) }
+        let entries = first(media.collectAllResourceUsage()).filter { directoryFlag($0.path) == false }
         return entries.sorted { $0.path < $1.path }.map { entry in
-            [entry.id as Any, entry.path, entry.path.hasSuffix(".meta") ? (entry.size > 0) as Any : entry.size as Any]
+            [entry.id as Any, entry.path, entry.size]
         }
     case "other-usage":
         let all = first(media.collectOtherResourceUsage(excludeIds: [], combinedExcludeIds: []))
         let selection = first(media.collectOtherResourceUsage(excludeIds: [known], combinedExcludeIds: [known]))
-        return [all.0 - selection.0, all.2 - selection.2, selection.2, selection.1.filter(isFile).sorted()]
+        return [all.0, selection.0, all.2, selection.2, selection.1.sorted().map { [$0, directoryFlag($0) as Any] as [Any] }]
     case "index":
         _ = first(Signal<Bool, NoError> { subscriber in
             media.updateResourceIndex(otherResourceContentType: 5, lowImpact: false) {

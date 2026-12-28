@@ -225,10 +225,43 @@ fn temp_names_isolate_allocations_and_reuse_live_file_links() {
         op.push(json!(name));
         expected.push(json!([safe, true, true, safe, true, "0001ff"]));
     }
-    file_case(
+    let mut rows = vec![];
+    push(
+        &mut rows,
         "files-temp",
-        vec![(Value::Array(op), Value::Array(expected))],
+        Value::Array(op),
+        Value::Array(expected),
+        json!([]),
     );
+    export_rows(&rows);
+    let want = super::expected(&rows);
+    for exe in backend_paths() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("db")).unwrap();
+        let mut replies = run_batch(&exe, root.path(), &rows);
+        for observation in replies[0]["reads"].as_array_mut().unwrap() {
+            let [normalized, base, paths, bytes] = observation.as_array().unwrap().as_slice()
+            else {
+                panic!("invalid temporary file observations: {observation}");
+            };
+            let [file, extra, link, other] = paths.as_array().unwrap().as_slice() else {
+                panic!("invalid temporary paths: {paths}");
+            };
+            let [file, extra, link, other] =
+                [file, extra, link, other].map(|path| path.as_str().unwrap());
+            let normalized = Path::new(normalized.as_str().unwrap());
+            let base = Path::new(base.as_str().unwrap());
+            *observation = json!([
+                normalized.file_name().unwrap().to_str().unwrap(),
+                normalized.parent().and_then(Path::parent) == Some(base),
+                file != extra,
+                Path::new(other).file_name().unwrap().to_str().unwrap(),
+                link == other,
+                bytes
+            ]);
+        }
+        compare(&want, &replies).unwrap_or_else(|e| panic!("{exe}: {e}"));
+    }
 }
 
 #[test]

@@ -76,3 +76,15 @@ Swift Debug terminates at the failing operation. Rust requires a signal, no repl
 | Skip a case or return success without a reply | Incomplete run, blocked sign-off |
 
 Keep a separate Swift diagnostic suite driven by Rust for private tables, hooks and unreachable-by-public-API cases. A future backend needs only the portable operations and agreed persistence formats. Each diagnostic covering a user-visible consequence must link to a portable case.
+
+## Cross-process commit boundaries
+
+P05 sends `["interrupt","01","00ff","afterCommit"]`. The probe exits 78 from the afterCommit callback with no reply. The next process must observe the new bytes and untouched adjacent key. Replaying the write is silent. A later deletion emits the survivor and survives a second reopen. The three-argument interrupt still exits 77 before commit.
+
+D04-MEDIA-LOOKUP and D04-MEDIA-DELETE use the reference media fixture with namespace 22 and a distinct process for step 3. The reader holds its original connection while Rust waits for the writer to exit. The reader's preceding reply is the writer's start barrier. The first schedule reads the new message and media before deletion. The second deletes immediately after the writer exits. Both require exactly one deletion callback, no remaining record, a replacement label after ID reuse, and the new owner after restart. These store-level equivalents of TelegramCore's AnotherProcessTablesTests use synthetic media and do not test poll decoding.
+
+## In-place upgrade rollback
+
+REC-INPLACE-12 through REC-INPLACE-20 and REC-INPLACE-22 through REC-INPLACE-24 run every registered in-place migration in a transaction, closing without a commit. A read-only connection must still see the prior version, master ID 7777, an empty value at 00, 80ff at 0000 and no row at ff. Progress is [0] at 18, [0,10000] at 20 and 22, and empty otherwise. Version 21 has a standalone migrator with its own commit contract.
+
+REV-NOTICE-PENDING is a Debug-only guard. Rust supplies the same notice fixture twice and switches off the explicit flush on the second operation. The first returns stale and fresh bytes. The second must trap at NoticeTable.swift line 88 before a second reply.

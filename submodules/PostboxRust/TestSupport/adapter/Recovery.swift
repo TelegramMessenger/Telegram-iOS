@@ -300,5 +300,5 @@ private func rotationSnapshots(_ path: String, _ action: [Any]) -> [Any] {
     defer { SqliteValueBox.setReencryptionStepObserver(databasePath: database, nil) }
     let migrated = recoveryOpen(path, mode: "owner", parameters: recoveryParameters(action[2]), progress: { _ in })!
     defer { migrated.internalClose() }
-    return [walSize > 0, phases, rotationRows(migrated, count: rows.count)]
+    return [walSize, phases, rotationRows(migrated, count: rows.count)]
 }

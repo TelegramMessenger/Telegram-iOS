@@ -17,12 +17,8 @@ func corelastProbe(_ op: [Any]) -> [Any] {
             }
             return table.memoryCacheEntryCount
         })
-        let trimmed = Atomic<Bool>(value: false)
-        setPostboxLogger({ message in
-            if message.contains("Postbox memory caches trimmed:") && message.contains("CachedPeerDataTable") {
-                _ = trimmed.swap(true)
-            }
-        }, sync: {})
+        let messages = Atomic<[String]>(value: [])
+        setPostboxLogger({ message in _ = messages.modify { $0 + [message] } }, sync: {})
         defer { setPostboxLogger({ _ in }, sync: {}) }
         while ProcessInfo.processInfo.systemUptime - start < 301 {
             Thread.sleep(forTimeInterval: 1)
@@ -31,10 +27,10 @@ func corelastProbe(_ op: [Any]) -> [Any] {
         return first(box.transaction { tx -> [Any] in
             let table = tx.postboxImpl!.cachedPeerDataTable
             let remaining = table.memoryCacheEntryCount
-            let matches = (1...1025).filter { n in
-                table.get(PeerId(Int64(n)))?.peerIds == [PeerId(Int64(n + 5000))]
+            let rows = (1...1025).map { n in
+                table.get(PeerId(Int64(n)))?.peerIds.map { $0.toInt64() }.sorted() as Any
             }
-            return [count, trimmed.with { $0 }, remaining, matches.count]
+            return [count, messages.with { $0 }, remaining, rows]
         })
     case "cancel-reindex":
         let initial = first(box.transaction { tx -> Bool in
@@ -92,7 +88,10 @@ func corelastProbe(_ op: [Any]) -> [Any] {
         let pref = PreferencesEntry(value)!
         let old = CodableEntry(legacyValue: FixtureTag("aabb"))
         let empty = CodableEntry(data: Data())
-        return [entry.get(CorelastValue.self)!.v, pref.get(CorelastValue.self)!.v, entry.data == pref.data, PreferencesEntry(nil as CorelastValue?) == nil, pref.relatedResources.count, old.getLegacy(TimingPeer.self) == nil, hex(old.getLegacy(FixtureTag.self)!.tag.makeData()), empty.getLegacy() == nil, empty.getLegacy(FixtureTag.self) == nil]
+        return [entry.get(CorelastValue.self)?.v as Any, pref.get(CorelastValue.self)?.v as Any, [hex(entry.data), hex(pref.data)],
+            observed(PreferencesEntry(nil as CorelastValue?)), pref.relatedResources.count, old.getLegacy(TimingPeer.self)?.id.toInt64() as Any,
+            old.getLegacy(FixtureTag.self).map { hex($0.tag.makeData()) } as Any, empty.getLegacy().map { String(describing: type(of: $0)) } as Any,
+            empty.getLegacy(FixtureTag.self).map { hex($0.tag.makeData()) } as Any]
     case "cache":
         let a = key("01")
         let b = key("02")

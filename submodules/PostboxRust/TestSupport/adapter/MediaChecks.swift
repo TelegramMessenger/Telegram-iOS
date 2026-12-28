@@ -31,10 +31,9 @@ private func mediaChecksExpiredExtension(_ media: MediaBox, _ data: Data) -> [An
         }, completed: { completed = true })
         watch.dispose()
     }
-    let alias = paths.complete + ".bin"
-    let staleAliasExists = FileManager.default.fileExists(atPath: alias)
+    let staleAliasExists = FileManager.default.fileExists(atPath: paths.complete + ".bin")
     let fresh = first(media.resourceData(id: id, pathExtension: "bin", attemptSynchronously: true))
-    return [observations, completed, staleAliasExists, fresh.complete, fresh.read() == data]
+    return [observations, completed, staleAliasExists, fresh.complete, fresh.read().map(hex) as Any]
 }
 
 private func mediaChecksBlockedPartial(_ media: MediaBox, _ data: Data) throws -> [Any] {
@@ -46,9 +45,8 @@ private func mediaChecksBlockedPartial(_ media: MediaBox, _ data: Data) throws -
     media.encryptionKeyProvider = { MediaBoxEncryptionKey(id: 27, key: Data(repeating: 27, count: 32)) }
     media.encryptWrites = true
     var sizes: [Int64] = []
-    var completed = false
-    var content: Data?
-    var untouched = false
+    var completed = false, content: Data?
+    var blockedPath: [Any] = []
     try media.dataQueue.queue.sync {
         let stream = ValuePipe<CachedMediaResourceRepresentationResult>()
         let watch = media.customResourceData(id: id, baseResourceId: nil, pathExtension: nil,
@@ -59,13 +57,12 @@ private func mediaChecksBlockedPartial(_ media: MediaBox, _ data: Data) throws -
             }, completed: { completed = true })
         defer { watch.dispose() }
         stream.putNext(.data(data))
-        untouched = try files.destinationOfSymbolicLink(atPath: paths.partial) == unavailable
-            && !files.fileExists(atPath: paths.complete)
+        blockedPath = [try files.destinationOfSymbolicLink(atPath: paths.partial), unavailable, files.fileExists(atPath: paths.complete)]
         try files.removeItem(atPath: paths.partial)
         stream.putNext(.data(data))
         stream.putNext(.done)
     }
-    return [untouched, sizes, completed, content == data]
+    return [blockedPath, sizes, completed, content.map(hex) as Any]
 }
 
 private func mediaChecksReleasedOwner(_ root: String) -> [Any] {
@@ -76,7 +73,7 @@ private func mediaChecksReleasedOwner(_ root: String) -> [Any] {
     let representation = MediaChecksRepresentation()
     let id = resource.id
     var subscriptions: [Disposable] = []
-    var opened = false
+    var opened: [Bool] = []
     var cancelled = false
     queue.sync {
         guard let media else { return }
@@ -88,16 +85,16 @@ private func mediaChecksReleasedOwner(_ root: String) -> [Any] {
             media.customResourceData(id: "custom", baseResourceId: id.stringRepresentation, pathExtension: nil,
                 complete: false, fetch: { .never() }, keepDuration: .general, attemptSynchronously: true).start()
         ]
-        opened = media.hasKeepResourceContext(id) && media.hasOpenRepresentationContext(resourceId: id.stringRepresentation)
+        opened = [media.hasKeepResourceContext(id), media.hasOpenRepresentationContext(resourceId: id.stringRepresentation)]
         media.suspendResourceStorage([id])
-        cancelled = !media.hasOpenRepresentationContext(resourceId: id.stringRepresentation)
+        cancelled = media.hasOpenRepresentationContext(resourceId: id.stringRepresentation)
     }
     media = nil
     let released = owner == nil
     queue.sync {
         for subscription in subscriptions { subscription.dispose() }
     }
-    return [opened, cancelled, released]
+    return [opened, cancelled, released, subscriptions.count]
 }
 
 private func mediaChecksRemovalProgress(_ media: MediaBox, _ data: Data) throws -> [Any] {
@@ -338,8 +335,7 @@ private func mediaChecksCapacity(_ root: String, _ data: Data) throws -> [Any] {
     let files = FileManager.default
     try files.createDirectory(atPath: root, withIntermediateDirectories: true)
     let source = root + "/source", full = root + "/full", sparse = root + "/partial", meta = source + ".meta"
-    let payload = Data(repeating: 0x53, count: 8192)
-    try payload.write(to: URL(fileURLWithPath: source))
+    try Data(repeating: 0x53, count: 8192).write(to: URL(fileURLWithPath: source))
     try data.write(to: URL(fileURLWithPath: full))
     let manager = MediaBoxFileManager(queue: nil)
     MediaBoxFileMap().serialize(manager: manager, to: meta)
@@ -360,12 +356,12 @@ private func mediaChecksCapacity(_ root: String, _ data: Data) throws -> [Any] {
         observed.append(MediaBox.encryptPartialFile(from: source, metaPath: meta, to: sparse, cipher: cipher))
     }
     observed.append(files.contents(atPath: full).map(hex) as Any)
-    observed.append(files.contents(atPath: source) == payload)
+    observed.append(files.contents(atPath: source).map(hex) as Any)
     observed.append(try files.contentsOfDirectory(atPath: root).sorted())
     observed.append(storage.encryptFile(from: source, to: full, cipher: cipher))
     observed.append(MediaBox.encryptPartialFile(from: source, metaPath: meta, to: sparse, cipher: cipher))
     if case let .reader(reader) = storage.openReader(path: full) {
-        observed.append(reader.readAll() == payload)
+        observed.append(reader.readAll().map(hex) as Any)
     }
     if case let .reader(reader) = storage.openReader(path: sparse) {
         observed.append(reader.contentSize)

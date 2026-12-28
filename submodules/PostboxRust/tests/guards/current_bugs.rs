@@ -190,3 +190,41 @@ fn raw_object_standard_decoder_is_unsupported() {
         )],
     );
 }
+
+#[test]
+#[ignore = "requires the Swift Debug probe"]
+fn clearing_notice_cache_with_pending_keys_is_rejected() {
+    check_swift_steps(
+        "REV-NOTICE-PENDING",
+        &[
+            (
+                json!([
+                    "misc",
+                    "noticeCache",
+                    905,
+                    "0102",
+                    "03",
+                    "cafe",
+                    "beef",
+                    true
+                ]),
+                Reads(json!([
+                    905, false, 0, 4096, true, 905, 0, true, "cafe", "beef"
+                ])),
+            ),
+            (
+                json!([
+                    "misc",
+                    "noticeCache",
+                    905,
+                    "0102",
+                    "03",
+                    "cafe",
+                    "beef",
+                    false
+                ]),
+                Trap("Postbox/NoticeTable.swift:88: Assertion failed"),
+            ),
+        ],
+    );
+}

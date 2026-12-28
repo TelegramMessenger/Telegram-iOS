@@ -179,8 +179,7 @@ private func listgapsExternal(_ op: [Any]) -> [Any] {
     })
     write(writer, op[5] as! [Any])
     let after = first(reader.transaction { $0.externalCommitSequence() })
-    let updates = snapshots.swap([])
-    return [initial, after > before, updates, sample(first(reader.combinedView(keys: keys)))]
+    return [initial, [before, after], snapshots.swap([]), sample(first(reader.combinedView(keys: keys)))]
 }
 
 func listgapsProbe(_ op: [Any]) -> [Any] {

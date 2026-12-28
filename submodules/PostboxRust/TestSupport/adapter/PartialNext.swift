@@ -51,8 +51,7 @@ private func partialNextInitialFetch(_ root: String) -> [Any] {
     var result: [Any] = []
     queue.sync {
         let partial = root + "/partial"
-        let manager = MediaBoxFileManager(queue: queue)
-        let legacy = MediaBoxPartialFile(queue: queue, manager: manager, storageBox: media.storageBox,
+        let legacy = MediaBoxPartialFile(queue: queue, manager: media.dataFileManager, storageBox: media.storageBox,
             resourceId: Data("partial-next-initial-fetch".utf8), path: partial, metaPath: partial + ".meta",
             completePath: root + "/complete", completed: { _ in result.append("file completed") })!
 
@@ -65,7 +64,8 @@ private func partialNextInitialFetch(_ root: String) -> [Any] {
         }, error: { _ in result.append("fetch error") }, completed: { result.append("fetch completed") })
 
         func record(_ request: String, _ data: MediaResourceData) {
-            result.append([request, data.storagePath == partial, data.offset, data.size, data.complete] as [Any])
+            let paths = [data.storagePath, partial].map { $0.hasPrefix(root + "/") ? String($0.dropFirst(root.count + 1)) : "/" + $0 }
+            result.append([request, paths, data.offset, data.size, data.complete] as [Any])
         }
 
         let first = legacy.data(range: 2..<4, waitUntilAfterInitialFetch: true) { data in

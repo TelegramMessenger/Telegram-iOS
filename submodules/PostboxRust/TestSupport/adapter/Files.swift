@@ -101,7 +101,8 @@ private func filesTemp(_ names: ArraySlice<Any>) -> [Any] {
     let source = folder.path + "/source"
     try! Data([0, 1, 255]).write(to: URL(fileURLWithPath: source))
     defer { temp.dispose(folder) }
-    let base = ((folder.path as NSString).deletingLastPathComponent as NSString).standardizingPath
+    let root = (path as NSString).standardizingPath + "/"
+    let base = ((folder.path as NSString).deletingLastPathComponent as NSString).standardizingPath.replacingOccurrences(of: root, with: "", options: .anchored)
     return names.map { raw -> [Any] in
         let name = raw as! String
         let file = temp.tempFile(fileName: name)
@@ -110,11 +111,9 @@ private func filesTemp(_ names: ArraySlice<Any>) -> [Any] {
         let other = temp.file(path: source, fileName: name)
         temp.dispose(link)
         defer { temp.dispose(file); temp.dispose(extra); temp.dispose(other) }
-        let parts = (file.path as NSString).standardizingPath as NSString
-        let parent = parts.deletingLastPathComponent as NSString
-        let body = fm.contents(atPath: other.path)
-        return [parts.lastPathComponent, parent.deletingLastPathComponent == base, file.path != extra.path,
-            (other.path as NSString).lastPathComponent, link.path == other.path, body.map { hex($0) as Any } ?? NSNull()]
+        let normalized = (file.path as NSString).standardizingPath.replacingOccurrences(of: root, with: "", options: .anchored)
+        let paths = [file.path, extra.path, link.path, other.path].map { $0.replacingOccurrences(of: path + "/", with: "", options: .anchored) }
+        return [normalized, base, paths, fm.contents(atPath: other.path).map(hex) as Any]
     }
 }
 

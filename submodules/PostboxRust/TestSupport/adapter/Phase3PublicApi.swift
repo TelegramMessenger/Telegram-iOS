@@ -352,7 +352,7 @@ private func p3DatabaseSurface() -> [Any] {
     let createOk: Bool
     let insertOk: Bool
     let badSqlOk: Bool
-    let errHasPrefix: Bool
+    let databaseError: Any
 
     switch Database.open(":memory:", readOnly: false) {
     case let .success(db):
@@ -360,19 +360,19 @@ private func p3DatabaseSurface() -> [Any] {
         createOk = db.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)")
         insertOk = db.execute("INSERT INTO t VALUES (1, 'ok')")
         badSqlOk = db.execute("SELECT * FROM nonexistent_table_xyz")
-        errHasPrefix = (db.currentError()?.hasPrefix("SQL error ") ?? false)
+        databaseError = db.currentError() as Any
     case .failure:
         memOk = false
         createOk = false
         insertOk = false
         badSqlOk = false
-        errHasPrefix = false
+        databaseError = NSNull()
     }
 
     let fileDbPath = dir + "/plain.sqlite"
     let fileInitOk = (Database(fileDbPath, readOnly: false) != nil)
 
-    return [openDirIsFailure, openDirCode != 0, initNil, memOk, createOk, insertOk, badSqlOk, errHasPrefix, fileInitOk]
+    return [openDirIsFailure, openDirCode, initNil, memOk, createOk, insertOk, badSqlOk, databaseError, fileInitOk]
 }
 
 private func p3ValueBoxKey() -> [Any] {
@@ -452,19 +452,15 @@ private func p3CodingSurface() -> [Any] {
     let threadIdx2 = StoredPeerThreadCombinedState.Index(timestamp: 100, threadId: 7, messageId: 13)
     let threadState = StoredPeerThreadCombinedState(data: CodableEntry(data: bytes("0102")), validIndexBoundary: threadIdx)
 
-    func roundTrip<T: Codable & Equatable>(_ value: T) -> [Bool] {
-        let aData = try! adaptedEnc.encode(value)
-        let aBack = try! adaptedDec.decode(T.self, from: aData)
-        let jData = try! jsonEnc.encode(value)
-        let jBack = try! jsonDec.decode(T.self, from: jData)
-        return [aBack == value, jBack == value]
+    func roundTrip<T: Codable>(_ value: T, _ fields: (T) -> Any) -> [Any] {
+        [fields(try! adaptedDec.decode(T.self, from: adaptedEnc.encode(value))),
+         fields(try! jsonDec.decode(T.self, from: jsonEnc.encode(value)))]
     }
 
-    func jsonRoundTrip<T: Codable & Equatable>(_ value: T) -> Bool {
-        let jData = try! jsonEnc.encode(value)
-        let jBack = try! jsonDec.decode(T.self, from: jData)
-        return jBack == value
-    }
+    func peerFields(_ value: PeerId) -> [Any] { [value.namespace._internalGetInt32Value(), value.id._internalGetInt64Value()] }
+    func messageFields(_ value: MessageId) -> [Any] { [peerFields(value.peerId), value.namespace, value.id] }
+    func indexFields(_ value: MessageIndex) -> [Any] { [messageFields(value.id), value.timestamp] }
+    func threadFields(_ value: StoredPeerThreadCombinedState.Index) -> [Any] { [value.timestamp, value.threadId, value.messageId] }
 
     struct P3RawEncWrap: Encodable {
         let obj: AdaptedPostboxEncoder.RawObjectData
@@ -483,22 +479,27 @@ private func p3CodingSurface() -> [Any] {
         filledHex,
         filledBuf.description,
         rawKeyHex,
-        sharedLenBefore >= 0,
+        sharedLenBefore,
         sharedLenAfter,
-        roundTrip(collectionId),
-        roundTrip(mediaId),
-        roundTrip(peerId),
-        jsonRoundTrip(peerId.namespace),
-        roundTrip(peerId.id),
-        roundTrip(msgId),
-        roundTrip(msgIdx),
-        roundTrip(storyId),
-        roundTrip(ifaceState),
-        roundTrip(threadIdx),
-        roundTrip(threadState),
+        roundTrip(collectionId) { [$0.namespace, $0.id] as [Any] },
+        roundTrip(mediaId) { [$0.namespace, $0.id] as [Any] },
+        roundTrip(peerId, peerFields),
+        try! jsonDec.decode(PeerId.Namespace.self, from: jsonEnc.encode(peerId.namespace))._internalGetInt32Value(),
+        roundTrip(peerId.id) { $0._internalGetInt64Value() },
+        roundTrip(msgId, messageFields),
+        roundTrip(msgIdx, indexFields),
+        roundTrip(storyId) { [peerFields($0.peerId), $0.id] as [Any] },
+        roundTrip(ifaceState) {
+            [$0.overrideChatTimestamp.map { $0 as Any } ?? NSNull(),
+             $0.historyScrollMessageIndex.map { indexFields($0) as Any } ?? NSNull(),
+             $0.associatedMessageIds.map(messageFields),
+             $0.data.map { hex($0) as Any } ?? NSNull()] as [Any]
+        },
+        roundTrip(threadIdx, threadFields),
+        roundTrip(threadState) { [hex($0.data.data), $0.validIndexBoundary.map { threadFields($0) as Any } ?? NSNull()] as [Any] },
         threadIdx < threadIdx2,
-        rawDecObj.typeHash == 12345 && hex(rawDecObj.data) == "010203",
-        rawDecInit.typeHash == 77 && hex(rawDecInit.data) == "0405"
+        [rawDecObj.typeHash, hex(rawDecObj.data)] as [Any],
+        [rawDecInit.typeHash, hex(rawDecInit.data)] as [Any]
     ]
 }
 
@@ -596,9 +597,8 @@ private func p3MediaBoxSurface() -> [Any] {
     let original = Data("Hello Postbox Keystream Offset Test!".utf8)
     var transformed = original
     let encOk = keystream.apply(&transformed, at: 19)
-    let changed = (transformed != original)
+    let encryptedHex = hex(transformed)
     let decOk = keystream.apply(&transformed, at: 19)
-    let roundTripOk = (transformed == original)
 
     let plainPath = dir + "/sample.dat"
     try! original.write(to: URL(fileURLWithPath: plainPath))
@@ -611,7 +611,7 @@ private func p3MediaBoxSurface() -> [Any] {
     sharedLease?.release()
     let localLeaseStore = MediaBoxPlaintextLeaseStore(rootPath: dir + "/leases")
     let localLease = localLeaseStore.lease(sourcePath: plainPath, fileName: "sample.dat")
-    let leaseHasPath = (localLease != nil && !localLease!.path.isEmpty && FileManager.default.fileExists(atPath: localLease!.path))
+    let lease = localLease.map { [$0.path, FileManager.default.fileExists(atPath: $0.path)] as [Any] }
     localLease?.release()
 
     let res: MediaResource = P3MinimalResource(id: "r1", size: 10)
@@ -628,17 +628,17 @@ private func p3MediaBoxSurface() -> [Any] {
         negApplyOk,
         emptyDataOk,
         encOk,
-        changed,
+        encryptedHex,
         decOk,
-        roundTripOk,
-        MediaBox.migrationDelay == 60.0,
+        hex(transformed),
+        MediaBox.migrationDelay,
         completeData.reader() != nil,
-        completeData.read() == original,
+        completeData.read().map { hex($0) as Any } ?? NSNull(),
         String(decoding: partialData.read() ?? Data(), as: UTF8.self),
         completeData.isEncrypted,
         exportOk,
-        exportedBytes == original,
-        leaseHasPath,
+        hex(exportedBytes),
+        lease.map { $0 as Any } ?? NSNull(),
         res.streamable,
         Int(res.headerSize),
         media.storyIds.isEmpty,
@@ -740,7 +740,7 @@ private func p3MessageTypesAndIterators() -> [Any] {
         encoded.count,
         hex(encoded),
         arrEncoded.count,
-        MessageTags.All.rawValue == 0xffffffff,
+        MessageTags.All.rawValue,
         mIter,
         mEmptyIter,
         gIter,
@@ -972,7 +972,6 @@ private func p3DescriptionsExtensionsAndViews() -> [Any] {
         tsAttrEntry.description,
         vbKey.description
     ]
-    let allNonEmpty = descriptions.allSatisfy { !$0.isEmpty }
 
     let prefEntry = PreferencesEntry(data: bytes("01"))
     let prefResourcesEmpty = prefEntry.relatedResources.isEmpty
@@ -1011,14 +1010,15 @@ private func p3DescriptionsExtensionsAndViews() -> [Any] {
     let unreadStats = ChatListTotalUnreadStateStats.messages
     let mergedIdx = StorePeerOperationLogEntryTagMergedIndex.automatic
 
-    let unreadIsPeer: Bool
-    if case .peer = unreadEntry { unreadIsPeer = true } else { unreadIsPeer = false }
-    let mergedIsAuto: Bool
-    if case .automatic = mergedIdx { mergedIsAuto = true } else { mergedIsAuto = false }
+    let unreadKind: String
+    switch unreadEntry {
+    case .peer: unreadKind = "peer"
+    case .total: unreadKind = "total"
+    case .totalInGroup: unreadKind = "totalInGroup"
+    }
 
     return [
-        allNonEmpty,
-        descriptions.count,
+        descriptions,
         prefResourcesEmpty,
         lowDiskReason,
         tbDirExists,
@@ -1035,10 +1035,10 @@ private func p3DescriptionsExtensionsAndViews() -> [Any] {
         mergedLogView.entries.count,
         tsView.head == nil,
         Int(storyExp.expirationTimestamp),
-        unreadIsPeer,
-        countCat == .chats && muteCat == .all,
-        unreadStateCat == .filtered && unreadStats == .messages,
-        mergedIsAuto
+        unreadKind,
+        [String(describing: countCat), String(describing: muteCat)],
+        [unreadStateCat.rawValue, unreadStats.rawValue],
+        String(describing: mergedIdx)
     ]
 }
 

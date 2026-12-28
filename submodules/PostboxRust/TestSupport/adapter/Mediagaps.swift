@@ -113,24 +113,57 @@ private func gapCache(_ media: MediaBox, _ data: Data, _ method: String) -> [Any
     if method != "cancel" {
         let hit = first(signal("png",false))
         let variantHit = first(media.cachedResourceRepresentation(resource, representation: variant, complete: true, fetch: false))
-        reads.append([hit.complete, hit.storagePath.hasSuffix(".png"), hit.isEncrypted, variantHit.read().map(hex) as Any])
+        reads.append([hit.complete, String(hit.storagePath.suffix(4)), hit.isEncrypted, variantHit.read().map(hex) as Any])
     }
     return [starts,outputs] + reads
 }
 
-private func gapDiscard(_ media: MediaBox, _ data: Data, _ custom: Bool) -> [Any] {
-    let resource = GapResource()
-    let pipe = ValuePipe<CachedMediaResourceRepresentationResult>()
-    let variant = GapVariant()
-    let name = resource.id.stringRepresentation
-    let signal: Signal<MediaResourceData,NoError>
+private func gapSignal(_ media: MediaBox, _ resource: GapResource, _ variant: GapVariant, _ custom: Bool,
+                       _ pipe: ValuePipe<CachedMediaResourceRepresentationResult>) -> Signal<MediaResourceData, NoError> {
     if custom {
-        signal = media.customResourceData(id: variant.uniqueId, baseResourceId: name, pathExtension: nil, complete: false,
+        return media.customResourceData(id: variant.uniqueId, baseResourceId: resource.id.stringRepresentation, pathExtension: nil, complete: false,
             fetch: { pipe.signal() }, keepDuration: .general, attemptSynchronously: true)
-    } else {
-        media.fetchCachedResourceRepresentation = { _,_ in pipe.signal() }
-        signal = media.cachedResourceRepresentation(resource, representation: variant, complete: false, attemptSynchronously: true)
     }
+    media.fetchCachedResourceRepresentation = { _,_ in pipe.signal() }
+    return media.cachedResourceRepresentation(resource, representation: variant, complete: false, attemptSynchronously: true)
+}
+
+private func gapRelease(_ op: [Any]) -> [Any] {
+    var owner: MediaBox? = MediaBox(basePath: directory + "/release", isMainProcess: false)
+    weak var weakOwner = owner
+    let queue = owner!.dataQueue
+    _ = first(combineLatest(owner!.storageBox.totalSize(), owner!.cacheStorageBox.totalSize()))
+    let resource = GapResource(), variant = GapVariant()
+    let cache = owner!.cachedRepresentationStoragePath(resource.id, representation: variant)
+    let source = directory + "/queued-source"
+    try! bytes(op[3] as! String).write(to: URL(fileURLWithPath: source))
+    let pipe = ValuePipe<CachedMediaResourceRepresentationResult>()
+    var updates: [Any] = []
+    let watch = gapSignal(owner!, resource, variant, op[4] as! Bool, pipe).start(next: {
+        updates.append([$0.complete, $0.size] as [Any])
+    }, completed: { updates.append("done") })
+    let ready = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+    queue.justDispatch {
+        ready.signal()
+        gapWait(release)
+    }
+    gapWait(ready)
+    owner = nil
+    let retained = weakOwner != nil
+    let cancel = op[2] as! Bool
+    if cancel { watch.dispose() }
+    pipe.putNext(.temporaryPath(source))
+    release.signal()
+    queue.sync {}
+    watch.dispose()
+    queue.sync {}
+    return [retained, weakOwner != nil, updates, [source,cache].map { FileManager.default.contents(atPath: $0).map(hex) as Any }]
+}
+
+private func gapDiscard(_ media: MediaBox, _ data: Data, _ custom: Bool) -> [Any] {
+    let resource = GapResource(), variant = GapVariant()
+    let pipe = ValuePipe<CachedMediaResourceRepresentationResult>()
+    let signal = gapSignal(media, resource, variant, custom, pipe)
     let ready = DispatchSemaphore(value: 0)
     let release = DispatchSemaphore(value: 0)
     let changes = Atomic<[Int64]>(value: [])
@@ -191,6 +224,7 @@ private func gapSuspension(_ media: MediaBox, _ data: Data) -> [Any] {
 }
 
 func mediagapsProbe(_ op: [Any]) -> [Any] {
+    if op[1] as! String == "release" { return gapRelease(op) }
     let media = MediaBox(basePath: directory + "/gap-media", isMainProcess: false)
     media.configureEncryption(key: MediaBoxEncryptionKey(id: 92, key: Data(repeating: 18, count: 32))!)
     media.encryptWrites = op[2] as! Bool

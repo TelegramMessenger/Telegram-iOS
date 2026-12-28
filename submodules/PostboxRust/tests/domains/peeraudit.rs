@@ -23,7 +23,17 @@ fn explicit_peer_view_refreshes_reread_associations_and_topic_drafts() {
             false
         ]),
     );
-    check(rows);
+    export_rows(&rows);
+    let want = expected(&rows);
+    for exe in backend_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("db")).unwrap();
+        let mut replies = run_batch(&exe, dir.path(), &rows);
+        let reads = replies[0]["reads"].as_array_mut().unwrap();
+        assert_eq!(reads[2], json!([[1, 77]]), "draft key set after refresh");
+        drop(reads.splice(2..3, [json!(1), json!(true)]));
+        compare(&want, &replies).unwrap_or_else(|e| panic!("{exe}: {e}"));
+    }
 }
 
 #[test]

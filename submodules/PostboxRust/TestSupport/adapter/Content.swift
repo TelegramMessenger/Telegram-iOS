@@ -155,9 +155,8 @@ func contentProbe(_ op: [Any]) -> [Any] {
                 reads.append(NSNull())
                 continue
             }
-            let info: [Any] = [(one.path as NSString).lastPathComponent, one.isDecryptedCopy, one.path == two.path,
-                               other.path != two.path, FileManager.default.contents(atPath: one.path).map(hex) as Any]
-            reads.append(info)
+            let paths = [one.path, two.path, other.path].map { $0.replacingOccurrences(of: directory + "/", with: "", options: .anchored) }
+            reads.append([paths, one.isDecryptedCopy, FileManager.default.contents(atPath: one.path).map(hex) as Any] as [Any])
             one.release()
             one.release()
             reads.append(FileManager.default.fileExists(atPath: two.path))

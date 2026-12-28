@@ -1,0 +1,53 @@
+id,case,step,assertion
+587,OP-PREF,6,Exit 78 from afterCommit occurs before acknowledgment and the fresh observer sees the committed replacement with both neighbors.
+588,OP-ENTRY,1,The same transaction sees empty bytes then 00 for entry.
+589,OP-ENTRY,2,Direct lookup after two transactional replacements sees 00.
+751,OP-PREF,8,Precommit scan still sees aa 00ff bb after pending duplicate deletion.
+752,OP-PREF,10,Reopen returns aa null bb for the prefix family after deletion.
+753,OP-PREF,3,Exit 77 preserves the original empty entry and both neighbors in the fresh snapshot.
+754,OP-PREF,7,Replacing the committed value with identical bytes returns 00ff to the closure and emits no event.
+767,OP-NOTICE,5,Reopened enumeration contains only 0002aa mapped to 22.
+768,OP-NOTICE,1,Pending reads return absent after removal and empty bytes after reinsertion.
+769,OP-NOTICE,3,Reinserted empty entry survives the first reopen and deleting it twice preserves the second namespace.
+863,OP-ENTRY,9,Direct lookup after repeated removal and reopen yields null.
+864,OP-ENTRY,5,Direct replacement persists empty bytes independently of entry.1.
+865,OP-ENTRY,10,Repeated direct deletion persists and leaves entry.1 equal to ab.
+985,OP-COPY,4,Closing an uncommitted transaction discards all copied target rows.
+986,OP-COPY,7,Committed target rows survive checkpoint and reopen with empty bytes distinct from absence.
+989,OP-COPY,7,Lookup of 0100 yields empty bytes after copy.
+992,OP-COPY,4,Uncommitted target 0100 does not exist after reopen.
+997,OP-COPY,5,Reversed uncommitted deletion rolls back leaving all three source rows in prefix order.
+999,OP-SIGNED,6,Value scan returns negative one and zero in order after removing both extremes.
+1000,OP-SIGNED,4,Key scan returns both signed extremes and both middle keys after an uncommitted clear.
+1001,OP-SIGNED,1,Out-of-order writes include an empty value at the minimum signed key.
+1002,OP-SIGNED,1,Inserting ff with setOrIgnore leaves the minimum signed key empty.
+1003,OP-SIGNED,6,Secure removal followed by ordinary removal of the same maximum key leaves no row.
+1004,OP-COPY,8,Committed forward removal includes both endpoints and spares shorter prefix 01.
+1005,OP-COPY,7,Missing-source copy preserves existing 01 and successful copies transfer empty and nonempty values.
+1011,OP-SIGNED,6,Removing both endpoints with a repeated delete leaves count two.
+1012,OP-SIGNED,2,Uncommitted clear exposes zero count and no keys before close.
+993,OP-FILTER,5,Descending open bounds 05 to 01 with limit two return key-value pairs 04 a4 and 03 a3.
+994,OP-FILTER,3,Value filter accepts 02 and 03 after skipping 01 and does not visit 04.
+995,OP-FILTER,4,Descending key filter accepts 04 03 02 at limit two after skipping 05 while an explicit stop at 03 accepts only 04.
+996,OP-FILTER,5,Descending key-only range returns 04 and 03 in that order.
+998,OP-FILTER,5,An early stop after two key visits gives 01 and 02.
+1006,OP-DDL,5,Aborted rename leaves both original binary keys intact and spare absent on reopen.
+1010,OP-FILTER,5,Exclusive forward count is three while reversed and equal bounds both count zero.
+1013,OP-DDL,9,Aborted removal restores both spare rows and committed removal allows reusing the table with only ff.
+751,OP-STOP,4,The callback stops after one then two then three entries in committed key order and the next full scan still returns all four.
+754,OP-STOP,4,Returning nil first sees empty bytes then absence and the deleted prefix neighbor triggers exactly one reduced snapshot.
+993,OP-CALLBACK,4,Negative limit signed value range returns one row on stop then all five on reuse.
+994,OP-CALLBACK,5,Signed ascending filter accepts only minus one and zero. Negative limit in reverse stops at minus one after skipping one.
+995,OP-CALLBACK,5,Signed key-only filter accepts minus one then zero then one at limit two. Reverse negative limit stops before accepting minus one.
+996,OP-CALLBACK,4,Descending negative limit signed key range stops at two then returns all five on reuse.
+999,OP-CALLBACK,1,Absent integer table calls no value callback and reports an empty row list.
+1000,OP-CALLBACK,4,Reopened integer table stops after minus two and minus one and full reuse includes zero through two.
+759,FILTER-COUNT,23,With 10002 contacts excluding zero through three middle rows yields 10000 10001 10000 9999.
+994,FILTER-BA,8,Skipping the first seven visits leaves three accepted pairs after ten visits.
+995,FILTER-BA,8,Skipping the first seven visits leaves five accepted keys after twelve visits at limit three.
+994,FILTER-BD,8,Skipping the first seven visits leaves three accepted pairs after ten visits.
+995,FILTER-BD,8,Skipping the first seven visits leaves five accepted keys after twelve visits at limit three.
+994,FILTER-SA,8,Skipping the first seven visits leaves three accepted pairs after ten visits.
+995,FILTER-SA,8,Skipping the first seven visits leaves five accepted keys after twelve visits at limit three.
+994,FILTER-SD,8,Skipping the first seven visits leaves three accepted pairs after ten visits.
+995,FILTER-SD,8,Skipping the first seven visits leaves five accepted keys after twelve visits at limit three.

@@ -13,7 +13,7 @@ private func edgeKeys<T: Hashable>(_ keys: [T]) -> [Any] {
         return offset
     }
     return [positions, Set(keys).count, keys.map { $0 == keys[0] },
-        keys.allSatisfy { key in key != keys[0] || key.hashValue == keys[0].hashValue }]
+        keys.map { String($0.hashValue) }]
 }
 
 func valueedgeProbe(_ op: [Any]) -> [Any] {
@@ -22,7 +22,7 @@ func valueedgeProbe(_ op: [Any]) -> [Any] {
         return (op[2] as! [UInt32]).map { raw in
             let global = GlobalMessageTags(rawValue: raw)
             let local = LocalMessageTags(rawValue: raw)
-            return [global.hashValue == raw.hashValue, local.hashValue == raw.hashValue]
+            return [String(global.hashValue), String(local.hashValue), String(raw.hashValue)]
         }
     case "keys":
         let rows = op[2] as! [[Int64]]

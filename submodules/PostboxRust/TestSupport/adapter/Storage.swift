@@ -37,9 +37,16 @@ private func storageOpen(_ path: String, temporary: Bool = false, readOnly: Bool
 
 private func storageKeyProbe(_ action: [Any]) -> Any {
     switch action[0] as! String {
+    case "hashPair":
+        let lhs = key(action[1] as! String), rhs = key(action[2] as! String)
+        var first = Hasher()
+        if let prefix = action[3] as? Int { first.combine(prefix) }
+        var second = first
+        lhs.hash(into: &first)
+        rhs.hash(into: &second)
+        return [lhs == rhs, String(first.finalize()), String(second.finalize())] as [Any]
     case "compare":
-        let lhs = key(action[1] as! String)
-        let rhs = key(action[2] as! String)
+        let lhs = key(action[1] as! String), rhs = key(action[2] as! String)
         return [lhs < rhs, lhs == rhs, lhs.isPrefix(to: rhs)]
     case "successor": return key(action[1] as! String).successor.description
     case "predecessor": return key(action[1] as! String).predecessor.description
@@ -47,13 +54,11 @@ private func storageKeyProbe(_ action: [Any]) -> Any {
     case "concat": return (key(action[1] as! String) + key(action[2] as! String)).description
     case "slice":
         let value = key(action[1] as! String)
-        let start = action[2] as! Int
-        let length = action[3] as! Int
+        let start = action[2] as! Int, length = action[3] as! Int
         return [value.prefix(start).description, hex(value.getData(start, length: length)), hex(value.getMemoryBuffer(start, length: length).makeData()), hex(value.toMemoryBuffer().makeData())]
     case "string":
         let value = ValueBoxKey(action[1] as! String)
-        let start = action[2] as! Int
-        let end = action[3] as! Int
+        let start = action[2] as! Int, end = action[3] as! Int
         return [value.description, value.stringValue, value.substringValue(start..<end).map { $0 as Any } ?? NSNull()] as [Any]
     case "integers":
         let value = ValueBoxKey(length: 22)
@@ -96,9 +101,7 @@ private func storageRecoveryProbe(_ action: [Any], path: String) -> Any {
 func storageProbe(_ op: [Any]) -> [Any] {
     let layout = op[1] as! String
     let actions = op.dropFirst(2).map { $0 as! [Any] }
-    if layout == "key" {
-        return actions.map(storageKeyProbe)
-    }
+    if layout == "key" { return actions.map(storageKeyProbe) }
     let path = directory + "/valuebox"
     var result: [Any] = []
     storageQueue.sync {
@@ -143,10 +146,8 @@ private func storageActions(_ actions: [[Any]], store: SqliteValueBox, table: Va
         case "removeTable": store.removeTable(table)
         case "drop": store.drop()
         case "range", "rangeKeys":
-            let start = decode(action[1])
-            let end = decode(action[2])
-            let limit = action[3] as! Int
-            let stop = action[4] as! Int
+            let start = decode(action[1]), end = decode(action[2])
+            let limit = action[3] as! Int, stop = action[4] as! Int
             var rows: [Any] = []
             if name == "range" {
                 store.range(table, start: start, end: end, values: { key, value in
@@ -161,8 +162,7 @@ private func storageActions(_ actions: [[Any]], store: SqliteValueBox, table: Va
             }
             reads.append(rows)
         case "filteredRange", "filteredRangeKeys":
-            let start = decode(action[1])
-            let end = decode(action[2])
+            let start = decode(action[1]), end = decode(action[2])
             let limit = action[3] as! Int
             let skipped = Set(action[4] as! [String])
             let stop = action[5] as? String

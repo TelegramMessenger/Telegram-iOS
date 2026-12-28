@@ -254,6 +254,20 @@ fn counter_scope_and_marked_unread_are_independent_of_member_count() {
     check(rows);
 }
 
+fn check_misc_observed(rows: Vec<Value>, verify: impl Fn(&Value, &mut Value)) {
+    export_rows(&rows);
+    let want = expected(&rows);
+    for exe in backend_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("db")).unwrap();
+        let mut replies = run_batch(&exe, dir.path(), &rows);
+        for (row, reply) in rows.iter().zip(&mut replies) {
+            verify(&row["op"], &mut reply["reads"]);
+        }
+        compare(&want, &replies).unwrap_or_else(|e| panic!("{exe}: {e}"));
+    }
+}
+
 #[test]
 fn chat_state_codable_preserves_repeated_message_ids_and_absence() {
     let mut rows = vec![];
@@ -270,7 +284,30 @@ fn chat_state_codable_preserves_repeated_message_ids_and_absence() {
         json!(["misc", "chatState", 11, -42, [7, 3, 7], "00ff"]),
         json!([true,-42,[7,3,7],"00ff",{"overrideChatTimestamp":-42,"associatedMessageIds":[entry(7),entry(3),entry(7)],"data":"AP8="}]),
     );
-    check(rows);
+    check_misc_observed(rows, |op, reads| {
+        let [original, decoded, encoded, equal] = reads.as_array().unwrap().as_slice() else {
+            panic!("expected original and decoded chat state, encoded JSON and equality");
+        };
+        let ids: Vec<_> = op[4]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| json!([op[2], 0, id]))
+            .collect();
+        assert_eq!(*original, json!([op[3], null, ids, op[5]]));
+        assert_eq!(
+            decoded, original,
+            "chat state changed during coding round trip"
+        );
+        let message_ids: Vec<_> = decoded[2]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| &id[2])
+            .collect();
+        assert_eq!(equal, &json!(decoded == original));
+        *reads = json!([equal, decoded[0], message_ids, decoded[3], encoded]);
+    });
 }
 
 #[test]
@@ -332,7 +369,39 @@ fn entry_identity_uses_bytes_and_history_hash_uses_variant() {
         json!(["misc", "entryEquality", bytes, threads]),
         json!([eq, hashes, history]),
     );
-    check(rows);
+    check_misc_observed(rows, |_, reads| {
+        let hash_matches = |pair: &Value| {
+            let [lhs, rhs] = pair.as_array().unwrap().as_slice() else {
+                panic!("expected two observed hashes: {pair}");
+            };
+            lhs.as_i64().unwrap() == rhs.as_i64().unwrap()
+        };
+        let buffers: Vec<Vec<_>> = reads[1]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row.as_array().unwrap().iter().map(hash_matches).collect())
+            .collect();
+        let histories: Vec<Vec<_>> = reads[2]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                row.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|cell| {
+                        let [equal, hashes] = cell.as_array().unwrap().as_slice() else {
+                            panic!("expected history equality and hashes: {cell}");
+                        };
+                        json!([equal, hash_matches(hashes)])
+                    })
+                    .collect()
+            })
+            .collect();
+        reads[1] = json!(buffers);
+        reads[2] = json!(histories);
+    });
 }
 
 #[test]
@@ -344,7 +413,10 @@ fn notice_cache_preserves_clean_entry_after_backing_row_changes() {
         json!(["misc", "noticeCache", 905, "0102", "03", "cafe", "beef"]),
         json!([905, false, 0, 4096, true, 905, true, true, "cafe", "beef"]),
     );
-    check(rows);
+    check_misc_observed(rows, |_, reads| {
+        assert_eq!(reads[6], 0, "notice table binary key type");
+        reads[6] = json!(true);
+    });
 }
 
 #[test]

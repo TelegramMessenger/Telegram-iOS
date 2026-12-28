@@ -6,6 +6,27 @@ fn p3fmt_case(id: &str, op: Value, reads: Value) {
     check(rows);
 }
 
+pub(super) fn check_observed(rows: Vec<Value>, normalize: impl Fn(&[Value]) -> Value) {
+    assert_eq!(rows.len(), 1);
+    export_rows(&rows);
+    let want = expected(&rows);
+    for exe in backend_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("db")).unwrap();
+        let mut replies = run_batch(&exe, dir.path(), &rows);
+        assert_eq!(replies.len(), 1);
+        let reads = replies[0]["reads"].as_array().unwrap();
+        replies[0]["reads"] = normalize(reads);
+        compare(&want, &replies).unwrap_or_else(|err| panic!("{exe}: {err}"));
+    }
+}
+
+fn p3fmt_observed(id: &str, op: Value, reads: Value, normalize: impl Fn(&[Value]) -> Value) {
+    let mut rows = vec![];
+    push(&mut rows, id, op, reads, json!([]));
+    check_observed(rows, normalize);
+}
+
 fn hex_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -1091,7 +1112,7 @@ fn p3fmt_adapted_codable_encoder_decoder_and_json_roundtrip() {
     );
     let dict_hex = hex_encode(&dict_enc.finish());
 
-    p3fmt_case(
+    p3fmt_observed(
         "P3FMT04",
         json!([
             "p3fmt",
@@ -1101,6 +1122,33 @@ fn p3fmt_adapted_codable_encoder_decoder_and_json_roundtrip() {
             dict_hex
         ]),
         json!([model_hex, true, true, nil_hex, true, dict_hex, true]),
+        |reads| {
+            assert_eq!(reads.len(), 7);
+            let model = json!([
+                -7,
+                1_234_567_890_123_i64,
+                true,
+                -12.5,
+                "\u{feff}hi",
+                "aabbcc",
+                [1, -2],
+                [100, -200],
+                ["one", "two"],
+                ["10", "2030"],
+                [42, "in"],
+                [[1, "x"]],
+                []
+            ]);
+            json!([
+                reads[0],
+                reads[1] == model,
+                reads[2] == model,
+                reads[3],
+                reads[4] == json!([5, null]),
+                reads[5],
+                reads[6] == json!([[[3, "k"], [4, "v"]]])
+            ])
+        },
     );
 }
 
@@ -1854,7 +1902,7 @@ fn p3fmt_sqlite_plaintext_header_and_wal_file_format() {
     expected_wal_16.extend_from_slice(&4096u32.to_be_bytes());
     expected_wal_16.extend_from_slice(&0u32.to_be_bytes());
 
-    p3fmt_case(
+    p3fmt_observed(
         "P3FMT16",
         json!(["p3fmt", "sqlite_plaintext_and_wal_headers"]),
         json!([
@@ -1868,6 +1916,39 @@ fn p3fmt_sqlite_plaintext_header_and_wal_file_format() {
             true,
             true
         ]),
+        |reads| {
+            assert_eq!(reads.len(), 2);
+            let db = hex_decode(reads[0].as_str().unwrap());
+            let wal = hex_decode(reads[1].as_str().unwrap());
+            let wal_has_frames = wal.len() >= 32 + 24;
+            assert!(wal_has_frames, "WAL header or first frame is missing");
+            let be = |bytes: &[u8]| u32::from_be_bytes(bytes.try_into().unwrap());
+            let word = |bytes: &[u8]| {
+                let bytes = bytes.try_into().unwrap();
+                if wal[3] == 0x83 {
+                    u32::from_be_bytes(bytes)
+                } else {
+                    u32::from_le_bytes(bytes)
+                }
+            };
+            let (mut first, mut second) = (0_u32, 0_u32);
+            for pair in wal[..24].chunks_exact(8) {
+                first = first.wrapping_add(word(&pair[..4])).wrapping_add(second);
+                second = second.wrapping_add(word(&pair[4..])).wrapping_add(first);
+            }
+            let stored = (be(&wal[24..28]), be(&wal[28..32]));
+            json!([
+                hex_encode(&db[..24]),
+                hex_encode(&db[60..64]),
+                wal_has_frames,
+                hex_encode(&wal[..4]),
+                hex_encode(&wal[..16]),
+                (first, second) == stored,
+                be(&wal[32..36]) >= 1,
+                i64::from(be(&wal[36..40])) >= 0,
+                wal[16..24] == wal[40..48]
+            ])
+        },
     );
 }
 
@@ -1883,7 +1964,7 @@ fn p3fmt_sqlcipher_encrypted_header_and_non_plaintext_pages() {
     expected_hdr_24.push(32);
     expected_hdr_24.push(32);
 
-    p3fmt_case(
+    p3fmt_observed(
         "P3FMT17",
         json!(["p3fmt", "sqlite_encrypted_header_and_ciphertext"]),
         json!([
@@ -1895,6 +1976,21 @@ fn p3fmt_sqlcipher_encrypted_header_and_non_plaintext_pages() {
             0,
             true
         ]),
+        |reads| {
+            assert_eq!(reads.len(), 4);
+            let db = hex_decode(reads[0].as_str().unwrap());
+            json!([
+                hex_encode(&db[..24]),
+                db.len() >= 4096 && db.len() % 4096 == 0,
+                db.windows(b"POSTBOX_SECRET_MARKER_9876543210".len())
+                    .any(|window| window == b"POSTBOX_SECRET_MARKER_9876543210"),
+                db.windows(b"CREATE TABLE".len())
+                    .any(|window| window == b"CREATE TABLE"),
+                reads[1].as_i64().unwrap_or(-1),
+                reads[2].as_i64().unwrap_or(-1),
+                reads[3] == json!(["current"])
+            ])
+        },
     );
 }
 
@@ -1904,7 +2000,7 @@ fn p3fmt_sqlcipher_reencryption_and_key_rotation_byte_transition() {
     expected_hdr_18.extend_from_slice(b"SQLite format 3\0");
     expected_hdr_18.extend_from_slice(&4096u16.to_be_bytes());
 
-    p3fmt_case(
+    p3fmt_observed(
         "P3FMT18",
         json!(["p3fmt", "sqlite_reencryption_transition"]),
         json!([
@@ -1921,6 +2017,26 @@ fn p3fmt_sqlcipher_reencryption_and_key_rotation_byte_transition() {
             26,
             "123456789abcdef0"
         ]),
+        |reads| {
+            assert_eq!(reads.len(), 12);
+            let plain = hex_decode(reads[7].as_str().unwrap());
+            let encrypted = hex_decode(reads[8].as_str().unwrap());
+            let rotated = hex_decode(reads[9].as_str().unwrap());
+            json!([
+                reads[0] == json!(["migrated", ["plaintext"]]),
+                reads[1] == json!(["migrated", ["previous"]]),
+                reads[2] == true,
+                reads[3] == true,
+                !reads[4].as_bool().unwrap(),
+                reads[5] == true,
+                !reads[6].as_bool().unwrap(),
+                plain.iter().skip(32).ne(encrypted.iter().skip(32)),
+                encrypted.iter().skip(32).ne(rotated.iter().skip(32)),
+                hex_encode(&rotated[..18]),
+                reads[10].as_i64().unwrap_or(-1),
+                reads[11]
+            ])
+        },
     );
 }
 
@@ -1964,7 +2080,7 @@ fn p3fmt_mediabox_file_cipher_aes256_ctr_hmac_interop() {
     live_prefix16.extend_from_slice(&[0, 0, 0]);
     live_prefix16.extend_from_slice(&key_id.to_le_bytes());
 
-    p3fmt_case(
+    p3fmt_observed(
         "P3FMT19",
         json!([
             "p3fmt",
@@ -1988,6 +2104,23 @@ fn p3fmt_mediabox_file_cipher_aes256_ctr_hmac_interop() {
             true,
             true
         ]),
+        |reads| {
+            assert_eq!(reads.len(), 10);
+            assert_eq!(reads[8], true, "apply to fixture plaintext");
+            assert_eq!(reads[9], true, "write live fixture");
+            let live_header = hex_decode(reads[5].as_str().unwrap());
+            json!([
+                reads[0],
+                reads[1],
+                reads[2],
+                reads[3],
+                reads[4],
+                hex_encode(&live_header[..16]),
+                live_header.len() >= 64 && live_header[24] & 0x80 == 0,
+                reads[6] == 64 + plaintext.len(),
+                reads[7] == hex_encode(&plaintext)
+            ])
+        },
     );
 }
 
@@ -2011,7 +2144,7 @@ fn p3fmt_mediabox_file_cipher_tamper_detection_and_markers() {
     let expected_mig = mediabox_make_marker(b"TGMBMIG1", key_id, &master_key, watermark);
     let expected_unr = mediabox_make_marker(b"TGMBUNR1", key_id, &master_key, watermark);
 
-    p3fmt_case(
+    p3fmt_observed(
         "P3FMT20",
         json!([
             "p3fmt",
@@ -2033,6 +2166,39 @@ fn p3fmt_mediabox_file_cipher_tamper_detection_and_markers() {
             true,
             true
         ]),
+        |reads| {
+            assert_eq!(reads.len(), 10);
+            let header = reads[0].as_array().unwrap();
+            let rejected: Vec<bool> = header
+                .iter()
+                .map(|trial| {
+                    assert_eq!(trial.as_array().unwrap().len(), 2);
+                    trial[0] == false
+                        && (trial[1] == json!(["unavailable"])
+                            || trial[1] == json!(["reader", false]))
+                })
+                .collect();
+            let payload = reads[1].as_array().unwrap();
+            assert_eq!(payload.len(), 2);
+            let delta = match (payload[0].as_u64(), payload[1].as_u64()) {
+                (Some(before), Some(after)) => {
+                    i32::from(u8::try_from(before).unwrap() ^ u8::try_from(after).unwrap())
+                }
+                _ => -1,
+            };
+            json!([
+                rejected,
+                delta,
+                reads[2],
+                reads[3],
+                reads[4] == watermark,
+                reads[5].is_null(),
+                reads[6].is_null(),
+                reads[7] == watermark,
+                reads[8].is_null(),
+                reads[9].is_null()
+            ])
+        },
     );
 }
 

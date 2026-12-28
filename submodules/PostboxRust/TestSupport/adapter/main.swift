@@ -7,6 +7,12 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "coding-guard" 
     exit(0)
 }
 
+let tracingPhases = ProcessInfo.processInfo.environment["POSTBOX_PHASE_TRACE"] == "1"
+func phaseTrace(_ event: String) {
+    guard tracingPhases else { return }
+    FileHandle.standardError.write(Data("PBPHASE \(ProcessInfo.processInfo.processIdentifier) \(DispatchTime.now().uptimeNanoseconds) \(event)\n".utf8))
+}
+
 let responseStream = FileHandle(fileDescriptor: dup(STDOUT_FILENO), closeOnDealloc: true)
 precondition(dup2(STDERR_FILENO, STDOUT_FILENO) >= 0)
 precondition(CommandLine.arguments.count == 3)
@@ -91,9 +97,47 @@ if let name = ProcessInfo.processInfo.environment["POSTBOX_STORE_GUARD"] {
     exit(0)
 }
 
+let probes: [String: ([Any]) -> [Any]] = [
+    "chats": chatsProbe, "history": historyProbe, "media": mediaProbe, "messages": messagesProbe,
+    "coding": codingProbe, "storage": storageProbe, "counters": countersProbe, "lists": listsProbe, "ops": opsProbe,
+    "peers": peersProbe, "stories": storiesProbe, "upgrades": upgradesProbe, "files": filesProbe,
+    "references": referencesProbe, "tags": tagsProbe, "adapted": adaptedProbe, "array-record": arrayRecordProbe,
+    "threads": threadsProbe, "durability": durabilityProbe, "anchor-seed": anchorSeedProbe, "index": indexProbe,
+    "content": contentProbe, "states": statesProbe, "encryption": encryptionProbe, "folders": foldersProbe,
+    "global": globalProbe, "windows": windowsProbe, "holes": holesProbe, "timing": timingProbe,
+    "external": externalProbe, "groups": groupsProbe, "legacy": legacyProbe, "anchor": anchorProbe,
+    "fetch": fetchProbe, "pages": pagesProbe, "codec": codecProbe, "ranges": rangesProbe, "cache": cacheProbe,
+    "maintenance": maintenanceProbe, "queries": queriesProbe, "convert": convertProbe, "drafts": draftsProbe,
+    "holdback": holdbackProbe, "purge": purgeProbe, "reindex": reindexProbe, "identity": identityProbe,
+    "partial": partialProbe, "protected": protectedProbe, "recovery": recoveryProbe, "replay": replayProbe,
+    "replaychats": replaychatsProbe, "retention": retentionProbe, "unread": unreadProbe, "values": valuesProbe,
+    "open": openProbe, "spaces": spacesProbe, "watchers": watchersProbe, "collections": collectionsProbe,
+    "mediaextra": mediaextraProbe, "tableextra": tableextraProbe, "tagextra": tagextraProbe, "txextra": txextraProbe,
+    "codegaps": codegapsProbe, "historygaps": historygapsProbe, "listgaps": listgapsProbe, "mediagaps": mediagapsProbe,
+    "messagegaps": messagegapsProbe, "postgaps": postgapsProbe, "threadgaps": threadgapsProbe,
+    "badgegaps": badgegapsProbe, "peergaps": peergapsProbe, "storegaps": storegapsProbe, "viewgaps": viewgapsProbe,
+    "chatgaps": chatgapsProbe, "filegaps": filegapsProbe, "queuegaps": queuegapsProbe, "storygaps": storygapsProbe,
+    "taggaps": taggapsProbe, "holegaps": holegapsProbe, "rulegaps": rulegapsProbe, "refreshgaps": refreshgapsProbe,
+    "corelast": corelastProbe, "countlast": countlastProbe, "chatlast": chatlastProbe, "peerlast": peerlastProbe,
+    "taglast": taglastProbe, "viewlast": viewlastProbe, "messagelast": messagelastProbe,
+    "historylast": historylastProbe, "medialast": medialastProbe, "storeedge": storeedgeProbe,
+    "valueedge": valueedgeProbe, "interestedge": interestedgeProbe, "mediaedge": mediaedgeProbe,
+    "openedge": openedgeProbe, "chataudit": chatauditProbe, "codeaudit": codeauditProbe, "countaudit": countauditProbe,
+    "historyaudit": historyauditProbe, "storeaudit": storeauditProbe, "fileaudit": fileauditProbe,
+    "mediaaudit": mediaauditProbe, "messageaudit": messageauditProbe, "opaudit": opauditProbe,
+    "peeraudit": peerauditProbe, "tagaudit": tagauditProbe, "leasenext": leasenextProbe, "sqlnext": sqlnextProbe,
+    "walnext": walnextProbe, "partialnext": partialnextProbe, "snapshotnext": snapshotnextProbe,
+    "p1media": phase1MediaProbe, "p1storage": phase1StorageProbe, "p1chattx": phase1ChatTxProbe,
+    "p1histmig": phase1HistMigProbe, "p2mediaa": phase2MediaAProbe, "p2mediab": phase2MediaStorageBProbe,
+    "p2indexc": phase2IndexCountersCProbe, "p2histd": phase2HistoryMiscDProbe, "p3api": phase3PublicApiProbe,
+    "p3mig": phase3MigrationsProbe, "p3fmt": phase3StorageFormatProbe,
+]
+
 while let line = readLine() {
     let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String:Any]
     let op = request["op"] as! [Any]
+    let target = tracingPhases && ["P1M07", "P2C-PITR-06"].contains(request["case"] as! String) && op[0] as! String != "restart"
+    if target { phaseTrace("begin \(request["case"]!) \(request["step"]!)") }
     var reads: [Any] = []
     switch op[0] as! String {
     case "singlechecks": reads = singleChecks(op)
@@ -123,13 +167,13 @@ while let line = readLine() {
                 switch a[0] {
                 case "scan":
                     var values: [String] = []
-                    tx.enumeratePreferencesEntries { values.append(hex($0.data)); return true }
+                    tx.enumeratePreferencesEntries { values.append(hex($0.data)); return a.count == 1 || values.count < Int(a[1])! }
                     output.append(values)
                 case "get": output.append(observed(tx.getPreferencesEntry(key: key(a[1]))))
                 case "replace":
                     tx.updatePreferencesEntry(key: key(a[1])) { old in
                         output.append(observed(old))
-                        return PreferencesEntry(data: bytes(a[2]))
+                        return a.count == 2 ? nil : PreferencesEntry(data: bytes(a[2]))
                     }
                 case "put": tx.setPreferencesEntry(key: key(a[1]), value: PreferencesEntry(data: bytes(a[2])))
                 case "delete": tx.setPreferencesEntry(key: key(a[1]), value: nil)
@@ -141,7 +185,7 @@ while let line = readLine() {
     case "interrupt":
         first(box.transaction { tx -> Void in
             tx.setPreferencesEntry(key: key(op[1] as! String), value: PreferencesEntry(data: bytes(op[2] as! String)))
-            _exit(77)
+            if op.count == 4 && op[3] as? String == "afterCommit" { tx.afterCommit { _exit(78) } } else { _exit(77) }
         })
     case "callbacks":
         let log = Atomic<[String]>(value: [])
@@ -162,131 +206,13 @@ while let line = readLine() {
     case "decode":
         let decoder = PostboxDecoder(buffer: ReadBuffer(data: bytes(op[1] as! String)))
         reads = [decoder.decodeOptionalInt32ForKey("n") as Any, decoder.decodeOptionalStringForKey("s") as Any, decoder.decodeNilForKey("z")]
-    case "chats": reads = chatsProbe(op)
-    case "history": reads = historyProbe(op)
-    case "media": reads = mediaProbe(op)
-    case "messages": reads = messagesProbe(op)
-    case "coding": reads = codingProbe(op)
-    case "storage": reads = storageProbe(op)
-    case "counters": reads = countersProbe(op)
-    case "lists": reads = listsProbe(op)
-    case "ops": reads = opsProbe(op)
-    case "peers": reads = peersProbe(op)
-    case "stories": reads = storiesProbe(op)
-    case "upgrades": reads = upgradesProbe(op)
-    case "files": reads = filesProbe(op)
-    case "references": reads = referencesProbe(op)
-    case "tags": reads = tagsProbe(op)
-    case "adapted": reads = adaptedProbe(op)
-    case "array-record": reads = arrayRecordProbe(op)
-    case "threads": reads = threadsProbe(op)
-    case "durability": reads = durabilityProbe(op)
-    case "anchor-seed": reads = anchorSeedProbe(op)
-    case "index": reads = indexProbe(op)
-    case "content": reads = contentProbe(op)
-    case "states": reads = statesProbe(op)
-    case "encryption": reads = encryptionProbe(op)
-    case "folders": reads = foldersProbe(op)
-    case "global": reads = globalProbe(op)
-    case "windows": reads = windowsProbe(op)
-    case "holes": reads = holesProbe(op)
+    case "reachlifetime": reads = reachlifetime(op, box, directory)
     case "misc": reads = miscProbe(op)
-    case "timing": reads = timingProbe(op)
-    case "external": reads = externalProbe(op)
-    case "groups": reads = groupsProbe(op)
-    case "legacy": reads = legacyProbe(op)
-    case "anchor": reads = anchorProbe(op)
-    case "fetch": reads = fetchProbe(op)
-    case "pages": reads = pagesProbe(op)
-    case "codec": reads = codecProbe(op)
-    case "ranges": reads = rangesProbe(op)
-    case "cache": reads = cacheProbe(op)
-    case "maintenance": reads = maintenanceProbe(op)
-    case "queries": reads = queriesProbe(op)
-    case "convert": reads = convertProbe(op)
-    case "drafts": reads = draftsProbe(op)
-    case "holdback": reads = holdbackProbe(op)
-    case "purge": reads = purgeProbe(op)
-    case "reindex": reads = reindexProbe(op)
-    case "identity": reads = identityProbe(op)
-    case "partial": reads = partialProbe(op)
-    case "protected": reads = protectedProbe(op)
-    case "recovery": reads = recoveryProbe(op)
-    case "replay": reads = replayProbe(op)
-    case "replaychats": reads = replaychatsProbe(op)
-    case "retention": reads = retentionProbe(op)
-    case "unread": reads = unreadProbe(op)
-    case "values": reads = valuesProbe(op)
-    case "open": reads = openProbe(op)
-    case "spaces": reads = spacesProbe(op)
-    case "watchers": reads = watchersProbe(op)
-    case "collections": reads = collectionsProbe(op)
-    case "mediaextra": reads = mediaextraProbe(op)
-    case "tableextra": reads = tableextraProbe(op)
-    case "tagextra": reads = tagextraProbe(op)
-    case "txextra": reads = txextraProbe(op)
-    case "codegaps": reads = codegapsProbe(op)
-    case "historygaps": reads = historygapsProbe(op)
-    case "listgaps": reads = listgapsProbe(op)
-    case "mediagaps": reads = mediagapsProbe(op)
-    case "messagegaps": reads = messagegapsProbe(op)
-    case "postgaps": reads = postgapsProbe(op)
-    case "threadgaps": reads = threadgapsProbe(op)
-    case "badgegaps": reads = badgegapsProbe(op)
-    case "peergaps": reads = peergapsProbe(op)
-    case "storegaps": reads = storegapsProbe(op)
-    case "viewgaps": reads = viewgapsProbe(op)
-    case "chatgaps": reads = chatgapsProbe(op)
-    case "filegaps": reads = filegapsProbe(op)
-    case "queuegaps": reads = queuegapsProbe(op)
-    case "storygaps": reads = storygapsProbe(op)
-    case "taggaps": reads = taggapsProbe(op)
-    case "holegaps": reads = holegapsProbe(op)
-    case "rulegaps": reads = rulegapsProbe(op)
-    case "refreshgaps": reads = refreshgapsProbe(op)
-    case "corelast": reads = corelastProbe(op)
-    case "countlast": reads = countlastProbe(op)
-    case "chatlast": reads = chatlastProbe(op)
-    case "peerlast": reads = peerlastProbe(op)
-    case "taglast": reads = taglastProbe(op)
-    case "viewlast": reads = viewlastProbe(op)
-    case "messagelast": reads = messagelastProbe(op)
-    case "historylast": reads = historylastProbe(op)
-    case "medialast": reads = medialastProbe(op)
-    case "storeedge": reads = storeedgeProbe(op)
-    case "valueedge": reads = valueedgeProbe(op)
-    case "interestedge": reads = interestedgeProbe(op)
-    case "mediaedge": reads = mediaedgeProbe(op)
-    case "openedge": reads = openedgeProbe(op)
-    case "chataudit": reads = chatauditProbe(op)
-    case "codeaudit": reads = codeauditProbe(op)
-    case "countaudit": reads = countauditProbe(op)
-    case "historyaudit": reads = historyauditProbe(op)
-    case "storeaudit": reads = storeauditProbe(op)
-    case "fileaudit": reads = fileauditProbe(op)
-    case "mediaaudit": reads = mediaauditProbe(op)
-    case "messageaudit": reads = messageauditProbe(op)
-    case "opaudit": reads = opauditProbe(op)
-    case "peeraudit": reads = peerauditProbe(op)
-    case "tagaudit": reads = tagauditProbe(op)
-    case "leasenext": reads = leasenextProbe(op)
-    case "sqlnext": reads = sqlnextProbe(op)
-    case "walnext": reads = walnextProbe(op)
-    case "partialnext": reads = partialnextProbe(op)
-    case "snapshotnext": reads = snapshotnextProbe(op)
-    case "p1media": reads = phase1MediaProbe(op)
-    case "p1storage": reads = phase1StorageProbe(op)
-    case "p1chattx": reads = phase1ChatTxProbe(op)
-    case "p1histmig": reads = phase1HistMigProbe(op)
-    case "p2mediaa": reads = phase2MediaAProbe(op)
-    case "p2mediab": reads = phase2MediaStorageBProbe(op)
-    case "p2indexc": reads = phase2IndexCountersCProbe(op)
-    case "p2histd": reads = phase2HistoryMiscDProbe(op)
-    case "p3api": reads = phase3PublicApiProbe(op)
-    case "p3mig": reads = phase3MigrationsProbe(op)
-    case "p3fmt": reads = phase3StorageFormatProbe(op)
-    default: fatalError("unknown operation")
+    default:
+        guard let probe = probes[op[0] as! String] else { fatalError("unknown operation") }
+        reads = probe(op)
     }
+    if target { phaseTrace("observed") }
     var reply = request
     reply.removeValue(forKey: "op")
     reply["status"] = "ok"

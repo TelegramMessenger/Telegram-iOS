@@ -140,19 +140,19 @@ fn media_representations_isolated_by_variant_resource_and_lifetime() {
             ),
             (
                 json!(["media", "cache", "a", "small", false, "deadbeef"]),
-                json!([true]),
+                json!(["cache/61:small"]),
             ),
             (
                 json!(["media", "cache", "a", "small", true, "ccdd"]),
-                json!([true]),
+                json!(["short-cache/61:small"]),
             ),
             (
                 json!(["media", "cache", "a", "big", false, "010203"]),
-                json!([true]),
+                json!(["cache/61:big"]),
             ),
             (
                 json!(["media", "cache", "b", "small", false, "80"]),
-                json!([true]),
+                json!(["cache/62:small"]),
             ),
             (
                 json!(["media", "representation", "a", "small", false]),
@@ -160,7 +160,7 @@ fn media_representations_isolated_by_variant_resource_and_lifetime() {
             ),
             (
                 json!(["media", "cache", "a", "small", false, "11"]),
-                json!([true]),
+                json!(["cache/61:small"]),
             ),
             (json!(["restart"]), json!([])),
             (

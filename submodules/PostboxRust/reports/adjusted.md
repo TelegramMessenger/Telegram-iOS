@@ -7,19 +7,19 @@ The [raw report](progress.md) counts every mapped line. The adjusted rate divide
 | D01 | 2592 | 2683 | 96.61% | 91 | 2592 | 0 | 100.00% |
 | D02 | 3755 | 3806 | 98.66% | 51 | 3755 | 0 | 100.00% |
 | D03 | 1577 | 1792 | 88.00% | 215 | 1577 | 0 | 100.00% |
-| D04 | 7783 | 7908 | 98.42% | 125 | 7783 | 0 | 100.00% |
+| D04 | 7785 | 7908 | 98.44% | 123 | 7785 | 0 | 100.00% |
 | D05 | 2050 | 2055 | 99.76% | 5 | 2050 | 0 | 100.00% |
 | D06 | 3079 | 3145 | 97.90% | 66 | 3079 | 0 | 100.00% |
 | D07 | 1950 | 1978 | 98.58% | 28 | 1950 | 0 | 100.00% |
 | D08 | 4504 | 4594 | 98.04% | 86 | 4508 | 4 | 99.91% |
 | D09 | 1229 | 1231 | 99.84% | 2 | 1229 | 0 | 100.00% |
 | D10 | 3302 | 3334 | 99.04% | 32 | 3302 | 0 | 100.00% |
-| D11 | 8759 | 8874 | 98.70% | 91 | 8783 | 24 | 99.73% |
+| D11 | 8754 | 8874 | 98.65% | 91 | 8783 | 29 | 99.67% |
 | D12 | 821 | 823 | 99.76% | 2 | 821 | 0 | 100.00% |
 | D13 | 1581 | 1654 | 95.59% | 73 | 1581 | 0 | 100.00% |
 | D14 | 10512 | 10722 | 98.04% | 210 | 10512 | 0 | 100.00% |
 | D15 | 201 | 203 | 99.01% | 2 | 201 | 0 | 100.00% |
-| Overall | 53695 | 54802 | 97.98% | 1079 | 53723 | 28 | 99.95% |
+| Overall | 53692 | 54802 | 97.97% | 1077 | 53725 | 33 | 99.94% |
 
 ## Reviewed skips for the current Swift Debug build
 
@@ -141,7 +141,7 @@ Each [review entry](../resources/skips.tsv) records a source fingerprint and a r
 | D09 | [PendingMessageActionsMetadataTable.swift](../../Postbox/Sources/PendingMessageActionsMetadataTable.swift#L80) | 80 | setCount caches a nonoptional count before marking the key dirty. Clearing the cache with dirty keys would already have stopped this Debug build. |
 | D09 | [PendingMessageActionsMetadataTable.swift](../../Postbox/Sources/PendingMessageActionsMetadataTable.swift#L81) | 81 | Committing a changed key with no cached count asserts at 80 before the branch exits in Debug. |
 | D10 | [PendingPeerNotificationSettingsIndexTable.swift](../../Postbox/Sources/PendingPeerNotificationSettingsIndexTable.swift#L16) | 16-22 | The private single-ID lookup has no caller. Pending views enumerate getAll and writes call set. |
-| D04 | [Postbox.swift](../../Postbox/Sources/Postbox.swift#L71) | 71-72 148 167 191 359-360 367-368 383-384 554-555 568-569 612 676 684 709 728 742 763-764 772-773 814 855-856 864-865 903-904 957-958 971-972 986-987 1029-1030 1048-1049 1057-1058 1135 1143 1176-1177 1195-1196 1249-1250 1265-1266 1272 1301-1302 1320-1321 1329-1330 1343-1344 1358-1359 1367-1368 1376-1377 1385-1386 1438 1608 1620 1628 1636 1663 1737 1745 1766 | The only Transaction initializer receives the live owner at 4926. The owner commits after the closure and marks the transaction disposed at 4930. These methods reject disposed transactions before checking the weak owner in Debug. |
+| D04 | [Postbox.swift](../../Postbox/Sources/Postbox.swift#L71) | 71-72 148 167 191 359-360 367-368 383-384 554-555 568-569 612 676 684 709 728 742 763-764 772-773 814 855-856 864-865 903-904 957-958 971-972 986-987 1029-1030 1048-1049 1057-1058 1135 1143 1176-1177 1195-1196 1249-1250 1265-1266 1272 1320-1321 1329-1330 1343-1344 1358-1359 1367-1368 1376-1377 1385-1386 1438 1608 1620 1628 1636 1663 1737 1745 1766 | The only Transaction initializer receives the live owner at 4926. The owner commits after the closure and marks the transaction disposed at 4930. These methods reject disposed transactions before checking the weak owner in Debug. |
 | D04 | [Postbox.swift](../../Postbox/Sources/Postbox.swift#L613) | 613-614 | The nil-postbox branch ends at the unconditional preconditionFailure on line 612. |
 | D04 | [Postbox.swift](../../Postbox/Sources/Postbox.swift#L2058) | 2058-2059 | keyBytes is allocated with Data(count: 32) at line 2052 and MediaBoxEncryptionKey.init?(id:key:) only returns nil when key.count != 32. |
 | D04 | [Postbox.swift](../../Postbox/Sources/Postbox.swift#L2148) | 2148-2151 | Follows unconditional assertionFailure at line 2143 when userVersion > currentUserVersion in Debug builds. |

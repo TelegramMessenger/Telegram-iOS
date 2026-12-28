@@ -1,5 +1,4 @@
 import Foundation
-import CommonCrypto
 @testable import Postbox
 import SwiftSignalKit
 
@@ -15,7 +14,6 @@ private let p2mbSqliteCorrupt: Int32 = 11
 private let p2mbSqliteFull: Int32 = 13
 private let p2mbSqliteCantopen: Int32 = 14
 private let p2mbSqliteProtocol: Int32 = 15
-private let p2mbSqliteEmpty: Int32 = 16
 private let p2mbSqliteNotadb: Int32 = 26
 private let p2mbSqliteRow: Int32 = 100
 private let p2mbSqliteDone: Int32 = 101
@@ -90,6 +88,16 @@ private func p2mbKeyState(_ state: ValueBoxDatabaseKeyState) -> [Any] {
     }
 }
 
+private func p2mbKeyCodes(_ probe: ValueBoxDatabaseKeyProbe) -> [Any] {
+    return [p2mbKeyState(probe.state), p2mbOptional(probe.plaintextCode), p2mbOptional(probe.currentKeyCode), p2mbOptional(probe.previousKeyCode)]
+}
+
+private func p2mbRotationSnapshot(_ path: String, _ name: String) -> Any {
+    guard let bytes = FileManager.default.contents(atPath: path) else { return NSNull() }
+    try! bytes.write(to: URL(fileURLWithPath: directory + "/" + name))
+    return name
+}
+
 private func p2mbMigResult(_ result: ValueBoxDatabaseMigrationResult) -> [Any] {
     switch result {
     case .missing: return ["missing"]
@@ -117,6 +125,22 @@ private func p2mbPayload(_ count: Int, seed: UInt32 = 7) -> Data {
         }
     }
     return result
+}
+
+private func p2mbOptional<T>(_ value: T?) -> Any { value.map { $0 as Any } ?? NSNull() }
+
+private func p2mbHeaderBytes(_ path: String) -> Any {
+    return p2mbOptional(FileManager.default.contents(atPath: path).map { hex($0.prefix(8)) })
+}
+
+private func p2mbCopyError(from source: String, to destination: String) -> Any {
+    do {
+        try MediaBoxContent.copyItem(atPath: source, toPath: destination)
+        return NSNull()
+    } catch {
+        let nsError = error as NSError
+        return [nsError.domain, nsError.code] as [Any]
+    }
 }
 
 private func p2mbHasHeader(_ path: String) -> Bool {
@@ -249,11 +273,11 @@ private func p2mbGenTableUnusedReload() -> [Any] {
         valueBox.commit()
         let count0 = table.memoryCacheEntryCount
         var trim = MemoryCacheTrim(interval: 300)
-        let e1 = trim.run(tables: [table], timestamp: 1000).isEmpty
+        let e1 = trim.run(tables: [table], timestamp: 1000).map { $0.table.id }
         let r1 = ((table.get(p2mbPeerId(1)) as? FixtureCachedPeerData)?.peerIds.map { $0.id._internalGetInt64Value() }.sorted()) ?? []
-        let e2 = trim.run(tables: [table], timestamp: 1200).isEmpty
+        let e2 = trim.run(tables: [table], timestamp: 1200).map { $0.table.id }
         let count1 = table.memoryCacheEntryCount
-        let e3 = trim.run(tables: [table], timestamp: 1300).isEmpty
+        let e3 = trim.run(tables: [table], timestamp: 1300).map { $0.table.id }
         let count2 = table.memoryCacheEntryCount
         let r2 = ((table.get(p2mbPeerId(2)) as? FixtureCachedPeerData)?.peerIds.map { $0.id._internalGetInt64Value() }.sorted()) ?? []
         let r3 = ((table.get(p2mbPeerId(3)) as? FixtureCachedPeerData)?.peerIds.map { $0.id._internalGetInt64Value() }.sorted()) ?? []
@@ -333,6 +357,10 @@ private func p2mbTrimWithinLimit() -> [Any] {
     }
 }
 
+private func bearlyBytes(_ data: Data?) -> Any {
+    return p2mbOptional(data.map(hex))
+}
+
 private func p2mbTrimPrefsClear() -> [Any] {
     return p2mbWithInMemoryBox("trim-prefs-clear") { valueBox in
         let table = PreferencesTable(valueBox: valueBox, table: PreferencesTable.tableSpec(1310), useCaches: true)
@@ -342,15 +370,15 @@ private func p2mbTrimPrefsClear() -> [Any] {
         table.set(key: p2mbPrefKey(2), value: p2mbPrefEntry(2), operations: &operations)
         table.beforeCommit()
         valueBox.commit()
-        let missBefore = table.get(key: p2mbPrefKey(3)) == nil
+        let missBefore = table.get(key: p2mbPrefKey(3))
         let countBefore = table.memoryCacheEntryCount
         table.clearMemoryCache()
         let countCleared = table.memoryCacheEntryCount
-        let r1 = table.get(key: p2mbPrefKey(1)) == p2mbPrefEntry(1)
-        let r2 = table.get(key: p2mbPrefKey(2)) == p2mbPrefEntry(2)
-        let r3 = table.get(key: p2mbPrefKey(3)) == nil
+        let r1 = table.get(key: p2mbPrefKey(1))
+        let r2 = table.get(key: p2mbPrefKey(2))
+        let r3 = table.get(key: p2mbPrefKey(3))
         let countAfter = table.memoryCacheEntryCount
-        return [missBefore, countBefore, countCleared, r1, r2, r3, countAfter]
+        return [bearlyBytes(missBefore?.data), countBefore, countCleared, bearlyBytes(r1?.data), bearlyBytes(r2?.data), bearlyBytes(r3?.data), countAfter]
     }
 }
 
@@ -369,15 +397,15 @@ private func p2mbTrimPrefsPending() -> [Any] {
         table.clearMemoryCache()
         table.ageMemoryCache()
         table.ageMemoryCache()
-        let pending1 = table.get(key: p2mbPrefKey(1)) == nil
-        let pending2 = table.get(key: p2mbPrefKey(2)) == p2mbPrefEntry(2)
+        let pending1 = table.get(key: p2mbPrefKey(1))
+        let pending2 = table.get(key: p2mbPrefKey(2))
         table.beforeCommit()
         valueBox.commit()
 
         table.clearMemoryCache()
-        let after1 = table.get(key: p2mbPrefKey(1)) == nil
-        let after2 = table.get(key: p2mbPrefKey(2)) == p2mbPrefEntry(2)
-        return [pending1, pending2, after1, after2, operations.count]
+        let after1 = table.get(key: p2mbPrefKey(1))
+        let after2 = table.get(key: p2mbPrefKey(2))
+        return [bearlyBytes(pending1?.data), bearlyBytes(pending2?.data), bearlyBytes(after1?.data), bearlyBytes(after2?.data), operations.count]
     }
 }
 
@@ -389,8 +417,8 @@ private func p2mbTrimPrefsAgedClear() -> [Any] {
         table.set(key: p2mbPrefKey(1), value: p2mbPrefEntry(1), operations: &operations)
         table.beforeCommit()
         valueBox.commit()
-        let init1 = table.get(key: p2mbPrefKey(1)) == p2mbPrefEntry(1)
-        let init2 = table.get(key: p2mbPrefKey(2)) == nil
+        let init1 = table.get(key: p2mbPrefKey(1))
+        let init2 = table.get(key: p2mbPrefKey(2))
 
         table.ageMemoryCache()
         table.clearMemoryCache()
@@ -399,9 +427,9 @@ private func p2mbTrimPrefsAgedClear() -> [Any] {
         valueBox.set(PreferencesTable.tableSpec(1313), key: p2mbPrefKey(1), value: ReadBuffer(data: p2mbPrefEntry(7).data))
         valueBox.set(PreferencesTable.tableSpec(1313), key: p2mbPrefKey(2), value: ReadBuffer(data: p2mbPrefEntry(8).data))
         valueBox.commit()
-        let after1 = table.get(key: p2mbPrefKey(1)) == p2mbPrefEntry(7)
-        let after2 = table.get(key: p2mbPrefKey(2)) == p2mbPrefEntry(8)
-        return [init1, init2, countCleared, after1, after2]
+        let after1 = table.get(key: p2mbPrefKey(1))
+        let after2 = table.get(key: p2mbPrefKey(2))
+        return [bearlyBytes(init1?.data), bearlyBytes(init2?.data), countCleared, bearlyBytes(after1?.data), bearlyBytes(after2?.data)]
     }
 }
 
@@ -417,15 +445,15 @@ private func p2mbTrimPrefsTwoTrims() -> [Any] {
         valueBox.commit()
         let count0 = table.memoryCacheEntryCount
         var trim = MemoryCacheTrim(interval: 300)
-        let e1 = trim.run(tables: [table], timestamp: 1000).isEmpty
+        let e1 = trim.run(tables: [table], timestamp: 1000).map { $0.table.id }
         let count1 = table.memoryCacheEntryCount
-        let r1 = table.get(key: p2mbPrefKey(1)) == p2mbPrefEntry(1)
-        let e2 = trim.run(tables: [table], timestamp: 1300).isEmpty
+        let r1 = table.get(key: p2mbPrefKey(1))
+        let e2 = trim.run(tables: [table], timestamp: 1300).map { $0.table.id }
         let count2 = table.memoryCacheEntryCount
-        let r1b = table.get(key: p2mbPrefKey(1)) == p2mbPrefEntry(1)
-        let r4 = table.get(key: p2mbPrefKey(4)) == p2mbPrefEntry(4)
+        let r1b = table.get(key: p2mbPrefKey(1))
+        let r4 = table.get(key: p2mbPrefKey(4))
         let count3 = table.memoryCacheEntryCount
-        return [count0, e1, count1, r1, e2, count2, r1b, r4, count3]
+        return [count0, e1, count1, bearlyBytes(r1?.data), e2, count2, bearlyBytes(r1b?.data), bearlyBytes(r4?.data), count3]
     }
 }
 
@@ -452,6 +480,11 @@ private func p2mbExistsValue(_ length: Int) -> WriteBuffer {
     return buffer
 }
 
+private func bearlyExistsRead(_ valueBox: SqliteValueBox, _ table: ValueBoxTable, _ id: Int64) -> [Any] {
+    let key = p2mbExistsKey(table, id)
+    return [valueBox.exists(table, key: key), bearlyBytes(valueBox.get(table, key: key)?.makeData())]
+}
+
 private func p2mbSqlExistsLayouts() -> [Any] {
     let tables: [ValueBoxTable] = [
         ValueBoxTable(id: 1100, keyType: .binary, compactValuesOnCreation: false),
@@ -468,13 +501,7 @@ private func p2mbSqlExistsLayouts() -> [Any] {
             valueBox.set(table, key: p2mbExistsKey(table, 2), value: p2mbExistsValue(0))
             valueBox.set(table, key: p2mbExistsKey(table, 3), value: p2mbExistsValue(20_000))
             valueBox.commit()
-            var parity = true
-            for id in Int64(0) ... 4 {
-                let k = p2mbExistsKey(table, id)
-                if valueBox.exists(table, key: k) != (valueBox.get(table, key: k) != nil) {
-                    parity = false
-                }
-            }
+            let reads = (Int64(0) ... 4).map { bearlyExistsRead(valueBox, table, $0) }
             let checks: [Bool] = [
                 valueBox.exists(table, key: p2mbExistsKey(table, 1)),
                 valueBox.exists(table, key: p2mbExistsKey(table, 2)),
@@ -486,7 +513,7 @@ private func p2mbSqlExistsLayouts() -> [Any] {
             valueBox.commit()
             let after1 = valueBox.exists(table, key: p2mbExistsKey(table, 1))
             let after2 = valueBox.exists(table, key: p2mbExistsKey(table, 2))
-            out.append([beforeCreate, parity, checks, after1, after2] as [Any])
+            out.append([beforeCreate, reads, checks, after1, after2] as [Any])
         }
         return out
     }
@@ -495,25 +522,14 @@ private func p2mbSqlExistsLayouts() -> [Any] {
 private func p2mbSqlExistsInterleaved() -> [Any] {
     let table = ValueBoxTable(id: 1101, keyType: .binary, compactValuesOnCreation: true)
     return p2mbWithInMemoryBox("sql-exists-interleaved") { valueBox in
-        var matches = 0
-        var getMatches = 0
         valueBox.begin()
         for id in Int64(0) ..< 50 where id % 2 == 0 {
             valueBox.set(table, key: p2mbExistsKey(table, id), value: p2mbExistsValue(16))
         }
         valueBox.commit()
-        for _ in 0 ..< 3 {
-            for id in Int64(0) ..< 50 {
-                let k = p2mbExistsKey(table, id)
-                if valueBox.exists(table, key: k) == (id % 2 == 0) {
-                    matches += 1
-                }
-                if (valueBox.get(table, key: k) != nil) == (id % 2 == 0) {
-                    getMatches += 1
-                }
-            }
+        return (0 ..< 3).map { _ in
+            (Int64(0) ..< 50).map { bearlyExistsRead(valueBox, table, $0) }
         }
-        return [matches, getMatches]
     }
 }
 
@@ -663,6 +679,7 @@ private func p2mbV2RetryStatusLive() -> [Any] {
     let manager = MediaBoxFileManager(queue: queue)
     var context: MediaBoxFileContextV2Impl?
     var statuses: [MediaResourceStatus] = []
+    var fetchError: MediaResourceDataFetchError?
     let errored = DispatchSemaphore(value: 0)
     var statusDisp: Disposable?
     var fetchDisp: Disposable?
@@ -684,7 +701,8 @@ private func p2mbV2RetryStatusLive() -> [Any] {
                 }
                 return EmptyDisposable
             }
-        }, error: { _ in
+        }, error: {
+            fetchError = $0
             errored.signal()
         }, completed: {})
     }
@@ -694,9 +712,9 @@ private func p2mbV2RetryStatusLive() -> [Any] {
         fetchDisp?.dispose()
         context = nil
     }
-    let sawFetching = statuses.contains(.Fetching(isActive: true, progress: 0.0))
-    let lastStatus: Any = statuses.last.map(p2mbEncodeStatus) ?? NSNull()
-    return [gotError, sawFetching, lastStatus]
+    return [gotError, p2mbOptional(fetchError.map { error in
+        switch error { case .generic: return "generic" }
+    }), statuses.map(p2mbEncodeStatus)]
 }
 
 private func p2mbV2RetryStatusLate() -> [Any] {
@@ -752,15 +770,15 @@ private func p2mbFileMapOverflowCount() -> [Any] {
     withUnsafeBytes(of: &count) { data.append(contentsOf: $0) }
     data.append(Data(count: 8))
     let created = FileManager.default.createFile(atPath: metaPath, contents: data)
-    var threw = false
+    var failure: String?
     queue.sync {
         do {
             _ = try MediaBoxFileMap.read(manager: manager, path: metaPath)
         } catch {
-            threw = true
+            failure = String(describing: error)
         }
     }
-    return [created, threw]
+    return [created, p2mbOptional(failure)]
 }
 
 private func p2mbIncFiniteRange() -> [Any] {
@@ -859,7 +877,7 @@ private func p2mbIncWaitSuppressesEmpty() -> [Any] {
     var values: [MediaResourceData] = []
     var sub: Disposable?
     var fetch: Disposable?
-    var emptyBefore = false
+    var before: [MediaResourceData] = []
     queue.sync {
         context = MediaBoxFileContextV2Impl(
             queue: queue,
@@ -871,13 +889,15 @@ private func p2mbIncWaitSuppressesEmpty() -> [Any] {
             metaPath: basePath + "/resource_partial.meta"
         )!
         sub = context!.data(range: 0 ..< Int64.max, incremental: true, waitUntilAfterInitialFetch: true, next: { values.append($0) })
-        emptyBefore = values.isEmpty
+        before = values
         fetch = context!.fetchedFullRange(fetch: { _ in pipe.signal() |> castError(MediaResourceDataFetchError.self) }, error: { _ in }, completed: {})
     }
     pipe.putNext(.dataPart(resourceOffset: 0, data: Data([1, 2, 3]), range: 0 ..< 3, complete: false))
     var out: [Any] = []
     queue.sync {
-        out = [emptyBefore, values.last?.size ?? -1, values.last?.complete ?? true]
+        out = [before, values].map { deliveries in
+            deliveries.map { [$0.offset, $0.size, $0.complete, bearlyBytes($0.read())] as [Any] }
+        }
         sub?.dispose()
         fetch?.dispose()
         context = nil
@@ -1014,8 +1034,7 @@ private func p2mbScan1300Pages() -> [Any] {
     for i in 0 ..< count {
         entries.append(("/file-\(String(format: "%05d", i))", 1, Int32(10_000 + i)))
     }
-    var visitedCount = 0
-    var exactOrder = false
+    var visited: [[String]] = []
     queue.sync {
         let db = TempScanDatabase(queue: queue, basePath: basePath + "/db")!
         defer { db.dispose() }
@@ -1026,15 +1045,12 @@ private func p2mbScan1300Pages() -> [Any] {
             }
         }
         db.commit()
-        var visited: [[String]] = []
         db.topByAccessTime { _, paths in
             visited.append(paths)
             return true
         }
-        visitedCount = visited.count
-        exactOrder = visited.flatMap { $0 } == entries.map { $0.path }
     }
-    return [visitedCount, exactOrder]
+    return [visited]
 }
 
 private func p2mbScanEqualTs() -> [Any] {
@@ -1095,35 +1111,45 @@ private final class P2mbCleanupHarness {
     let basePath: String
     let mediaPath: String
     let logLines = Atomic<[String]>(value: [])
+    let scanStarted = DispatchSemaphore(value: 0)
     static let megabyte: Int64 = 1024 * 1024
 
-    init(_ suffix: String) {
+    let opened = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0), finished = DispatchSemaphore(value: 0)
+    let hold: String?
+    var sizes: (() -> [Int64])?
+    init(_ suffix: String, hold: String? = nil) {
+        self.hold = hold
         self.basePath = p2mbTempDir(suffix)
         self.mediaPath = self.basePath + "/media"
         for dir in [self.mediaPath, self.mediaPath + "/cache", self.mediaPath + "/animation-cache", self.mediaPath + "/short-cache"] {
             try! FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         }
         TempBox.initializeShared(basePath: self.basePath + "/tempbox", processType: "test", launchSpecificId: 1)
-        let lines = self.logLines
+        let lines = self.logLines, started = self.scanStarted
+        let paused = hold.map { self.basePath + "/" + $0 + "/db/db_sqlite" }
+        let opened = self.opened, resume = self.resume, finished = self.finished
         setPostboxLogger({ line in
             _ = lines.modify { $0 + [line] }
+            if line.contains("TimeBasedCleanup: reset scan id: ") { started.signal() }
+            if line.contains("TimeBasedCleanup: scan id: "), line.contains(" finished") { finished.signal() }
+            if let paused, line.hasSuffix(" opening sqlite at " + paused) {
+                opened.signal()
+                precondition(resume.wait(timeout: .now() + 25) == .success)
+                _ = lines.modify { $0 + ["storage resumed"] }
+            }
         }, sync: {})
     }
-
     func tearDown() {
         setPostboxLogger({ _ in }, sync: {})
         try? FileManager.default.removeItem(atPath: self.basePath)
     }
-
     func path(_ name: String) -> String { return self.mediaPath + "/" + name }
-
     @discardableResult
     func writeFile(_ name: String, bytes: Int) -> String {
         let p = self.path(name)
         precondition(FileManager.default.createFile(atPath: p, contents: Data(repeating: 0x5A, count: bytes)))
         return p
     }
-
     @discardableResult
     func writeSparseFile(_ name: String, megabytes: Int64) -> String {
         let p = self.path(name)
@@ -1133,30 +1159,30 @@ private final class P2mbCleanupHarness {
         close(fd)
         return p
     }
-
     func setModificationTime(_ p: String, secondsSince1970: Int) {
         var times = [timeval(tv_sec: secondsSince1970, tv_usec: 0), timeval(tv_sec: secondsSince1970, tv_usec: 0)]
         precondition(lutimes(p, &times) == 0)
     }
-
     func setAge(_ p: String, seconds: Int) {
         self.setModificationTime(p, secondsSince1970: Int(Date().timeIntervalSince1970) - seconds)
     }
-
     func modificationTime(_ p: String) -> Int? {
         var v = stat()
         guard stat(p, &v) == 0 else { return nil }
         return v.st_mtimespec.tv_sec
     }
-
     func exists(_ p: String) -> Bool {
         var v = stat()
         return lstat(p, &v) == 0
     }
-
     func makeCleanup(scanDelay: Double = 0.0) -> TimeBasedCleanup {
         let sb = StorageBox(logger: StorageBox.Logger(impl: { _ in }), basePath: self.basePath + "/storage", isMainProcess: true)
         let csb = StorageBox(logger: StorageBox.Logger(impl: { _ in }), basePath: self.basePath + "/cache-storage", isMainProcess: true)
+        let sizes = { let pair = first(combineLatest(sb.totalSize(), csb.totalSize())); return [pair.0, pair.1] }
+        if self.hold != nil {
+            self.sizes = sizes
+            precondition(opened.wait(timeout: .now() + 15) == .success)
+        } else { _ = sizes() }
         return TimeBasedCleanup(
             storageBox: sb,
             cacheStorageBox: csb,
@@ -1166,7 +1192,6 @@ private final class P2mbCleanupHarness {
             scanDelay: scanDelay
         )
     }
-
     func scanEvents() -> [(id: String, finished: Bool)] {
         return self.logLines.with { lines in
             lines.compactMap { line -> (id: String, finished: Bool)? in
@@ -1180,18 +1205,16 @@ private final class P2mbCleanupHarness {
             }
         }
     }
-
     func waitForScan(count: Int = 1, timeout: Double = 25.0) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if self.scanEvents().filter({ $0.finished }).count >= count {
-                return true
-            }
-            Thread.sleep(forTimeInterval: 0.02)
-        }
-        return false
+        return self.finishedScanCount(count: count, timeout: timeout) >= count
     }
-
+    func finishedScanCount(count: Int = 1, timeout: Double = 25.0) -> Int {
+        let deadline = DispatchTime.now() + timeout
+        while true {
+            let total = self.scanEvents().filter { $0.finished }.count
+            if total >= count || finished.wait(timeout: deadline) != .success { return total }
+        }
+    }
     func writeManyCacheFiles(_ count: Int) {
         let dir = self.mediaPath + "/cache/many"
         try! FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -1248,11 +1271,11 @@ private func p2mbCleanupTouchBatch() -> [Any] {
     while Date() < deadline, (h.modificationTime(file) ?? 0) < now - 60 {
         Thread.sleep(forTimeInterval: 0.1)
     }
-    let refreshed = (h.modificationTime(file) ?? 0) >= now - 60
-    let untouchedSame = h.modificationTime(untouched) == before
+    let refreshed = h.modificationTime(file)
+    let untouchedAfter = h.modificationTime(untouched)
     let missingExists = h.exists(h.path("missing"))
     withExtendedLifetime(cleanup) {}
-    return [refreshed, untouchedSame, missingExists]
+    return [now, p2mbOptional(refreshed), p2mbOptional(before), p2mbOptional(untouchedAfter), missingExists]
 }
 
 private func p2mbCleanupTouch30k() -> [Any] {
@@ -1279,10 +1302,9 @@ private func p2mbCleanupTouch30k() -> [Any] {
         Thread.sleep(forTimeInterval: 0.1)
     }
     let elapsed = Date().timeIntervalSince(start)
-    let refreshed = (h.modificationTime(marker) ?? 0) >= now - 60
-    let withinBound = elapsed < 16.0
+    let refreshed = h.modificationTime(marker)
     withExtendedLifetime(cleanup) {}
-    return [refreshed, withinBound]
+    return [now, p2mbOptional(refreshed), elapsed]
 }
 
 private func p2mbCleanupSymlinkUnderLimit() -> [Any] {
@@ -1296,8 +1318,7 @@ private func p2mbCleanupSymlinkUnderLimit() -> [Any] {
 
     let cleanup = h.makeCleanup(scanDelay: 0.0)
     cleanup.setMaxStoreTimes(general: Int32.max, shortLived: 60 * 60, gigabytesLimit: 1)
-    let done = h.waitForScan()
-    let out: [Any] = [done, h.exists(target), h.exists(h.path("big.mp4")), h.exists(newer)]
+    let out: [Any] = [h.finishedScanCount(), h.exists(target), h.exists(h.path("big.mp4")), h.exists(newer)]
     withExtendedLifetime(cleanup) {}
     return out
 }
@@ -1312,8 +1333,7 @@ private func p2mbCleanupPreEpochEviction() -> [Any] {
 
     let cleanup = h.makeCleanup(scanDelay: 0.0)
     cleanup.setMaxStoreTimes(general: Int32.max, shortLived: 60 * 60, gigabytesLimit: 1)
-    let done = h.waitForScan()
-    let out: [Any] = [done, h.exists(ancient), h.exists(recent)]
+    let out: [Any] = [h.finishedScanCount(), h.exists(ancient), h.exists(recent)]
     withExtendedLifetime(cleanup) {}
     return out
 }
@@ -1330,8 +1350,7 @@ private func p2mbCleanupShortLivedLimit() -> [Any] {
 
     let cleanup = h.makeCleanup(scanDelay: 0.0)
     cleanup.setMaxStoreTimes(general: Int32.max, shortLived: 60 * 60, gigabytesLimit: 1)
-    let done = h.waitForScan()
-    let out: [Any] = [done, h.exists(shortLived), h.exists(older), h.exists(newer)]
+    let out: [Any] = [h.finishedScanCount(), h.exists(shortLived), h.exists(older), h.exists(newer)]
     withExtendedLifetime(cleanup) {}
     return out
 }
@@ -1346,8 +1365,7 @@ private func p2mbCleanupForeverOldKept() -> [Any] {
 
     let cleanup = h.makeCleanup(scanDelay: 0.0)
     cleanup.setMaxStoreTimes(general: Int32.max, shortLived: 60 * 60, gigabytesLimit: 1)
-    let done = h.waitForScan()
-    let out: [Any] = [done, h.exists(ancientCache), h.exists(ancientAnimation)]
+    let out: [Any] = [h.finishedScanCount(), h.exists(ancientCache), h.exists(ancientAnimation)]
     withExtendedLifetime(cleanup) {}
     return out
 }
@@ -1362,8 +1380,7 @@ private func p2mbCleanupNoSizeLimit() -> [Any] {
 
     let cleanup = h.makeCleanup(scanDelay: 0.0)
     cleanup.setMaxStoreTimes(general: 7 * 86_400, shortLived: 60 * 60, gigabytesLimit: Int32.max)
-    let done = h.waitForScan()
-    let out: [Any] = [done, h.exists(oldCache), h.exists(resource)]
+    let out: [Any] = [h.finishedScanCount(), h.exists(oldCache), h.exists(resource)]
     withExtendedLifetime(cleanup) {}
     return out
 }
@@ -1385,11 +1402,10 @@ private func p2mbCleanupSettingsCancel() -> [Any] {
     }
     let startedCount = h.scanEvents().count
     cleanup.setMaxStoreTimes(general: Int32.max, shortLived: 60 * 60, gigabytesLimit: 100)
-    let done1 = h.waitForScan(count: 1)
+    let finished1 = h.finishedScanCount(count: 1)
     try? FileManager.default.removeItem(atPath: h.mediaPath + "/cache/many")
-    let done2 = h.waitForScan(count: 2)
-    let cancelledLogged = h.logLines.with { $0.contains(where: { $0.contains("finished (cancelled)") }) }
-    let out: [Any] = [startedCount, done1, done2, h.exists(oldest), h.exists(newest), cancelledLogged]
+    let finished2 = h.finishedScanCount(count: 2)
+    let out: [Any] = [startedCount, finished1, finished2, h.exists(oldest), h.exists(newest), h.logLines.with { $0 }]
     withExtendedLifetime(cleanup) {}
     return out
 }
@@ -1407,30 +1423,18 @@ private func p2mbCleanupNoOverlap() -> [Any] {
     }
     cleanup.setMaxStoreTimes(general: 31 * 86_400, shortLived: 60 * 60, gigabytesLimit: 1)
     cleanup.setMaxStoreTimes(general: 32 * 86_400, shortLived: 60 * 60, gigabytesLimit: 2)
-    let done1 = h.waitForScan(count: 1)
+    let finished1 = h.finishedScanCount(count: 1)
     try? FileManager.default.removeItem(atPath: h.mediaPath + "/cache/many")
-    let done2 = h.waitForScan(count: 2)
+    let finished2 = h.finishedScanCount(count: 2)
     Thread.sleep(forTimeInterval: 0.5)
 
-    let evs = h.scanEvents()
-    var running: String?
-    var overlapFree = true
-    for event in evs {
-        if event.finished {
-            if running != event.id { overlapFree = false }
-            running = nil
-        } else {
-            if running != nil { overlapFree = false }
-            running = event.id
-        }
-    }
-    let finishedCleanly = running == nil && !evs.isEmpty
+    let events = h.scanEvents().map { [$0.id, $0.finished] as [Any] }
     withExtendedLifetime(cleanup) {}
-    return [done1, done2, overlapFree, finishedCleanly]
+    return [finished1, finished2, events]
 }
 
-private func p2mbCleanupReleaseCancel() -> [Any] {
-    let h = P2mbCleanupHarness("cleanup-release-cancel")
+private func p2mbCleanupReleaseCancel(_ hold: String?) -> [Any] {
+    let h = P2mbCleanupHarness("cleanup-release-cancel", hold: hold)
     defer { h.tearDown() }
     h.writeManyCacheFiles(8_000)
     let oldest = h.writeSparseFile("oldest", megabytes: 700)
@@ -1440,14 +1444,13 @@ private func p2mbCleanupReleaseCancel() -> [Any] {
 
     var cleanup: TimeBasedCleanup? = h.makeCleanup(scanDelay: 0.0)
     cleanup?.setMaxStoreTimes(general: Int32.max, shortLived: 60 * 60, gigabytesLimit: 1)
-    let deadline = Date().addingTimeInterval(20.0)
-    while h.scanEvents().isEmpty, Date() < deadline {
-        Thread.sleep(forTimeInterval: 0.001)
-    }
+    precondition(h.scanStarted.wait(timeout: .now() + 20) == .success)
     cleanup = nil
-    let done = h.waitForScan(count: 1)
-    let cancelledLogged = h.logLines.with { $0.contains(where: { $0.contains("finished (cancelled)") }) }
-    return [done, h.exists(oldest), cancelledLogged]
+    let finished = h.finishedScanCount()
+    h.resume.signal()
+    let sizes = h.sizes?()
+    let logs = h.logLines.with { $0 }
+    return [finished, h.exists(oldest), logs] + (sizes.map { [$0 as Any] } ?? [])
 }
 
 private final class P2mbContentHarness {
@@ -1493,24 +1496,24 @@ private func p2mbContentReadsDecrypt() -> [Any] {
     defer { h.tearDown() }
     let data = p2mbPayload(200_000)
     let (mb, path) = h.storeEncrypted(data)
-    let rawDiffers = FileManager.default.contents(atPath: path)?.suffix(data.count) != data
-    let readAll = MediaBoxContent.read(path: path) == data
+    let rawTail = FileManager.default.contents(atPath: path)?.suffix(data.count)
+    let readAll = MediaBoxContent.read(path: path)
     let isEnc = MediaBoxContent.isEncrypted(path: path)
     let isProt = MediaBoxContent.isProtected(path: path)
-    let size = MediaBoxContent.contentSize(path: path) ?? -1
-    let sliceMid = MediaBoxContent.read(path: path, offset: 70_001, count: 333) == data.subdata(in: 70_001 ..< 70_334)
-    let sliceTail = MediaBoxContent.read(path: path, offset: 199_990, count: 100) == data.subdata(in: 199_990 ..< 200_000)
+    let size = MediaBoxContent.contentSize(path: path)
+    let sliceMid = MediaBoxContent.read(path: path, offset: 70_001, count: 333)
+    let sliceTail = MediaBoxContent.read(path: path, offset: 199_990, count: 100)
     let rd = p2mbCompleteResourceData(mb, "resource")
-    let rdRead = rd?.read() == data
-    let rdEnc = rd?.isEncrypted ?? false
+    let rdRead = rd?.read()
+    let rdEnc = rd?.isEncrypted
 
     let plainPath = h.basePath + "/plain.bin"
     precondition(FileManager.default.createFile(atPath: plainPath, contents: data.prefix(1000)))
-    let plainRead = MediaBoxContent.read(path: plainPath) == data.prefix(1000)
+    let plainRead = MediaBoxContent.read(path: plainPath)
     let plainEnc = MediaBoxContent.isEncrypted(path: plainPath)
     let plainProt = MediaBoxContent.isProtected(path: plainPath)
-    let missingNil = MediaBoxContent.read(path: h.basePath + "/missing") == nil
-    return [rawDiffers, readAll, isEnc, isProt, size, sliceMid, sliceTail, rdRead, rdEnc, plainRead, plainEnc, plainProt, missingNil]
+    let missing = MediaBoxContent.read(path: h.basePath + "/missing")
+    return [bearlyBytes(rawTail), bearlyBytes(readAll), isEnc, isProt, p2mbOptional(size), bearlyBytes(sliceMid), bearlyBytes(sliceTail), bearlyBytes(rdRead), p2mbOptional(rdEnc), bearlyBytes(plainRead), plainEnc, plainProt, bearlyBytes(missing)]
 }
 
 private func p2mbContentKeylessRefuses() -> [Any] {
@@ -1526,16 +1529,11 @@ private func p2mbContentKeylessRefuses() -> [Any] {
     let keyless = h.makeMediaBox(name: "other", key: nil, encryptWrites: false)
     keyless.encryptWrites = true
     keyless.encryptWrites = false
-    let readNil = MediaBoxContent.read(path: copied) == nil
+    let read = MediaBoxContent.read(path: copied)
     let isProt = MediaBoxContent.isProtected(path: copied)
-    var copyThrew = false
-    do {
-        try MediaBoxContent.copyItem(atPath: copied, toPath: h.basePath + "/out")
-    } catch {
-        copyThrew = true
-    }
-    let leaseNil = MediaBoxContent.lease(path: copied, fileName: "x") == nil
-    return [readNil, isProt, copyThrew, leaseNil]
+    let copyError = p2mbCopyError(from: copied, to: h.basePath + "/out")
+    let leasePath = MediaBoxContent.lease(path: copied, fileName: "x")?.path
+    return [p2mbOptional(read.map(hex)), isProt, copyError, p2mbOptional(leasePath)]
 }
 
 private func p2mbContentPartialRange() -> [Any] {
@@ -1546,12 +1544,9 @@ private func p2mbContentPartialRange() -> [Any] {
     mb.storeResourceData(MediaResourceId("partial"), range: 0 ..< 4096, data: data.prefix(4096))
     mb.dataQueue.sync {}
     let partialPath = mb.storePathsForId(MediaResourceId("partial")).partial
-    let headerOk = p2mbHasHeader(partialPath)
     let partial = MediaResourceData(path: partialPath, offset: 0, size: 4096, complete: false)
-    let fullOk = partial.read() == data.prefix(4096)
     let window = MediaResourceData(path: partialPath, offset: 100, size: 50, complete: false)
-    let winOk = window.read() == data.subdata(in: 100 ..< 150)
-    return [headerOk, fullOk, winOk]
+    return [p2mbHeaderBytes(partialPath), p2mbOptional(partial.read().map(hex)), p2mbOptional(window.read().map(hex))]
 }
 
 private func p2mbContentCopySemantics() -> [Any] {
@@ -1562,46 +1557,31 @@ private func p2mbContentCopySemantics() -> [Any] {
     let (_, path) = h.storeEncrypted(data)
     let dest = h.basePath + "/copy.bin"
     try! MediaBoxContent.copyItem(atPath: path, toPath: dest)
-    let encCopied = fm.contents(atPath: dest) == data
-    var encExistsErr = false
-    do {
-        try MediaBoxContent.copyItem(atPath: path, toPath: dest)
-    } catch {
-        encExistsErr = (error as? CocoaError)?.code == .fileWriteFileExists
-    }
-    let encStillIntact = fm.contents(atPath: dest) == data
-    var missingThrew = false
-    do {
-        try MediaBoxContent.copyItem(atPath: h.basePath + "/missing", toPath: h.basePath + "/never")
-    } catch {
-        missingThrew = true
-    }
+    let encCopied = fm.contents(atPath: dest)
+    let encExistsErr = p2mbCopyError(from: path, to: dest)
+    let encAfter = fm.contents(atPath: dest)
+    let missingError = p2mbCopyError(from: h.basePath + "/missing", to: h.basePath + "/never")
     let neverExists = fm.fileExists(atPath: h.basePath + "/never")
 
     let dir = h.basePath + "/folder"
     try! fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
     precondition(fm.createFile(atPath: dir + "/inner", contents: Data([1, 2, 3])))
     try! MediaBoxContent.copyItem(atPath: dir, toPath: h.basePath + "/folder-copy")
-    let dirCopied = fm.contents(atPath: h.basePath + "/folder-copy/inner") == Data([1, 2, 3])
+    let dirCopied = fm.contents(atPath: h.basePath + "/folder-copy/inner")
 
     let plain = h.basePath + "/plain"
     precondition(fm.createFile(atPath: plain, contents: data.prefix(10)))
     try! MediaBoxContent.copyItem(atPath: plain, toPath: h.basePath + "/plain-copy")
-    let plainCopied = fm.contents(atPath: h.basePath + "/plain-copy") == data.prefix(10)
-    var plainExistsErr = false
-    do {
-        try MediaBoxContent.copyItem(atPath: plain, toPath: h.basePath + "/plain-copy")
-    } catch {
-        plainExistsErr = (error as? CocoaError)?.code == .fileWriteFileExists
-    }
+    let plainCopied = fm.contents(atPath: h.basePath + "/plain-copy")
+    let plainExistsErr = p2mbCopyError(from: plain, to: h.basePath + "/plain-copy")
 
     let replaced = h.basePath + "/replaced"
     precondition(fm.createFile(atPath: replaced, contents: data.prefix(20)))
     let openedBeforeRename = MediaBoxContent.reader(path: replaced)!
-    let renamed = rename(path, replaced) == 0
+    let renameStatus = Int(rename(path, replaced))
     let copyPlainStatus = Int(openedBeforeRename.copyPlainFile(to: h.basePath + "/replaced-copy"))
-    let replacedMatch = fm.contents(atPath: h.basePath + "/replaced-copy") == data.prefix(20)
-    return [encCopied, encExistsErr, encStillIntact, missingThrew, neverExists, dirCopied, plainCopied, plainExistsErr, renamed, copyPlainStatus, replacedMatch]
+    let replacedCopy = fm.contents(atPath: h.basePath + "/replaced-copy")
+    return [bearlyBytes(encCopied), encExistsErr, bearlyBytes(encAfter), missingError, neverExists, bearlyBytes(dirCopied), bearlyBytes(plainCopied), plainExistsErr, renameStatus, copyPlainStatus, bearlyBytes(replacedCopy)]
 }
 
 private func p2mbContentExportAtomic() -> [Any] {
@@ -1615,11 +1595,16 @@ private func p2mbContentExportAtomic() -> [Any] {
     let dest = dir + "/photo.jpg"
     precondition(fm.createFile(atPath: dest, contents: Data("old".utf8)))
     let exported = MediaBoxContent.export(path: path, to: dest)
-    let matched = fm.contents(atPath: dest) == data
+    let exportedBytes = fm.contents(atPath: dest)
     let listing1 = (try! fm.contentsOfDirectory(atPath: dir)).sorted()
     let missingExport = MediaBoxContent.export(path: h.basePath + "/missing", to: dir + "/other")
     let listing2 = (try! fm.contentsOfDirectory(atPath: dir)).sorted()
-    return [exported, matched, listing1, missingExport, listing2]
+    return [exported, bearlyBytes(exportedBytes), listing1, missingExport, listing2]
+}
+
+private func bearlyLeasePath(_ path: String, under root: String) -> String {
+    let prefix = root + "/"
+    return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
 }
 
 private func p2mbContentLeasesPrivate() -> [Any] {
@@ -1633,15 +1618,12 @@ private func p2mbContentLeasesPrivate() -> [Any] {
     let first = store.lease(sourcePath: path, fileName: "photo.jpg")!
     let second = store.lease(sourcePath: path, fileName: "photo.jpg")!
     let isDecrypted = first.isDecryptedCopy
-    let samePath = first.path == second.path
-    let baseName = (first.path as NSString).lastPathComponent
-    let contentMatch = fm.contents(atPath: first.path) == data
+    let content = fm.contents(atPath: first.path)
     let filePerm = p2mbPerms(first.path)
     let parentPerm = p2mbPerms((first.path as NSString).deletingLastPathComponent)
     let procPerm = p2mbPerms(store.processDirectory)
-    let hasPrefix = first.path.hasPrefix(store.processDirectory + "/")
     let other = store.lease(sourcePath: path, fileName: "other.png")!
-    let otherDiff = other.path != first.path
+    let paths = [first.path, second.path, store.processDirectory, other.path].map { bearlyLeasePath($0, under: h.basePath) }
     first.release()
     let existsAfterFirst = fm.fileExists(atPath: second.path)
     first.release()
@@ -1652,8 +1634,8 @@ private func p2mbContentLeasesPrivate() -> [Any] {
     let otherPath = other.path
     other.release()
     let otherExistsAfter = fm.fileExists(atPath: otherPath)
-    let activeEmpty = store.activeLeasePaths.isEmpty
-    return [isDecrypted, samePath, baseName, contentMatch, filePerm, parentPerm, procPerm, hasPrefix, otherDiff, existsAfterFirst, existsAfterRepeat, existsAfterSecond, parentExistsAfterSecond, otherExistsAfter, activeEmpty]
+    let active = store.activeLeasePaths.map { bearlyLeasePath($0, under: h.basePath) }
+    return [isDecrypted, paths, bearlyBytes(content), filePerm, parentPerm, procPerm, existsAfterFirst, existsAfterRepeat, existsAfterSecond, parentExistsAfterSecond, otherExistsAfter, active]
 }
 
 private func p2mbContentLeaseDrop() -> [Any] {
@@ -1671,9 +1653,8 @@ private func p2mbContentLeaseDrop() -> [Any] {
         leasePath = lease?.path
         existedInside = fm.fileExists(atPath: leasePath ?? "")
     }
-    let hasPath = leasePath != nil
     let existsAfter = fm.fileExists(atPath: leasePath ?? "/")
-    return [existedInside, hasPath, existsAfter]
+    return [existedInside, p2mbOptional(leasePath), existsAfter]
 }
 
 private func p2mbContentPlainLeaseSanitize() -> [Any] {
@@ -1687,25 +1668,24 @@ private func p2mbContentPlainLeaseSanitize() -> [Any] {
     let lease = store.lease(sourcePath: plain, fileName: "../../escape/../video.mp4")!
     let isDec = lease.isDecryptedCopy
     var info = stat()
-    let statOk = lstat(lease.path, &info) == 0
-    let isReg = (info.st_mode & S_IFMT) == S_IFREG
+    let statStatus = Int(lstat(lease.path, &info))
+    let fileType = Int(info.st_mode & S_IFMT)
     let nlink = Int(info.st_nlink)
     let perm = p2mbPerms(lease.path)
-    let initialMatch = fm.contents(atPath: lease.path) == Data([9, 8, 7])
+    let initial = fm.contents(atPath: lease.path)
     precondition(fm.createFile(atPath: plain, contents: Data([1])))
-    let isolatedMatch = fm.contents(atPath: lease.path) == Data([9, 8, 7])
-    let name1 = (lease.path as NSString).lastPathComponent
-    let hasPrefix = lease.path.hasPrefix(store.processDirectory + "/")
+    let isolated = fm.contents(atPath: lease.path)
     let hidden = store.lease(sourcePath: plain, fileName: ".hidden")
-    let nameHidden = ((hidden?.path ?? "") as NSString).lastPathComponent
     let empty = store.lease(sourcePath: plain, fileName: "  ")
-    let nameEmpty = ((empty?.path ?? "") as NSString).lastPathComponent
+    let paths = [lease.path, store.processDirectory, hidden?.path, empty?.path].map { path in
+        p2mbOptional(path.map { bearlyLeasePath($0, under: h.basePath) })
+    }
     lease.release()
     hidden?.release()
     empty?.release()
     let sourceStillExists = fm.fileExists(atPath: plain)
-    let dirLeaseNil = store.lease(sourcePath: h.basePath, fileName: "dir") == nil
-    return [isDec, statOk, isReg, nlink, perm, initialMatch, isolatedMatch, name1, hasPrefix, nameHidden, nameEmpty, sourceStillExists, dirLeaseNil]
+    let directoryLeasePath = store.lease(sourcePath: h.basePath, fileName: "dir")?.path
+    return [isDec, statStatus, fileType, nlink, perm, bearlyBytes(initial), bearlyBytes(isolated), paths, sourceStillExists, p2mbOptional(directoryLeasePath)]
 }
 
 private func p2mbContentLeaseGrace() -> [Any] {
@@ -1721,14 +1701,13 @@ private func p2mbContentLeaseGrace() -> [Any] {
     first.release()
     let existsOnRelease = fm.fileExists(atPath: leasePath)
     let again = store.lease(sourcePath: path, fileName: "a.jpg")!
-    let samePath = again.path == leasePath
     Thread.sleep(forTimeInterval: 0.5)
     let existsAfterReuseWait = fm.fileExists(atPath: leasePath)
     again.release()
     let existsAfterSecondRelease = fm.fileExists(atPath: leasePath)
     Thread.sleep(forTimeInterval: 0.5)
     let existsAfterExpire = fm.fileExists(atPath: leasePath)
-    return [existsOnRelease, samePath, existsAfterReuseWait, existsAfterSecondRelease, existsAfterExpire]
+    return [leasePath, again.path, existsOnRelease, existsAfterReuseWait, existsAfterSecondRelease, existsAfterExpire]
 }
 
 private func p2mbContentLeasePurge() -> [Any] {
@@ -1753,11 +1732,11 @@ private func p2mbContentLeasePurge() -> [Any] {
     let retainedAfterAll = fm.fileExists(atPath: retainedPath)
     let bySourceAfterAll = fm.fileExists(atPath: bySource.path)
     let procDirAfterAll = fm.fileExists(atPath: store.processDirectory)
-    let activeEmpty = store.activeLeasePaths.isEmpty
+    let activeCount = store.activeLeasePaths.count
     let fresh = store.lease(sourcePath: path, fileName: "fresh.jpg")
-    let freshMatch = fresh.flatMap { fm.contents(atPath: $0.path) } == data
+    let freshData = fresh.flatMap { fm.contents(atPath: $0.path) }
     fresh?.release()
-    return [heldAfterSourcePurge, bySourceAfterSourcePurge, retainedAfterAll, bySourceAfterAll, procDirAfterAll, activeEmpty, freshMatch]
+    return [heldAfterSourcePurge, bySourceAfterSourcePurge, retainedAfterAll, bySourceAfterAll, procDirAfterAll, activeCount, p2mbOptional(freshData.map(hex))]
 }
 
 private func p2mbContentLeaseRetain() -> [Any] {
@@ -1808,6 +1787,10 @@ private func p2mbContentAbandonedDirs() -> [Any] {
     ]
 }
 
+private func bearlyKey(_ key: MediaBoxEncryptionKey?) -> Any {
+    return p2mbOptional(key.map { [$0.id, hex($0.key)] as [Any] })
+}
+
 private func p2mbContentMediaKeyCreation() -> [Any] {
     let h = P2mbContentHarness("content-media-key")
     defer { h.tearDown() }
@@ -1815,40 +1798,34 @@ private func p2mbContentMediaKeyCreation() -> [Any] {
     let dbPath = h.basePath + "/db"
     let otherPath = h.basePath + "/db2"
     var out: [Any] = []
-    var first: MediaBoxEncryptionKey?
     queue.sync {
         let vb = SqliteValueBox(basePath: dbPath, queue: queue, isTemporary: false, isReadOnly: false, useCaches: false, removeDatabaseOnError: true, encryptionParameters: nil, upgradeProgress: { _ in })!
         let md = MetadataTable(valueBox: vb, table: MetadataTable.tableSpec(0), useCaches: false)
         MediaBox.encryptsNewMediaByDefault = false
-        let disabledNil = postboxMediaEncryptionKey(metadataTable: md, valueBox: vb, canCreate: true) == nil
+        let disabled = postboxMediaEncryptionKey(metadataTable: md, valueBox: vb, canCreate: true)
         MediaBox.encryptsNewMediaByDefault = true
-        let noCreateNil = postboxMediaEncryptionKey(metadataTable: md, valueBox: vb, canCreate: false) == nil
-        first = postboxMediaEncryptionKey(metadataTable: md, valueBox: vb, canCreate: true)
-        let created = first != nil
-        let keyLen = first?.key.count ?? 0
-        let idNonZero = (first?.id ?? 0) != 0
-        let sameRepeat = postboxMediaEncryptionKey(metadataTable: md, valueBox: vb, canCreate: true) == first
+        let noCreate = postboxMediaEncryptionKey(metadataTable: md, valueBox: vb, canCreate: false)
+        let first = postboxMediaEncryptionKey(metadataTable: md, valueBox: vb, canCreate: true)
+        let repeated = postboxMediaEncryptionKey(metadataTable: md, valueBox: vb, canCreate: true)
         MediaBox.encryptsNewMediaByDefault = false
-        let sameWhenDisabled = postboxMediaEncryptionKey(metadataTable: md, valueBox: vb, canCreate: false) == first
+        let whenDisabled = postboxMediaEncryptionKey(metadataTable: md, valueBox: vb, canCreate: false)
         vb.internalClose()
-        out.append(contentsOf: [disabledNil, noCreateNil, created, keyLen, idNonZero, sameRepeat, sameWhenDisabled] as [Any])
+        out.append(contentsOf: [disabled, noCreate, first, repeated, whenDisabled].map(bearlyKey))
     }
     queue.sync {
         let vb = SqliteValueBox(basePath: dbPath, queue: queue, isTemporary: false, isReadOnly: false, useCaches: false, removeDatabaseOnError: true, encryptionParameters: nil, upgradeProgress: { _ in })!
         let md = MetadataTable(valueBox: vb, table: MetadataTable.tableSpec(0), useCaches: false)
-        let persisted = md.mediaEncryptionKey() == first
+        let persisted = md.mediaEncryptionKey()
         vb.internalClose()
-        out.append(persisted)
+        out.append(bearlyKey(persisted))
     }
     queue.sync {
         let vb = SqliteValueBox(basePath: otherPath, queue: queue, isTemporary: false, isReadOnly: false, useCaches: false, removeDatabaseOnError: true, encryptionParameters: nil, upgradeProgress: { _ in })!
         let md = MetadataTable(valueBox: vb, table: MetadataTable.tableSpec(0), useCaches: false)
         MediaBox.encryptsNewMediaByDefault = true
         let second = postboxMediaEncryptionKey(metadataTable: md, valueBox: vb, canCreate: true)
-        let secondCreated = second != nil
-        let secondDiffKey = second?.key != first?.key
         vb.internalClose()
-        out.append(contentsOf: [secondCreated, secondDiffKey] as [Any])
+        out.append(bearlyKey(second))
     }
     return out
 }
@@ -1865,19 +1842,14 @@ private func p2mbContentOutsideBox() -> [Any] {
     try! fm.copyItem(atPath: path, toPath: copied)
     let plain = elsewhere + "/plain"
     precondition(fm.createFile(atPath: plain, contents: data))
-    let readNil = MediaBoxContent.read(path: copied) == nil
-    let sizeNil = MediaBoxContent.contentSize(path: copied) == nil
+    let read = MediaBoxContent.read(path: copied)
+    let size = MediaBoxContent.contentSize(path: copied)
     let isProt = MediaBoxContent.isProtected(path: copied)
-    var copyThrew = false
-    do {
-        try MediaBoxContent.copyItem(atPath: copied, toPath: elsewhere + "/out")
-    } catch {
-        copyThrew = true
-    }
-    let leaseNil = MediaBoxContent.lease(path: copied, fileName: "x") == nil
-    let plainRead = MediaBoxContent.read(path: plain) == data
+    let copyError = p2mbCopyError(from: copied, to: elsewhere + "/out")
+    let leasePath = MediaBoxContent.lease(path: copied, fileName: "x")?.path
+    let plainRead = MediaBoxContent.read(path: plain)
     let plainProt = MediaBoxContent.isProtected(path: plain)
-    return [readNil, sizeNil, isProt, copyThrew, leaseNil, plainRead, plainProt]
+    return [p2mbOptional(read.map(hex)), p2mbOptional(size), isProt, copyError, p2mbOptional(leasePath), p2mbOptional(plainRead.map(hex)), plainProt]
 }
 
 private func p2mbContentOwnerMarkerKeyId() -> [Any] {
@@ -1910,18 +1882,18 @@ private func p2mbContentConfigureEnabled() -> [Any] {
     let configured = encrypted.isEncryptionConfigured
     encrypted.storeResourceData(MediaResourceId("a"), data: data, synchronous: true)
     let encryptedPath = encrypted.completedResourceStoragePath(id: MediaResourceId("a"))!
-    let encHeader = p2mbHasHeader(encryptedPath)
-    let encRead = MediaBoxContent.read(path: encryptedPath) == data
+    let encHeader = p2mbHeaderBytes(encryptedPath)
+    let encRead = MediaBoxContent.read(path: encryptedPath)
 
     MediaBox.encryptsNewMediaByDefault = false
     let plain = h.makeMediaBox(name: "off", key: nil, encryptWrites: false)
     plain.configureEncryption(key: p2mbMediaKey(2, 3))
     plain.storeResourceData(MediaResourceId("a"), data: data, synchronous: true)
     let plainPath = plain.completedResourceStoragePath(id: MediaResourceId("a"))!
-    let plainHeader = p2mbHasHeader(plainPath)
-    let plainRead = MediaBoxContent.read(path: plainPath) == data
+    let plainHeader = p2mbHeaderBytes(plainPath)
+    let plainRead = MediaBoxContent.read(path: plainPath)
     let markerExists = FileManager.default.fileExists(atPath: h.basePath + "/off/.encryption-configured")
-    return [configured, encHeader, encRead, plainHeader, plainRead, markerExists]
+    return [configured, encHeader, p2mbOptional(encRead.map(hex)), plainHeader, p2mbOptional(plainRead.map(hex)), markerExists]
 }
 
 private func p2mbContentProtectedDirs() -> [Any] {
@@ -1935,33 +1907,35 @@ private func p2mbContentProtectedDirs() -> [Any] {
     precondition(fm.createFile(atPath: dir + "/legacy.png", contents: legacy))
     precondition(fm.createFile(atPath: dir + "/.hidden", contents: Data([1])))
     let wroteOutside = MediaBoxContent.write(legacy, to: h.basePath + "/outside.png")
-    let outsideHeader = p2mbHasHeader(h.basePath + "/outside.png")
+    let outsideHeader = p2mbHeaderBytes(h.basePath + "/outside.png")
+    let outsideRead = MediaBoxContent.read(path: h.basePath + "/outside.png")
 
     mb.protect(directory: dir)
     let fresh = p2mbPayload(5000, seed: 3)
     let wroteFresh = MediaBoxContent.write(fresh, to: dir + "/fresh.png")
-    let freshHeader = p2mbHasHeader(dir + "/fresh.png")
-    let freshRead = MediaBoxContent.read(path: dir + "/fresh.png") == fresh
-    let legacyHeaderBefore = p2mbHasHeader(dir + "/legacy.png")
-    let legacyReadBefore = MediaBoxContent.read(path: dir + "/legacy.png") == legacy
+    let freshHeader = p2mbHeaderBytes(dir + "/fresh.png")
+    let freshRead = MediaBoxContent.read(path: dir + "/fresh.png")
+    let legacyHeaderBefore = p2mbHeaderBytes(dir + "/legacy.png")
+    let legacyReadBefore = MediaBoxContent.read(path: dir + "/legacy.png")
 
     let migrated1 = MediaBoxContent.encryptPlainFiles(inDirectory: dir)
-    let legacyHeaderAfter = p2mbHasHeader(dir + "/legacy.png")
-    let legacyReadAfter = MediaBoxContent.read(path: dir + "/legacy.png") == legacy
-    let hiddenIntact = fm.contents(atPath: dir + "/.hidden") == Data([1])
+    let legacyHeaderAfter = p2mbHeaderBytes(dir + "/legacy.png")
+    let legacyReadAfter = MediaBoxContent.read(path: dir + "/legacy.png")
+    let hidden = fm.contents(atPath: dir + "/.hidden")
     let migrated2 = MediaBoxContent.encryptPlainFiles(inDirectory: dir)
-    let hasTmp = (try! fm.contentsOfDirectory(atPath: dir)).contains(where: { $0.hasSuffix(".mbtmp") })
+    let listing = try! fm.contentsOfDirectory(atPath: dir).sorted()
 
     let keyless = h.basePath + "/keyless"
     try! fm.createDirectory(atPath: keyless, withIntermediateDirectories: true)
     let plainBox = h.makeMediaBox(name: "plain", key: nil, encryptWrites: false)
     plainBox.protect(directory: keyless)
     let wroteKeyless = MediaBoxContent.write(fresh, to: keyless + "/a.png")
-    let keylessHeader = p2mbHasHeader(keyless + "/a.png")
+    let keylessHeader = p2mbHeaderBytes(keyless + "/a.png")
     let keylessEnc = MediaBoxContent.encryptPlainFiles(inDirectory: keyless)
     let keylessRem = MediaBoxContent.removeUnreadableFiles(inDirectory: keyless)
     let keylessExists = fm.fileExists(atPath: keyless + "/a.png")
-    return [wroteOutside, outsideHeader, wroteFresh, freshHeader, freshRead, legacyHeaderBefore, legacyReadBefore, migrated1, legacyHeaderAfter, legacyReadAfter, hiddenIntact, migrated2, hasTmp, wroteKeyless, keylessHeader, keylessEnc, keylessRem, keylessExists]
+    let keylessRead = MediaBoxContent.read(path: keyless + "/a.png")
+    return [wroteOutside, outsideHeader, wroteFresh, freshHeader, bearlyBytes(freshRead), legacyHeaderBefore, bearlyBytes(legacyReadBefore), migrated1, legacyHeaderAfter, bearlyBytes(legacyReadAfter), bearlyBytes(hidden), migrated2, listing, wroteKeyless, keylessHeader, keylessEnc, keylessRem, keylessExists, bearlyBytes(outsideRead), bearlyBytes(keylessRead)]
 }
 
 private func p2mbContentAppendWriter() -> [Any] {
@@ -1991,19 +1965,18 @@ private func p2mbContentAppendWriter() -> [Any] {
         enc2 = w.isEncrypted
         offsets.append(w.append(third)!)
     }
-    let headerOk = p2mbHasHeader(path)
-    let rawNoPlain = fm.contents(atPath: path)?.range(of: first.prefix(64)) == nil
+    let raw = fm.contents(atPath: path)
     let reader = MediaBoxContent.reader(path: path)!
     let contentSize = reader.contentSize
-    let r2 = reader.readData(offset: 3000, count: 17) == second
-    let r3 = reader.readData(offset: 3017, count: 70_000) == third
-    let r1 = reader.readData(offset: 0, count: 3000) == first
+    let r2 = reader.readData(offset: 3000, count: 17)
+    let r3 = reader.readData(offset: 3017, count: 70_000)
+    let r1 = reader.readData(offset: 0, count: 3000)
 
     let plainPath = h.basePath + "/plain-data"
     let plainWriter = MediaBoxAppendWriter.open(path: plainPath)!
     let plainEnc = plainWriter.isEncrypted
-    let plainOff = plainWriter.append(first) ?? -1
-    let plainMatch = fm.contents(atPath: plainPath) == first
+    let plainOff = plainWriter.append(first)
+    let plain = fm.contents(atPath: plainPath)
 
     p2mbDrainMediaBoxes(&h.mediaBoxes)
     let keylessDir = h.basePath + "/keyless-frames"
@@ -2013,8 +1986,8 @@ private func p2mbContentAppendWriter() -> [Any] {
     keyless.encryptWrites = true
     keyless.encryptWrites = false
     keyless.protect(directory: keylessDir)
-    let keylessOpenNil = MediaBoxAppendWriter.open(path: keylessDir + "/animation-data") == nil
-    return [enc1, enc2, offsets, headerOk, rawNoPlain, contentSize, r2, r3, r1, plainEnc, plainOff, plainMatch, keylessOpenNil]
+    let keylessWriter = MediaBoxAppendWriter.open(path: keylessDir + "/animation-data")?.isEncrypted
+    return [enc1, enc2, offsets, bearlyBytes(raw), contentSize, bearlyBytes(r2), bearlyBytes(r3), bearlyBytes(r1), plainEnc, p2mbOptional(plainOff), bearlyBytes(plain), p2mbOptional(keylessWriter)]
 }
 
 private func p2mbContentDeprecatedPaths() -> [Any] {
@@ -2022,11 +1995,12 @@ private func p2mbContentDeprecatedPaths() -> [Any] {
     defer { h.tearDown() }
     let data = p2mbPayload(100)
     let (mb, path) = h.storeEncrypted(data)
-    let p1 = mb.resourceStoragePath(P2mbTestResource("resource")) == path
-    let p2 = mb.completedResourceStoragePath(P2mbTestResource("resource")) == path
-    let p3 = mb.completedResourceStoragePath(P2mbTestResource("missing")) == nil
-    let p4 = MediaResourceData(path: path, offset: 0, size: 100, complete: true).storagePath == path
-    return [p1, p2, p3, p4]
+    let resource = P2mbTestResource("resource")
+    let storagePath = mb.resourceStoragePath(resource)
+    let completedPath = mb.completedResourceStoragePath(resource)
+    let missing = mb.completedResourceStoragePath(P2mbTestResource("missing"))
+    let resourceData = MediaResourceData(path: path, offset: 0, size: 100, complete: true)
+    return [path, storagePath, p2mbOptional(completedPath), p2mbOptional(missing), resourceData.storagePath]
 }
 
 private final class P2mbRotationHarness {
@@ -2111,20 +2085,14 @@ private final class P2mbRotationHarness {
         self.close(box)
     }
 
-    func isIntact(_ box: SqliteValueBox?, from: Int64 = 1) -> Bool {
-        guard let box = box else { return false }
-        var missing = 0
+    func rowObservations(_ box: SqliteValueBox?, from: Int64 = 1) -> (rows: [Data?], matches: [String])? {
+        guard let box = box else { return nil }
+        var rows: [Data?] = []
         var matches: [String] = []
         self.queue.sync {
             box.begin()
             for index in from ..< from + self.rowCount {
-                if let buf = box.get(self.table, key: self.rowKey(index)) {
-                    if Data(bytes: buf.memory, count: buf.length) != self.rowValue(index) {
-                        missing += 1
-                    }
-                } else {
-                    missing += 1
-                }
+                rows.append(box.get(self.table, key: self.rowKey(index)).map { Data(bytes: $0.memory, count: $0.length) })
             }
             box.fullTextMatch(self.fullTextTable, collectionId: "c", query: "rotation", tags: nil, values: { _, itemId in
                 matches.append(itemId)
@@ -2132,7 +2100,11 @@ private final class P2mbRotationHarness {
             })
             box.commit()
         }
-        return missing == 0 && matches.contains("item\(from)")
+        return (rows, matches)
+    }
+
+    func encodedRows(_ box: SqliteValueBox?) -> Any {
+        return p2mbOptional(self.rowObservations(box).map { [$0.rows.map { p2mbOptional($0.map(hex)) }, $0.matches] as [Any] })
     }
 
     func state(_ basePath: String, _ params: ValueBoxEncryptionParameters) -> ValueBoxDatabaseKeyState {
@@ -2215,19 +2187,12 @@ private final class P2mbRotationHarness {
         return (try? FileManager.default.attributesOfItem(atPath: basePath + "/db_sqlite-wal")[.size] as? NSNumber)?.intValue ?? 0
     }
 
-    func checkKeyCodes(_ basePath: String) -> Bool {
+    func keyCodeObservations(_ basePath: String) -> [Any] {
         let wrong = SqliteValueBox.probeDatabaseKeyCodes(basePath: basePath, encryptionParameters: p2mbEncParams(0x22, previous: 0x33))
-        guard wrong.state == .unreadable,
-              wrong.currentKeyCode == p2mbSqliteNotadb,
-              wrong.previousKeyCode == p2mbSqliteNotadb,
-              wrong.currentKeyCode.map({ SqliteValueBox.isKeyMismatchCode($0) }) == true else { return false }
         let wrongNoPrev = SqliteValueBox.probeDatabaseKeyCodes(basePath: basePath, encryptionParameters: p2mbEncParams(0x22))
-        guard wrongNoPrev == ValueBoxDatabaseKeyProbe(state: .unreadable, plaintextCode: wrongNoPrev.plaintextCode, currentKeyCode: p2mbSqliteNotadb, previousKeyCode: nil) else { return false }
         let prev = SqliteValueBox.probeDatabaseKeyCodes(basePath: basePath, encryptionParameters: p2mbEncParams(0x22, previous: 0x11))
-        guard prev.state == .previous, prev.currentKeyCode == p2mbSqliteNotadb, prev.previousKeyCode == p2mbSqliteOk else { return false }
         let cur = SqliteValueBox.probeDatabaseKeyCodes(basePath: basePath, encryptionParameters: p2mbEncParams(0x11))
-        guard cur.state == .current, cur.currentKeyCode == p2mbSqliteOk else { return false }
-        return true
+        return [p2mbKeyCodes(wrong), p2mbKeyCodes(wrongNoPrev), p2mbKeyCodes(prev), p2mbKeyCodes(cur), p2mbOptional(wrong.currentKeyCode.map(SqliteValueBox.isKeyMismatchCode))]
     }
 
     func lastWalFrame(of page: UInt32, _ basePath: String) -> Data? {
@@ -2272,15 +2237,6 @@ private final class P2mbRotationHarness {
         handle.closeFile()
         return (crashed, next - 1)
     }
-
-    func sha256(_ basePath: String) -> Data {
-        let data = try! Data(contentsOf: URL(fileURLWithPath: basePath + "/db_sqlite"))
-        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
-        data.withUnsafeBytes { buf in
-            _ = CC_SHA256(buf.baseAddress, CC_LONG(data.count), &digest)
-        }
-        return Data(digest)
-    }
 }
 
 private func p2mbRotNonOwners() -> [Any] {
@@ -2288,57 +2244,57 @@ private func p2mbRotNonOwners() -> [Any] {
     defer { h.tearDown() }
     let bp = h.newBasePath()
     h.createDatabase(bp, encryptionParameters: p2mbEncParams(0x11))
-    let before = try! Data(contentsOf: URL(fileURLWithPath: bp + "/db_sqlite"))
+    let url = URL(fileURLWithPath: bp + "/db_sqlite")
+    let before = hex(try! Data(contentsOf: url).prefix(4096))
 
     let ro = h.open(bp, isTemporary: true, isReadOnly: true, encryptionParameters: p2mbEncParams(0x22, previous: 0x11, force: false))
-    let roOk = h.isIntact(ro)
+    let roRows = h.encodedRows(ro)
     h.close(ro)
 
     let tmp = h.open(bp, isTemporary: true, isReadOnly: false, encryptionParameters: p2mbEncParams(0x22, previous: 0x11))
-    let tmpOk = h.isIntact(tmp)
+    let tmpRows = h.encodedRows(tmp)
     h.close(tmp)
 
     let nonOwner = h.open(bp, removeDatabaseOnError: false, encryptionParameters: p2mbEncParams(0x22, previous: 0x11))
-    let nonOwnerOk = h.isIntact(nonOwner)
+    let nonOwnerRows = h.encodedRows(nonOwner)
     h.close(nonOwner)
 
     let st = p2mbKeyState(h.state(bp, p2mbEncParams(0x22, previous: 0x11)))
-    let page1Same = (try! Data(contentsOf: URL(fileURLWithPath: bp + "/db_sqlite"))).prefix(4096) == before.prefix(4096)
-    return [roOk, tmpOk, nonOwnerOk, st, page1Same]
+    let after = hex(try! Data(contentsOf: url).prefix(4096))
+    return [roRows, tmpRows, nonOwnerRows, st, before, after]
 }
 
 private func p2mbRotFailureEveryStep() -> [Any] {
     let h = P2mbRotationHarness("rot-fail-steps")
     defer { h.tearDown() }
-    let renamedIdx = SqliteValueBoxReencryptionStep.allCases.firstIndex(of: .renamed)!
-    var totalChecked = 0
-    var allPassed = true
+    var observations: [Any] = []
+    let target = p2mbEncParams(0x22, previous: 0x11)
     for (index, failingStep) in SqliteValueBoxReencryptionStep.allCases.enumerated() {
         for source in [p2mbEncParams(0x11), nil] as [ValueBoxEncryptionParameters?] {
             let bp = h.newBasePath("f-\(index)-\(source == nil ? "p" : "k")")
             h.createDatabase(bp, encryptionParameters: source)
-            let target = p2mbEncParams(0x22, previous: 0x11)
-            h.observe(bp) { step in step != failingStep }
+            var injectedStep: String?
+            h.observe(bp) { step in
+                guard step == failingStep else { return true }
+                injectedStep = step.rawValue
+                return false
+            }
             let box = h.open(bp, encryptionParameters: target)
             h.observe(bp, nil)
-            let ok1 = h.isIntact(box)
+            let initialRows = h.encodedRows(box)
             if let box = box { h.populate(box, from: 1000) }
             h.close(box)
-            let expected: ValueBoxDatabaseKeyState = index >= renamedIdx ? .current : (source == nil ? .plaintext : .previous)
-            let stateOk = h.state(bp, target) == expected
-            let noDir = !FileManager.default.fileExists(atPath: SqliteValueBox.reencryptionDirectoryPath(databasePath: bp + "/db_sqlite"))
+            let state = p2mbKeyState(h.state(bp, target))
+            let hasExportDir = FileManager.default.fileExists(atPath: SqliteValueBox.reencryptionDirectoryPath(databasePath: bp + "/db_sqlite"))
             let next = h.open(bp, encryptionParameters: target)
-            let ok2 = h.isIntact(next)
-            let ok3 = h.isIntact(next, from: 1000)
+            let reopenedRows = h.encodedRows(next)
+            let written = h.rowObservations(next, from: 1000)
+            let writtenRows = p2mbOptional(written.map { [$0.rows.map { p2mbOptional($0.map(hex)) }, $0.matches] as [Any] })
             h.close(next)
-            let finalOk = h.state(bp, target) == .current
-            if !(ok1 && stateOk && noDir && ok2 && ok3 && finalOk) {
-                allPassed = false
-            }
-            totalChecked += 1
+            observations.append([source == nil ? "plaintext" : "previous", p2mbOptional(injectedStep), initialRows, state, hasExportDir, reopenedRows, writtenRows, p2mbKeyState(h.state(bp, target))] as [Any])
         }
     }
-    return [totalChecked, allPassed]
+    return observations
 }
 
 private func p2mbRotBlockedByReader() -> [Any] {
@@ -2347,16 +2303,14 @@ private func p2mbRotBlockedByReader() -> [Any] {
     let bp = h.newBasePath()
     h.createDatabase(bp, encryptionParameters: p2mbEncParams(0x11))
     let reader = h.open(bp, isTemporary: true, isReadOnly: true, encryptionParameters: p2mbEncParams(0x22, previous: 0x11, force: false))
-    let readerOk1 = h.isIntact(reader)
-    let res1 = SqliteValueBox.migrateDatabaseEncryption(basePath: bp, encryptionParameters: p2mbEncParams(0x22, previous: 0x11))
-    let failedPrev: Bool
-    if case .failed(from: .previous, reason: _) = res1 { failedPrev = true } else { failedPrev = false }
+    let readerBefore = h.encodedRows(reader)
+    let res1 = p2mbMigResult(SqliteValueBox.migrateDatabaseEncryption(basePath: bp, encryptionParameters: p2mbEncParams(0x22, previous: 0x11)))
     let st1 = p2mbKeyState(h.state(bp, p2mbEncParams(0x22, previous: 0x11)))
-    let readerOk2 = h.isIntact(reader)
+    let readerAfter = h.encodedRows(reader)
     h.close(reader)
     let res2 = p2mbMigResult(SqliteValueBox.migrateDatabaseEncryption(basePath: bp, encryptionParameters: p2mbEncParams(0x22, previous: 0x11)))
-    let reopenedOk = h.isIntact(h.open(bp, encryptionParameters: p2mbEncParams(0x22)))
-    return [readerOk1, failedPrev, st1, readerOk2, res2, reopenedOk]
+    let reopenedRows = h.encodedRows(h.open(bp, encryptionParameters: p2mbEncParams(0x22)))
+    return [readerBefore, res1, st1, readerAfter, res2, reopenedRows]
 }
 
 private func p2mbRotProbeMigrate() -> [Any] {
@@ -2376,7 +2330,7 @@ private func p2mbRotProbeMigrate() -> [Any] {
     let p3 = p2mbKeyState(h.state(plain, rot))
     let p4 = p2mbMigResult(SqliteValueBox.migrateDatabaseEncryption(basePath: plain, encryptionParameters: rot))
     let p5 = p2mbKeyState(h.state(plain, rot))
-    let p6 = h.isIntact(h.open(plain, encryptionParameters: p2mbEncParams(0x22)))
+    let p6 = h.encodedRows(h.open(plain, encryptionParameters: p2mbEncParams(0x22)))
     h.closeAll()
 
     let prev = h.newBasePath()
@@ -2385,17 +2339,17 @@ private func p2mbRotProbeMigrate() -> [Any] {
     let v2 = p2mbKeyState(h.state(prev, p2mbEncParams(0x11)))
     let v3 = p2mbMigResult(SqliteValueBox.migrateDatabaseEncryption(basePath: prev, encryptionParameters: rot))
     let v4 = p2mbMigResult(SqliteValueBox.migrateDatabaseEncryption(basePath: prev, encryptionParameters: rot))
-    let v5 = h.isIntact(h.open(prev, encryptionParameters: p2mbEncParams(0x22)))
+    let v5 = h.encodedRows(h.open(prev, encryptionParameters: p2mbEncParams(0x22)))
     h.closeAll()
 
     let foreign = h.newBasePath()
     h.createDatabase(foreign, encryptionParameters: p2mbEncParams(0x33))
-    let before = try! Data(contentsOf: URL(fileURLWithPath: foreign + "/db_sqlite"))
+    let before = p2mbRotationSnapshot(foreign + "/db_sqlite", "p2mb67-foreign-before")
     let f1 = p2mbKeyState(h.state(foreign, rot))
     let f2 = p2mbMigResult(SqliteValueBox.migrateDatabaseEncryption(basePath: foreign, encryptionParameters: rot))
-    let f3 = (try! Data(contentsOf: URL(fileURLWithPath: foreign + "/db_sqlite"))) == before
-    let f4 = h.isIntact(h.open(foreign, encryptionParameters: p2mbEncParams(0x33)))
-    return [m1, m2, m3, p1, p2, p3, p4, p5, p6, v1, v2, v3, v4, v5, f1, f2, f3, f4]
+    let after = p2mbRotationSnapshot(foreign + "/db_sqlite", "p2mb67-foreign-after")
+    let f4 = h.encodedRows(h.open(foreign, encryptionParameters: p2mbEncParams(0x33)))
+    return [m1, m2, m3, p1, p2, p3, p4, p5, p6, v1, v2, v3, v4, v5, f1, f2, before, after, f4]
 }
 
 private func p2mbRotOwnerStraddle() -> [Any] {
@@ -2448,9 +2402,13 @@ private func p2mbRotOwnerReplacedHandle() -> [Any] {
     let rows = h.countRows(ownerBox, queue: ownerQueue)
     ownerQueue.sync { ownerBox = nil }
     logLock.lock()
-    let sawReplaced = logLines.contains(where: { $0.contains("replaced while opening") })
+    let diagnostics = logLines
     logLock.unlock()
-    return [outcome == .reencrypted, rows, sawReplaced, p2mbKeyState(h.state(bp, target))]
+    let state = p2mbKeyState(h.state(bp, target))
+    switch outcome {
+    case .reencrypted: return [["reencrypted"], rows, diagnostics, state]
+    case let .failed(step, reason): return [["failed", p2mbOptional(step?.rawValue), reason], rows, diagnostics, state]
+    }
 }
 
 private func p2mbRotBinaryCompactTables() -> [Any] {
@@ -2503,9 +2461,7 @@ private func p2mbRotEmptyDirect() -> [Any] {
     h.close(box)
     let st = p2mbKeyState(h.state(bp, p2mbEncParams(0x22)))
     let header = try! FileHandle(forReadingFrom: URL(fileURLWithPath: bp + "/db_sqlite")).readData(ofLength: 16)
-    let headerOk = header == Data("SQLite format 3\0".utf8)
-    let intact = h.isIntact(h.open(bp, encryptionParameters: p2mbEncParams(0x22)))
-    return [steps, st, headerOk, intact]
+    return [steps, st, hex(header), h.encodedRows(h.open(bp, encryptionParameters: p2mbEncParams(0x22)))]
 }
 
 private func p2mbRotReadOnlyRollback() -> [Any] {
@@ -2516,8 +2472,8 @@ private func p2mbRotReadOnlyRollback() -> [Any] {
     let db = h.rawConnection(bp, p2mbEncParams(0x11))
     let switched = db.execute("PRAGMA journal_mode=DELETE")
     let closed = SqliteValueBox.closeConnection(db)
-    let intact = h.isIntact(h.open(bp, isTemporary: true, isReadOnly: true, encryptionParameters: p2mbEncParams(0x22, previous: 0x11, force: false)))
-    return [switched, closed, intact]
+    let rows = h.rowObservations(h.open(bp, isTemporary: true, isReadOnly: true, encryptionParameters: p2mbEncParams(0x22, previous: 0x11, force: false)))
+    return [switched, closed, p2mbOptional(rows?.rows.map { p2mbOptional($0.map(hex)) }), p2mbOptional(rows?.matches)]
 }
 
 private func p2mbRotLowDiskSpace() -> [Any] {
@@ -2536,17 +2492,17 @@ private func p2mbRotLowDiskSpace() -> [Any] {
         }
         SqliteValueBox.setReencryptionFreeSpaceProvider(databasePath: bp + "/db_sqlite", { dbSize + 32 * 1024 * 1024 })
         let box = h.open(bp, encryptionParameters: target)
-        let ok1 = h.isIntact(box)
+        let initialRows = h.encodedRows(box)
         h.close(box)
         let lowRes = p2mbMigResult(SqliteValueBox.migrateDatabaseEncryption(basePath: bp, encryptionParameters: target))
-        let stepsEmpty = steps.isEmpty
+        let lowSteps = steps
         let stBefore = p2mbKeyState(h.state(bp, target))
-        let noDir = !FileManager.default.fileExists(atPath: SqliteValueBox.reencryptionDirectoryPath(databasePath: bp + "/db_sqlite"))
+        let hasExportDir = FileManager.default.fileExists(atPath: SqliteValueBox.reencryptionDirectoryPath(databasePath: bp + "/db_sqlite"))
 
         SqliteValueBox.setReencryptionFreeSpaceProvider(databasePath: bp + "/db_sqlite", { dbSize + 128 * 1024 * 1024 })
         let okRes = p2mbMigResult(SqliteValueBox.migrateDatabaseEncryption(basePath: bp, encryptionParameters: target))
-        let ok2 = h.isIntact(h.open(bp, encryptionParameters: p2mbEncParams(0x22)))
-        out.append([ok1, lowRes, stepsEmpty, stBefore, noDir, okRes, ok2] as [Any])
+        let reopenedRows = h.encodedRows(h.open(bp, encryptionParameters: p2mbEncParams(0x22)))
+        out.append([initialRows, lowRes, lowSteps, stBefore, hasExportDir, okRes, reopenedRows] as [Any])
     }
     return out
 }
@@ -2561,48 +2517,42 @@ private func p2mbRotGarbageFile() -> [Any] {
     let rot = p2mbEncParams(0x22, previous: 0x11)
     let s1 = p2mbKeyState(h.state(bp, rot))
     let m1 = p2mbMigResult(SqliteValueBox.migrateDatabaseEncryption(basePath: bp, encryptionParameters: rot))
-    let unchanged1 = (try! Data(contentsOf: URL(fileURLWithPath: bp + "/db_sqlite"))) == garbage
-    let roNil = h.open(bp, isTemporary: true, isReadOnly: true, encryptionParameters: p2mbEncParams(0x22, previous: 0x11, force: false)) == nil
-    let unchanged2 = (try! Data(contentsOf: URL(fileURLWithPath: bp + "/db_sqlite"))) == garbage
+    let afterMigration = FileManager.default.contents(atPath: bp + "/db_sqlite")
+    let reader = h.open(bp, isTemporary: true, isReadOnly: true, encryptionParameters: p2mbEncParams(0x22, previous: 0x11, force: false))
+    let afterReader = FileManager.default.contents(atPath: bp + "/db_sqlite")
     let owner = h.open(bp, encryptionParameters: rot)
-    let ownerOpened = owner != nil
     if let owner = owner { h.populate(owner) }
-    let intact = h.isIntact(owner)
+    let rows = h.encodedRows(owner)
     h.close(owner)
     let s2 = p2mbKeyState(h.state(bp, rot))
-    return [s1, m1, unchanged1, roNil, unchanged2, ownerOpened, intact, s2]
+    return [s1, m1, p2mbOptional(afterMigration.map(hex)), reader != nil, p2mbOptional(afterReader.map(hex)), rows, s2]
 }
 
 private func p2mbRotProbeCodes() -> [Any] {
     let h = P2mbRotationHarness("rot-probe-codes")
     defer { h.tearDown() }
     let rot = p2mbEncParams(0x22, previous: 0x11)
-    let notadbIsMismatch = SqliteValueBox.isKeyMismatchCode(p2mbSqliteNotadb)
-    let nonMismatches = [p2mbSqliteOk, p2mbSqliteCorrupt, p2mbSqliteReadonly, p2mbSqliteIoerr, p2mbSqliteIoerr | (2 << 8), p2mbSqliteBusy, p2mbSqliteCantopen, p2mbSqliteError].allSatisfy { !SqliteValueBox.isKeyMismatchCode($0) }
+    let classifications = [p2mbSqliteNotadb, p2mbSqliteOk, p2mbSqliteCorrupt, p2mbSqliteReadonly, p2mbSqliteIoerr, p2mbSqliteIoerr | (2 << 8), p2mbSqliteBusy, p2mbSqliteCantopen, p2mbSqliteError].map { [$0, SqliteValueBox.isKeyMismatchCode($0)] as [Any] }
 
     let missing = h.newBasePath()
-    let pMissing = SqliteValueBox.probeDatabaseKeyCodes(basePath: missing, encryptionParameters: rot) == ValueBoxDatabaseKeyProbe(state: .missing, plaintextCode: nil, currentKeyCode: nil, previousKeyCode: nil)
+    let pMissing = SqliteValueBox.probeDatabaseKeyCodes(basePath: missing, encryptionParameters: rot)
 
     let garbagePath = h.newBasePath()
     try! FileManager.default.createDirectory(atPath: garbagePath, withIntermediateDirectories: true)
     let garbage = Data("not a databas".utf8)
     try! garbage.write(to: URL(fileURLWithPath: garbagePath + "/db_sqlite"))
-    let pGarbage = SqliteValueBox.probeDatabaseKeyCodes(basePath: garbagePath, encryptionParameters: rot) == ValueBoxDatabaseKeyProbe(state: .unreadable, plaintextCode: p2mbSqliteNotadb, currentKeyCode: p2mbSqliteNotadb, previousKeyCode: p2mbSqliteNotadb)
-    let garbageUnchanged = (try! Data(contentsOf: URL(fileURLWithPath: garbagePath + "/db_sqlite"))) == garbage
+    let pGarbage = SqliteValueBox.probeDatabaseKeyCodes(basePath: garbagePath, encryptionParameters: rot)
+    let garbageAfter = FileManager.default.contents(atPath: garbagePath + "/db_sqlite")
 
     let prevPath = h.newBasePath()
     h.createDatabase(prevPath, encryptionParameters: p2mbEncParams(0x11))
-    let prevBefore = try! Data(contentsOf: URL(fileURLWithPath: prevPath + "/db_sqlite"))
+    let prevBefore = p2mbRotationSnapshot(prevPath + "/db_sqlite", "p2mb76-previous-before")
     let prev = SqliteValueBox.probeDatabaseKeyCodes(basePath: prevPath, encryptionParameters: rot)
-    let prevChecks = [
-        prev.state == .previous,
-        prev.plaintextCode != p2mbSqliteOk,
-        prev.currentKeyCode == p2mbSqliteNotadb,
-        prev.previousKeyCode == p2mbSqliteOk,
-        prev.state == h.state(prevPath, rot),
-        (try! Data(contentsOf: URL(fileURLWithPath: prevPath + "/db_sqlite"))) == prevBefore,
-        !FileManager.default.fileExists(atPath: prevPath + "/db_sqlite-wal"),
-        !FileManager.default.fileExists(atPath: prevPath + "/db_sqlite-shm"),
+    let prevReads: [Any] = [
+        p2mbKeyCodes(prev), p2mbKeyState(h.state(prevPath, rot)),
+        prevBefore, p2mbRotationSnapshot(prevPath + "/db_sqlite", "p2mb76-previous-after"),
+        FileManager.default.fileExists(atPath: prevPath + "/db_sqlite-wal"),
+        FileManager.default.fileExists(atPath: prevPath + "/db_sqlite-shm"),
     ]
 
     let corruptPath = h.newBasePath()
@@ -2612,15 +2562,12 @@ private func p2mbRotProbeCodes() -> [Any] {
         precondition(corrupting.execute(st))
     }
     precondition(SqliteValueBox.closeConnection(corrupting))
-    let corruptBefore = try! Data(contentsOf: URL(fileURLWithPath: corruptPath + "/db_sqlite"))
+    let corruptBefore = p2mbRotationSnapshot(corruptPath + "/db_sqlite", "p2mb76-corrupt-before")
     let corrupt = SqliteValueBox.probeDatabaseKeyCodes(basePath: corruptPath, encryptionParameters: rot)
-    let corruptChecks = [
-        corrupt.state == .unreadable,
-        corrupt.currentKeyCode == p2mbSqliteNotadb,
-        corrupt.previousKeyCode.map { $0 & 0xff } == p2mbSqliteCorrupt,
-        corrupt.previousKeyCode.map { !SqliteValueBox.isKeyMismatchCode($0) } ?? false,
-        corrupt.previousKeyCode.map { !SqliteValueBox.isTransientResultCode($0) } ?? false,
-        (try! Data(contentsOf: URL(fileURLWithPath: corruptPath + "/db_sqlite"))) == corruptBefore,
+    let corruptReads: [Any] = [
+        p2mbKeyCodes(corrupt), p2mbOptional(corrupt.previousKeyCode.map(SqliteValueBox.isKeyMismatchCode)),
+        p2mbOptional(corrupt.previousKeyCode.map(SqliteValueBox.isTransientResultCode)),
+        corruptBefore, p2mbRotationSnapshot(corruptPath + "/db_sqlite", "p2mb76-corrupt-after"),
     ]
 
     let busyPath = h.newBasePath()
@@ -2631,18 +2578,12 @@ private func p2mbRotProbeCodes() -> [Any] {
     precondition(holder.execute("BEGIN EXCLUSIVE"))
     let busyStart = CFAbsoluteTimeGetCurrent()
     let busy = SqliteValueBox.probeDatabaseKeyCodes(basePath: busyPath, encryptionParameters: rot)
-    let busyFast = (CFAbsoluteTimeGetCurrent() - busyStart) < 2.0
-    let busyChecks = [
-        busyFast,
-        busy.state == .previous,
-        busy.currentKeyCode == p2mbSqliteNotadb,
-        busy.previousKeyCode == p2mbSqliteOk,
-        SqliteValueBox.isTransientResultCode(p2mbSqliteBusy),
-    ]
+    let busyElapsed = CFAbsoluteTimeGetCurrent() - busyStart
+    let busyReads: [Any] = [busyElapsed, p2mbKeyCodes(busy), SqliteValueBox.isTransientResultCode(p2mbSqliteBusy)]
     precondition(holder.execute("COMMIT"))
     precondition(SqliteValueBox.closeConnection(holder))
-    let afterCommitPrev = SqliteValueBox.probeDatabaseKeyCodes(basePath: busyPath, encryptionParameters: rot).state == .previous
-    return [notadbIsMismatch, nonMismatches, pMissing, pGarbage, garbageUnchanged, prevChecks, corruptChecks, busyChecks, afterCommitPrev]
+    let afterCommit = SqliteValueBox.probeDatabaseKeyCodes(basePath: busyPath, encryptionParameters: rot)
+    return [classifications, p2mbKeyCodes(pMissing), p2mbKeyCodes(pGarbage), p2mbOptional(garbageAfter.map(hex)), prevReads, corruptReads, busyReads, p2mbKeyCodes(afterCommit)]
 }
 
 private func p2mbRotProbeWalSizes() -> [Any] {
@@ -2663,32 +2604,31 @@ private func p2mbRotProbeWalSizes() -> [Any] {
                 owner.commit()
             }
         }
-        let liveOk = h.checkKeyCodes(bp)
+        let live = h.keyCodeObservations(bp)
 
         let crashed = h.newBasePath()
         h.snapshot(bp, into: crashed)
         h.close(owner)
-        let crashedWal = h.walLength(crashed)
-        let walBigEnough = crashedWal >= target
-        let crashedMain = try! Data(contentsOf: URL(fileURLWithPath: crashed + "/db_sqlite"))
-        let crashedOk = h.checkKeyCodes(crashed)
-        let walPreserved = h.walLength(crashed) == crashedWal
-        let mainPreserved = (try! Data(contentsOf: URL(fileURLWithPath: crashed + "/db_sqlite"))) == crashedMain
+        func capture(_ stage: String) -> [Any] {
+            return ["", "-wal"].map { p2mbRotationSnapshot(crashed + "/db_sqlite" + $0, "p2mb77-\(target)-db\($0)-\(stage)") }
+        }
+        let before = capture("before")
+        let crashedReads = h.keyCodeObservations(crashed)
+        let after = capture("after")
 
         let walOnly = h.newBasePath()
         try! FileManager.default.createDirectory(atPath: walOnly, withIntermediateDirectories: true)
         precondition(FileManager.default.createFile(atPath: walOnly + "/db_sqlite", contents: Data()))
         try! FileManager.default.copyItem(atPath: crashed + "/db_sqlite-wal", toPath: walOnly + "/db_sqlite-wal")
-        let walOnlyOk = SqliteValueBox.probeDatabaseKeyCodes(basePath: walOnly, encryptionParameters: p2mbEncParams(0x22, previous: 0x11))
-            == ValueBoxDatabaseKeyProbe(state: .unavailable(p2mbSqliteEmpty), plaintextCode: p2mbSqliteEmpty, currentKeyCode: p2mbSqliteEmpty, previousKeyCode: p2mbSqliteEmpty)
+        let walOnlyProbe = SqliteValueBox.probeDatabaseKeyCodes(basePath: walOnly, encryptionParameters: p2mbEncParams(0x22, previous: 0x11))
 
-        let closedWalZero = h.walLength(bp) == 0
-        let closedOk = h.checkKeyCodes(bp)
+        let closedWalLength = h.walLength(bp)
+        let closed = h.keyCodeObservations(bp)
 
         let reopened = h.open(crashed, encryptionParameters: p2mbEncParams(0x11))!
-        let allRows = h.countRowsRange(reopened, next - 1) == Int(next - 1)
+        let rowCount = h.countRowsRange(reopened, next - 1)
         h.close(reopened)
-        out.append([liveOk, walBigEnough, crashedOk, walPreserved, mainPreserved, walOnlyOk, closedWalZero, closedOk, allRows])
+        out.append([live, before, crashedReads, after, p2mbKeyCodes(walOnlyProbe), closedWalLength, closed, rowCount, next - 1] as [Any])
     }
     return out
 }
@@ -2717,16 +2657,9 @@ private func p2mbRotProbeQuietTiming() -> [Any] {
     let (rotating, rotatingTime) = fastest(bp, p2mbEncParams(0x22, previous: 0x11))
     let (wrong, wrongTime) = fastest(bp, p2mbEncParams(0x22, previous: 0x33))
     let (garbage, garbageTime) = fastest(garbagePath, p2mbEncParams(0x22, previous: 0x33))
-    return [
-        current.state == .current,
-        rotating.state == .previous,
-        wrong == ValueBoxDatabaseKeyProbe(state: .unreadable, plaintextCode: wrong.plaintextCode, currentKeyCode: p2mbSqliteNotadb, previousKeyCode: p2mbSqliteNotadb),
-        garbage == ValueBoxDatabaseKeyProbe(state: .unreadable, plaintextCode: garbage.plaintextCode, currentKeyCode: p2mbSqliteNotadb, previousKeyCode: p2mbSqliteNotadb),
-        currentTime < 1.0,
-        rotatingTime < 1.0,
-        wrongTime < 1.0,
-        garbageTime < 1.0,
-    ]
+    return [(current, currentTime), (rotating, rotatingTime), (wrong, wrongTime), (garbage, garbageTime)].map { probe, elapsed in
+        [p2mbKeyState(probe.state), p2mbOptional(probe.currentKeyCode), p2mbOptional(probe.previousKeyCode), elapsed] as [Any]
+    }
 }
 
 private func p2mbRotTornPageOne() -> [Any] {
@@ -2749,7 +2682,7 @@ private func p2mbRotTornPageOne() -> [Any] {
     let crashed = h.newBasePath()
     h.snapshot(bp, into: crashed)
     h.close(owner)
-    let walNonZero = h.walLength(crashed) > 0
+    let walLength = h.walLength(crashed)
 
     let handle = FileHandle(forUpdatingAtPath: crashed + "/db_sqlite")!
     handle.seek(toFileOffset: 2048)
@@ -2764,23 +2697,11 @@ private func p2mbRotTornPageOne() -> [Any] {
     let noWal = h.newBasePath()
     try! FileManager.default.createDirectory(atPath: noWal, withIntermediateDirectories: true)
     try! FileManager.default.copyItem(atPath: crashed + "/db_sqlite", toPath: noWal + "/db_sqlite")
-    let noWalCode = SqliteValueBox.probeDatabaseKeyCodes(basePath: noWal, encryptionParameters: p2mbEncParams(0x11)).currentKeyCode == p2mbSqliteNotadb
+    let withoutWal = SqliteValueBox.probeDatabaseKeyCodes(basePath: noWal, encryptionParameters: p2mbEncParams(0x11))
 
     let reader = h.open(crashed, isTemporary: true, isReadOnly: true, encryptionParameters: p2mbEncParams(0x11, force: false))
     let rows = h.countRowsRange(reader, 3000)
-    return [
-        walNonZero,
-        rotating.state == .previous,
-        rotating.currentKeyCode == p2mbSqliteNotadb,
-        rotating.previousKeyCode == p2mbSqliteOk,
-        rotating.previousKeyCode.map { !SqliteValueBox.isKeyMismatchCode($0) } ?? false,
-        cur.state == .current,
-        wrong.state == .unreadable,
-        wrong.currentKeyCode == p2mbSqliteNotadb,
-        wrong.previousKeyCode == p2mbSqliteNotadb,
-        noWalCode,
-        rows,
-    ]
+    return [walLength, p2mbKeyCodes(rotating), p2mbOptional(rotating.previousKeyCode.map(SqliteValueBox.isKeyMismatchCode)), p2mbKeyCodes(cur), p2mbKeyCodes(wrong), p2mbKeyCodes(withoutWal), rows]
 }
 
 private func p2mbRotPartialCkptEnc() -> [Any] {
@@ -2789,16 +2710,17 @@ private func p2mbRotPartialCkptEnc() -> [Any] {
     let (crashed, rows) = h.partiallyCheckpointedDatabase(encryptionParameters: p2mbEncParams(0x11))
     let dbPath = crashed + "/db_sqlite"
     let hex11 = SqliteValueBox.cipherHexKey(key: p2mbEncParams(0x11).key, salt: p2mbEncParams(0x11).salt)
-    let mainFails = SqliteValueBox.probeMainFileCode(databasePath: dbPath, hexKey: hex11) != p2mbSqliteOk
-    let pageOneOk = SqliteValueBox.probePageOneCode(databasePath: dbPath, hexKey: hex11) == p2mbSqliteOk
-    let mainBefore = try! Data(contentsOf: URL(fileURLWithPath: dbPath))
-    let walBefore = try! Data(contentsOf: URL(fileURLWithPath: dbPath + "-wal"))
+    let mainCode = SqliteValueBox.probeMainFileCode(databasePath: dbPath, hexKey: hex11)
+    let pageOneCode = SqliteValueBox.probePageOneCode(databasePath: dbPath, hexKey: hex11)
+    func capture(_ stage: String) -> [Any] {
+        return ["", "-wal"].map { p2mbRotationSnapshot(dbPath + $0, "p2mb80-db\($0)-\(stage)") }
+    }
+    let before = capture("before")
 
     let cur = SqliteValueBox.probeDatabaseKeyCodes(basePath: crashed, encryptionParameters: p2mbEncParams(0x11))
     let rot = SqliteValueBox.probeDatabaseKeyCodes(basePath: crashed, encryptionParameters: p2mbEncParams(0x22, previous: 0x11))
     let wrong = SqliteValueBox.probeDatabaseKeyCodes(basePath: crashed, encryptionParameters: p2mbEncParams(0x22, previous: 0x33))
-    let mainUnchanged = (try! Data(contentsOf: URL(fileURLWithPath: dbPath))) == mainBefore
-    let walUnchanged = (try! Data(contentsOf: URL(fileURLWithPath: dbPath + "-wal"))) == walBefore
+    let after = capture("after")
 
     let noWal = h.newBasePath()
     try! FileManager.default.createDirectory(atPath: noWal, withIntermediateDirectories: true)
@@ -2808,21 +2730,9 @@ private func p2mbRotPartialCkptEnc() -> [Any] {
     let mig = p2mbMigResult(SqliteValueBox.migrateDatabaseEncryption(basePath: crashed, encryptionParameters: p2mbEncParams(0x22, previous: 0x11)))
     let stAfter = p2mbKeyState(h.state(crashed, p2mbEncParams(0x22)))
     let reopened = h.open(crashed, encryptionParameters: p2mbEncParams(0x22))
-    let allRows = h.countRowsRange(reopened, rows) == Int(rows)
+    let rowCount = h.countRowsRange(reopened, rows)
     h.close(reopened)
-    return [
-        mainFails,
-        pageOneOk,
-        cur.state == .current && cur.currentKeyCode == p2mbSqliteOk,
-        rot.state == .previous && rot.currentKeyCode == p2mbSqliteNotadb && rot.previousKeyCode == p2mbSqliteOk,
-        wrong == ValueBoxDatabaseKeyProbe(state: .unreadable, plaintextCode: wrong.plaintextCode, currentKeyCode: p2mbSqliteNotadb, previousKeyCode: p2mbSqliteNotadb) && wrong.plaintextCode != p2mbSqliteOk,
-        mainUnchanged,
-        walUnchanged,
-        damaged.state == .unreadable && damaged.currentKeyCode.map { ($0 & 0xff) == p2mbSqliteCorrupt && !SqliteValueBox.isKeyMismatchCode($0) } == true,
-        mig,
-        stAfter,
-        allRows,
-    ]
+    return [mainCode, pageOneCode, p2mbKeyCodes(cur), p2mbKeyCodes(rot), p2mbKeyCodes(wrong), before, after, p2mbKeyCodes(damaged), p2mbOptional(damaged.currentKeyCode.map(SqliteValueBox.isKeyMismatchCode)), mig, stAfter, rowCount]
 }
 
 private func p2mbRotPartialCkptPlain() -> [Any] {
@@ -2830,31 +2740,36 @@ private func p2mbRotPartialCkptPlain() -> [Any] {
     defer { h.tearDown() }
     let (crashed, rows) = h.partiallyCheckpointedDatabase(encryptionParameters: nil)
     let dbPath = crashed + "/db_sqlite"
-    let mainFails = SqliteValueBox.probeMainFileCode(databasePath: dbPath, hexKey: nil) != p2mbSqliteOk
-    let mainBefore = try! Data(contentsOf: URL(fileURLWithPath: dbPath))
-    let walBefore = try! Data(contentsOf: URL(fileURLWithPath: dbPath + "-wal"))
+    let mainCode = SqliteValueBox.probeMainFileCode(databasePath: dbPath, hexKey: nil)
+    func snapshot(_ stage: String) -> [String] {
+        return [dbPath, dbPath + "-wal"].enumerated().map { index, path in
+            let name = "p2mb81-\(stage)-\(index)"
+            try! Data(contentsOf: URL(fileURLWithPath: path)).write(to: URL(fileURLWithPath: directory + "/" + name))
+            return name
+        }
+    }
+    let before = snapshot("before")
 
     let probe = SqliteValueBox.probeDatabaseKeyCodes(basePath: crashed, encryptionParameters: p2mbEncParams(0x22, previous: 0x11))
-    let mainUnchanged = (try! Data(contentsOf: URL(fileURLWithPath: dbPath))) == mainBefore
-    let walUnchanged = (try! Data(contentsOf: URL(fileURLWithPath: dbPath + "-wal"))) == walBefore
+    let after = snapshot("after")
 
     let noWal = h.newBasePath()
     try! FileManager.default.createDirectory(atPath: noWal, withIntermediateDirectories: true)
     try! FileManager.default.copyItem(atPath: dbPath, toPath: noWal + "/db_sqlite")
-    let noWalUnreadable = h.state(noWal, p2mbEncParams(0x22)) == .unreadable
+    let noWalState = h.state(noWal, p2mbEncParams(0x22))
 
     let encPath = h.newBasePath()
     h.createDatabase(encPath, encryptionParameters: p2mbEncParams(0x11))
     let writer = h.open(encPath, encryptionParameters: p2mbEncParams(0x11))!
     h.populate(writer, from: 1000)
-    let encWalPos = h.walLength(encPath) > 0
-    let encWrongUnreadable = SqliteValueBox.probeDatabaseKeyCodes(basePath: encPath, encryptionParameters: p2mbEncParams(0x22, previous: 0x33)).state == .unreadable
+    let encWalLength = h.walLength(encPath)
+    let encWrongState = SqliteValueBox.probeDatabaseKeyCodes(basePath: encPath, encryptionParameters: p2mbEncParams(0x22, previous: 0x33)).state
     h.close(writer)
 
     let reopened = h.open(crashed, encryptionParameters: nil)
-    let allRows = h.countRowsRange(reopened, rows) == Int(rows)
+    let rowCount = h.countRowsRange(reopened, rows)
     h.close(reopened)
-    return [mainFails, probe.state == .plaintext, probe.plaintextCode == p2mbSqliteOk, mainUnchanged, walUnchanged, noWalUnreadable, encWalPos, encWrongUnreadable, allRows]
+    return [mainCode, p2mbKeyState(probe.state), p2mbOptional(probe.plaintextCode), before, after, p2mbKeyState(noWalState), encWalLength, p2mbKeyState(encWrongState), rowCount, rows]
 }
 
 private func p2mbRotReadOnlyNonForcing() -> [Any] {
@@ -2862,14 +2777,14 @@ private func p2mbRotReadOnlyNonForcing() -> [Any] {
     defer { h.tearDown() }
     let plainPath = h.newBasePath()
     h.createDatabase(plainPath, encryptionParameters: nil)
-    let plainRoOk = h.isIntact(h.open(plainPath, isReadOnly: true, encryptionParameters: p2mbEncParams(0x22, force: false)))
-    let plainForceNil = h.open(plainPath, isReadOnly: true, encryptionParameters: p2mbEncParams(0x22, force: true)) == nil
+    let plainRows = h.encodedRows(h.open(plainPath, isReadOnly: true, encryptionParameters: p2mbEncParams(0x22, force: false)))
+    let forcedOpen = h.open(plainPath, isReadOnly: true, encryptionParameters: p2mbEncParams(0x22, force: true)) != nil
     let plainStill = p2mbKeyState(h.state(plainPath, p2mbEncParams(0x22)))
 
     let encPath = h.newBasePath()
     h.createDatabase(encPath, encryptionParameters: p2mbEncParams(0x22))
-    let encRoOk = h.isIntact(h.open(encPath, isReadOnly: true, encryptionParameters: p2mbEncParams(0x22, force: false)))
-    return [plainRoOk, plainForceNil, plainStill, encRoOk]
+    let encryptedRows = h.encodedRows(h.open(encPath, isReadOnly: true, encryptionParameters: p2mbEncParams(0x22, force: false)))
+    return [plainRows, forcedOpen, plainStill, encryptedRows]
 }
 
 private func p2mbRotProgressBeforeExport() -> [Any] {
@@ -2882,23 +2797,22 @@ private func p2mbRotProgressBeforeExport() -> [Any] {
 
     var calls: [Double] = []
     var stateAtCall: ValueBoxDatabaseKeyState?
-    var zeroBytesAtCall = false
+    var headerAtCall: Data?
     var box: SqliteValueBox?
     h.queue.sync {
         box = SqliteValueBox(basePath: bp, queue: h.queue, isTemporary: false, isReadOnly: false, useCaches: false, removeDatabaseOnError: true, encryptionParameters: params, upgradeProgress: { progress in
             if calls.isEmpty {
                 stateAtCall = h.state(bp, params)
-                let hdr = try! FileHandle(forReadingFrom: URL(fileURLWithPath: bp + "/db_sqlite")).readData(ofLength: 92)
-                zeroBytesAtCall = hdr.count == 92 && hdr[72 ..< 92].allSatisfy { $0 == 0 }
+                headerAtCall = try! FileHandle(forReadingFrom: URL(fileURLWithPath: bp + "/db_sqlite")).readData(ofLength: 92)
             }
             calls.append(Double(progress))
         })
         if let b = box { h.openedBoxes.append(b) }
     }
-    let intact = h.isIntact(box)
+    let rows = h.encodedRows(box)
     h.close(box)
     box = nil
-    return [initState, intact, calls, stateAtCall.map(p2mbKeyState) ?? NSNull(), zeroBytesAtCall, p2mbKeyState(h.state(bp, params))]
+    return [initState, rows, calls, p2mbOptional(stateAtCall.map(p2mbKeyState)), p2mbOptional(headerAtCall.map(hex)), p2mbKeyState(h.state(bp, params))]
 }
 
 private func p2mbRotExtNoRewritePlain() -> [Any] {
@@ -2908,13 +2822,14 @@ private func p2mbRotExtNoRewritePlain() -> [Any] {
     for (isTemporary, removeDatabaseOnError) in [(false, false), (true, true)] {
         let bp = h.newBasePath()
         h.createDatabase(bp, encryptionParameters: nil)
-        let before = h.sha256(bp)
+        let snapshot = "p2mb84-\(out.count)-db"
+        let before = p2mbRotationSnapshot(bp + "/db_sqlite", snapshot + "-before")
         let box = h.open(bp, isTemporary: isTemporary, isReadOnly: false, removeDatabaseOnError: removeDatabaseOnError, encryptionParameters: p2mbEncParams(0x22, force: false))
-        let intact = h.isIntact(box)
+        let rows = h.encodedRows(box)
         h.close(box)
-        let sameHash = h.sha256(bp) == before
+        let after = p2mbRotationSnapshot(bp + "/db_sqlite", snapshot + "-after")
         let st = p2mbKeyState(h.state(bp, p2mbEncParams(0x22)))
-        out.append([intact, sameHash, st] as [Any])
+        out.append([rows, before, after, st] as [Any])
     }
     return out
 }
@@ -2964,7 +2879,7 @@ func phase2MediaStorageBProbe(_ op: [Any]) -> [Any] {
     case "cleanup_no_size_limit": return p2mbCleanupNoSizeLimit()
     case "cleanup_settings_cancel": return p2mbCleanupSettingsCancel()
     case "cleanup_no_overlap": return p2mbCleanupNoOverlap()
-    case "cleanup_release_cancel": return p2mbCleanupReleaseCancel()
+    case "cleanup_release_cancel": return p2mbCleanupReleaseCancel(op.count == 3 ? op[2] as? String : nil)
     case "content_reads_decrypt": return p2mbContentReadsDecrypt()
     case "content_keyless_refuses": return p2mbContentKeylessRefuses()
     case "content_partial_range": return p2mbContentPartialRange()

@@ -76,23 +76,22 @@ private func auditCacheAppend(_ media: MediaBox, _ data: Data, encrypted: Bool) 
         defer { watch.dispose(); media.fetchCachedResourceRepresentation = nil }
         stream.putNext(.data(data))
         let replay = first(signal)
-        reads.append(replay.size)
-        reads.append(replay.read().map(hex) as Any)
+        reads = [replay.size, replay.read().map(hex) as Any]
         let original = FileManager.default.contents(atPath: path)!
         if encrypted {
+            reads.append(hex(original))
             media.encryptionKeyProvider = nil
             stream.putNext(.data(Data([0xaa])))
-            reads.append(FileManager.default.contents(atPath: path) == original)
+            reads.append(FileManager.default.contents(atPath: path).map(hex) as Any)
             media.encryptionKeyProvider = { MediaBoxEncryptionKey(id: 32, key: Data(repeating: 32, count: 32)) }
             stream.putNext(.data(Data([0xbb])))
-            reads.append(FileManager.default.contents(atPath: path) == original)
+            reads.append(FileManager.default.contents(atPath: path).map(hex) as Any)
         }
         media.encryptionKeyProvider = { key }
         media.encryptWrites = true
         stream.putNext(.data(Data([0xcc])))
         stream.putNext(.done)
-        reads.append(MediaBoxContent.isEncrypted(path: path))
-        reads.append(MediaBoxContent.read(path: path).map(hex) as Any)
+        reads += [MediaBoxContent.isEncrypted(path: path), MediaBoxContent.read(path: path).map(hex) as Any]
     }
     return reads
 }
@@ -104,11 +103,11 @@ func mediaauditProbe(_ op: [Any]) -> [Any] {
     try! fm.createDirectory(atPath: root, withIntermediateDirectories: true)
     let mode = op[1] as! String
     if mode == "copy" {
-        let source = root + "/source"
+        let source = root + "/source", prefix = (directory as NSString).deletingLastPathComponent + "/"
         try! data.write(to: URL(fileURLWithPath: source))
         let copy = MediaBoxContent.temporaryCopy(path: source, fileName: "lease.bin", keepAlive: 60)!
-        let value = try! Data(contentsOf: URL(fileURLWithPath: copy))
-        return [hex(value), copy != source, (copy as NSString).lastPathComponent]
+        let paths = [source, copy].map { $0.replacingOccurrences(of: prefix, with: "", options: .anchored) }
+        return [hex(try! Data(contentsOf: URL(fileURLWithPath: copy))), paths]
     }
     if ["lost", "short", "key"].contains(mode) { return auditPartial(root, data, mode) }
     let id = MediaResourceId("audit")

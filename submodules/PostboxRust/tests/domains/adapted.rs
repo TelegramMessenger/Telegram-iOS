@@ -27,19 +27,32 @@ fn array_record_preserves_three_mib_between_small_chunks() {
         &mut rows,
         "A02",
         json!(["array-record", "large"]),
-        json!([true]),
+        json!([{"values": [
+            {"id": 1, "data": "AQID"},
+            {"id": 2, "data": "q6ur".repeat(1024 * 1024)},
+            {"id": 3, "data": "BAU="}
+        ]}]),
         json!([]),
     );
     check(rows);
 }
 
 fn corrupt_record(kind: &str, offset: usize, length: i32) {
+    let values = match kind {
+        "small" | "wide" => json!([1, 2, 3]),
+        "names" => json!(["abc", "def"]),
+        "single" => json!(["abcdef"]),
+        "bytes" => json!(["AQID", "BA=="]),
+        "table" => json!([{"id": 1}, {"id": 10}]),
+        "chunks" => json!([{"id": 1, "data": "AQID"}, {"id": 2, "data": "BAUG"}]),
+        _ => panic!("unknown array record kind {kind}"),
+    };
     let mut rows = vec![];
     push(
         &mut rows,
         "A03",
         json!(["array-record", kind, offset, length]),
-        json!([true, false]),
+        json!([{"values": values}, null]),
         json!([]),
     );
     check(rows);

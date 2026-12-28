@@ -1,4 +1,5 @@
 // Phase 4 Public API behavioral conformance tests
+use super::phase3_storage_format::check_observed;
 use super::*;
 
 #[test]
@@ -55,7 +56,17 @@ fn database_open_execute_and_current_error_surface() {
         &mut rows,
         "P4API03",
         json!(["p3api", "database-surface"]),
-        json!([true, true, true, true, true, true, false, true, true]),
+        json!([
+            true,
+            14,
+            true,
+            true,
+            true,
+            true,
+            false,
+            "SQL error no such table: nonexistent_table_xyz",
+            true
+        ]),
         json!([]),
     );
     check(rows);
@@ -118,7 +129,36 @@ fn coding_buffer_raw_pointer_encode_key_and_shared_buffer() {
         ]),
         json!([]),
     );
-    check(rows);
+    check_observed(rows, |reads| {
+        assert_eq!(reads.len(), 20);
+        let peer = json!([1, 555]);
+        let message = json!([peer, 0, 123]);
+        let index = json!([message, 1_700_000_000]);
+        let thread = json!([100, 7, 12]);
+        let models = [
+            (6, json!([3, 99])),
+            (7, json!([2, 777])),
+            (8, peer.clone()),
+            (10, json!(555)),
+            (11, message),
+            (12, index.clone()),
+            (13, json!([peer, 9])),
+            (14, json!([456, index, [], "cafe"])),
+            (15, thread.clone()),
+            (16, json!(["0102", thread])),
+        ];
+        let mut normalized = reads.to_vec();
+        for (slot, model) in models {
+            let pair = reads[slot].as_array().unwrap();
+            assert_eq!(pair.len(), 2, "round trip at reads[{slot}]");
+            normalized[slot] = json!([pair[0] == model, pair[1] == model]);
+        }
+        normalized[4] = json!(reads[4].as_i64().unwrap() >= 0);
+        normalized[9] = json!(reads[9] == 1);
+        normalized[18] = json!(reads[18] == json!([12345, "010203"]));
+        normalized[19] = json!(reads[19] == json!([77, "0405"]));
+        json!(normalized)
+    });
 }
 
 #[test]
@@ -158,7 +198,31 @@ fn media_box_file_keystream_zero_negative_and_offset_roundtrip() {
         ]),
         json!([]),
     );
-    check(rows);
+    check_observed(rows, |reads| {
+        assert_eq!(reads.len(), 27);
+        let original = b"Hello Postbox Keystream Offset Test!"
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let lease_present = match reads[14].as_array() {
+            Some(lease) => {
+                assert_eq!(lease.len(), 2);
+                !lease[0].as_str().unwrap().is_empty() && lease[1].as_bool().unwrap()
+            }
+            None => {
+                assert!(reads[14].is_null());
+                false
+            }
+        };
+        let mut normalized = reads.to_vec();
+        normalized[4] = json!(reads[4].as_str().unwrap() != original);
+        normalized[6] = json!(reads[6] == original);
+        normalized[7] = json!(reads[7].as_f64().unwrap() == 60.0);
+        normalized[9] = json!(reads[9] == original);
+        normalized[13] = json!(reads[13] == original);
+        normalized[14] = json!(lease_present);
+        json!(normalized)
+    });
 }
 
 #[test]
@@ -202,7 +266,11 @@ fn message_id_encode_to_data_tags_iterators_and_flags() {
         ]),
         json!([]),
     );
-    check(rows);
+    check_observed(rows, |reads| {
+        let mut normalized = reads.to_vec();
+        normalized[3] = json!(reads[3] == u32::MAX);
+        json!(normalized)
+    });
 }
 
 #[test]
@@ -310,5 +378,22 @@ fn public_descriptions_extensions_and_typed_views() {
         ]),
         json!([]),
     );
-    check(rows);
+    check_observed(rows, |reads| {
+        assert_eq!(reads.len(), 21);
+        let descriptions = reads[0].as_array().unwrap();
+        let mut normalized = vec![
+            json!(descriptions
+                .iter()
+                .all(|value| !value.as_str().unwrap().is_empty())),
+            json!(descriptions.len()),
+        ];
+        normalized.extend_from_slice(&reads[1..17]);
+        normalized.extend([
+            json!(reads[17] == "peer"),
+            json!(reads[18] == json!(["chats", "all"])),
+            json!(reads[19] == json!([0, 0])),
+            json!(reads[20] == "automatic"),
+        ]);
+        json!(normalized)
+    });
 }

@@ -45,5 +45,14 @@ fn failed_database_rotation_preserves_source_and_discards_export() {
             json!([]),
         );
     }
-    check(rows);
+    export_rows(&rows);
+    let want = expected(&rows);
+    for exe in backend_paths() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("db")).unwrap();
+        let mut replies = run_batch(&exe, root.path(), &rows);
+        let directory = &mut replies[0]["reads"][3];
+        *directory = json!(directory.as_array().is_some_and(Vec::is_empty));
+        compare(&want, &replies).unwrap_or_else(|e| panic!("{exe}: {e}"));
+    }
 }

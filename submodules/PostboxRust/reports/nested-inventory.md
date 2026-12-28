@@ -1,0 +1,52 @@
+# Swift adapter decisions in nested and mixed replies
+
+The [CSV inventory](nested-inventory.csv) records the reviewed groups for the open `ADAPTER-ORACLES` obligation. A group is one operation selector within a probe, or a named family using one shared comparison harness and reply contract. Repeated steps, rows, fixture modes, seeds, offsets and individual boolean fields count once within a group. A row is a review and conversion unit.
+
+| Reply shape | Outstanding | Checked in Rust |
+| --- | ---: | ---: |
+| Mixed scalar or structured replies with collapsed comparisons | 0 | 88 |
+| Nested rows containing collapsed comparisons | 0 | 32 |
+| Internal model or parity summaries | 0 | 5 |
+| Swift-produced reference operands | 0 | 1 |
+| **Total** | **0** | **126** |
+
+The [latest results](adapter-review.md) include a failure in each full run. The table describes assertion ownership only. The denominator counts groups only.
+
+## Selection
+
+I screened all **141** Swift files directly under [TestSupport/adapter](../TestSupport/adapter). I followed the operation dispatcher in [main.swift](../TestSupport/adapter/main.swift#L97), then checked return/append sites, nested maps and tuple rows, comparison helpers, aggregate counters and failure lists for evidence that the fixture chose a verdict or discarded operands before serialization. The CSV identifies the selectors, lines or functions. P2A and P2MB rows include their Rust case IDs where available. Line numbers describe the inspected checkout and can move as the external work lands.
+
+A group qualifies when a Swift fixture supplies expected bytes, compares observed data against fixture expectations or another path, or compresses those comparisons to a predicate, count or mismatch log. Direct Postbox booleans and operators whose semantics are the subject of the test remain API observations. A null or presence projection, enum tag encoding, a recorded callback or wait outcome, and scalar counts that directly observe an API retain their existing meaning. For example, nested file-existence observations for `susp_scan_colons` and equality operator observations in `collections` can be asserted directly in Rust. The compound wait result in `fileaudit / access` merges independent outcomes and qualifies.
+
+The [previous boolean-only review](boolean-review.md) selected 283 historical top-level nonempty boolean reads without events. Its 62 changed steps are a different unit of measure. P2A44 previously supplied reference bytes from Swift. Rust now computes the expected bytes independently. P2MB78 and P2MB81 already report observed timing or same-store snapshots for their former Swift verdicts. This inventory keeps their prior verification scope and leaves P2A54 and P2A56's accepted noncompletion outcomes intact.
+
+## Verified conversions
+
+The [execution ledger](nested-execution.csv) records raw and normalized digests for the eight changed contracts and the cleanup check. The [negative controls](nested-controls.csv) target one observation at a time. The [adapter review](adapter-review.md) covers the other 118 groups. Of those, 34 occur in Phase2MediaA and 27 in Phase2MediaStorageB.
+
+| Case | Pre-conversion Swift reply | Observed Swift reply |
+| --- | --- | --- |
+| P2A44 | Three IV rows [offsets, whole, pieces, decrypted]. Before conversion offset entries were [applied, actualHex, SwiftReferenceHex], other entries [applied, hex]. | SwiftReferenceHex is removed. All sampled entries are [applied, hex]. |
+| P2MB75 | [initialState, migrationResult, unchangedAfterMigration, readerNil, unchangedAfterReader, ownerOpened, intact, finalState]. | [initialState, migrationResult, postMigrationHex, readerOpened, postReaderHex, ownerRowsOrNull, finalState]. |
+| P2MB76 | Five leading predicates, three predicate vectors of lengths 8/6/5, and a post-commit state predicate. | [classifications, missingProbe, garbageProbe, garbageAfterHex, previousReads, corruptReads, busyReads, afterCommitProbe]. |
+| P2MB77 | Two nine-predicate rows for 16 KiB and 1 MiB targets. | Per target [liveProbes, beforeMainWalPathsOrNulls, crashedProbes, afterMainWalPathsOrNulls, walOnlyProbe, closedWalLength, closedProbes, recoveredRowCount, insertedRowCount]. |
+| P2MB79 | Ten WAL/probe predicates followed by the recovered row count. | [walLength, rotatingProbe, priorCodeMismatchOrNull, currentProbe, wrongProbe, withoutWalProbe, rowCount]. |
+| P2MB80 | Eight status/result/snapshot predicates, migration variant, final probe state and all-rows predicate. | [mainCode, pageOneCode, currentProbe, rotatingProbe, wrongProbe, beforeMainWalPathsOrNulls, afterMainWalPathsOrNulls, damagedProbe, damagedMismatchOrNull, migrationResult, finalState, rowCount]. |
+| P2MB83 | [initialState, intact, progress, stateAtFirstProgressOrNull, headerAllZero, finalState]. | [initialState, rowsOrNull, progress, stateAtFirstProgressOrNull, firstProgressHeaderHexOrNull, finalState]. |
+| P2MB84 | Two [intact, sameHash, state] rows. | Two [rowsOrNull, beforeMainPathOrNull, afterMainPathOrNull, state] rows. |
+
+For P2MB rows, a probe is `[state, plaintextCodeOrNull, currentCodeOrNull, previousCodeOrNull]` and row observations are `[optionalHexRows, searchMatches]` or null for an absent handle. Snapshot entries are relative filenames in the synthetic test directory, or null if the adapter cannot read the source. They refer to the captured bytes before cleanup. Rust compares same-store snapshots byte for byte, including the P2MB84 check previously expressed as digest equality. It avoids pinning randomized bytes across runs.
+
+## Guarantees and limits
+
+- Preserve the original inputs, setup, fault boundaries, statuses and allowed alternatives. Keep exact row and callback order, multiplicity, null versus empty values and bytes, and per-stage before/after observations. Preserve the existing barriers and per-fixture deadlines, including the less-than-two-second bound in P2MB76 and the default 35-second batch deadline. The runner’s existing overrides still apply, including 90 seconds for P2A07 and selected indexing workloads, and 350 seconds for CORE-TRIM. The access fixture observes both its 40 ms and 3 second waits. Continue to observe silence at the original acknowledged boundaries. [Acceptance contract](../docs/acceptance.md) · [Protocol and lifecycle rules](../docs/contract.md) · [Runner deadlines](../tests/conformance.rs#L184)
+- The raw protocol returns `version`, `case`, `step`, `status`, `reads` and `events`. A Rust-normalized reply or frozen hash can agree while some operands remain hidden in Swift. Where full-file, parity or randomized observations are needed, keep the existing 8 MiB reply limit and use isolated sidecars or bounded batches where the original checks require more data.
+- The selection is a lower bound on source groups. Its source locations refer to the original inspection. The last two columns for NI-009 through NI-126 identify a tested raw leaf and the Rust check. Branch completeness, dynamic selector aliases, Swift guard subprocess checks, setup preconditions, production behavior and independent replacement parity require separate evidence. The [execution review](nested-review.md) links the eight completed cases to the locked test sources and mutation results.
+
+## Files screened
+
+**Files with counted groups (30).** `Cache.swift` (3), `Content.swift` (1), `Corelast.swift` (2), `DatabaseChecks.swift` (1), `Encryption.swift` (1), `Fileaudit.swift` (1), `Filegaps.swift` (1), `Files.swift` (1), `LeaseNext.swift` (1), `Listgaps.swift` (1), `MediaChecks.swift` (3), `Mediaaudit.swift` (2), `Mediagaps.swift` (1), `Misc.swift` (3), `PartialNext.swift` (1), `Peeraudit.swift` (1), `Phase1Media.swift` (1), `Phase1Storage.swift` (2), `Phase2HistoryMiscD.swift` (3), `Phase2IndexCountersC.swift` (8), `Phase2MediaA.swift` (35), `Phase2MediaStorageB.swift` (34), `Phase3Migrations.swift` (1), `Phase3PublicApi.swift` (4), `Phase3StorageFormat.swift` (6), `Protected.swift` (3), `Recovery.swift` (1), `Tagaudit.swift` (1), `Valueedge.swift` (2), `ViewChecks.swift` (1).
+
+**Guard files screened separately (12).** These drive process guards rather than nested JSON comparison verdicts. `ChatGuards.swift`, `CodingGuards.swift`, `CollectionGuards.swift`, `DatabaseGuards.swift`, `HistoryGuards.swift`, `IndexGuards.swift`, `MediaGuards.swift`, `MigrationGuards.swift`, `PeerGuards.swift`, `ReadGuards.swift`, `StoryGuards.swift`, `WindowGuards.swift`.
+
+**Other files screened without a counted group (99).** Their selected sites were dispatch, fixture preparation, checks already covered by the boolean review, direct observations or serialization and did not furnish a confirmed residual group in this static pass. `Adapted.swift`, `Anchor.swift`, `Badgegaps.swift`, `Chataudit.swift`, `Chatgaps.swift`, `Chatlast.swift`, `Chats.swift`, `Codeaudit.swift`, `Codec.swift`, `Codegaps.swift`, `Coding.swift`, `Collections.swift`, `Convert.swift`, `Countaudit.swift`, `Counters.swift`, `Countlast.swift`, `Drafts.swift`, `Durability.swift`, `External.swift`, `Fetch.swift`, `FixturePeers.swift`, `Folders.swift`, `Global.swift`, `Groups.swift`, `History.swift`, `HistoryChecks.swift`, `Historyaudit.swift`, `Historygaps.swift`, `Historylast.swift`, `Holdback.swift`, `Holegaps.swift`, `Holes.swift`, `Identity.swift`, `Index.swift`, `IndexChecks.swift`, `Interestedge.swift`, `Legacy.swift`, `Lists.swift`, `Maintenance.swift`, `Media.swift`, `Mediaedge.swift`, `Mediaextra.swift`, `Medialast.swift`, `Messageaudit.swift`, `Messagegaps.swift`, `Messagelast.swift`, `Messages.swift`, `Opaudit.swift`, `Open.swift`, `Openedge.swift`, `Ops.swift`, `Pages.swift`, `Partial.swift`, `Peergaps.swift`, `Peerlast.swift`, `Peers.swift`, `Phase1ChatTx.swift`, `Phase1HistMig.swift`, `Postgaps.swift`, `Purge.swift`, `Queries.swift`, `Queuegaps.swift`, `Ranges.swift`, `References.swift`, `Refreshgaps.swift`, `Reindex.swift`, `Replay.swift`, `ReplayChats.swift`, `Retention.swift`, `Rulegaps.swift`, `SingleChecks.swift`, `SnapshotNext.swift`, `Spaces.swift`, `SqlNext.swift`, `States.swift`, `Storage.swift`, `Storeaudit.swift`, `Storeedge.swift`, `Storegaps.swift`, `Stories.swift`, `Storygaps.swift`, `Tableextra.swift`, `Tagextra.swift`, `Taggaps.swift`, `Taglast.swift`, `Tags.swift`, `Threadgaps.swift`, `Threads.swift`, `Timing.swift`, `Txextra.swift`, `Unread.swift`, `Upgrades.swift`, `Values.swift`, `Viewgaps.swift`, `Viewlast.swift`, `WalNext.swift`, `Watchers.swift`, `Windows.swift`, `main.swift`.

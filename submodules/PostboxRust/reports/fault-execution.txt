@@ -1,0 +1,43 @@
+test clock::dirstat_returns_the_fast_result_without_requesting_a_fallback ... ok
+test clock::dirstat_returns_zero_after_both_calls_fail_for_a_missing_directory ... ok
+test clock::rename_probe_rejects_a_replacement_inode_even_with_advancing_change_time ... ok
+test clock::rename_probe_rejects_equal_change_time_on_both_attempts ... ok
+test clock::unknown_directory_entry_type_does_not_follow_a_directory_symlink ... ok
+test clock::native_directory_entry_type_does_not_follow_a_directory_symlink ... ok
+test io::failed_export_close_preserves_destination_and_removes_temporary_file ... ok
+test clock::unknown_directory_entry_type_recurses_into_an_actual_directory ... ok
+test io::failed_overlap_sync_preserves_ciphertext_and_map_and_removes_rotation_file ... ok
+test clock::rename_probe_rejects_a_missing_directory_without_retrying ... ok
+test clock::rename_probe_accepts_advancing_change_time_on_the_original_inode ... ok
+test observations::dirstat_falls_back_to_the_real_slow_query_after_enotsup ... ok
+test observations::pread_interrupt_before_eof_preserves_the_short_read_and_zero_tail ... ok
+test io::failed_migration_sync_preserves_plain_partial_and_map_and_removes_staging ... ok
+test observations::pwrite_interrupt_at_eof_preserves_the_prefix_and_extends_the_file_once ... ok
+test observations::ctime_wait_duration_and_callback_order_are_bounded ... ok
+test positional::pwrite_retries_eintr_without_losing_progress ... ok
+test positional::pread_retries_eintr_without_losing_progress ... ok
+test observations::unknown_entry_classification_matches_native_types_at_threshold_boundaries ... ok
+test observations::failed_export_close_discards_a_file_spanning_two_copy_chunks ... ok
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.83s
+Separate copy only export-close MediaBoxContent.swift:166 -> 173 hits=2
+Separate copy only export-close MediaBoxContent.swift:167 -> 174 hits=2
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:268 -> 271 hits=2
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:269 -> 276 hits=2
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:270 -> 278 hits=2
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:271 -> 279 hits=2
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:272 -> 280 hits=2
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:273 -> 281 hits=2
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:274 -> 282 hits=4
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:286 -> 303 hits=4
+Separate copy only clock-ctime-unchanged MediaBoxEncryptionMigration.swift:287 -> 304 hits=2
+Separate copy only clock-ctime-retry-advance MediaBoxEncryptionMigration.swift:281 -> 298 hits=1
+Separate copy only migration-sync MediaBoxEncryptionMigration.swift:566 -> 589 hits=1
+Separate copy only migration-sync MediaBoxEncryptionMigration.swift:567 -> 590 hits=1
+Separate copy only positional-pread-eintr MediaBoxFileCipher.swift:285 -> 285 hits=3
+Separate copy only positional-pwrite-eintr MediaBoxFileCipher.swift:321 -> 321 hits=3
+Separate copy only overlap-sync MediaBoxFileContextV2Impl.swift:796 -> 802 hits=1
+Separate copy only overlap-sync MediaBoxFileContextV2Impl.swift:797 -> 803 hits=1
+Separate copy only clock-dirent-unknown TimeBasedCleanup.swift:223 -> 229 hits=4
+Separate copy only clock-dirent-unknown TimeBasedCleanup.swift:224 -> 230 hits=4
+Separate copy only clock-dirent-unknown TimeBasedCleanup.swift:225 -> 231 hits=4
+Separate copy only clock-dirstat-fast TimeBasedCleanup.swift:311 -> 334 hits=1

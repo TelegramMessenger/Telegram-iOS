@@ -146,13 +146,38 @@ fn partial_migration_preserves_plaintext_until_metadata_is_readable_and_staging_
 
 #[test]
 fn migration_scans_stop_cleanly_on_trailing_link_batches_and_rejoin_three_local_aliases() {
-    file_gap_case(
+    let mut rows = vec![];
+    push(
+        &mut rows,
         "FG08",
-        "batches",
+        json!(["filegaps", "batches"]),
         json!([
             [true, 1, 0],
             [true, 1, 0],
             [["item", ["item", "item.jpg", "item.png"], 3]]
         ]),
+        json!([]),
     );
+    export_rows(&rows);
+    let want = expected(&rows);
+    for exe in backend_paths() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("db")).unwrap();
+        let mut replies = run_batch(&exe, root.path(), &rows);
+        for index in [0, 1] {
+            let scan = &mut replies[0]["reads"][index];
+            let [result, batches, unchanged] = scan.as_array().unwrap().as_slice() else {
+                panic!("invalid scan observations: {scan}");
+            };
+            assert_eq!(batches, &json!([[["item", ["item"], 3]]]));
+            let groups = batches
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|batch| batch.as_array().unwrap().len())
+                .sum::<usize>();
+            *scan = json!([result == "stopped", groups, unchanged]);
+        }
+        compare(&want, &replies).unwrap_or_else(|e| panic!("{exe}: {e}"));
+    }
 }

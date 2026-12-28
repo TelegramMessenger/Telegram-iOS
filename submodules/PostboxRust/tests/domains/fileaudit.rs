@@ -38,9 +38,11 @@ fn untyped_cache_counts_storage_with_no_per_message_breakdown() {
 
 #[test]
 fn resource_access_waits_for_writes_and_purges_and_invalidates_leases() {
-    audit_files(
+    let mut rows = vec![];
+    push(
+        &mut rows,
         "FA05",
-        "access",
+        json!(["fileaudit", "access"]),
         json!([
             [true, false],
             true,
@@ -51,7 +53,28 @@ fn resource_access_waits_for_writes_and_purges_and_invalidates_leases() {
             true,
             false
         ]),
+        json!([]),
     );
+    export_rows(&rows);
+    let want = expected(&rows);
+    for exe in backend_paths() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("db")).unwrap();
+        let mut replies = run_batch(&exe, root.path(), &rows);
+        for index in [2, 4] {
+            let waits = &mut replies[0]["reads"][index];
+            let [first, second] = waits.as_array().unwrap().as_slice() else {
+                panic!("invalid wait observations: {waits}");
+            };
+            *waits = match (first, second) {
+                (Value::Bool(false), Value::Bool(finished)) => json!([true, finished]),
+                (Value::Bool(true), Value::Null) => json!([false, true]),
+                (Value::Null, Value::Null) => json!([false, false]),
+                _ => panic!("invalid wait sequence: {waits}"),
+            };
+        }
+        compare(&want, &replies).unwrap_or_else(|e| panic!("{exe}: {e}"));
+    }
 }
 
 #[test]

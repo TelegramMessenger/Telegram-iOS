@@ -1,0 +1,3 @@
+case,kind,after,reason
+A02,decision,raw,Rust compares the complete ordered decoded chunks with every payload byte represented in base64.
+A03,decision,raw,Rust compares the full control record and requires a null decode for each of the nine corrupt records.

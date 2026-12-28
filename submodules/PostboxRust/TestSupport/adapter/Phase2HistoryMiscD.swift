@@ -1440,33 +1440,26 @@ private func p2dRunInterestMedia(_ kind: String, seedString: String? = nil) -> [
         rec.waitForValues(count: 1)
         return rec
     }
-    func labels(_ items: [HolesViewMedia]) -> [String] {
-        items.map { item in
-            if let e = item.media as? P2DEmbeddedMedia { return "\(item.index.id.id):\(e.label)" }
-            if let r = item.media as? P2DMedia { return "\(item.index.id.id):\(r.label)" }
-            return "\(item.index.id.id):?"
-        }
+    func label(_ media: Media) -> String? {
+        (media as? P2DEmbeddedMedia)?.label ?? (media as? P2DMedia)?.label
     }
     func current(_ rec: P2DFixture.Recorder<MessageOfInterestHolesView>) -> [String] {
-        labels(rec.values.last?.closestLaterMedia ?? [])
+        (rec.values.last?.closestLaterMedia ?? []).map { "\($0.index.id.id):\(label($0.media) ?? "?")" }
     }
-    func expectedLabels(maxReadId: Int32) -> [String] {
-        let (stored, unreadCount): ([Message], Int32) = fixture.transaction { tx in
-            ((1 ... 60).compactMap { tx.getMessage(mid($0)) }, tx.getCombinedPeerReadState(peer)?.count ?? 0)
-        }
-        if unreadCount == 0 { return [] }
-        let sorted = stored.sorted(by: { $0.index < $1.index })
-        var start = -1
-        for (pos, m) in sorted.enumerated() where m.id.id <= maxReadId { start = pos }
-        var result: [String] = []
-        for m in sorted[max(0, start)...] {
-            for item in m.media {
-                if let e = item as? P2DEmbeddedMedia { result.append("\(m.id.id):\(e.label)") }
-                else if let r = item as? P2DMedia { result.append("\(m.id.id):\(r.label)") }
+    func sample(_ rec: P2DFixture.Recorder<MessageOfInterestHolesView>, action: [Int], maxReadId: Int32) -> [Any] {
+        let visible = current(rec)
+        let (readState, stored): ([Any], [[Any]]) = fixture.transaction { tx in
+            let messages = (1 ... 60).compactMap { tx.getMessage(mid($0)) }
+            let state = tx.getCombinedPeerReadState(peer)
+            var incoming: Int32?
+            if case let .idBased(id, _, _, _, _)? = state?.states.first(where: { $0.0 == p2dMessageNamespace })?.1 {
+                incoming = id
             }
-            if result.count >= 3 { break }
+            return ([incoming as Any, state?.count ?? 0], messages.map {
+                [$0.id.id, $0.timestamp, $0.media.map { label($0) as Any }]
+            })
         }
-        return result
+        return [action, maxReadId, readState, stored, visible, rec.values.last?.closestHole?.description as Any]
     }
 
     switch kind {
@@ -1523,67 +1516,67 @@ private func p2dRunInterestMedia(_ kind: String, seedString: String? = nil) -> [
         let t2 = (rec.values.last?.closestLaterMedia.first?.peer as? FixturePeer)?.title ?? ""
         return [t1, t2]
     case "random":
-        var rng = UInt64(seedString!)!
+        let seedValue = seedString!
+        var rng = UInt64(seedValue)!
         func next(_ bound: Int) -> Int {
             rng = rng &* 6364136223846793005 &+ 1442695040888963407
             return Int((rng >> 33) % UInt64(bound))
         }
         let contents: [P2DInterestContent] = [.none, .none, .embedded(1), .embedded(2), .referenced(1), .referenced(2), .both, .shared]
-        var present: [Int32: Int] = [:]
+        var present: Set<Int32> = []
         var initial: [StoreMessage] = []
         for id in Int32(1) ... 10 where next(3) != 0 || id == 5 {
-            let c = next(contents.count)
-            present[id] = c
-            initial.append(msg(id, content: contents[c]))
+            present.insert(id)
+            initial.append(msg(id, content: contents[next(contents.count)]))
         }
         var maxReadId: Int32 = 5
         seed(initial, readUpTo: maxReadId, unread: 3)
         let rec = observe()
-        var mismatches = 0
-        var nonNilHoles = 0
-        let initialLabels = current(rec)
-        if initialLabels != expectedLabels(maxReadId: maxReadId) { mismatches += 1 }
+        var samples = [sample(rec, action: [], maxReadId: maxReadId)]
         for step in 0 ..< 300 {
             let op = next(6)
+            var action = [op]
             fixture.transaction { tx in
                 switch op {
                 case 0:
                     let id = Int32(1 + next(10))
-                    if present[id] == nil {
+                    action.append(Int(id))
+                    if present.insert(id).inserted {
                         let c = next(contents.count)
-                        present[id] = c
+                        action.append(c)
                         _ = tx.addMessages([msg(id, content: contents[c], version: step)], location: .Random)
                     }
                 case 1:
-                    let candidates = present.keys.filter { $0 != maxReadId }.sorted()
+                    let candidates = present.filter { $0 != maxReadId }.sorted()
                     if !candidates.isEmpty {
                         let id = candidates[next(candidates.count)]
-                        present[id] = nil
+                        action.append(Int(id))
+                        present.remove(id)
                         tx.deleteMessages([mid(id)], forEachMedia: nil)
                     }
                 case 2, 3:
-                    let candidates = present.keys.sorted()
+                    let candidates = present.sorted()
                     if !candidates.isEmpty {
                         let id = candidates[next(candidates.count)]
                         let c = next(contents.count)
-                        present[id] = c
+                        action.append(contentsOf: [Int(id), c])
                         tx.updateMessage(mid(id), update: { _ in .update(msg(id, content: contents[c], version: step)) })
                     }
                 case 4:
                     _ = tx.updateMedia(sharedMediaId, update: P2DMedia(id: sharedMediaId, label: "s.u\(step)"))
                 default:
-                    let candidates = present.keys.sorted()
+                    let candidates = present.sorted()
                     if !candidates.isEmpty {
                         maxReadId = candidates[next(candidates.count)]
-                        let unread = Int32(present.keys.filter { $0 > maxReadId }.count)
+                        action.append(Int(maxReadId))
+                        let unread = Int32(present.filter { $0 > maxReadId }.count)
                         tx.resetIncomingReadStates([peer: [p2dMessageNamespace: .idBased(maxIncomingReadId: maxReadId, maxOutgoingReadId: maxReadId, maxKnownId: 1000, count: max(1, unread), markedUnread: false)]])
                     }
                 }
             }
-            if current(rec) != expectedLabels(maxReadId: maxReadId) { mismatches += 1 }
-            if rec.values.last?.closestHole != nil { nonNilHoles += 1 }
+            samples.append(sample(rec, action: action, maxReadId: maxReadId))
         }
-        return [mismatches, nonNilHoles, 300, initialLabels, current(rec)]
+        return [seedValue, samples, current(rec)]
     default:
         fatalError("unknown interest media kind \(kind)")
     }
@@ -1968,6 +1961,22 @@ private func p2dRunBenchThreadTagSpaces() -> [Any] {
         return fixture
     }
 
+    func ranges(_ holes: IndexSet) -> [[Int]] {
+        holes.rangeView.map { [$0.lowerBound, $0.upperBound - 1] }
+    }
+    func sample(_ fixture: P2DFixture, tagRange: ClosedRange<Int32>) -> [[Any]] {
+        fixture.transaction { tx in
+            [1, 15, topics].map { topic in
+                let threadId = Int64(topic)
+                let everywhere = tx.getHoles(peerId: peer, threadId: threadId, namespace: p2dMessageNamespace, space: .everywhere, in: 10_000 ... 10_050)
+                let tagged: [[Any]] = holeTags.sorted { $0.rawValue < $1.rawValue }.map { tag in
+                    [tag.rawValue, ranges(tx.getHoles(peerId: peer, threadId: threadId, namespace: p2dMessageNamespace, space: .tag(tag), in: tagRange))]
+                }
+                return [topic, ranges(everywhere), tagged]
+            }
+        }
+    }
+
     let warm = makeForum(name: "bench-gap", tags: holeTags)
     for i in 0 ..< 3 {
         let lo = Int32(10_000 + i * 100)
@@ -1975,17 +1984,7 @@ private func p2dRunBenchThreadTagSpaces() -> [Any] {
             tx.addHoleInEverySpace(peerId: peer, namespace: p2dMessageNamespace, range: lo ... (lo + 50))
         }
     }
-    let warmVerified: Bool = warm.transaction { tx in
-        for topic in [1, 15, topics] {
-            let ev = tx.getHoles(peerId: peer, threadId: Int64(topic), namespace: p2dMessageNamespace, space: .everywhere, in: 10_000 ... 10_050)
-            if ev != IndexSet(integersIn: 10_000 ... 10_050) { return false }
-            for tag in holeTags {
-                let th = tx.getHoles(peerId: peer, threadId: Int64(topic), namespace: p2dMessageNamespace, space: .tag(tag), in: 10_200 ... 10_250)
-                if th != IndexSet(integersIn: 10_200 ... 10_250) { return false }
-            }
-        }
-        return true
-    }
+    let warmHoles = sample(warm, tagRange: 10_200 ... 10_250)
     warm.close()
 
     let upgrade = makeForum(name: "bench-upgrade", tags: [])
@@ -1993,17 +1992,7 @@ private func p2dRunBenchThreadTagSpaces() -> [Any] {
     upgrade.transaction { tx in
         tx.addHoleInEverySpace(peerId: peer, namespace: p2dMessageNamespace, range: 10_000 ... 10_050)
     }
-    let upgradeVerified: Bool = upgrade.transaction { tx in
-        for topic in [1, 15, topics] {
-            let ev = tx.getHoles(peerId: peer, threadId: Int64(topic), namespace: p2dMessageNamespace, space: .everywhere, in: 10_000 ... 10_050)
-            if ev != IndexSet(integersIn: 10_000 ... 10_050) { return false }
-            for tag in holeTags {
-                let th = tx.getHoles(peerId: peer, threadId: Int64(topic), namespace: p2dMessageNamespace, space: .tag(tag), in: 10_000 ... 10_050)
-                if th != IndexSet(integersIn: 10_000 ... 10_050) { return false }
-            }
-        }
-        return true
-    }
+    let upgradeHoles = sample(upgrade, tagRange: 10_000 ... 10_050)
     upgrade.close()
 
     let channel = P2DFixture(name: "bench-in-order", seedConfiguration: makeSeed(holeTags))
@@ -2016,15 +2005,15 @@ private func p2dRunBenchThreadTagSpaces() -> [Any] {
             _ = tx.addMessages([p2dStoreMessage(id: id, timestamp: Int32(2 + i), tags: MessageTags(rawValue: 1), threadId: 1)], location: .InOrder)
         }
     }
-    let inOrderVerified: [Any] = channel.transaction { tx in
-        let storedCount = (2 ... 21).filter { tx.getMessage(MessageId(peerId: peer, namespace: p2dMessageNamespace, id: Int32($0))) != nil }.count
-        let evHoles = tx.getHoles(peerId: peer, threadId: 1, namespace: p2dMessageNamespace, space: .everywhere, in: 2 ... 21).count
-        let tagHoles = tx.getHoles(peerId: peer, threadId: 1, namespace: p2dMessageNamespace, space: .tag(MessageTags(rawValue: 1)), in: 2 ... 21).count
-        return [storedCount, evHoles, tagHoles]
+    let inOrder: [Any] = channel.transaction { tx in
+        let stored = (2 ... 21).compactMap { tx.getMessage(MessageId(peerId: peer, namespace: p2dMessageNamespace, id: Int32($0)))?.id.id }
+        let evHoles = tx.getHoles(peerId: peer, threadId: 1, namespace: p2dMessageNamespace, space: .everywhere, in: 2 ... 21)
+        let tagHoles = tx.getHoles(peerId: peer, threadId: 1, namespace: p2dMessageNamespace, space: .tag(MessageTags(rawValue: 1)), in: 2 ... 21)
+        return [stored, ranges(evHoles), ranges(tagHoles)]
     }
     channel.close()
 
-    return [warmVerified, upgradeVerified, inOrderVerified]
+    return [warmHoles, upgradeHoles, inOrder]
 }
 
 func phase2HistoryMiscDProbe(_ op: [Any]) -> [Any] {
@@ -2158,10 +2147,6 @@ func phase2HistoryMiscDProbe(_ op: [Any]) -> [Any] {
         defer { _ = try? FileManager.default.removeItem(atPath: basePath) }
         let user = p2dPeerId(123456, namespace: 0)
         let channel = p2dPeerId(9876543210, namespace: 1)
-        var expected = Set<MessageId>()
-        for i in 0 ..< 150 { expected.insert(MessageId(peerId: user, namespace: 1, id: Int32(i + 1))) }
-        expected.insert(MessageId(peerId: channel, namespace: 1, id: 7))
-        expected.insert(MessageId(peerId: channel, namespace: 3, id: 9))
         let removed = MessageId(peerId: channel, namespace: 1, id: 8)
         var all: [MessageId] = []
         queue.sync {
@@ -2169,15 +2154,16 @@ func phase2HistoryMiscDProbe(_ op: [Any]) -> [Any] {
             defer { vb.internalClose() }
             let table = MessageHistoryFailedTable(valueBox: vb, table: MessageHistoryFailedTable.tableSpec(15), useCaches: true)
             vb.begin()
-            for id in expected { table.add(id) }
+            for id in Int32(1) ... 150 { table.add(MessageId(peerId: user, namespace: 1, id: id)) }
+            table.add(MessageId(peerId: channel, namespace: 1, id: 7))
+            table.add(MessageId(peerId: channel, namespace: 3, id: 9))
             table.add(removed)
             table.remove(removed)
             table.beforeCommit()
             vb.commit()
             all = table.getAll()
         }
-        let channelIds = all.filter { $0.peerId == channel }.sorted { ($0.namespace, $0.id) < ($1.namespace, $1.id) }.map { [$0.namespace, $0.id] }
-        return [all.count, Set(all) == expected, all.contains(removed), channelIds]
+        return all.sorted().map { [Int64($0.peerId.namespace._internalGetInt32Value()), $0.peerId.id._internalGetInt64Value(), Int64($0.namespace), Int64($0.id)] }
     case "sync-read-state-fresh-table":
         let queue = Queue(name: "P2D.SyncReadState")
         let basePath = directory + "/P2D-SyncReadState-" + UUID().uuidString
@@ -2474,7 +2460,7 @@ func phase2HistoryMiscDProbe(_ op: [Any]) -> [Any] {
         }
         let lhs = PostboxViewKey.messages(forward)
         let rhs = PostboxViewKey.messages(backward)
-        return [lhs == rhs, lhs.hashValue == rhs.hashValue]
+        return [lhs == rhs, [String(lhs.hashValue), String(rhs.hashValue)]]
     case "recent-del-records":
         return p2dRunRecentlyDeleted("records")
     case "recent-del-expire":

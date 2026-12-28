@@ -1,0 +1,10 @@
+id,partition,status,reason
+505,Clear cache with pending updates,diagnostic-only,NoticeTable.swift line 88 asserts in Debug. The guard checks termination separately from normal responses.
+563,Tag outside 0 through 255,unsupported,PeerOperationLogTag.init performs a checked UInt8 conversion without a recoverable rejection result.
+587,Normal transaction callback rollback result,unsupported,Transaction.afterCommit documents no rollback branch. Exit 77 and 78 test process interruption independently.
+676,Negative lower bound,unsupported,Transaction.messageIdsInRange explicitly excludes negative starts from its ordered index contract.
+677,Negative lower bound,unsupported,Transaction.messageIndicesWithTag requires a nonnegative lower bound.
+678,Negative lower bound,unsupported,Transaction.messageIndicesInThread requires a nonnegative lower bound.
+784,Optional anchor distinctions,unresolved,Projection cannot separate the outer nil from a wrapped absent anchor.
+995,Key-only accepted limit across skipped pages,unresolved,OP-FILTER returns three accepted rows at limit two in both directions. No policy decision about matching this result has been made.
+1125,Exact hash contributions,unsupported,Equal inputs must hash equally from identical states. The public law specifies neither the exact input encoding nor distinct hashes for unequal keys.

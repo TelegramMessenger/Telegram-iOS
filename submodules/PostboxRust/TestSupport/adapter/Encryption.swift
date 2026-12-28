@@ -78,11 +78,11 @@ private func mediaMigrationProbe(_ op: [Any], root: String) -> [Any] {
     let partialPath = media.storePathsForId(partial).partial
     let representation = media.cachedRepresentationStoragePathForId("first", representationId: "thumb", keepDuration: .general)
 
-    func sharesInode() -> Bool {
-        guard let original = try? fileManager.attributesOfItem(atPath: primaryPath),
-              let alias = try? fileManager.attributesOfItem(atPath: linkedPath) else { return false }
-        return original[.systemNumber] as? NSNumber == alias[.systemNumber] as? NSNumber
-            && original[.systemFileNumber] as? NSNumber == alias[.systemFileNumber] as? NSNumber
+    func identities() -> [[String]] {
+        [primaryPath, linkedPath].map { path in
+            let info = try! fileManager.attributesOfItem(atPath: path)
+            return [FileAttributeKey.systemNumber, .systemFileNumber].map { (info[$0] as! NSNumber).stringValue }
+        }
     }
 
     func scratchFiles() -> Int {
@@ -105,7 +105,7 @@ private func mediaMigrationProbe(_ op: [Any], root: String) -> [Any] {
             }
             return EmptyDisposable
         })
-        return [alias == linkedPath, stored == representation, sharesInode()]
+        return [alias as Any, stored, identities()]
     case "seed-busy":
         media.storeResourceData(busy, data: bytes(op[3] as! String), synchronous: true)
         return []
@@ -139,11 +139,11 @@ private func mediaMigrationProbe(_ op: [Any], root: String) -> [Any] {
             }
             return EmptyDisposable
         })
-        return [result.encrypted, result.alreadyEncrypted + result.unchanged, result.deferred, result.failed,
+        return [result.encrypted, [result.alreadyEncrypted, result.unchanged], result.deferred, result.failed,
             result.removedStalePartials, result.removedUnreadable, scratchFiles()]
     case "read":
         let paths = [primaryPath, linkedPath, secondaryPath, representation]
-        return [paths.map { encryptionObservation(media.contentReader(path: $0)) }, sharesInode()]
+        return [paths.map { encryptionObservation(media.contentReader(path: $0)) }, identities()]
     case "read-busy":
         return encryptionObservation(media.contentReader(path: busyPath))
     case "read-partial":

@@ -2,10 +2,10 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 
-private func historySnapshot(_ view: MessageHistoryView) -> [Any] {
+private func historySnapshot(_ view: MessageHistoryView, includeNamespace: Bool = false) -> [Any] {
     func index(_ value: MessageIndex?) -> Any {
         guard let value else { return NSNull() }
-        return [value.id.id, value.timestamp]
+        return includeNamespace ? [value.id.namespace, value.id.id, value.timestamp] : [value.id.id, value.timestamp]
     }
     let anchor: Any
     switch view.anchorIndex {
@@ -25,7 +25,8 @@ func historyProbe(_ op: [Any]) -> [Any] {
             switch action[0] as! String {
             case "insert":
                 let messages = (action[1] as! [[Int32]]).map { pair in
-                    StoreMessage(id: id(pair[0]), customStableId: nil, globallyUniqueId: nil, groupingKey: nil,
+                    StoreMessage(id: MessageId(peerId: peer, namespace: pair.count > 2 ? pair[2] : 0, id: pair[0]),
+                                 customStableId: nil, globallyUniqueId: nil, groupingKey: nil,
                                  threadId: nil, timestamp: pair[1], flags: [], tags: [], globalTags: [], localTags: [],
                                  forwardInfo: nil, authorId: nil, text: String(pair[0]), attributes: [], media: [])
                 }
@@ -54,13 +55,13 @@ func historyProbe(_ op: [Any]) -> [Any] {
         } else {
             anchor = op[3] as! String == "upper" ? .upperBound : .lowerBound
         }
-        let ignored = Set((op[6] as! [Int32]).map(id))
-        let range = op[7] as! [Int32]
+        let ignored = Set((op[6] as! [Int32]).map(id)), range = op[7] as! [Int32]
+        let spaces = op.count > 8 ? op[8] as! [Int32] : [0]
         return first(box.transaction { tx in
             historySnapshot(tx.getMessagesHistoryViewState(input: .single(peerId: peer, threadId: nil),
                 ignoreMessagesInTimestampRange: range.isEmpty ? nil : range[0]...range[1],
                 ignoreMessageIds: ignored, count: op[4] as! Int, clipHoles: op[5] as! Bool,
-                anchor: anchor, namespaces: .just([0])))
+                anchor: anchor, namespaces: .just(Set(spaces))), includeNamespace: op.count > 8)
         })
     case "watch":
         let signal: Signal<(MessageHistoryView, ViewUpdateType, InitialMessageHistoryData?), NoError>
@@ -75,8 +76,7 @@ func historyProbe(_ op: [Any]) -> [Any] {
                 fixedCombinedReadStates: nil, topTaggedMessageIdNamespaces: [], tag: nil,
                 appendMessagesFromTheSameGroup: false, namespaces: .just([0]), orderStatistics: [])
         }
-        let updates = Atomic<[[Any]]>(value: [])
-        let ready = DispatchSemaphore(value: 0)
+        let updates = Atomic<[[Any]]>(value: []), ready = DispatchSemaphore(value: 0)
         let subscription = signal.start(next: { view, type, _ in
             let row: [Any] = [String(describing: type), historySnapshot(view)]
             _ = updates.modify { $0 + [row] }

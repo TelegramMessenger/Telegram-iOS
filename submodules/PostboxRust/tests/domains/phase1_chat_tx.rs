@@ -68,7 +68,7 @@ fn postbox_dangling_index_and_clear_range_missing() {
         "P1CTX-07",
         vec![(
             json!(["p1chattx", "dangling-index"]),
-            json!([true, true, true]),
+            json!([true, true, [0, -1]]),
         )],
     );
 }

@@ -5,15 +5,15 @@
   },
   "regions": {
     "count": 24809,
-    "covered": 23997
+    "covered": 23996
   },
   "branches": {
     "count": 0,
     "covered": 0
   },
-  "guard_processes": 212,
+  "guard_processes": 213,
   "conformance_lines": {
-    "covered": 53085,
+    "covered": 53082,
     "count": 54802
   }
 }

@@ -59,7 +59,7 @@ func databaseChecks(_ op: [Any], _ directory: String) -> [Any] {
     guard case let .failed(step, reason) = outcome else { return ["unexpected success"] }
     var result: [Any] = [step?.rawValue ?? "", reason, files.fileExists(atPath: export)]
     if scenario == "open" {
-        result.append((try? files.contentsOfDirectory(atPath: path)) == [])
+        result.append((try? files.contentsOfDirectory(atPath: path)) as Any)
     } else {
         let source = Database(path, readOnly: true)!
         let statement = sqlnextPrepare(source, "SELECT value FROM fixture ORDER BY value")

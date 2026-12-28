@@ -116,7 +116,7 @@ private func fileAuditAccess() -> [Any] {
     let lease = access.lease(id)
     let valid = access.isValid(lease)
 
-    func blocked(_ operation: @escaping (@escaping () -> Void) -> Void, waiter: @escaping () -> Void) -> [Bool] {
+    func blocked(_ operation: @escaping (@escaping () -> Void) -> Void, waiter: @escaping () -> Void) -> [Any] {
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
         let willWait = DispatchSemaphore(value: 0)
@@ -129,18 +129,18 @@ private func fileAuditAccess() -> [Any] {
             }
             exited.signal()
         }
-        guard entered.wait(timeout: .now() + 3) == .success else { return [false, false] }
+        guard entered.wait(timeout: .now() + 3) == .success else { return [NSNull(), NSNull()] }
         DispatchQueue.global(qos: .userInitiated).async {
             willWait.signal()
             waiter()
             done.signal()
         }
         _ = willWait.wait(timeout: .now() + 3)
-        let waiting = done.wait(timeout: .now() + .milliseconds(40)) == .timedOut
+        let finishedEarly = done.wait(timeout: .now() + .milliseconds(40)) == .success
         release.signal()
-        let ended = !waiting || done.wait(timeout: .now() + 3) == .success
+        let finishedAfterRelease: Bool? = finishedEarly ? nil : done.wait(timeout: .now() + 3) == .success
         _ = exited.wait(timeout: .now() + 3)
-        return [waiting, ended]
+        return [finishedEarly, finishedAfterRelease as Any]
     }
 
     let generation = Atomic<[String: UInt64]>(value: [:])

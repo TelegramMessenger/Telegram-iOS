@@ -1,0 +1,23 @@
+
+running 6 tests
+test filtered_pages::binary_descending ... ok
+test filtered_pages::binary_ascending ... ok
+test filtered_pages::independently_allocated_equal_keys_hash_equally_from_identical_states ... ok
+test filtered_pages::signed_ascending ... ok
+test filtered_pages::signed_descending ... ok
+test filtered_pages::public_matching_count_crosses_a_partial_ten_thousand_row_page ... FAILED
+
+failures:
+
+---- filtered_pages::public_matching_count_crosses_a_partial_ten_thousand_row_page stdout ----
+
+thread 'filtered_pages::public_matching_count_crosses_a_partial_ten_thousand_row_page' (23124430) panicked at tests/domains/filtered_pages.rs:165:40:
+called `Result::unwrap()` on an `Err` value: "\"FILTER-COUNT\"/28 expected {\"case\":\"FILTER-COUNT\",\"events\":[],\"reads\":[10000,10001,10000,9999],\"status\":\"ok\",\"step\":28,\"version\":1} observed {\"case\":\"FILTER-COUNT\",\"events\":[],\"reads\":[0,0,0,0],\"status\":\"ok\",\"step\":28,\"version\":1}"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    filtered_pages::public_matching_count_crosses_a_partial_ten_thousand_row_page
+
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 6652 filtered out; finished in 5.17s
+

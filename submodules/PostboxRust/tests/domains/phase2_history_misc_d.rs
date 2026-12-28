@@ -1,5 +1,23 @@
 // Phase 2 Bucket D: MessageHistory + Holes + Tags + Misc Swift reference parity tests
 use super::*;
+use std::collections::BTreeSet;
+
+fn p2d_observe(id: &str, op: Value, reads: Value, normalize: impl Fn(&[Value]) -> Value) {
+    let mut rows = vec![];
+    push(&mut rows, id, op, reads, json!([]));
+    export_rows(&rows);
+    let want = expected(&rows);
+    for exe in backend_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("db")).unwrap();
+        let mut replies = run_batch(&exe, dir.path(), &rows);
+        let observed = replies[0]["reads"]
+            .as_array()
+            .expect("raw history observations");
+        replies[0]["reads"] = normalize(observed);
+        compare(&want, &replies).unwrap_or_else(|error| panic!("{exe}: {error}"));
+    }
+}
 
 #[test]
 fn chat_list_renaming_top_message_topic_reaches_row() {
@@ -125,15 +143,30 @@ fn leading_bom_restored_only_when_dropped() {
 
 #[test]
 fn failed_table_get_all_lists_every_chat() {
-    let mut rows = vec![];
-    push(
-        &mut rows,
+    p2d_observe(
         "P2D09",
         json!(["p2histd", "failed-table-get-all"]),
         json!([152, true, false, [[1, 7], [3, 9]]]),
-        json!([]),
+        |reads| {
+            let mut ids: Vec<[i64; 4]> =
+                serde_json::from_value(json!(reads)).expect("full message IDs");
+            ids.sort_unstable();
+            let mut wanted: Vec<_> = (1..=150).map(|id| [0, 123_456, 1, id]).collect();
+            wanted.extend([[1, 9_876_543_210, 1, 7], [1, 9_876_543_210, 3, 9]]);
+            assert_eq!(ids, wanted, "failed-message table membership or duplicates");
+            let channel_ids: Vec<_> = ids
+                .iter()
+                .filter(|id| id[..2] == [1, 9_876_543_210])
+                .map(|id| [id[2], id[3]])
+                .collect();
+            json!([
+                ids.len(),
+                true,
+                ids.contains(&[1, 9_876_543_210, 1, 8]),
+                channel_ids
+            ])
+        },
     );
-    check(rows);
 }
 
 #[test]
@@ -730,93 +763,194 @@ fn interest_media_raw_entries_might_carry_media() {
     check(rows);
 }
 
+fn p2d_interest_media_labels(messages: &[Value], anchor: usize, unread_count: i64) -> Vec<String> {
+    if unread_count == 0 {
+        return vec![];
+    }
+    let mut ordered: Vec<_> = messages.iter().collect();
+    ordered.sort_unstable_by_key(|message| {
+        (message[1].as_i64().unwrap(), message[0].as_u64().unwrap())
+    });
+    let start = ordered
+        .iter()
+        .rposition(|message| message[0].as_u64().unwrap() <= anchor as u64)
+        .unwrap_or(0);
+    let mut labels = vec![];
+    for message in &ordered[start..] {
+        let id = message[0].as_u64().unwrap();
+        for item in message[2].as_array().expect("rendered message media") {
+            if !item.is_null() {
+                labels.push(format!("{id}:{}", item.as_str().expect("media label")));
+            }
+        }
+        if labels.len() >= 3 {
+            break;
+        }
+    }
+    labels
+}
+
+fn p2d_interest_media_random_action(
+    next: &mut impl FnMut(usize) -> usize,
+    present: &mut BTreeSet<usize>,
+    anchor: &mut usize,
+) -> Vec<usize> {
+    let op = next(6);
+    let mut action = vec![op];
+    match op {
+        0 => {
+            let id = 1 + next(10);
+            action.push(id);
+            if present.insert(id) {
+                action.push(next(8));
+            }
+        }
+        1 | 2 | 3 | 5 => {
+            let candidates: Vec<_> = present
+                .iter()
+                .copied()
+                .filter(|&id| op != 1 || id != *anchor)
+                .collect();
+            if candidates.is_empty() {
+                return action;
+            }
+            let id = candidates[next(candidates.len())];
+            action.push(id);
+            match op {
+                1 => {
+                    present.remove(&id);
+                }
+                2 | 3 => action.push(next(8)),
+                5 => *anchor = id,
+                _ => unreachable!(),
+            }
+        }
+        4 => {}
+        _ => unreachable!(),
+    }
+    action
+}
+
+fn p2d_interest_media_random_case(id: &str, seed: u64, first: &[&str], last: &[&str]) {
+    let seed_string = seed.to_string();
+    p2d_observe(
+        id,
+        json!(["p2histd", "interest-media-random", seed_string]),
+        json!([0, 0, 300, first, last]),
+        |reads| {
+            assert_eq!(reads.len(), 3);
+            assert_eq!(reads[0], seed_string);
+            let samples = reads[1].as_array().expect("initial and per-edit samples");
+            assert_eq!(samples.len(), 301);
+            let mut state = seed;
+            let mut next = |bound: usize| {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                ((state >> 33) % bound as u64) as usize
+            };
+            let mut present = BTreeSet::new();
+            for id in 1..=10 {
+                if next(3) != 0 || id == 5 {
+                    next(8);
+                    present.insert(id);
+                }
+            }
+            let mut anchor = 5;
+            for (position, value) in samples.iter().enumerate() {
+                let sample = value.as_array().expect("interest media sample");
+                assert_eq!(sample.len(), 6, "{id} sample {position}");
+                let action = if position == 0 {
+                    vec![]
+                } else {
+                    p2d_interest_media_random_action(&mut next, &mut present, &mut anchor)
+                };
+                assert_eq!(sample[0], json!(action), "{id} action at sample {position}");
+                assert_eq!(
+                    sample[1],
+                    json!(anchor),
+                    "{id} read anchor at sample {position}"
+                );
+                let read_state = sample[2].as_array().expect("persisted read state");
+                assert_eq!(read_state.len(), 2);
+                assert_eq!(
+                    read_state[0],
+                    json!(anchor),
+                    "{id} stored read anchor at sample {position}"
+                );
+                let unread_count = read_state[1].as_i64().expect("combined unread count");
+                let messages = sample[3].as_array().expect("direct message reads");
+                let message_ids: Vec<_> = messages
+                    .iter()
+                    .map(|message| {
+                        assert_eq!(message.as_array().expect("message record").len(), 3);
+                        message[0].as_u64().expect("message ID") as usize
+                    })
+                    .collect();
+                assert_eq!(
+                    message_ids,
+                    present.iter().copied().collect::<Vec<_>>(),
+                    "{id} stored messages at sample {position}"
+                );
+                assert_eq!(
+                    sample[4],
+                    json!(p2d_interest_media_labels(messages, anchor, unread_count)),
+                    "{id} media at sample {position} after {action:?}"
+                );
+                assert!(
+                    sample[5].is_null(),
+                    "{id} unexpected hole at sample {position}: {}",
+                    sample[5]
+                );
+            }
+            json!([0, 0, samples.len() - 1, samples[0][4], reads[2]])
+        },
+    );
+}
+
 #[test]
 fn interest_media_random_edits_match_rendered_seed_default() {
-    let mut rows = vec![];
-    push(
-        &mut rows,
+    p2d_interest_media_random_case(
         "P2D55",
-        json!(["p2histd", "interest-media-random", "11400714819323198485"]),
-        json!([
-            0,
-            0,
-            300,
-            ["8:r8.0.0", "8:r8.1.0", "10:r10.0.0"],
-            ["6:s.298", "8:r8.0.299", "8:r8.1.299"]
-        ]),
-        json!([]),
+        11_400_714_819_323_198_485,
+        &["8:r8.0.0", "8:r8.1.0", "10:r10.0.0"],
+        &["6:s.298", "8:r8.0.299", "8:r8.1.299"],
     );
-    check(rows);
 }
 
 #[test]
 fn interest_media_random_edits_match_rendered_seed_2() {
-    let mut rows = vec![];
-    push(
-        &mut rows,
-        "P2D56",
-        json!(["p2histd", "interest-media-random", "2"]),
-        json!([0, 0, 300, ["6:s.0", "7:e7.0.0"], []]),
-        json!([]),
-    );
-    check(rows);
+    p2d_interest_media_random_case("P2D56", 2, &["6:s.0", "7:e7.0.0"], &[]);
 }
 
 #[test]
 fn interest_media_random_edits_match_rendered_seed_deadbeef() {
-    let mut rows = vec![];
-    push(
-        &mut rows,
+    p2d_interest_media_random_case(
         "P2D57",
-        json!(["p2histd", "interest-media-random", "3735928559"]),
-        json!([
-            0,
-            0,
-            300,
-            ["6:e6.0.0", "6:e6.1.0", "7:r7.0.0", "7:r7.1.0"],
-            ["3:e3.0.294", "3:e3.1.294"]
-        ]),
-        json!([]),
+        3_735_928_559,
+        &["6:e6.0.0", "6:e6.1.0", "7:r7.0.0", "7:r7.1.0"],
+        &["3:e3.0.294", "3:e3.1.294"],
     );
-    check(rows);
 }
 
 #[test]
 fn interest_media_random_edits_match_rendered_seed_424242() {
-    let mut rows = vec![];
-    push(
-        &mut rows,
+    p2d_interest_media_random_case(
         "P2D58",
-        json!(["p2histd", "interest-media-random", "424242"]),
-        json!([
-            0,
-            0,
-            300,
-            ["5:e5.0.0", "6:e6.0.0", "6:e6.1.0"],
-            ["3:e3.0.293", "3:e3.1.293"]
-        ]),
-        json!([]),
+        424_242,
+        &["5:e5.0.0", "6:e6.0.0", "6:e6.1.0"],
+        &["3:e3.0.293", "3:e3.1.293"],
     );
-    check(rows);
 }
 
 #[test]
 fn interest_media_random_edits_match_rendered_seed_7() {
-    let mut rows = vec![];
-    push(
-        &mut rows,
+    p2d_interest_media_random_case(
         "P2D59",
-        json!(["p2histd", "interest-media-random", "7"]),
-        json!([
-            0,
-            0,
-            300,
-            ["5:e5.0.0", "5:e5.1.0", "6:e6.0.0", "6:e6.1.0"],
-            ["1:e1.0.277", "1:e1.1.277", "2:e2.0.298", "2:e2.1.298"]
-        ]),
-        json!([]),
+        7,
+        &["5:e5.0.0", "5:e5.1.0", "6:e6.0.0", "6:e6.1.0"],
+        &["1:e1.0.277", "1:e1.1.277", "2:e2.0.298", "2:e2.1.298"],
     );
-    check(rows);
 }
 
 #[test]
@@ -852,7 +986,7 @@ fn view_key_hash_equal_messages_keys_hash_equal() {
         &mut rows,
         "P2D62",
         json!(["p2histd", "view-key-hash-equal"]),
-        json!([true, true]),
+        json!([true, [0, 0]]),
         json!([]),
     );
     check(rows);
@@ -1112,15 +1246,37 @@ fn space_newest_id_benchmark_workloads_correctness() {
 
 #[test]
 fn thread_tag_hole_spaces_benchmark_workloads_correctness() {
-    let mut rows = vec![];
-    push(
-        &mut rows,
+    p2d_observe(
         "P2D82",
         json!(["p2histd", "bench-thread-tag-spaces"]),
         json!([true, true, [20, 0, 20]]),
-        json!([]),
+        |reads| {
+            assert_eq!(reads.len(), 3);
+            let tags = [1, 2, 4, 8, 16, 64, 128, 256, 512, 1024, 4096, 8192, 16384];
+            for (observed, tag_start) in reads[..2].iter().zip([10_200, 10_000]) {
+                let expected_tags: Vec<_> = tags
+                    .iter()
+                    .map(|tag| json!([tag, [[tag_start, tag_start + 50]]]))
+                    .collect();
+                let expected_topics: Vec<_> = [1, 15, 30]
+                    .into_iter()
+                    .map(|topic| json!([topic, [[10_000, 10_050]], expected_tags]))
+                    .collect();
+                assert_eq!(
+                    observed,
+                    &json!(expected_topics),
+                    "holes for tag window {tag_start}"
+                );
+            }
+            let stored: Vec<_> = (2..=21).collect();
+            assert_eq!(
+                reads[2],
+                json!([stored, [], [[2, 21]]]),
+                "in-order history and hole spaces"
+            );
+            json!([true, true, [stored.len(), 0, 20]])
+        },
     );
-    check(rows);
 }
 
 #[test]

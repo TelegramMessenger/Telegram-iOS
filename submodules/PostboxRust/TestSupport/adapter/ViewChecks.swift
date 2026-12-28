@@ -77,18 +77,24 @@ private func viewChecksContactIdentity(_ box: Postbox) -> [Any] {
 }
 
 private func viewChecksChatRows(_ box: Postbox) -> [Any] {
+    func rule(_ value: PeerChatListInclusion) -> [Any] {
+        switch value {
+        case .notIncluded: return ["none"]
+        case let .ifHasMessagesOrOneOf(group, pin, floor): return ["conditional", group.rawValue, pin as Any, floor as Any]
+        }
+    }
     let peer = PeerId(21904)
     let inclusion = PeerChatListInclusion.ifHasMessagesOrOneOf(groupId: .root, pinningIndex: nil, minTimestamp: nil)
     let initial = first(box.transaction { tx in
         let table = tx.postboxImpl!.chatListIndexTable
         let previous = table.get(peerId: peer)
         let current = table.setInclusion(peerId: peer, inclusion: inclusion)
-        return [previous.inclusion == .notIncluded, current.inclusion == inclusion, current.includedIndex(peerId: peer) == nil]
+        return [rule(previous.inclusion), rule(current.inclusion), current.includedIndex(peerId: peer) != nil] as [Any]
     })
     let persisted = first(box.transaction { tx in
         let table = tx.postboxImpl!.chatListIndexTable
         table.clearMemoryCache()
-        return table.get(peerId: peer).inclusion == inclusion
+        return rule(table.get(peerId: peer).inclusion)
     })
 
     first(box.transaction { tx in

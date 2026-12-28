@@ -196,49 +196,123 @@ fn custom_cache_streams_reset_append_and_finalize_in_resource_or_variant_storage
 
 #[test]
 fn media_cache_usage_classifies_paths_and_index_reconciles_stale_entries() {
-    cache_case(
-        "CA04",
-        vec![
-            (json!(["cache", "seed-usage"]), json!([])),
-            (
-                json!(["cache", "resource-usage"]),
-                json!([4, 4, 0, true, 1_700_000_100, 1_700_000_100, 0, 4, 2, null]),
-            ),
-            (
-                json!(["cache", "all-usage"]),
-                json!([
-                    ["draft", "draft_partial", 3],
-                    ["draft", "draft_partial.meta", true],
-                    ["known", "known", 4],
-                    ["left", "left", 2],
-                    [null, "scratch.mbtmp", 2]
-                ]),
-            ),
-            (
-                json!(["cache", "other-usage"]),
-                json!([
-                    4,
-                    10,
-                    10,
-                    [
-                        "animation-cache/nested/left:frame",
-                        "cache/left:thumb",
-                        "draft_partial",
-                        "draft_partial.meta",
-                        "left",
-                        "scratch.mbtmp"
-                    ]
-                ]),
-            ),
-            (
-                json!(["cache", "index"]),
-                json!([["draft", "known", "left"], {"0": 3, "5": 2, "9": 4}]),
-            ),
-            (json!(["restart"]), json!([])),
-            (
-                json!(["cache", "index"]),
-                json!([["draft", "known", "left"], {"0": 3, "5": 2, "9": 4}]),
-            ),
-        ],
-    );
+    let mut rows = vec![];
+    for (op, reads) in [
+        (json!(["cache", "seed-usage"]), json!([])),
+        (
+            json!(["cache", "resource-usage"]),
+            json!([4, 4, 0, true, 1_700_000_100, 1_700_000_100, 0, 4, 2, null]),
+        ),
+        (
+            json!(["cache", "all-usage"]),
+            json!([
+                ["draft", "draft_partial", 3],
+                ["draft", "draft_partial.meta", true],
+                ["known", "known", 4],
+                ["left", "left", 2],
+                [null, "scratch.mbtmp", 2]
+            ]),
+        ),
+        (
+            json!(["cache", "other-usage"]),
+            json!([
+                4,
+                10,
+                10,
+                [
+                    "animation-cache/nested/left:frame",
+                    "cache/left:thumb",
+                    "draft_partial",
+                    "draft_partial.meta",
+                    "left",
+                    "scratch.mbtmp"
+                ]
+            ]),
+        ),
+        (
+            json!(["cache", "index"]),
+            json!([["draft", "known", "left"], {"0": 3, "5": 2, "9": 4}]),
+        ),
+        (json!(["restart"]), json!([])),
+        (
+            json!(["cache", "index"]),
+            json!([["draft", "known", "left"], {"0": 3, "5": 2, "9": 4}]),
+        ),
+    ] {
+        push(&mut rows, "CA04", op, reads, json!([]));
+    }
+    export_rows(&rows);
+    let want = expected(&rows);
+    let is_file = |kind: &Value| match kind {
+        Value::Bool(directory) => !directory,
+        Value::Null => false,
+        _ => panic!("invalid file kind: {kind}"),
+    };
+    let replay = |first: &str, second: &str| {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("db")).unwrap();
+        let (initial, reopened) = rows.split_at(rows.len() - 1);
+        let mut replies = run_batch(first, root.path(), initial);
+        for (row, reply) in initial.iter().zip(&mut replies) {
+            let reads = reply["reads"].as_array_mut().unwrap();
+            match row["op"][1].as_str() {
+                Some("resource-usage") => {
+                    let [allocation, collected, file_size] =
+                        reads[3].as_array().unwrap().as_slice()
+                    else {
+                        panic!("invalid draft allocation: {}", reads[3]);
+                    };
+                    reads[3] = json!(
+                        allocation.as_i64().unwrap() > 0
+                            && collected == allocation
+                            && file_size == allocation
+                    );
+                }
+                Some("all-usage") => {
+                    for row in reads {
+                        let row = row.as_array_mut().unwrap();
+                        assert_eq!(row.len(), 3);
+                        if row[1].as_str().unwrap().ends_with(".meta") {
+                            row[2] = json!(row[2].as_i64().unwrap() > 0);
+                        }
+                    }
+                }
+                Some("other-usage") => {
+                    let [all, selected, all_cached, selected_cached, paths] = reads.as_slice()
+                    else {
+                        panic!("invalid usage totals: {reads:?}");
+                    };
+                    let paths: Vec<_> = paths
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter_map(|entry| {
+                            let [path, kind] = entry.as_array().unwrap().as_slice() else {
+                                panic!("invalid file entry: {entry}");
+                            };
+                            is_file(kind).then_some(path)
+                        })
+                        .collect();
+                    *reads = vec![
+                        json!(all.as_i64().unwrap() - selected.as_i64().unwrap()),
+                        json!(all_cached.as_i64().unwrap() - selected_cached.as_i64().unwrap()),
+                        selected_cached.clone(),
+                        json!(paths),
+                    ];
+                }
+                _ => {}
+            }
+        }
+        compare(&want[..initial.len()], &replies).unwrap_or_else(|e| panic!("{first}: {e}"));
+        let replies = run_batch(second, root.path(), reopened);
+        compare(&want[initial.len()..], &replies).unwrap_or_else(|e| panic!("{second}: {e}"));
+    };
+    let paths = backend_paths();
+    for exe in &paths {
+        replay(exe, exe);
+    }
+    if let [swift, candidate] = paths.as_slice() {
+        replay(swift, candidate);
+        replay(candidate, swift);
+    }
 }

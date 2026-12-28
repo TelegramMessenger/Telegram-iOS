@@ -1,7 +1,7 @@
 import Foundation
 import Postbox
 
-private struct ProbeChunk: Codable, Equatable {
+private struct ProbeChunk: Codable {
     let id: Int32
     let data: Data
 }
@@ -28,7 +28,7 @@ func adaptedProbe(_ op: [Any]) -> [Any] {
     return [try! JSONSerialization.jsonObject(with: output)]
 }
 
-private struct ArrayRecord<Value: Codable & Equatable>: Codable, Equatable {
+private struct ArrayRecord<Value: Codable>: Codable {
     let values: Value
 }
 
@@ -37,20 +37,20 @@ private struct ArrayKey: Codable, Hashable {
 }
 
 func arrayRecordProbe(_ op: [Any]) -> [Any] {
-    func read<T: Codable & Equatable>(_ values: T) -> [Any] {
-        let original = ArrayRecord(values: values)
+    func read<T: Codable>(_ values: T) -> [Any] {
         let encoder = PostboxEncoder()
-        encoder.encode(original, forKey: "v")
+        encoder.encode(ArrayRecord(values: values), forKey: "v")
         var data = encoder.makeData()
-        func decode(_ bytes: Data) -> ArrayRecord<T>? {
-            PostboxDecoder(buffer: MemoryBuffer(data: bytes)).decode(ArrayRecord<T>.self, forKey: "v")
+        func decode(_ bytes: Data) -> Any {
+            let record = PostboxDecoder(buffer: MemoryBuffer(data: bytes)).decode(ArrayRecord<T>.self, forKey: "v")
+            return try! JSONSerialization.jsonObject(with: JSONEncoder().encode(record), options: .fragmentsAllowed)
         }
-        let roundTrip = decode(data) == original
+        let roundTrip = decode(data)
         guard op.count == 4 else { return [roundTrip] }
         let offset = data.range(of: Data("values".utf8))!.upperBound + 1 + (op[2] as! Int)
         let bits = UInt32(bitPattern: (op[3] as! NSNumber).int32Value)
         data.replaceSubrange(offset..<(offset + 4), with: (0..<4).map { UInt8(truncatingIfNeeded: bits >> (8 * $0)) })
-        return [roundTrip, decode(data) != nil]
+        return [roundTrip, decode(data)]
     }
     switch op[1] as! String {
     case "small": return read([Int32(1), 2, 3])

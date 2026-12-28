@@ -17,21 +17,12 @@ fn backend_paths() -> Vec<String> {
     }
 }
 
+#[path = "support/reply.rs"]
+mod reply;
+
 fn compare(expected: &[Value], observed: &[Value]) -> Result<(), String> {
-    for (i, want) in expected.iter().enumerate() {
-        if observed.get(i) != Some(want) {
-            return Err(format!(
-                "{}/{} expected {} observed {}",
-                want["case"],
-                want["step"],
-                want,
-                observed.get(i).unwrap_or(&Value::Null)
-            ));
-        }
-    }
-    if observed.len() != expected.len() {
-        return Err("extra reply".into());
-    }
+    reply::compare(expected, observed)?;
+    export_values("POSTBOX_OBSERVED", observed);
     Ok(())
 }
 
@@ -47,7 +38,11 @@ fn swift_failure_id(stderr: &str) -> Option<&'static str> {
 }
 
 fn export_rows(rows: &[Value]) {
-    if let Some(folder) = env::var_os("POSTBOX_EXPORT") {
+    export_values("POSTBOX_EXPORT", rows);
+}
+
+fn export_values(variable: &str, rows: &[Value]) {
+    if let Some(folder) = env::var_os(variable) {
         let name = std::thread::current().name().unwrap().replace("::", ".");
         let file = std::path::PathBuf::from(folder).join(format!("{name}.jsonl"));
         use std::io::Write;
@@ -59,6 +54,137 @@ fn export_rows(rows: &[Value]) {
         for row in rows {
             writeln!(out, "{row}").unwrap();
         }
+    }
+}
+
+fn normalize_observation(case: &str, op: &Value, root: &Path, reply: &mut Value) {
+    let reads = &mut reply["reads"];
+    match case {
+        "PT01" if op[2] == "copy" => {
+            assert_eq!(
+                reads[7],
+                json!([false, true, 0]),
+                "failed copy must retain the partial and emit no completion"
+            );
+            reads[7] = json!(true);
+        }
+        "PT06" => {
+            let [already, unchanged] = reads[0][1].as_array().unwrap().as_slice() else {
+                panic!("expected two distinct migration counters")
+            };
+            reads[0][1] = json!(already
+                .as_u64()
+                .unwrap()
+                .checked_add(unchanged.as_u64().unwrap())
+                .unwrap());
+        }
+        "PT07" => {
+            assert_eq!(reads[1], "finished");
+            assert_eq!(reads[3], "stopped");
+            reads[1] = json!(true);
+            reads[3] = json!(true);
+        }
+        "D02-rotation-snapshots" if op[2][0] == "rotationSnapshots" => {
+            reads[0][0] = json!(reads[0][0].as_u64().expect("WAL size") > 0);
+        }
+        "TA04" => {
+            let [before, after] = reads[1].as_array().unwrap().as_slice() else {
+                panic!("expected both commit sequences")
+            };
+            reads[1] = json!(after.as_i64().unwrap() > before.as_i64().unwrap());
+        }
+        "KEY-PAIR" => filtered_pages::normalize_hashes(reads),
+        "VE02" => {
+            for row in reads.as_array_mut().unwrap() {
+                let [global, local, raw] = row.as_array().unwrap().as_slice() else {
+                    panic!("expected three in-process hashes")
+                };
+                raw.as_str().unwrap().parse::<i64>().unwrap();
+                *row = json!([global == raw, local == raw]);
+            }
+        }
+        "VE03" => {
+            for row in reads.as_array_mut().unwrap() {
+                let hashes = row[3].as_array().expect("per-key hashes");
+                let positions = row[0].as_array().unwrap();
+                assert_eq!(hashes.len(), op[2].as_array().unwrap().len());
+                assert_eq!(positions.len(), hashes.len());
+                for (i, hash) in hashes.iter().enumerate() {
+                    hash.as_str().unwrap().parse::<i64>().unwrap();
+                    let first = usize::try_from(positions[i].as_u64().unwrap()).unwrap();
+                    assert!(first <= i);
+                    assert_eq!(
+                        hash, &hashes[first],
+                        "equal key at index {i} has a different hash"
+                    );
+                }
+                row[3] = json!(true);
+            }
+        }
+        "VCK03" => {
+            let included = json!(["conditional", 0, null, null]);
+            assert_eq!(reads[0], json!([["none"], included, false]));
+            assert_eq!(reads[1], included);
+            reads[0] = json!([true, true, true]);
+            reads[1] = json!(true);
+        }
+        _ => {}
+    }
+    if case == "P1M04" {
+        let source = fs::read("/System/Library/CoreServices/SystemVersion.plist").unwrap();
+        assert!(!source.is_empty());
+        let bytes = source
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        assert_eq!(reads[0], bytes);
+        reads[0] = json!("source bytes");
+    }
+    if case == "P2D62" {
+        let hashes = reads[1].as_array().unwrap();
+        assert_eq!(hashes.len(), 2);
+        hashes[0].as_str().unwrap().parse::<i64>().unwrap();
+        assert_eq!(hashes[0], hashes[1]);
+        reads[1] = json!([0, 0]);
+    }
+    if case == "media-cache" && op[1] == "cache" {
+        let prefix = root.join("db/media");
+        let relative = Path::new(reads[0].as_str().unwrap())
+            .strip_prefix(&prefix)
+            .unwrap();
+        reads[0] = json!(relative);
+    }
+    if case == "WAL-PATH" {
+        let code = reads[1].as_i64().unwrap();
+        assert_eq!(reads[2], code);
+        assert!(
+            [10, 14].contains(&(code & 255)),
+            "unexpected SQLite code {code}"
+        );
+        reads[1] = json!([10, 14]);
+        reads[2] = json!([10, 14]);
+    }
+    if case == "E03" && (op[2] == "seed" || op[2] == "read") {
+        if op[2] == "seed" {
+            let prefix = root.join("db/encryption-probe/media");
+            for i in 0..2 {
+                let relative = Path::new(reads[i].as_str().unwrap())
+                    .strip_prefix(&prefix)
+                    .unwrap();
+                reads[i] = json!(relative);
+            }
+        }
+        let index = if op[2] == "seed" { 2 } else { 1 };
+        let pair = reads[index].as_array().unwrap();
+        assert_eq!(pair.len(), 2);
+        for identity in pair {
+            assert_eq!(identity.as_array().unwrap().len(), 2);
+            for field in identity.as_array().unwrap() {
+                field.as_str().unwrap().parse::<u64>().unwrap();
+            }
+        }
+        assert_eq!(pair[0], pair[1], "alias no longer shares the primary file");
+        reads[index] = json!([0, 0]);
     }
 }
 
@@ -148,7 +274,8 @@ fn run_batch(exe: &str, root: &Path, rows: &[Value]) -> Vec<Value> {
         None
     };
     if rows.last().unwrap()["op"][0] == "interrupt" {
-        assert_eq!(status.code(), Some(77));
+        let after = rows.last().unwrap()["op"].get(3) == Some(&json!("afterCommit"));
+        assert_eq!(status.code(), Some(if after { 78 } else { 77 }));
     } else if !swift_failure {
         assert!(
             status.success(),
@@ -169,11 +296,16 @@ fn run_batch(exe: &str, root: &Path, rows: &[Value]) -> Vec<Value> {
         return vec![reply];
     }
     assert!(fs::metadata(&output).unwrap().len() <= 8_388_608);
-    fs::read_to_string(output)
+    let mut replies: Vec<Value> = fs::read_to_string(output)
         .unwrap()
         .lines()
         .map(|s| serde_json::from_str(s).unwrap_or_else(|e| panic!("{e}: {s}")))
-        .collect()
+        .collect();
+    export_values("POSTBOX_RAW_REPLIES", &replies);
+    for (row, reply) in rows.iter().zip(&mut replies) {
+        normalize_observation(row["case"].as_str().unwrap(), &row["op"], root, reply);
+    }
+    replies
 }
 
 fn expected(rows: &[Value]) -> Vec<Value> {
@@ -938,3 +1070,75 @@ mod portable_hooks;
 
 #[path = "domains/noop_invariants.rs"]
 mod noop_invariants;
+
+#[test]
+fn committed_before_ack_survives_process_exit_and_replay_is_silent() {
+    let mut rows = vec![];
+    let id = "P05";
+    for (op, reads, events) in [
+        (
+            json!(["tx", ["put", "01", "aa"], ["put", "0100", "cc"]]),
+            json!([]),
+            json!([]),
+        ),
+        (
+            json!(["interrupt", "01", "00ff", "afterCommit"]),
+            json!([]),
+            json!([]),
+        ),
+        (
+            json!(["watch", "01", "0100"]),
+            json!([]),
+            json!([{"01":"00ff", "0100":"cc"}]),
+        ),
+        (
+            json!(["tx", ["get", "01"], ["get", "0100"], ["get", "02"]]),
+            json!(["00ff", "cc", null]),
+            json!([]),
+        ),
+        (json!(["tx", ["put", "01", "00ff"]]), json!([]), json!([])),
+        (
+            json!(["tx", ["delete", "01"]]),
+            json!([]),
+            json!([{"0100":"cc"}]),
+        ),
+        (json!(["restart"]), json!([]), json!([])),
+        (
+            json!(["tx", ["get", "01"], ["get", "0100"]]),
+            json!([null, "cc"]),
+            json!([]),
+        ),
+    ] {
+        push(&mut rows, id, op, reads, events);
+    }
+    export_rows(&rows);
+    let want = expected(&rows);
+    for exe in backend_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("db")).unwrap();
+        for (batch, replies) in [
+            (&rows[..2], &want[..1]),
+            (&rows[2..7], &want[2..7]),
+            (&rows[7..], &want[7..]),
+        ] {
+            compare(replies, &run_batch(&exe, dir.path(), batch)).unwrap();
+        }
+    }
+}
+
+#[path = "domains/process_media.rs"]
+mod process_media;
+
+#[path = "domains/recovery_boundaries.rs"]
+mod recovery_boundaries;
+
+#[path = "domains/reach_media.rs"]
+mod reach_media;
+#[path = "domains/reach_lifetime.rs"]
+mod reach_lifetime;
+
+#[path = "domains/overload_effects.rs"]
+mod overload_effects;
+
+#[path = "domains/filtered_pages.rs"]
+mod filtered_pages;

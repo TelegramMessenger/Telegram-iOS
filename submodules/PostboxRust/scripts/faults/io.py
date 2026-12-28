@@ -22,7 +22,7 @@ def patch(root: Path):
     production = Path(__file__).resolve().parents[3] / "Postbox" / "Sources"
     sites = (
         ("MediaBoxContent.swift", "close(destination)", "export-close", 8,
-         "        _ = close(destination)\n"),
+         "        precondition(close(destination) == 0)\n"),
         ("MediaBoxEncryptionMigration.swift", "success && fsync(destination)", "migration-sync", 8, ""),
         ("MediaBoxFileContextV2Impl.swift", "success && fsync(destination)", "overlap-sync", 12, ""),
     )
@@ -30,7 +30,7 @@ def patch(root: Path):
     for file_name, call, name, spaces, release in sites:
         path = root / file_name
         checked_in = production / file_name
-        if path.is_symlink() or (checked_in.exists() and path.samefile(checked_in)):
+        if path.is_symlink() or path.samefile(checked_in) or path.stat().st_nlink != 1:
             raise AssertionError(f"Expected copied Postbox source: {path}")
         original, replacement = _syscall_patch(call, name, spaces, release)
         source = path.read_bytes()

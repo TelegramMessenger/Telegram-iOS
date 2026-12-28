@@ -87,7 +87,7 @@ func chatauditProbe(_ op: [Any]) -> [Any] {
                 let grouped = list.getEntry(groupId: .root, peerId: peer(), messageHistoryTable: messages, peerChatInterfaceStateTable: state)
                 let any = list.getEntry(peerId: peer(), messageHistoryTable: messages, peerChatInterfaceStateTable: state)
                 reads.append([grouped?.index.messageIndex.timestamp as Any, any?.index.messageIndex.timestamp as Any])
-            case "validate": reads.append(db.synchronizeGroupMessageStatsTable.get().contains(PeerGroupAndNamespace(groupId: .root, namespace: 0)))
+            case "validate": reads.append(db.synchronizeGroupMessageStatsTable.get().map { [$0.groupId.rawValue, $0.namespace] }.sorted { $0.lexicographicallyPrecedes($1) })
             case "compare": reads.append(chatAuditCompare(tx))
             case "cache":
                 tx.updatePeerCachedData(peerIds: [peer()]) { _, _ in FixtureCachedPeerData(peerIds: [PeerId(99)]) }

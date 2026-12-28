@@ -375,7 +375,7 @@ private func p1NonUtf8Errors() -> [Any] {
     let db = Database(":memory:", readOnly: false)!
     let badSelect: [UInt8] = Array("SELECT * FROM \"".utf8) + [0xff] + Array("\";".utf8)
     let selectRc = p1ExecRaw(db.handle, badSelect)
-    let currentErrIsNil = db.currentError() == nil
+    let currentError = db.currentError()
 
     precondition(db.execute("CREATE TABLE t (x INTEGER)"))
     let badTrigger: [UInt8] =
@@ -393,7 +393,7 @@ private func p1NonUtf8Errors() -> [Any] {
     case .success: tryCode = SQLITE_OK
     case let .failure(err): tryCode = err.code
     }
-    return [selectRc != SQLITE_OK, currentErrIsNil, stepRow, tryCode]
+    return [selectRc, currentError as Any, stepRow, tryCode]
 }
 
 private func p1BlobReadWrite(_ root: String) -> [Any] {
@@ -464,30 +464,30 @@ private func p1OpenProbeUnavailable(_ root: String) -> [Any] {
         p1SeedEncrypted(d1, parameters: oldCreds, wal: false)
         let j1 = d1 + "/db_sqlite-journal"
         p1WriteUnreadableHotJournal(j1)
-        var sawCantOpen1 = false
+        var sawCantOpen1: [String] = []
         setPostboxLogger({ line in
-            if line.hasPrefix("Database unavailable (sqlite result 14)") {
-                sawCantOpen1 = true
+            if line.hasPrefix("Database unavailable") {
+                sawCantOpen1.append(line.components(separatedBy: " [")[0])
             }
         }, sync: {})
         let opened1 = p1Open(d1, parameters: oldCreds, owner: false, readOnly: false)
         setPostboxLogger({ _ in }, sync: {})
         p1RestoreMode(j1)
-        results.append(opened1 == nil && sawCantOpen1)
+        results.append([opened1 != nil, sawCantOpen1] as [Any])
 
         // 2. keyedProbe unavailable (line 520): encrypted DELETE-mode DB, lock on "Setting encryption key"
         let d2 = root + "/keyed-unavail"
         p1SeedEncrypted(d2, parameters: oldCreds, wal: false)
         var blocker2: Database?
-        var sawKeyedUnavail = false
+        var sawKeyedUnavail: [String] = []
         setPostboxLogger({ line in
             if line == "Setting encryption key" && blocker2 == nil {
                 let db = Database(d2 + "/db_sqlite", readOnly: false)!
                 precondition(db.execute("BEGIN EXCLUSIVE"))
                 blocker2 = db
             }
-            if line.hasPrefix("Database unavailable (sqlite result 5)") {
-                sawKeyedUnavail = true
+            if line.hasPrefix("Database unavailable") {
+                sawKeyedUnavail.append(line.components(separatedBy: " [")[0])
             }
         }, sync: {})
         let opened2 = p1Open(d2, parameters: oldCreds, owner: false, readOnly: true)
@@ -495,47 +495,47 @@ private func p1OpenProbeUnavailable(_ root: String) -> [Any] {
         if let b = blocker2 {
             _ = SqliteValueBox.closeConnection(b)
         }
-        results.append(opened2 == nil && sawKeyedUnavail)
+        results.append([opened2 != nil, blocker2 != nil, sawKeyedUnavail] as [Any])
 
         // 3. previousDatabase probeSchema unavailable (lines 544-545)
         let d3 = root + "/prev-unavail"
         p1SeedEncrypted(d3, parameters: oldCreds, wal: false)
         let j3 = d3 + "/db_sqlite-journal"
         var sabotaged3 = false
-        var sawUnavail3 = false
+        var sawUnavail3: [String] = []
         setPostboxLogger({ line in
             if line == "Encryption key is invalid" && !sabotaged3 {
                 sabotaged3 = true
                 p1WriteUnreadableHotJournal(j3)
             }
-            if line.hasPrefix("Database unavailable (sqlite result 14)") {
-                sawUnavail3 = true
+            if line.hasPrefix("Database unavailable") {
+                sawUnavail3.append(line.components(separatedBy: " [")[0])
             }
         }, sync: {})
         let opened3 = p1Open(d3, parameters: newCredsWithPrev, owner: false, readOnly: false)
         setPostboxLogger({ _ in }, sync: {})
         p1RestoreMode(j3)
-        results.append(opened3 == nil && sabotaged3 && sawUnavail3)
+        results.append([opened3 != nil, sabotaged3, sawUnavail3] as [Any])
 
         // 4. currentDatabase reopen probeSchema unavailable (lines 565-566)
         let d4 = root + "/curr-unavail"
         p1SeedEncrypted(d4, parameters: oldCreds, wal: false)
         let j4 = d4 + "/db_sqlite-journal"
         var sabotaged4 = false
-        var sawUnavail4 = false
+        var sawUnavail4: [String] = []
         setPostboxLogger({ line in
             if line == "Encryption key is invalid" && !sabotaged4 {
                 sabotaged4 = true
                 p1WriteUnreadableHotJournal(j4)
             }
-            if line.hasPrefix("Database unavailable (sqlite result 14)") {
-                sawUnavail4 = true
+            if line.hasPrefix("Database unavailable") {
+                sawUnavail4.append(line.components(separatedBy: " [")[0])
             }
         }, sync: {})
         let opened4 = p1Open(d4, parameters: newCredsOnly, owner: false, readOnly: false)
         setPostboxLogger({ _ in }, sync: {})
         p1RestoreMode(j4)
-        results.append(opened4 == nil && sabotaged4 && sawUnavail4)
+        results.append([opened4 != nil, sabotaged4, sawUnavail4] as [Any])
     }
     return results
 }
@@ -555,7 +555,7 @@ private func p1OpenFreshRecovery(_ root: String) -> [Any] {
         let d1 = root + "/fresh-unavail"
         let j1 = d1 + "/db_sqlite-journal"
         var swapped1 = false
-        var sawUnavail1 = false
+        var sawUnavail1: [String] = []
         setPostboxLogger({ line in
             if line == "Not encrypted" {
                 let _ = try? files.removeItem(atPath: d1 + "/db_sqlite")
@@ -564,19 +564,19 @@ private func p1OpenFreshRecovery(_ root: String) -> [Any] {
                 let _ = try? files.removeItem(atPath: d1 + "/db_sqlite")
                 try! files.copyItem(atPath: stagedWal + "/db_sqlite", toPath: d1 + "/db_sqlite")
                 p1WriteUnreadableHotJournal(j1)
-            } else if line.hasPrefix("Database unavailable (sqlite result 14)") {
-                sawUnavail1 = true
+            } else if line.hasPrefix("Database unavailable") {
+                sawUnavail1.append(line.components(separatedBy: " [")[0])
             }
         }, sync: {})
         let opened1 = p1Open(d1, parameters: targetCreds, owner: false, readOnly: false)
         setPostboxLogger({ _ in }, sync: {})
         p1RestoreMode(j1)
-        results.append(opened1 == nil && swapped1 && sawUnavail1)
+        results.append([opened1 != nil, swapped1, sawUnavail1] as [Any])
 
         // 2. freshProbe == .unreadable on non-owner (lines 658-663)
         let d2 = root + "/fresh-unreadable-nonowner"
         var swapped2 = false
-        var sawSetupFailed2 = false
+        var sawSetupFailed2: [String] = []
         setPostboxLogger({ line in
             if line == "Not encrypted" {
                 let _ = try? files.removeItem(atPath: d2 + "/db_sqlite")
@@ -584,32 +584,32 @@ private func p1OpenFreshRecovery(_ root: String) -> [Any] {
                 swapped2 = true
                 let _ = try? files.removeItem(atPath: d2 + "/db_sqlite")
                 try! files.copyItem(atPath: stagedWrong + "/db_sqlite", toPath: d2 + "/db_sqlite")
-            } else if line == "Encryption setup failed" {
-                sawSetupFailed2 = true
+            } else if line.hasPrefix("Encryption setup") {
+                sawSetupFailed2.append(line.components(separatedBy: " [")[0])
             }
         }, sync: {})
         let opened2 = p1Open(d2, parameters: targetCreds, owner: false, readOnly: false)
         setPostboxLogger({ _ in }, sync: {})
-        results.append(opened2 == nil && swapped2 && sawSetupFailed2)
+        results.append([opened2 != nil, swapped2, sawSetupFailed2] as [Any])
 
         // 3. freshProbe == .unreadable on owner -> recreates DB (line 665)
         let d3 = root + "/fresh-unreadable-owner"
         var swapped3 = false
-        var sawSetupFailed3 = false
+        var sawSetupFailed3: [String] = []
         setPostboxLogger({ line in
             if line == "Empty database, setting the encryption key" && !swapped3 {
                 swapped3 = true
                 let _ = try? files.removeItem(atPath: d3 + "/db_sqlite")
                 try! files.copyItem(atPath: stagedWrong + "/db_sqlite", toPath: d3 + "/db_sqlite")
-            } else if line == "Encryption setup failed" {
-                sawSetupFailed3 = true
+            } else if line.hasPrefix("Encryption setup") {
+                sawSetupFailed3.append(line.components(separatedBy: " [")[0])
             }
         }, sync: {})
         let opened3 = p1Open(d3, parameters: targetCreds, owner: true, readOnly: false)
         setPostboxLogger({ _ in }, sync: {})
         let ok3 = opened3 != nil
         opened3?.internalClose()
-        results.append(ok3 && swapped3 && sawSetupFailed3)
+        results.append([ok3, swapped3, sawSetupFailed3] as [Any])
     }
     return results
 }
@@ -623,7 +623,7 @@ private func p1OpenTryStepFailures(_ root: String) -> [Any] {
         let p1 = d1 + "/db_sqlite"
         p1SeedPlain(p1, wal: false)
         var corrupted = false
-        var sawTryStepCorrupt = false
+        var sawTryStepCorrupt: [String] = []
         setPostboxLogger({ line in
             if line == "probeEncryption prepare done" && !corrupted {
                 corrupted = true
@@ -633,13 +633,13 @@ private func p1OpenTryStepFailures(_ root: String) -> [Any] {
                 data[100] = 0x00
                 try! data.write(to: URL(fileURLWithPath: p1))
             }
-            if line.hasPrefix("probeEncryption: tryStep result is 11") {
-                sawTryStepCorrupt = true
+            if line.hasPrefix("probeEncryption: tryStep result") || line.hasPrefix("probeEncryption: database locked") {
+                sawTryStepCorrupt.append(line.components(separatedBy: " [")[0])
             }
         }, sync: {})
         let opened1 = p1Open(d1, parameters: nil, owner: false, readOnly: true)
         setPostboxLogger({ _ in }, sync: {})
-        results.append(opened1 == nil && corrupted && sawTryStepCorrupt)
+        results.append([opened1 != nil, corrupted, sawTryStepCorrupt] as [Any])
 
         // 2. tryStep transient failure (SQLITE_BUSY -> lines 866-868)
         let d2 = root + "/trystep-busy"
@@ -647,15 +647,15 @@ private func p1OpenTryStepFailures(_ root: String) -> [Any] {
         let p2 = d2 + "/db_sqlite"
         p1SeedPlain(p2, wal: false)
         var blocker2: Database?
-        var sawTryStepBusy = false
+        var sawTryStepBusy: [String] = []
         setPostboxLogger({ line in
             if line == "probeEncryption prepare done" && blocker2 == nil {
                 let db = Database(p2, readOnly: false)!
                 precondition(db.execute("BEGIN EXCLUSIVE"))
                 blocker2 = db
             }
-            if line.hasPrefix("probeEncryption: tryStep result is 5") {
-                sawTryStepBusy = true
+            if line.hasPrefix("probeEncryption: tryStep result") || line.hasPrefix("probeEncryption: database locked") {
+                sawTryStepBusy.append(line.components(separatedBy: " [")[0])
             }
         }, sync: {})
         let opened2 = p1Open(d2, parameters: nil, owner: false, readOnly: true)
@@ -663,7 +663,7 @@ private func p1OpenTryStepFailures(_ root: String) -> [Any] {
         if let b = blocker2 {
             _ = SqliteValueBox.closeConnection(b)
         }
-        results.append(opened2 == nil && sawTryStepBusy)
+        results.append([opened2 != nil, blocker2 != nil, sawTryStepBusy] as [Any])
     }
     return results
 }
@@ -671,7 +671,6 @@ private func p1OpenTryStepFailures(_ root: String) -> [Any] {
 private func p1AutoExtEdge(_ root: String) -> [Any] {
     var results: [Any] = []
     p1StorageQueue.sync {
-        // 1. getDatabaseSize when pageSize == nil (line 1823)
         let d1 = root + "/nil-pagesize"
         try! FileManager.default.createDirectory(atPath: d1, withIntermediateDirectories: true)
         p1SeedPlain(d1 + "/db_sqlite", wal: true)
@@ -686,16 +685,15 @@ private func p1AutoExtEdge(_ root: String) -> [Any] {
         }
         results.append(dbSize)
 
-        // 2. reencryptOwnedDatabase when closeConnection fails (lines 2639-2640)
         let d2 = root + "/close-fail-reencrypt"
         try! FileManager.default.createDirectory(atPath: d2, withIntermediateDirectories: true)
         p1SeedPlain(d2 + "/db_sqlite", wal: true)
-        var sawCloseSkip = false
+        var closeSkipMessage: String?
         let creds = p1Credentials(55)
         let reopenedOk: Bool = p1WithAutoExtension(mode: "leak-stmt-on-open", suffix: "/close-fail-reencrypt/db_sqlite") {
             setPostboxLogger({ line in
                 if line == "Reencryption skipped: the connection could not be closed" {
-                    sawCloseSkip = true
+                    closeSkipMessage = line
                     if let stmt = p1HookState.leakedStmt {
                         sqlite3_finalize(stmt)
                         p1HookState.leakedStmt = nil
@@ -708,13 +706,13 @@ private func p1AutoExtEdge(_ root: String) -> [Any] {
             store?.internalClose()
             return ok
         }
-        results.append(reopenedOk && sawCloseSkip)
+        results.append(contentsOf: [reopenedOk, closeSkipMessage as Any])
     }
     return results
 }
 
 private func p1SlowProbeWarning(_ root: String) -> [Any] {
-    var sawSlow = false
+    var slowWarnings: [String] = []
     var openedOk = false
     p1StorageQueue.sync {
         let d = root + "/slow-probe"
@@ -724,8 +722,8 @@ private func p1SlowProbeWarning(_ root: String) -> [Any] {
         openedOk = p1WithAutoExtension(mode: "slow-probe", suffix: "/slow-probe/db_sqlite") {
             p1HookState.slowSemaphore = sem
             setPostboxLogger({ line in
-                if line.hasPrefix("probeEncryption: still waiting after 15 s") {
-                    sawSlow = true
+                if line.hasPrefix("probeEncryption: still waiting") {
+                    slowWarnings.append(line.components(separatedBy: " [")[0])
                     sem.signal()
                 }
             }, sync: {})
@@ -736,7 +734,7 @@ private func p1SlowProbeWarning(_ root: String) -> [Any] {
             return ok
         }
     }
-    return [openedOk, sawSlow]
+    return [openedOk, slowWarnings]
 }
 
 private func p1ReencryptProbes(_ root: String) -> [Any] {

@@ -23,6 +23,45 @@ fn expect(rows: &mut Vec<Value>, id: &str, op: Value, reads: Value) {
     push(rows, id, op, reads, json!([]));
 }
 
+fn check_migration(rows: Vec<Value>) {
+    export_rows(&rows);
+    let want = expected(&rows);
+    let replay = |first: &str, second: &str| {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("db")).unwrap();
+        let mut start = 0;
+        for (index, batch) in rows
+            .split_inclusive(|row| row["op"][0] == "restart")
+            .enumerate()
+        {
+            let exe = if index % 2 == 0 { first } else { second };
+            let mut replies = run_batch(exe, root.path(), batch);
+            for (row, reply) in batch.iter().zip(&mut replies) {
+                if row["op"][2] == "run" {
+                    let counts = &mut reply["reads"][1];
+                    let [already_encrypted, unchanged] = counts.as_array().unwrap().as_slice()
+                    else {
+                        panic!("invalid migration counts: {counts}");
+                    };
+                    *counts =
+                        json!(already_encrypted.as_u64().unwrap() + unchanged.as_u64().unwrap());
+                }
+            }
+            let end = start + batch.len();
+            compare(&want[start..end], &replies).unwrap_or_else(|e| panic!("{exe}: {e}"));
+            start = end;
+        }
+    };
+    let paths = backend_paths();
+    for exe in &paths {
+        replay(exe, exe);
+    }
+    if let [swift, candidate] = paths.as_slice() {
+        replay(swift, candidate);
+        replay(candidate, swift);
+    }
+}
+
 #[test]
 fn encrypted_file_round_trip_reopens_exports_and_replaces_atomically() {
     let payload = fixture_payload(97, 7);
@@ -137,7 +176,7 @@ fn media_migration_updates_links_and_representations_without_rewriting_on_retry(
                 observed(format, &secondary),
                 observed(format, &thumbnail)
             ],
-            true
+            [0, 0]
         ])
     };
     let mut rows = vec![];
@@ -152,7 +191,7 @@ fn media_migration_updates_links_and_representations_without_rewriting_on_retry(
             encode_hex(&secondary),
             encode_hex(&thumbnail)
         ]),
-        json!([true, true, true]),
+        json!(["first.jpg", "cache/first:thumb", [0, 0]]),
     );
     expect(
         &mut rows,
@@ -191,7 +230,7 @@ fn media_migration_updates_links_and_representations_without_rewriting_on_retry(
         json!(["encryption", "migration", "read"]),
         snapshot("encrypted"),
     );
-    check(rows);
+    check_migration(rows);
 }
 
 #[test]
@@ -236,7 +275,7 @@ fn media_migration_defers_a_replacement_and_retries_the_new_contents() {
         json!(["encryption", "migration", "read-busy"]),
         observed("encrypted", replacement),
     );
-    check(rows);
+    check_migration(rows);
 }
 
 #[test]
@@ -291,5 +330,5 @@ fn media_migration_defers_recent_partial_then_preserves_distant_ranges() {
         json!(["encryption", "migration", "read-partial", ranges]),
         json!(["encrypted", size, size + 64, contents]),
     );
-    check(rows);
+    check_migration(rows);
 }

@@ -1,0 +1,3 @@
+test,case,step,mutation,result
+api_values.chat_state_codable_preserves_repeated_message_ids_and_absence,REV-chat-state,1,changed reads.3,rejected
+api_values.chat_state_codable_preserves_repeated_message_ids_and_absence,REV-chat-state,2,changed reads.3,rejected

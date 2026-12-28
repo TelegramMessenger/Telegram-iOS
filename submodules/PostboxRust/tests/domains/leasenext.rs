@@ -25,7 +25,21 @@ fn lease_owner_drop_preserves_files_after_both_release_deadlines() {
         json!([true, true, payload, payload, payload, payload]),
         json!([]),
     );
-    check(rows);
+    export_rows(&rows);
+    let want = expected(&rows);
+    for exe in backend_paths() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("db")).unwrap();
+        let mut replies = run_batch(&exe, root.path(), &rows);
+        let paths = &mut replies[0]["reads"][1];
+        let [first, second] = paths.as_array().unwrap().as_slice() else {
+            panic!("invalid lease paths: {paths}");
+        };
+        assert_eq!(first.as_array().unwrap().last().unwrap(), "first.bin");
+        assert_eq!(second.as_array().unwrap().last().unwrap(), "second.bin");
+        *paths = json!(first != second);
+        compare(&want, &replies).unwrap_or_else(|e| panic!("{exe}: {e}"));
+    }
 }
 
 fn lease_interleaving(mode: &str, expected: Value) {

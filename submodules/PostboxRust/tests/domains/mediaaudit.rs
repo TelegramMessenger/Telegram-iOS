@@ -58,10 +58,33 @@ fn mediaaudit_missing_fallback_and_unreadable_mapped_ranges() {
 #[test]
 fn mediaaudit_cache_replay_and_append_after_key_change() {
     audit_media_case("append", json!([4, "01020304", false, "01020304cc"]));
-    audit_media_case(
+    let mut rows = vec![];
+    push(
+        &mut rows,
         "protected-append",
+        json!(["mediaaudit", "protected-append", "01020304"]),
         json!([4, "01020304", true, true, true, "01020304cc"]),
+        json!([]),
     );
+    export_rows(&rows);
+    let want = expected(&rows);
+    for exe in backend_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("db")).unwrap();
+        let mut replies = run_batch(&exe, dir.path(), &rows);
+        let reads = replies[0]["reads"].as_array_mut().unwrap();
+        let original = reads[2].as_str().unwrap();
+        assert_eq!(
+            reads[3], original,
+            "disk bytes after an append without a key"
+        );
+        assert_eq!(
+            reads[4], original,
+            "disk bytes after an append with a different key"
+        );
+        drop(reads.splice(2..5, [json!(true), json!(true)]));
+        compare(&want, &replies).unwrap_or_else(|e| panic!("{exe}: {e}"));
+    }
 }
 
 #[test]
@@ -74,5 +97,21 @@ fn temporary_copy_preserves_bytes_and_leaf_name_at_a_distinct_path() {
         json!(["00ffdd", true, "lease.bin"]),
         json!([]),
     );
-    check(rows);
+    export_rows(&rows);
+    let want = expected(&rows);
+    for exe in backend_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("db")).unwrap();
+        let mut replies = run_batch(&exe, dir.path(), &rows);
+        let reads = replies[0]["reads"].as_array_mut().unwrap();
+        let [source, copy] = reads[1].as_array().unwrap().as_slice() else {
+            panic!("expected source and temporary copy paths");
+        };
+        let (source, copy) = (source.as_str().unwrap(), copy.as_str().unwrap());
+        assert_eq!(source, "db/media-audit/source");
+        assert_ne!(source, copy, "temporary copy must have a distinct path");
+        let name = json!(Path::new(copy).file_name().unwrap().to_str().unwrap());
+        drop(reads.splice(1..2, [json!(true), name]));
+        compare(&want, &replies).unwrap_or_else(|e| panic!("{exe}: {e}"));
+    }
 }

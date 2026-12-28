@@ -279,25 +279,27 @@ private func p3FmtReadFileData(_ path: String) -> Data {
     return (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()
 }
 
-private func p3FmtWalChecksum(_ bytes: [UInt8], bigEndianWords: Bool) -> (UInt32, UInt32) {
-    var s0: UInt32 = 0
-    var s1: UInt32 = 0
-    var i = 0
-    while i + 8 <= bytes.count {
-        let w0: UInt32
-        let w1: UInt32
-        if bigEndianWords {
-            w0 = (UInt32(bytes[i]) << 24) | (UInt32(bytes[i + 1]) << 16) | (UInt32(bytes[i + 2]) << 8) | UInt32(bytes[i + 3])
-            w1 = (UInt32(bytes[i + 4]) << 24) | (UInt32(bytes[i + 5]) << 16) | (UInt32(bytes[i + 6]) << 8) | UInt32(bytes[i + 7])
-        } else {
-            w0 = UInt32(bytes[i]) | (UInt32(bytes[i + 1]) << 8) | (UInt32(bytes[i + 2]) << 16) | (UInt32(bytes[i + 3]) << 24)
-            w1 = UInt32(bytes[i + 4]) | (UInt32(bytes[i + 5]) << 8) | (UInt32(bytes[i + 6]) << 16) | (UInt32(bytes[i + 7]) << 24)
-        }
-        s0 = s0 &+ w0 &+ s1
-        s1 = s1 &+ w1 &+ s0
-        i += 8
+private func p3FmtKeyState(_ state: ValueBoxDatabaseKeyState) -> [Any] {
+    switch state {
+    case .missing: return ["missing"]
+    case .plaintext: return ["plaintext"]
+    case .current: return ["current"]
+    case .previous: return ["previous"]
+    case .unreadable: return ["unreadable"]
+    case let .unavailable(code): return ["unavailable", code]
     }
-    return (s0, s1)
+}
+
+private func p3FmtMigrationResult(_ result: ValueBoxDatabaseMigrationResult) -> [Any] {
+    switch result {
+    case .missing: return ["missing"]
+    case .alreadyCurrent: return ["alreadyCurrent"]
+    case .plaintextKept: return ["plaintextKept"]
+    case let .migrated(from): return ["migrated", p3FmtKeyState(from)]
+    case .unreadable: return ["unreadable"]
+    case let .unavailable(code): return ["unavailable", code]
+    case let .failed(from, reason): return ["failed", p3FmtKeyState(from), reason]
+    }
 }
 
 func phase3StorageFormatProbe(_ op: [Any]) -> [Any] {
@@ -472,14 +474,16 @@ func phase3StorageFormatProbe(_ op: [Any]) -> [Any] {
         let swiftDictData = try! AdaptedPostboxEncoder().encode(dictModel)
         let decodedDict = try! AdaptedPostboxDecoder().decode(P3FmtCodableDict.self, from: bytes(rustDictHex))
 
+        func inner(_ value: P3FmtCodableInner) -> [Any] { [value.code, value.label] }
+        func fields(_ value: P3FmtCodableModel) -> [Any] {
+            [value.i32, value.i64, value.flag, value.dbl, value.str, hex(value.data),
+             value.i32s, value.i64s, value.strs, value.blobs.map(hex),
+             inner(value.nested), value.items.map(inner), value.emptyArr]
+        }
         return [
-            hex(swiftModelData),
-            decodedModel == model,
-            jsonDecoded == model,
-            hex(swiftNilData),
-            decodedNil == explicitNil,
-            hex(swiftDictData),
-            decodedDict == dictModel
+            hex(swiftModelData), fields(decodedModel), fields(jsonDecoded), hex(swiftNilData),
+            [decodedNil.present, decodedNil.absent.map { $0 as Any } ?? NSNull()] as [Any],
+            hex(swiftDictData), decodedDict.map.map { [inner($0.key), inner($0.value)] }
         ]
 
     case "vbkey_endianness_and_ops":
@@ -776,14 +780,8 @@ func phase3StorageFormatProbe(_ op: [Any]) -> [Any] {
         let dir = p3FmtTempDir("sqlite-wal")
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let q = Queue(name: "p3fmt.wal")
-        var dbHeader100 = ""
-        var walHeaderPrefix16 = ""
-        var walChecksumValid = false
-        var walMagicHex = ""
-        var walFramePageNum: Int = 0
-        var walFrameDbSize: Int = 0
-        var walFrameSaltMatch = false
-        var walHasFrames = false
+        var dbHeader = Data()
+        var walPrefix = Data()
         q.sync {
             let vb = SqliteValueBox(basePath: dir, queue: q, isTemporary: false, isReadOnly: false, useCaches: false, removeDatabaseOnError: true, encryptionParameters: nil, upgradeProgress: { _ in })!
             let table = ValueBoxTable(id: 35, keyType: .binary, compactValuesOnCreation: false)
@@ -791,44 +789,18 @@ func phase3StorageFormatProbe(_ op: [Any]) -> [Any] {
             vb.set(table, key: ValueBoxKey("k1"), value: MemoryBuffer(data: Data("PLAIN_PAYLOAD_12345".utf8)))
             vb.commit()
 
-            let walData = p3FmtReadFileData(dir + "/db_sqlite-wal")
-            if walData.count >= 32 + 24 {
-                walHasFrames = true
-                let walBytes = [UInt8](walData)
-                walMagicHex = hex(Data(walBytes[0 ..< 4]))
-                walHeaderPrefix16 = hex(Data(walBytes[0 ..< 16]))
-                let bigEndian = (walBytes[3] == 0x83)
-                let (s0, s1) = p3FmtWalChecksum(Array(walBytes[0 ..< 24]), bigEndianWords: bigEndian)
-                let storedS0 = (UInt32(walBytes[24]) << 24) | (UInt32(walBytes[25]) << 16) | (UInt32(walBytes[26]) << 8) | UInt32(walBytes[27])
-                let storedS1 = (UInt32(walBytes[28]) << 24) | (UInt32(walBytes[29]) << 16) | (UInt32(walBytes[30]) << 8) | UInt32(walBytes[31])
-                walChecksumValid = (s0 == storedS0 && s1 == storedS1)
-                walFramePageNum = Int((UInt32(walBytes[32]) << 24) | (UInt32(walBytes[33]) << 16) | (UInt32(walBytes[34]) << 8) | UInt32(walBytes[35]))
-                walFrameDbSize = Int((UInt32(walBytes[36]) << 24) | (UInt32(walBytes[37]) << 16) | (UInt32(walBytes[38]) << 8) | UInt32(walBytes[39]))
-                walFrameSaltMatch = (Array(walBytes[16 ..< 24]) == Array(walBytes[40 ..< 48]))
-            }
+            walPrefix = p3FmtReadFileData(dir + "/db_sqlite-wal").prefix(56)
             vb.checkpoint()
-            let dbData = p3FmtReadFileData(dir + "/db_sqlite")
-            dbHeader100 = hex(dbData.prefix(100))
+            dbHeader = p3FmtReadFileData(dir + "/db_sqlite").prefix(100)
             vb.internalClose()
         }
-        return [
-            String(dbHeader100.prefix(48)),
-            String(dbHeader100.dropFirst(120).prefix(8)),
-            walHasFrames,
-            walMagicHex,
-            walHeaderPrefix16,
-            walChecksumValid,
-            walFramePageNum >= 1,
-            walFrameDbSize >= 0,
-            walFrameSaltMatch
-        ]
+        return [hex(dbHeader), hex(walPrefix)]
 
     case "sqlite_encrypted_header_and_ciphertext":
         let dir = p3FmtTempDir("sqlite-enc")
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let params = p3FmtEncParams(0x41)
         let marker = Data("POSTBOX_SECRET_MARKER_9876543210".utf8)
-        let ddlMarker = Data("CREATE TABLE".utf8)
         let q = Queue(name: "p3fmt.enc")
         q.sync {
             let vb = SqliteValueBox(basePath: dir, queue: q, isTemporary: false, isReadOnly: false, useCaches: false, removeDatabaseOnError: true, encryptionParameters: params, upgradeProgress: { _ in })!
@@ -840,22 +812,11 @@ func phase3StorageFormatProbe(_ op: [Any]) -> [Any] {
             vb.internalClose()
         }
         let rawDb = p3FmtReadFileData(dir + "/db_sqlite")
-        let headerPrefix24 = hex(rawDb.prefix(24))
-        let hasPlaintextMarker = rawDb.range(of: marker) != nil
-        let hasDdlMarker = rawDb.range(of: ddlMarker) != nil
-        let pageAligned = (rawDb.count >= 4096 && rawDb.count % 4096 == 0)
         let wrongParams = p3FmtEncParams(0x99)
         let wrongProbe = SqliteValueBox.probeDatabaseKeyCodes(basePath: dir, encryptionParameters: wrongParams)
         let rightProbe = SqliteValueBox.probeDatabaseKeyCodes(basePath: dir, encryptionParameters: params)
-        return [
-            headerPrefix24,
-            pageAligned,
-            hasPlaintextMarker,
-            hasDdlMarker,
-            Int(wrongProbe.currentKeyCode ?? -1),
-            Int(rightProbe.currentKeyCode ?? -1),
-            rightProbe.state == .current
-        ]
+        return [hex(rawDb), wrongProbe.currentKeyCode.map { $0 as Any } ?? NSNull(),
+                rightProbe.currentKeyCode.map { $0 as Any } ?? NSNull(), p3FmtKeyState(rightProbe.state)]
 
     case "sqlite_reencryption_transition":
         let dir = p3FmtTempDir("sqlite-reenc")
@@ -876,33 +837,33 @@ func phase3StorageFormatProbe(_ op: [Any]) -> [Any] {
         }
         let plainPage1 = p3FmtReadFileData(dbPath).prefix(4096)
 
-        var sawExportDirAtExported = false
-        var sawExportFileAtVerified = false
+        var exportDirAtExported: Bool?
+        var exportFileAtVerified: Bool?
         SqliteValueBox.setReencryptionStepObserver(databasePath: dbPath) { step in
             if step == .exported {
-                sawExportDirAtExported = FileManager.default.fileExists(atPath: reencDir)
+                exportDirAtExported = FileManager.default.fileExists(atPath: reencDir)
             } else if step == .verified {
-                sawExportFileAtVerified = FileManager.default.fileExists(atPath: reencDir + "/db_sqlite")
+                exportFileAtVerified = FileManager.default.fileExists(atPath: reencDir + "/db_sqlite")
             }
             return true
         }
         let key1 = p3FmtEncParams(0x11)
         let mig1 = SqliteValueBox.migrateDatabaseEncryption(basePath: dir, encryptionParameters: key1)
         SqliteValueBox.setReencryptionStepObserver(databasePath: dbPath, nil)
-        let reencDirCleanedAfter1 = !FileManager.default.fileExists(atPath: reencDir)
+        let exportDirAfterFirst = FileManager.default.fileExists(atPath: reencDir)
         let enc1Page1 = p3FmtReadFileData(dbPath).prefix(4096)
 
         let key2 = p3FmtEncParams(0x22, previous: 0x11)
-        var sawExportDirRotate = false
+        var exportDirDuringRotation: Bool?
         SqliteValueBox.setReencryptionStepObserver(databasePath: dbPath) { step in
             if step == .exported {
-                sawExportDirRotate = FileManager.default.fileExists(atPath: reencDir)
+                exportDirDuringRotation = FileManager.default.fileExists(atPath: reencDir)
             }
             return true
         }
         let mig2 = SqliteValueBox.migrateDatabaseEncryption(basePath: dir, encryptionParameters: key2)
         SqliteValueBox.setReencryptionStepObserver(databasePath: dbPath, nil)
-        let reencDirCleanedAfter2 = !FileManager.default.fileExists(atPath: reencDir)
+        let exportDirAfterRotation = FileManager.default.fileExists(atPath: reencDir)
         let enc2Page1 = p3FmtReadFileData(dbPath).prefix(4096)
 
         let oldKeyProbe = SqliteValueBox.probeDatabaseKeyCodes(basePath: dir, encryptionParameters: key1)
@@ -916,23 +877,13 @@ func phase3StorageFormatProbe(_ op: [Any]) -> [Any] {
             vb.internalClose()
         }
 
-        let plainBodyDiffersEnc1 = Data(plainPage1.dropFirst(32)) != Data(enc1Page1.dropFirst(32))
-        let enc1BodyDiffersEnc2 = Data(enc1Page1.dropFirst(32)) != Data(enc2Page1.dropFirst(32))
-        let enc2HeaderMagicHex = hex(enc2Page1.prefix(18))
-
         return [
-            mig1 == .migrated(from: .plaintext),
-            mig2 == .migrated(from: .previous),
-            sawExportDirAtExported,
-            sawExportFileAtVerified,
-            reencDirCleanedAfter1,
-            sawExportDirRotate,
-            reencDirCleanedAfter2,
-            plainBodyDiffersEnc1,
-            enc1BodyDiffersEnc2,
-            enc2HeaderMagicHex,
-            Int(oldKeyProbe.currentKeyCode ?? -1),
-            reopenedHex
+            p3FmtMigrationResult(mig1), p3FmtMigrationResult(mig2),
+            exportDirAtExported.map { $0 as Any } ?? NSNull(),
+            exportFileAtVerified.map { $0 as Any } ?? NSNull(), exportDirAfterFirst,
+            exportDirDuringRotation.map { $0 as Any } ?? NSNull(), exportDirAfterRotation,
+            hex(plainPage1), hex(enc1Page1), hex(enc2Page1),
+            oldKeyProbe.currentKeyCode.map { $0 as Any } ?? NSNull(), reopenedHex
         ]
 
     case "mediabox_cipher_interop":
@@ -946,9 +897,9 @@ func phase3StorageFormatProbe(_ op: [Any]) -> [Any] {
 
         let keyObj = MediaBoxEncryptionKey(id: keyId, key: masterKey)!
         let cipher = MediaBoxFileCipher(key: keyObj)
-        let ks = cipher.keystream(header: [UInt8](rustHeader))!
+        let ks = cipher.keystream(header: [UInt8](rustHeader))
         var swiftCiphertext = plaintext
-        precondition(ks.apply(&swiftCiphertext, at: 0))
+        let applied = ks?.apply(&swiftCiphertext, at: 0)
 
         let dir = p3FmtTempDir("mb-cipher")
         defer { try? FileManager.default.removeItem(atPath: dir) }
@@ -964,15 +915,11 @@ func phase3StorageFormatProbe(_ op: [Any]) -> [Any] {
         let sliceDecrypted = reader.readData(offset: sliceOffset, count: sliceLen)
 
         let livePath = dir + "/swift-live.enc"
-        precondition(enc.writeEncrypted(data: plaintext, to: livePath, cipher: cipher, atomic: true))
+        let wrote = enc.writeEncrypted(data: plaintext, to: livePath, cipher: cipher, atomic: true)
         let liveRaw = p3FmtReadFileData(livePath)
-        let livePrefix16 = hex(liveRaw.prefix(16))
-        let liveIvBitClear = (liveRaw.count >= 64) && ((liveRaw[24] & 0x80) == 0)
-        let liveSizeOk = (liveRaw.count == 64 + plaintext.count)
         guard case let .reader(liveReader) = enc.openReader(path: livePath) else {
             fatalError("openReader failed on live Swift file")
         }
-        let liveRoundtripOk = (liveReader.readAll() == plaintext)
 
         return [
             hex(swiftCiphertext),
@@ -980,10 +927,11 @@ func phase3StorageFormatProbe(_ op: [Any]) -> [Any] {
             Int(reader.contentSize),
             hex(fullDecrypted),
             hex(sliceDecrypted),
-            livePrefix16,
-            liveIvBitClear,
-            liveSizeOk,
-            liveRoundtripOk
+            hex(liveRaw.prefix(64)),
+            liveRaw.count,
+            liveReader.readAll().map { hex($0) as Any } ?? NSNull(),
+            applied.map { $0 as Any } ?? NSNull(),
+            wrote
         ]
 
     case "mediabox_cipher_tamper_and_markers":
@@ -1000,37 +948,34 @@ func phase3StorageFormatProbe(_ op: [Any]) -> [Any] {
         defer { try? FileManager.default.removeItem(atPath: dir) }
 
         let headerTamperOffsets = [0, 8, 9, 10, 12, 16, 24, 32, 63]
-        var headerTamperRejected: [Bool] = []
+        var headerTamper: [[Any]] = []
         for idx in headerTamperOffsets {
             var copy = rustEncryptedFile
             copy[idx] ^= 0x01
             let p = dir + "/t-\(idx).enc"
             try! copy.write(to: URL(fileURLWithPath: p))
-            let ksNil = (cipher.keystream(header: [UInt8](copy.prefix(64))) == nil)
-            let unavailable: Bool
+            let keystreamPresent = cipher.keystream(header: [UInt8](copy.prefix(64))) != nil
+            let reader: [Any]
             switch enc.openReader(path: p) {
-            case .unavailable: unavailable = true
-            case .reader(let r): unavailable = !r.isEncrypted
-            case .missing: unavailable = false
+            case .unavailable: reader = ["unavailable"]
+            case let .reader(r): reader = ["reader", r.isEncrypted]
+            case .missing: reader = ["missing"]
             }
-            headerTamperRejected.append(ksNil && unavailable)
+            headerTamper.append([keystreamPresent, reader])
         }
 
         var payloadTampered = rustEncryptedFile
         payloadTampered[64] ^= 0x01
         let ptPath = dir + "/t-payload.enc"
         try! payloadTampered.write(to: URL(fileURLWithPath: ptPath))
-        let payloadDeltaXor: Int
+        var payloadBytes: [Any] = [NSNull(), NSNull()]
         if case let .reader(origR) = enc.openReader(path: {
             let p = dir + "/orig.enc"
             try! rustEncryptedFile.write(to: URL(fileURLWithPath: p))
             return p
-        }()), case let .reader(tampR) = enc.openReader(path: ptPath),
-           let origPlain = origR.readAll(), let tampPlain = tampR.readAll(),
-           !origPlain.isEmpty, !tampPlain.isEmpty {
-            payloadDeltaXor = Int(origPlain[0] ^ tampPlain[0])
-        } else {
-            payloadDeltaXor = -1
+        }()), case let .reader(tampR) = enc.openReader(path: ptPath) {
+            payloadBytes = [origR.readAll().flatMap { $0.first }.map { $0 as Any } ?? NSNull(),
+                            tampR.readAll().flatMap { $0.first }.map { $0 as Any } ?? NSNull()]
         }
 
         let migMarker = cipher.migrationMarker(watermark: watermark)
@@ -1043,16 +988,13 @@ func phase3StorageFormatProbe(_ op: [Any]) -> [Any] {
         unrTamperedMac[24] ^= 0x80
 
         return [
-            headerTamperRejected,
-            payloadDeltaXor,
-            hex(migMarker),
-            hex(unrMarker),
-            cipher.migrationWatermark(marker: migMarker) == watermark,
-            cipher.migrationWatermark(marker: migTamperedHdr) == nil,
-            cipher.migrationWatermark(marker: migTamperedMac) == nil,
-            cipher.unreadableScanWatermark(marker: unrMarker) == watermark,
-            cipher.unreadableScanWatermark(marker: unrTamperedMac) == nil,
-            cipher.migrationWatermark(marker: unrMarker) == nil
+            headerTamper, payloadBytes, hex(migMarker), hex(unrMarker),
+            cipher.migrationWatermark(marker: migMarker).map { $0 as Any } ?? NSNull(),
+            cipher.migrationWatermark(marker: migTamperedHdr).map { $0 as Any } ?? NSNull(),
+            cipher.migrationWatermark(marker: migTamperedMac).map { $0 as Any } ?? NSNull(),
+            cipher.unreadableScanWatermark(marker: unrMarker).map { $0 as Any } ?? NSNull(),
+            cipher.unreadableScanWatermark(marker: unrTamperedMac).map { $0 as Any } ?? NSNull(),
+            cipher.migrationWatermark(marker: unrMarker).map { $0 as Any } ?? NSNull()
         ]
 
     case "mediabox_filemap_formats":

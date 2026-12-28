@@ -1,5 +1,4 @@
 import Foundation
-import CommonCrypto
 @testable import Postbox
 import SwiftSignalKit
 
@@ -74,6 +73,25 @@ private func p2aKey(_ id: UInt32, _ seed: UInt8) -> MediaBoxEncryptionKey {
 
 private let p2aMigKey = MediaBoxEncryptionKey(id: 5, key: Data((0 ..< 32).map { UInt8($0 * 3 + 1) }))!
 
+private func p2aValue<T>(_ value: T?) -> Any {
+    return value.map { $0 as Any } ?? NSNull()
+}
+
+private func p2aBytes(_ data: Data?) -> Any {
+    return p2aValue(data.map(hex))
+}
+
+private func p2aFileBytes(_ path: String) -> Any {
+    return p2aBytes(FileManager.default.contents(atPath: path))
+}
+
+private func p2aWaitOutcome(_ result: DispatchTimeoutResult) -> String {
+    switch result {
+    case .success: return "success"
+    case .timedOut: return "timedOut"
+    }
+}
+
 private func p2aHasHeader(_ path: String) -> Bool {
     guard let data = FileManager.default.contents(atPath: path), data.count >= 8 else { return false }
     return data.prefix(8) == Data("TGMBENC1".utf8)
@@ -122,26 +140,6 @@ private func p2aRangeRead(_ mediaBox: MediaBox, _ id: MediaResourceId, _ range: 
     })
     _ = semaphore.wait(timeout: .now() + 5.0)
     disposable.dispose()
-    return result
-}
-
-private func p2aReferenceKeystreamXor(key: [UInt8], iv: [UInt8], data: Data, offset: Int64) -> Data {
-    var result = data
-    let firstBlock = offset / 16
-    let lastBlock = (offset + Int64(data.count) + 15) / 16
-    var stream = [UInt8]()
-    for block in firstBlock ..< lastBlock {
-        let counter = MediaBoxFileKeystream.counter(iv: iv, blockIndex: block)
-        var output = [UInt8](repeating: 0, count: 16 + kCCBlockSizeAES128)
-        var moved = 0
-        let status = CCCrypt(CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionECBMode), key, key.count, nil, counter, 16, &output, output.count, &moved)
-        precondition(status == CCCryptorStatus(kCCSuccess))
-        stream.append(contentsOf: output[0 ..< 16])
-    }
-    let skip = Int(offset - firstBlock * 16)
-    for i in 0 ..< result.count {
-        result[i] ^= stream[skip + i]
-    }
     return result
 }
 
@@ -227,6 +225,24 @@ private final class P2AContextHarness {
     }
 }
 
+private func aearlyBytes(_ data: Data?) -> Any {
+    return p2aValue(data?.base64EncodedString())
+}
+
+private func aearlyHeader(_ path: String) -> Any {
+    return p2aBytes(FileManager.default.contents(atPath: path)?.prefix(8))
+}
+
+private func aearlyRange(_ read: (Data, Bool)?) -> Any {
+    return p2aValue(read.map { [aearlyBytes($0.0), $0.1] as [Any] })
+}
+
+private func aearlyRelative(_ path: String, to root: String) -> String {
+    if path == root { return "." }
+    let prefix = root + "/"
+    return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
+}
+
 private func p2aV2MovedTempFile() -> [Any] {
     let root = p2aTempDir("v2temp")
     p2aInitTempBox(root)
@@ -236,8 +252,7 @@ private func p2aV2MovedTempFile() -> [Any] {
     let tempFile = TempBox.shared.tempFile(fileName: "download.bin")
     precondition(FileManager.default.createFile(atPath: tempFile.path, contents: payload))
     let outcome = harness.fetch(range: 0 ..< 20, results: [.moveTempFile(file: tempFile)], completeSignal: true)
-    let matched = (try? Data(contentsOf: URL(fileURLWithPath: harness.fullPath))) == payload
-    return [outcome, matched]
+    return [outcome, p2aFileBytes(harness.fullPath)]
 }
 
 private func p2aV2MovedRangeStatusLocal() -> [Any] {
@@ -378,19 +393,19 @@ private func p2aStaleSweepYieldsBetweenBatches() -> [Any] {
     let blocker = DispatchSemaphore(value: 0)
     mediaBox.dataQueue.justDispatch { blocker.wait() }
     let done = DispatchSemaphore(value: 0)
-    var removed = -1
+    let removed = Atomic(value: -1)
     mediaBox.removeStaleEmptyPartialFiles(olderThan: Int(Date().timeIntervalSince1970) - p2aDay, completion: { count in
-        removed = count
+        _ = removed.swap(count)
         done.signal()
     })
     Thread.sleep(forTimeInterval: 2.0)
-    var remainingWhenOtherWorkRan = -1
+    let remainingWhenOtherWorkRan = Atomic<Int?>(value: nil)
     mediaBox.dataQueue.justDispatch {
-        remainingWhenOtherWorkRan = countRemaining()
+        _ = remainingWhenOtherWorkRan.swap(countRemaining())
     }
     blocker.signal()
-    let finished = done.wait(timeout: .now() + 25.0) == .success
-    return [finished, removed, remainingWhenOtherWorkRan < total, remainingWhenOtherWorkRan > 0, countRemaining()]
+    let finished = p2aWaitOutcome(done.wait(timeout: .now() + 25.0))
+    return [finished, removed.with { $0 }, p2aValue(remainingWhenOtherWorkRan.with { $0 }), countRemaining()]
 }
 
 private func p2aStaleRecentEmptyKept() -> [Any] {
@@ -655,11 +670,11 @@ private func p2aSuspAsyncReprNoPartial() -> [Any] {
     pipe.putNext(.data(Data("late secret".utf8)))
     pipe.putNext(.done)
     env.mediaBox.dataQueue.sync {}
-    let wasDisposed = disposed.wait(timeout: .now() + 5) == .success
+    let disposal = disposed.wait(timeout: .now() + 5)
     let partialExists = FileManager.default.fileExists(atPath: env.cache(env.secret, partial: true).path)
     let completeExists = FileManager.default.fileExists(atPath: env.cache(env.secret).path)
     disp.dispose()
-    return [wasDisposed, partialExists, completeExists]
+    return [p2aWaitOutcome(disposal), partialExists, completeExists]
 }
 
 private func p2aSuspDropsQueuedRepr() -> [Any] {
@@ -815,17 +830,17 @@ private func p2aSuspUnrelatedNoWaitSlow() -> [Any] {
     }
     precondition(started.wait(timeout: .now() + 5) == .success)
     let unrelated = DispatchSemaphore(value: 0)
-    var otherPerformed = false
+    let otherPerformed = Atomic<Bool?>(value: nil)
     DispatchQueue.global().async {
         let lease = access.lease("other")
-        otherPerformed = access.perform(lease) {}
+        _ = otherPerformed.swap(access.perform(lease) {})
         access.suspend(["third"])
         access.resume("third")
         unrelated.signal()
     }
-    let unrelatedDone = unrelated.wait(timeout: .now() + 1) == .success
+    let result = unrelated.wait(timeout: .now() + 1)
     allowFinish.signal()
-    return [unrelatedDone, otherPerformed]
+    return [p2aWaitOutcome(result), p2aValue(otherPerformed.with { $0 })]
 }
 
 private func p2aSuspInsideOwnWriteNoDeadlock() -> [Any] {
@@ -839,9 +854,8 @@ private func p2aSuspInsideOwnWriteNoDeadlock() -> [Any] {
         }
         finished.signal()
     }
-    let done = finished.wait(timeout: .now() + 2) == .success
-    let leaseNil = access.lease("private") == nil
-    return [done, leaseNil]
+    let result = finished.wait(timeout: .now() + 2)
+    return [p2aWaitOutcome(result), p2aValue(access.lease("private").map { _ in "lease" })]
 }
 
 private func p2aSuspCompletedPathNoLink() -> [Any] {
@@ -850,11 +864,11 @@ private func p2aSuspCompletedPathNoLink() -> [Any] {
     env.mediaBox.storeResourceData(env.secret.id, data: Data("private".utf8), synchronous: true)
     env.mediaBox.storeResourceData(env.ordinary.id, data: Data("ordinary".utf8), synchronous: true)
     env.mediaBox.suspendResourceStorage([env.secret.id])
-    let secretPathNil = env.mediaBox.completedResourcePath(id: env.secret.id, pathExtension: "mp4") == nil
+    let secretPath = env.mediaBox.completedResourcePath(id: env.secret.id, pathExtension: "mp4")
     let secretLinkExists = FileManager.default.fileExists(atPath: env.link(env.secret, "mp4").path)
-    let ordinaryPathMatches = env.mediaBox.completedResourcePath(id: env.ordinary.id, pathExtension: "mp4") == env.link(env.ordinary, "mp4").path
-    let ordinaryContent = (try? String(contentsOf: env.link(env.ordinary, "mp4"), encoding: .utf8)) ?? ""
-    return [secretPathNil, secretLinkExists, ordinaryPathMatches, ordinaryContent]
+    let ordinaryPath = env.mediaBox.completedResourcePath(id: env.ordinary.id, pathExtension: "mp4").map { aearlyRelative($0, to: env.dir.path) }
+    let ordinaryContent = try? String(contentsOf: env.link(env.ordinary, "mp4"), encoding: .utf8)
+    return [p2aValue(secretPath), secretLinkExists, p2aValue(ordinaryPath), p2aValue(ordinaryContent)]
 }
 
 private func p2aSuspResourceDataNoLink() -> [Any] {
@@ -954,12 +968,10 @@ private func p2aSuspJournalKeepsOtherInstance() -> [Any] {
     env.mediaBox.dataQueue.async { _ = stalled.wait(timeout: .now() + 10) }
     env.mediaBox.purgeResourceStorage([env.secret.id])
     env.purge([env.ordinary.id], in: other)
-    let text = (try? String(contentsOf: env.journal, encoding: .utf8)) ?? ""
-    let hasSecret = text.contains(env.secret.id.stringRepresentation)
-    let hasOrdinary = text.contains(env.ordinary.id.stringRepresentation)
+    let text = try? String(contentsOf: env.journal, encoding: .utf8)
     stalled.signal()
     env.mediaBox.dataQueue.sync {}
-    return [hasSecret, hasOrdinary]
+    return [p2aValue(text)]
 }
 
 private func p2aSuspDamagedJournalReplaced() -> [Any] {
@@ -1074,20 +1086,20 @@ private func p2aSuspSecondLockCycleJournal() -> [Any] {
     let env = P2ASuspensionEnv("s25")
     defer { env.tearDown() }
     let files = env.seed(env.secret)
-    let inJournal1 = env.journalNames().contains(env.secret.id.stringRepresentation)
+    let journal1 = env.journalNames().sorted()
     env.purge([env.secret.id])
-    let inJournal2 = env.journalNames().contains(env.secret.id.stringRepresentation)
+    let journal2 = env.journalNames().sorted()
     env.mediaBox.trackResourceStorage(env.secret.id)
     env.mediaBox.resumeResourceStorage(env.secret.id)
     env.mediaBox.storeResourceData(env.secret.id, data: Data("again".utf8), synchronous: true)
     _ = env.mediaBox.completedResourcePath(id: env.secret.id, pathExtension: "jpg")
-    let inJournal3 = env.journalNames().contains(env.secret.id.stringRepresentation)
+    let journal3 = env.journalNames().sorted()
     env.simulateCrash()
     env.relaunchAndWait(until: Array(files[0 ..< 2]))
     return [
-        inJournal1,
-        inJournal2,
-        inJournal3,
+        journal1,
+        journal2,
+        journal3,
         FileManager.default.fileExists(atPath: files[0].path),
         FileManager.default.fileExists(atPath: files[1].path)
     ]
@@ -1112,18 +1124,29 @@ private func p2aSuspPurgeNoWaitPostResume() -> [Any] {
     access.resume("private")
     let started = DispatchSemaphore(value: 0)
     let allowFinish = DispatchSemaphore(value: 0)
+    let finished = DispatchSemaphore(value: 0)
+    let events = Atomic<[String]>(value: [])
     DispatchQueue.global().async {
-        access.perform(access.lease("private")) { started.signal(); _ = allowFinish.wait(timeout: .now() + 5) }
+        access.perform(access.lease("private")) {
+            _ = events.modify { $0 + ["writer"] }
+            started.signal()
+            precondition(allowFinish.wait(timeout: .now() + 5) == .success)
+        }
+        _ = events.modify { $0 + ["released"] }
+        finished.signal()
     }
     precondition(started.wait(timeout: .now() + 5) == .success)
     let waited = DispatchSemaphore(value: 0)
     DispatchQueue.global().async {
         access.waitForWriters(generations)
+        _ = events.modify { $0 + ["wait returned"] }
         waited.signal()
     }
-    let finishedWithoutWaiting = waited.wait(timeout: .now() + 1) == .success
+    let result = waited.wait(timeout: .now() + 1)
+    _ = events.modify { $0 + ["release"] }
     allowFinish.signal()
-    return [finishedWithoutWaiting]
+    precondition(finished.wait(timeout: .now() + 5) == .success)
+    return [result == .success, events.swap([])]
 }
 
 private func p2aSuspJournalHiddenInRoot() -> [Any] {
@@ -1131,7 +1154,7 @@ private func p2aSuspJournalHiddenInRoot() -> [Any] {
     defer { env.tearDown() }
     env.seed(env.secret)
     let visible = try! FileManager.default.contentsOfDirectory(at: env.dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]).map(\.lastPathComponent)
-    return [!visible.contains { $0.contains("purge") }]
+    return [visible.sorted(), env.journalNames().sorted()]
 }
 
 private func p2aSuspRelaunchReusedPid() -> [Any] {
@@ -1210,62 +1233,52 @@ private func p2aEncKeystreamRef() -> [Any] {
         [UInt8](repeating: 0xff, count: 16)
     ]
     let data = p2aPayload(5000, seed: 7)
-    var allOffsets = true
-    var allSplits = true
-    var allDecrypts = true
-    for iv in ivs {
+    return ivs.map { iv -> [Any] in
         let keystream = MediaBoxFileKeystream(key: key, iv: iv)
-        for (offset, count) in [(0, 5000), (1, 17), (15, 1), (16, 16), (31, 100), (4095, 905), (63, 1)] as [(Int, Int)] {
+        let offsets = ([(0, 5000), (1, 17), (15, 1), (16, 16), (31, 100), (4095, 905), (63, 1)] as [(Int, Int)]).map { offset, count -> [Any] in
             var chunk = data.subdata(in: offset ..< offset + count)
-            if !keystream.apply(&chunk, at: Int64(offset)) || chunk != p2aReferenceKeystreamXor(key: key, iv: iv, data: data.subdata(in: offset ..< offset + count), offset: Int64(offset)) {
-                allOffsets = false
-            }
+            let applied = keystream.apply(&chunk, at: Int64(offset))
+            return [applied, hex(chunk)]
         }
         var whole = data
-        if !keystream.apply(&whole, at: 0) { allSplits = false }
-        var pieces = Data()
+        let applied = keystream.apply(&whole, at: 0)
         var position = 0
-        for size in [3, 13, 16, 1, 700, 4267] {
+        let pieces = [3, 13, 16, 1, 700, 4267].map { size -> [Any] in
             var piece = data.subdata(in: position ..< position + size)
-            if !keystream.apply(&piece, at: Int64(position)) { allSplits = false }
-            pieces.append(piece)
+            let applied = keystream.apply(&piece, at: Int64(position))
             position += size
+            return [applied, hex(piece)]
         }
-        if pieces != whole { allSplits = false }
         var decrypted = whole.subdata(in: 1234 ..< 4321)
-        if !keystream.apply(&decrypted, at: 1234) || decrypted != data.subdata(in: 1234 ..< 4321) {
-            allDecrypts = false
-        }
+        let decryptedApplied = keystream.apply(&decrypted, at: 1234)
+        return [offsets, [applied, hex(whole)], pieces, [decryptedApplied, hex(decrypted)]]
     }
-    return [allOffsets, allSplits, allDecrypts]
 }
 
 private func p2aEncHeaderLayout() -> [Any] {
     let cipher = MediaBoxFileCipher(key: p2aKey(0x01020304, 1))
     let (header, _) = cipher.makeHeader()
-    let magicOk = header.prefix(8) == Data("TGMBENC1".utf8)
-    let validSelf = cipher.keystream(header: [UInt8](header)) != nil
-    let freshNonce = cipher.makeHeader().header.subdata(in: 16 ..< 32) != header.subdata(in: 16 ..< 32)
-    let sameIdWrongKeyRejected = MediaBoxFileCipher(key: p2aKey(0x01020304, 2)).keystream(header: [UInt8](header)) == nil
-    let otherIdRejected = MediaBoxFileCipher(key: p2aKey(7, 1)).keystream(header: [UInt8](header)) == nil
-    var damagedRejected = 0
-    for index in [8, 12, 20, 40, 63] {
+    let opened = cipher.keystream(header: [UInt8](header)) != nil
+    let otherHeader = cipher.makeHeader().header
+    let sameIdWrongKeyOpened = MediaBoxFileCipher(key: p2aKey(0x01020304, 2)).keystream(header: [UInt8](header)) != nil
+    let otherIdOpened = MediaBoxFileCipher(key: p2aKey(7, 1)).keystream(header: [UInt8](header)) != nil
+    let damagedOpened = [8, 12, 20, 40, 63].map { index in
         var damaged = [UInt8](header)
         damaged[index] ^= 0x01
-        if cipher.keystream(header: damaged) == nil { damagedRejected += 1 }
+        return cipher.keystream(header: damaged) != nil
     }
     return [
         header.count,
-        magicOk,
+        p2aBytes(header.prefix(8)),
         Int(header[8]),
         Int(header[9]),
         Array(header[10 ..< 12]).map { Int($0) },
         Array(header[12 ..< 16]).map { Int($0) },
-        validSelf,
-        freshNonce,
-        sameIdWrongKeyRejected,
-        otherIdRejected,
-        damagedRejected
+        opened,
+        [p2aBytes(header.subdata(in: 16 ..< 32)), p2aBytes(otherHeader.subdata(in: 16 ..< 32))],
+        sameIdWrongKeyOpened,
+        otherIdOpened,
+        damagedOpened
     ]
 }
 
@@ -1276,44 +1289,25 @@ private func p2aEncPlainEveryPath() -> [Any] {
     mediaBox.encryptionKeyProvider = { p2aKey(1, 1) }
     mediaBox.encryptWrites = false
     defer { p2aSettle(mediaBox) }
-    var rawOk = true
-    var completeOk = true
-    var rangesOk = true
-    var internalOk = true
-    var readerOk = true
-    var cases = 0
-    for (name, count) in [("plain-small", 40), ("plain-large", 300_001), ("plain-empty", 0)] {
-        cases += 1
+    return [("plain-small", 40), ("plain-large", 300_001), ("plain-empty", 0)].map { name, count -> [Any] in
         let id = MediaResourceId(name)
         let data = p2aPayload(count, seed: UInt32(count))
         mediaBox.storeResourceData(id, data: data, synchronous: true)
         let path = mediaBox.storePathsForId(id).complete
-        if FileManager.default.contents(atPath: path) != data { rawOk = false }
+        let raw = aearlyBytes(FileManager.default.contents(atPath: path))
         let rd = p2aCompleteData(mediaBox, id)
-        if rd?.path != path || rd?.size != Int64(count) || rd.flatMap({ mediaBox.readContent($0) }) != data {
-            completeOk = false
+        let complete = rd.map { [aearlyRelative($0.path, to: mediaBox.basePath), $0.size, aearlyBytes(mediaBox.readContent($0))] as [Any] }
+        let ranges = [0 ..< Int64(count), 0 ..< 10, 5 ..< 70, Int64(max(0, count - 3)) ..< Int64(count) + 100].map { range in
+            [true, false].map { aearlyRange(p2aRangeRead(mediaBox, id, range, synchronous: $0)) }
         }
-        for range in [0 ..< Int64(count), 0 ..< 10, 5 ..< 70, Int64(max(0, count - 3)) ..< Int64(count) + 100] as [Range<Int64>] {
-            let clipped = Int(min(Int64(count), range.lowerBound)) ..< Int(min(Int64(count), range.upperBound))
-            for sync in [true, false] {
-                let read = p2aRangeRead(mediaBox, id, range, synchronous: sync)
-                if read?.0 != data.subdata(in: clipped) || read?.1 != true { rangesOk = false }
-            }
-        }
-        if count > 100 {
-            if let (file, length) = mediaBox.internal_resourceData(id: id, size: Int64(count), in: 10 ..< 100) {
-                if file.readData(count: length) != data.subdata(in: 10 ..< 100) { internalOk = false }
-            } else {
-                internalOk = false
-            }
-        }
+        let internalRead = count > 100 ? mediaBox.internal_resourceData(id: id, size: Int64(count), in: 10 ..< 100) : nil
+        let internalBytes = aearlyBytes(internalRead.map { $0.file.readData(count: $0.length) })
+        var readerResult: [Any]?
         if case let .reader(reader) = mediaBox.contentReader(path: path) {
-            if reader.isEncrypted || reader.readAll() != data { readerOk = false }
-        } else {
-            readerOk = false
+            readerResult = [reader.isEncrypted, aearlyBytes(reader.readAll())]
         }
+        return [raw, p2aValue(complete), ranges, internalBytes, p2aValue(readerResult)]
     }
-    return [cases, rawOk, completeOk, rangesOk, internalOk, readerOk]
 }
 
 private func p2aEncWritesFlagOff() -> [Any] {
@@ -1325,14 +1319,14 @@ private func p2aEncWritesFlagOff() -> [Any] {
     defer { p2aSettle(mediaBox) }
     let data = p2aPayload(70_000)
     mediaBox.storeResourceData(MediaResourceId("a"), data: data, synchronous: true)
-    let aOk = FileManager.default.contents(atPath: mediaBox.storePathsForId(MediaResourceId("a")).complete) == data
+    let aBytes = p2aFileBytes(mediaBox.storePathsForId(MediaResourceId("a")).complete)
     let tempPath = root + "/copy-source"
     precondition(FileManager.default.createFile(atPath: tempPath, contents: data))
     let copied = mediaBox.copyResourceData(MediaResourceId("b"), fromTempPath: tempPath, synchronous: true)
-    let bOk = FileManager.default.contents(atPath: mediaBox.storePathsForId(MediaResourceId("b")).complete) == data
+    let bBytes = p2aFileBytes(mediaBox.storePathsForId(MediaResourceId("b")).complete)
     mediaBox.moveResourceData(MediaResourceId("c"), fromTempPath: tempPath)
     mediaBox.dataQueue.sync {}
-    let cOk = FileManager.default.contents(atPath: mediaBox.storePathsForId(MediaResourceId("c")).complete) == data
+    let cBytes = p2aFileBytes(mediaBox.storePathsForId(MediaResourceId("c")).complete)
     let tempStillExists = FileManager.default.fileExists(atPath: tempPath)
     let sem = DispatchSemaphore(value: 0)
     var storedPath = ""
@@ -1341,12 +1335,12 @@ private func p2aEncWritesFlagOff() -> [Any] {
         sem.signal()
     })
     _ = sem.wait(timeout: .now() + 5.0)
-    let reprOk = FileManager.default.contents(atPath: storedPath) == data
+    let reprBytes = p2aFileBytes(storedPath)
     mediaBox.storeResourceData(MediaResourceId("p"), range: 100 ..< 200, data: data.subdata(in: 100 ..< 200))
     mediaBox.storeResourceData(MediaResourceId("p"), range: 0 ..< 100, data: data.subdata(in: 0 ..< 100))
     mediaBox.dataQueue.sync {}
-    let partialOk = FileManager.default.contents(atPath: mediaBox.storePathsForId(MediaResourceId("p")).partial) == data.subdata(in: 0 ..< 200)
-    return [aOk, copied, bOk, cOk, tempStillExists, reprOk, partialOk]
+    let partialBytes = p2aFileBytes(mediaBox.storePathsForId(MediaResourceId("p")).partial)
+    return [aBytes, copied, bBytes, cBytes, tempStillExists, reprBytes, partialBytes]
 }
 
 private func p2aEncNoKeyPlain() -> [Any] {
@@ -1357,11 +1351,10 @@ private func p2aEncNoKeyPlain() -> [Any] {
     defer { p2aSettle(mediaBox) }
     let data = p2aPayload(4096)
     mediaBox.storeResourceData(MediaResourceId("a"), data: data, synchronous: true)
-    let aOk = FileManager.default.contents(atPath: mediaBox.storePathsForId(MediaResourceId("a")).complete) == data
+    let aBytes = p2aFileBytes(mediaBox.storePathsForId(MediaResourceId("a")).complete)
     mediaBox.storeResourceData(MediaResourceId("p"), range: 0 ..< 100, data: data.subdata(in: 0 ..< 100))
     mediaBox.dataQueue.sync {}
-    let pOk = FileManager.default.contents(atPath: mediaBox.storePathsForId(MediaResourceId("p")).partial) == data.subdata(in: 0 ..< 100)
-    return [aOk, pOk]
+    return [aBytes, p2aFileBytes(mediaBox.storePathsForId(MediaResourceId("p")).partial)]
 }
 
 private func p2aEncCompleteRoundTrip() -> [Any] {
@@ -1375,29 +1368,24 @@ private func p2aEncCompleteRoundTrip() -> [Any] {
     let data = p2aPayload(200_003)
     mediaBox.storeResourceData(id, data: data, synchronous: true)
     let path = mediaBox.storePathsForId(id).complete
-    let hasHdr = p2aHasHeader(path)
+    let header = aearlyHeader(path)
     let diskSize = fileSize(path) ?? -1
-    let cipherDiffers = FileManager.default.contents(atPath: path)?.subdata(in: 64 ..< 1064) != data.subdata(in: 0 ..< 1000)
+    let ciphertext = aearlyBytes(FileManager.default.contents(atPath: path)?.subdata(in: 64 ..< 1064))
     let rd = p2aCompleteData(mediaBox, id)
     let logicalSize = rd?.size ?? -1
-    let fullReadOk = rd.flatMap { mediaBox.readContent($0) } == data
-    let sliceReadOk = mediaBox.readContent(MediaResourceData(path: path, offset: 13, size: 50, complete: true)) == data.subdata(in: 13 ..< 63)
-    var rangesOk = true
-    for range in [0 ..< 1, 0 ..< 64, 1 ..< 65, 63 ..< 129, 100_000 ..< 200_003, 199_990 ..< 300_000] as [Range<Int64>] {
-        let clipped = Int(range.lowerBound) ..< Int(min(Int64(data.count), range.upperBound))
-        for sync in [true, false] {
-            if p2aRangeRead(mediaBox, id, range, synchronous: sync)?.0 != data.subdata(in: clipped) {
-                rangesOk = false
-            }
-        }
+    let fullRead = aearlyBytes(rd.flatMap { mediaBox.readContent($0) })
+    let sliceRead = aearlyBytes(mediaBox.readContent(MediaResourceData(path: path, offset: 13, size: 50, complete: true)))
+    let requested: [Range<Int64>] = [0 ..< 1, 0 ..< 64, 1 ..< 65, 63 ..< 129, 100_000 ..< 200_003, 199_990 ..< 300_000]
+    let ranges = requested.map { range in
+        [true, false].map { aearlyBytes(p2aRangeRead(mediaBox, id, range, synchronous: $0)?.0) }
     }
-    let internalNil = mediaBox.internal_resourceData(id: id, size: Int64(data.count), in: 0 ..< 100) == nil
+    let internalLength = mediaBox.internal_resourceData(id: id, size: Int64(data.count), in: 0 ..< 100)?.length
     let tempPath = root + "/moved-out"
     mediaBox.moveResourceData(id, toTempPath: tempPath)
     mediaBox.dataQueue.sync {}
-    let exportOk = FileManager.default.contents(atPath: tempPath) == data
+    let exported = aearlyBytes(FileManager.default.contents(atPath: tempPath))
     let origExists = FileManager.default.fileExists(atPath: path)
-    return [hasHdr, diskSize, cipherDiffers, logicalSize, fullReadOk, sliceReadOk, rangesOk, internalNil, exportOk, origExists]
+    return [header, diskSize, ciphertext, logicalSize, fullRead, sliceRead, ranges, p2aValue(internalLength), exported, origExists]
 }
 
 private func p2aEncOversizedRangePartial() -> [Any] {
@@ -1406,7 +1394,7 @@ private func p2aEncOversizedRangePartial() -> [Any] {
     let limit: Int64 = 64 * 1024 * 1024
     let block = Data(repeating: 0x3a, count: 4 * 1024 * 1024)
     let lastByte = Data([0x7f])
-    var results: [[Bool]] = []
+    var results: [[Any]] = []
     for encrypted in [true, false] {
         let mediaBox = MediaBox(basePath: root + "/oversized-\(encrypted)", isMainProcess: false)
         if encrypted { mediaBox.encryptionKeyProvider = { p2aKey(1, 1) } }
@@ -1415,9 +1403,9 @@ private func p2aEncOversizedRangePartial() -> [Any] {
         let id = MediaResourceId("video")
         let received = DispatchSemaphore(value: 0)
         let completed = DispatchSemaphore(value: 0)
-        var emptyAndComplete = false
+        let response = Atomic<[Any]?>(value: nil)
         let disp = mediaBox.resourceData(id: id, size: limit * 2, in: 0 ..< limit + 1).start(next: { data, done in
-            emptyAndComplete = data.isEmpty && done
+            _ = response.swap([data.count, done])
             received.signal()
         }, completed: {
             completed.signal()
@@ -1427,11 +1415,11 @@ private func p2aEncOversizedRangePartial() -> [Any] {
             mediaBox.storeResourceData(id, range: offset ..< offset + Int64(block.count), data: block)
         }
         mediaBox.storeResourceData(id, range: limit ..< limit + 1, data: lastByte)
-        let gotNext = received.wait(timeout: .now() + 10.0) == .success
-        let gotComp = completed.wait(timeout: .now() + 10.0) == .success
+        let next = p2aWaitOutcome(received.wait(timeout: .now() + 10.0))
+        let completion = p2aWaitOutcome(completed.wait(timeout: .now() + 10.0))
         disp.dispose()
-        let tailMatch = p2aRangeRead(mediaBox, id, limit ..< limit + 1, synchronous: false)?.0 == lastByte
-        results.append([gotNext, gotComp, emptyAndComplete, tailMatch])
+        let tail = p2aRangeRead(mediaBox, id, limit ..< limit + 1, synchronous: false)?.0
+        results.append([next, completion, p2aValue(response.with { $0 }), aearlyBytes(tail)])
     }
     return results
 }
@@ -1447,14 +1435,13 @@ private func p2aEncUnverifiableNeverDeleted() -> [Any] {
     defer { p2aSettle(writer) }
     writer.storeResourceData(id, data: data, synchronous: true)
     let writerPath = writer.storePathsForId(id).complete
-    let writerHasHeader = p2aHasHeader(writerPath)
     let writerRaw = FileManager.default.contents(atPath: writerPath)
     let configs: [(MediaBoxEncryptionKey?, Bool)] = [
         (p2aKey(1, 2), false),
         (p2aKey(2, 1), false),
         (nil, true)
     ]
-    var allOk = true
+    var results: [[Any]] = []
     for (index, (readerKey, encryptWrites)) in configs.enumerated() {
         let reader = MediaBox(basePath: root + "/reader-\(index)", isMainProcess: false)
         if let rk = readerKey { reader.encryptionKeyProvider = { rk } }
@@ -1462,20 +1449,24 @@ private func p2aEncUnverifiableNeverDeleted() -> [Any] {
         defer { p2aSettle(reader) }
         let path = reader.storePathsForId(id).complete
         try! FileManager.default.copyItem(atPath: writerPath, toPath: path)
-        if case .unavailable = reader.contentReader(path: path) {} else { allOk = false }
-        if reader.readContent(MediaResourceData(path: path, offset: 0, size: Int64(data.count), complete: true)) != nil { allOk = false }
-        if reader.internal_resourceData(id: id, size: Int64(data.count), in: 0 ..< 100) != nil { allOk = false }
-        let read = p2aRangeRead(reader, id, 0 ..< 100, synchronous: true)
-        if read?.0 != Data() || read?.1 != false { allOk = false }
+        let readerState: String
+        switch reader.contentReader(path: path) {
+        case .missing: readerState = "missing"
+        case .unavailable: readerState = "unavailable"
+        case .reader: readerState = "reader"
+        }
+        let content = reader.readContent(MediaResourceData(path: path, offset: 0, size: Int64(data.count), complete: true))
+        let internalLength = reader.internal_resourceData(id: id, size: Int64(data.count), in: 0 ..< 100)?.length
+        let range = aearlyRange(p2aRangeRead(reader, id, 0 ..< 100, synchronous: true))
         let statusDisp = reader.resourceStatus(id, resourceSize: nil).start()
         let fetchDisp = reader.fetchedResource(P2AResource("enc"), parameters: nil).start()
         reader.dataQueue.sync {}
         statusDisp.dispose()
         fetchDisp.dispose()
         reader.dataQueue.sync {}
-        if FileManager.default.contents(atPath: path) != writerRaw { allOk = false }
+        results.append([readerState, aearlyBytes(content), p2aValue(internalLength), range, aearlyBytes(FileManager.default.contents(atPath: path))])
     }
-    return [writerHasHeader, configs.count, allOk]
+    return [p2aBytes(writerRaw?.prefix(8)), aearlyBytes(writerRaw), results]
 }
 
 private func p2aEncUnconfiguredMagicPlain() -> [Any] {
@@ -1491,36 +1482,23 @@ private func p2aEncUnconfiguredMagicPlain() -> [Any] {
     let id = MediaResourceId("magic")
     mediaBox.storeResourceData(id, data: data, synchronous: true)
     let path = mediaBox.storePathsForId(id).complete
-    let rawComplete = FileManager.default.contents(atPath: path) == data
-    let completeSizeOk = p2aCompleteData(mediaBox, id)?.size == Int64(data.count)
-    let readContentOk = mediaBox.readContent(MediaResourceData(path: path, offset: 0, size: Int64(data.count), complete: true)) == data
-    var completeRangesOk = true
-    for range in [0 ..< 8, 0 ..< 64, 60 ..< 70, 0 ..< Int64(data.count)] as [Range<Int64>] {
-        for sync in [true, false] {
-            if p2aRangeRead(mediaBox, id, range, synchronous: sync)?.0 != data.subdata(in: Int(range.lowerBound) ..< Int(range.upperBound)) {
-                completeRangesOk = false
-            }
-        }
+    let complete = p2aFileBytes(path)
+    let completeSize = p2aCompleteData(mediaBox, id)?.size
+    let content = mediaBox.readContent(MediaResourceData(path: path, offset: 0, size: Int64(data.count), complete: true))
+    let completeRanges = ([0 ..< 8, 0 ..< 64, 60 ..< 70, 0 ..< Int64(data.count)] as [Range<Int64>]).map { range in
+        [true, false].map { p2aBytes(p2aRangeRead(mediaBox, id, range, synchronous: $0)?.0) }
     }
-    var internalCompleteOk = false
-    if let (file, length) = mediaBox.internal_resourceData(id: id, size: Int64(data.count), in: 0 ..< 64) {
-        internalCompleteOk = file.readData(count: length) == data.subdata(in: 0 ..< 64)
-    }
+    let internalComplete = mediaBox.internal_resourceData(id: id, size: Int64(data.count), in: 0 ..< 64).map { $0.file.readData(count: $0.length) }
     let partialId = MediaResourceId("magic-partial")
     mediaBox.storeResourceData(partialId, range: 0 ..< 100, data: data.subdata(in: 0 ..< 100))
     mediaBox.storeResourceData(partialId, range: 100 ..< 200, data: data.subdata(in: 100 ..< 200))
     mediaBox.dataQueue.sync {}
     let partialPath = mediaBox.storePathsForId(partialId).partial
-    let rawPartial = FileManager.default.contents(atPath: partialPath) == data.subdata(in: 0 ..< 200)
+    let partial = p2aFileBytes(partialPath)
     let tempManager = MediaBoxFileManager(queue: nil)
-    let extractOk = MediaBoxPartialFile.extractPartialData(manager: tempManager, path: partialPath, metaPath: partialPath + ".meta", range: 0 ..< 150) == data.subdata(in: 0 ..< 150)
-    let internalExtractOk = MediaBoxPartialFile.internal_extractPartialData(manager: tempManager, path: partialPath, metaPath: partialPath + ".meta", range: 0 ..< 150) != nil
-    var partialRangesOk = true
-    for sync in [true, false] {
-        if p2aRangeRead(mediaBox, partialId, 0 ..< 150, synchronous: sync)?.0 != data.subdata(in: 0 ..< 150) {
-            partialRangesOk = false
-        }
-    }
+    let extracted = MediaBoxPartialFile.extractPartialData(manager: tempManager, path: partialPath, metaPath: partialPath + ".meta", range: 0 ..< 150)
+    let internalLength = MediaBoxPartialFile.internal_extractPartialData(manager: tempManager, path: partialPath, metaPath: partialPath + ".meta", range: 0 ..< 150)?.length
+    let partialRanges = [true, false].map { p2aBytes(p2aRangeRead(mediaBox, partialId, 0 ..< 150, synchronous: $0)?.0) }
     let reprDone = DispatchSemaphore(value: 0)
     var reprPath = ""
     mediaBox.storeCachedResourceRepresentation("magic", representationId: "repr", keepDuration: .general, data: data, completion: { p in
@@ -1528,7 +1506,7 @@ private func p2aEncUnconfiguredMagicPlain() -> [Any] {
         reprDone.signal()
     })
     _ = reprDone.wait(timeout: .now() + 5.0)
-    let reprRawOk = FileManager.default.contents(atPath: reprPath) == data
+    let representation = p2aFileBytes(reprPath)
     var cached: MediaResourceData?
     let cachedDone = DispatchSemaphore(value: 0)
     let disp = mediaBox.customResourceData(id: "repr", baseResourceId: "magic", pathExtension: nil, complete: true, fetch: nil, keepDuration: .general, attemptSynchronously: true).start(next: { value in
@@ -1537,12 +1515,12 @@ private func p2aEncUnconfiguredMagicPlain() -> [Any] {
     })
     _ = cachedDone.wait(timeout: .now() + 5.0)
     disp.dispose()
-    let cachedSizeOk = cached?.size == Int64(data.count)
     let tempPath = root + "/magic-out"
     mediaBox.moveResourceData(id, toTempPath: tempPath)
     mediaBox.dataQueue.sync {}
-    let exportOk = FileManager.default.contents(atPath: tempPath) == data
-    return [configured, rawComplete, completeSizeOk, readContentOk, completeRangesOk, internalCompleteOk, rawPartial, extractOk, internalExtractOk, partialRangesOk, reprRawOk, cachedSizeOk, exportOk]
+    return [configured, complete, p2aValue(completeSize), p2aBytes(content), completeRanges,
+            p2aBytes(internalComplete), partial, p2aBytes(extracted), p2aValue(internalLength),
+            partialRanges, representation, p2aValue(cached?.size), p2aFileBytes(tempPath)]
 }
 
 private func p2aEncPartialRewriteNoReuse() -> [Any] {
@@ -1565,40 +1543,35 @@ private func p2aEncPartialRewriteNoReuse() -> [Any] {
     let s2 = harness.fetch(range: 0 ..< 4000, results: [
         .dataPart(resourceOffset: 500, data: data.subdata(in: 500 ..< 1500), range: 0 ..< 1000, complete: false)
     ], timeout: 0.15)
-    let ivUnchangedAppend = iv() == firstIV
-    let cipherUnchangedAppend = FileManager.default.contents(atPath: harness.partialPath)?.subdata(in: 64 ..< 1064) == firstCipher
+    let appendedIV = iv()
+    let appendedCipher = FileManager.default.contents(atPath: harness.partialPath)?.subdata(in: 64 ..< 1064)
     let replacement = Data(repeating: 0xab, count: 100)
     let s3 = harness.fetch(range: 0 ..< 4000, results: [.replaceHeader(data: replacement, range: 0 ..< 100)], timeout: 0.15)
     let secondIV = iv()
-    let ivRotatedHeader = secondIV != firstIV
-    var expected = data.subdata(in: 0 ..< 1500)
-    expected.replaceSubrange(0 ..< 100, with: replacement)
-    var rotatedReadOk = false
+    var rotatedRead: Data?
     if case let .reader(rotated) = encryption.openReader(path: harness.partialPath) {
-        rotatedReadOk = rotated.readData(offset: 0, count: 1500) == expected
+        rotatedRead = rotated.readData(offset: 0, count: 1500)
     }
     let rotateTempExists = FileManager.default.fileExists(atPath: harness.partialPath + ".mbrotate")
     let s4 = harness.fetch(range: 0 ..< 4000, results: [
         .dataPart(resourceOffset: 1000, data: Data(repeating: 0x11, count: 100), range: 0 ..< 100, complete: false)
     ], timeout: 0.15)
-    let ivRotatedOverwrite = iv() != secondIV
+    let overwrittenIV = iv()
     let s5 = harness.fetch(range: 0 ..< 4000, results: [
         .reset,
         .dataPart(resourceOffset: 0, data: data.subdata(in: 0 ..< 10), range: 0 ..< 10, complete: false)
     ], timeout: 0.15)
     let sizeAfterReset = fileSize(harness.partialPath) ?? -1
     let thirdIV = iv()
-    let ivRotatedReset = thirdIV != secondIV
     let s6 = harness.fetch(range: 0 ..< 4000, results: [
         .resourceSizeUpdated(4000),
         .dataPart(resourceOffset: 10, data: data.subdata(in: 10 ..< 4000), range: 0 ..< 3990, complete: false)
     ])
-    var completeOk = false
+    var completeRead: Data?
     if case let .reader(complete) = encryption.openReader(path: harness.fullPath) {
-        completeOk = complete.readAll() == data
+        completeRead = complete.readAll()
     }
-    let partialPending = [s1, s2, s3, s4, s5].allSatisfy { $0 != "completed" }
-    return [partialPending, ivUnchangedAppend, cipherUnchangedAppend, ivRotatedHeader, rotatedReadOk, rotateTempExists, ivRotatedOverwrite, sizeAfterReset, ivRotatedReset, s6 == "completed", completeOk]
+    return [[s1, s2, s3, s4, s5, s6], [firstIV, appendedIV, secondIV, overwrittenIV, thirdIV].map(p2aBytes), [firstCipher, appendedCipher].map(aearlyBytes), aearlyBytes(rotatedRead), rotateTempExists, sizeAfterReset, aearlyBytes(completeRead)]
 }
 
 private func p2aEncPartialKeptLockedNoKey() -> [Any] {
@@ -1615,7 +1588,7 @@ private func p2aEncPartialKeptLockedNoKey() -> [Any] {
         .dataPart(resourceOffset: 0, data: data.subdata(in: 0 ..< 400), range: 0 ..< 400, complete: false)
     ], timeout: 0.15)
     writer.close()
-    let before = FileManager.default.contents(atPath: writer.partialPath)
+    let before = p2aFileBytes(writer.partialPath)
     let noKey = MediaBoxEncryption()
     noKey.encryptsWrites = true
     let locked = P2AContextHarness(basePath: root, encryption: noKey)
@@ -1623,7 +1596,7 @@ private func p2aEncPartialKeptLockedNoKey() -> [Any] {
         .dataPart(resourceOffset: 400, data: data.subdata(in: 400 ..< 1000), range: 0 ..< 600, complete: false)
     ], timeout: 0.15)
     locked.close()
-    return [w1 == "completed", w2 == "completed", FileManager.default.contents(atPath: writer.partialPath) == before, FileManager.default.fileExists(atPath: writer.fullPath)]
+    return [w1, w2, before, p2aFileBytes(writer.partialPath), FileManager.default.fileExists(atPath: writer.fullPath)]
 }
 
 private func p2aEncPartialOutOfOrder() -> [Any] {
@@ -1640,34 +1613,34 @@ private func p2aEncPartialOutOfOrder() -> [Any] {
         .dataPart(resourceOffset: 70_000, data: data.subdata(in: 70_000 ..< 100_000), range: 0 ..< 30_000, complete: false),
         .dataPart(resourceOffset: 50_001, data: data.subdata(in: 50_000 ..< 70_000), range: 1 ..< 20_000, complete: false),
         .dataPart(resourceOffset: 50_000, data: data.subdata(in: 50_000 ..< 50_001), range: 0 ..< 1, complete: false)
-    ]) == "completed"
-    let partialHasHdr = p2aHasHeader(harness.partialPath)
+    ])
+    let partialHeader = aearlyHeader(harness.partialPath)
     let fullBefore = FileManager.default.fileExists(atPath: harness.fullPath)
     let partialRead = harness.data(range: 60_000 ..< 60_100)
-    var partialDecryptOk = false
+    var decodedPartial: Data?
     if let pr = partialRead, pr.complete, case let .reader(reader) = encryption.openReader(path: pr.path) {
-        partialDecryptOk = reader.readData(offset: pr.offset, count: Int(pr.size)) == data.subdata(in: 60_000 ..< 60_100)
+        decodedPartial = reader.readData(offset: pr.offset, count: Int(pr.size))
     }
     let tempManager = MediaBoxFileManager(queue: nil)
-    let extractOk = MediaBoxPartialFile.extractPartialContent(manager: tempManager, path: harness.partialPath, metaPath: harness.metaPath, range: 69_990 ..< 70_010, encryption: encryption) == data.subdata(in: 69_990 ..< 70_010)
-    let internalNil = MediaBoxPartialFile.internal_extractPartialData(manager: tempManager, path: harness.partialPath, metaPath: harness.metaPath, range: 69_990 ..< 70_010, isEncryptionConfigured: true) == nil
+    let extracted = MediaBoxPartialFile.extractPartialContent(manager: tempManager, path: harness.partialPath, metaPath: harness.metaPath, range: 69_990 ..< 70_010, encryption: encryption)
+    let internalLength = MediaBoxPartialFile.internal_extractPartialData(manager: tempManager, path: harness.partialPath, metaPath: harness.metaPath, range: 69_990 ..< 70_010, isEncryptionConfigured: true)?.length
     harness.close()
 
     let reopened = P2AContextHarness(basePath: root, encryption: encryption)
     defer { reopened.close() }
-    let reopenedRangeComplete = reopened.data(range: 50_000 ..< 50_064)?.complete == true
+    let reopenedRangeComplete = reopened.data(range: 50_000 ..< 50_064)?.complete
     let f2 = reopened.fetch(range: 0 ..< 50_000, results: [
         .dataPart(resourceOffset: 1, data: data.subdata(in: 1 ..< 50_000), range: 0 ..< 49_999, complete: false),
         .replaceHeader(data: data.subdata(in: 0 ..< 1), range: 0 ..< 1)
-    ]) == "completed"
+    ])
     let fullAfter = FileManager.default.fileExists(atPath: reopened.fullPath)
     var isEnc = false
     var contentSize: Int64 = -1
-    var fullMatches = false
+    var fullRead: Data?
     if case let .reader(complete) = encryption.openReader(path: reopened.fullPath) {
         isEnc = complete.isEncrypted
         contentSize = complete.contentSize
-        fullMatches = complete.readAll() == data
+        fullRead = complete.readAll()
     }
     let clippedSize = reopened.data(range: 99_990 ..< 200_000)?.size ?? -1
     var ranges: [[Int64]] = []
@@ -1675,7 +1648,7 @@ private func p2aEncPartialOutOfOrder() -> [Any] {
         let d = reopened.context.rangeStatus(next: { ranges = $0.ranges.map { [$0.lowerBound, $0.upperBound] } }, completed: {})
         d.dispose()
     }
-    return [f1, partialHasHdr, fullBefore, partialDecryptOk, extractOk, internalNil, reopenedRangeComplete, f2, fullAfter, isEnc, contentSize, fullMatches, clippedSize, ranges]
+    return [f1, partialHeader, fullBefore, [p2aValue(partialRead?.complete), aearlyBytes(decodedPartial)], aearlyBytes(extracted), p2aValue(internalLength), p2aValue(reopenedRangeComplete), f2, fullAfter, isEnc, contentSize, aearlyBytes(fullRead), clippedSize, ranges]
 }
 
 private func p2aEncLegacyPlainUnverifiableLocked() -> [Any] {
@@ -1687,18 +1660,18 @@ private func p2aEncLegacyPlainUnverifiableLocked() -> [Any] {
     let l1 = legacy.fetch(range: 0 ..< 1000, results: [
         .resourceSizeUpdated(1000),
         .dataPart(resourceOffset: 0, data: data.subdata(in: 0 ..< 400), range: 0 ..< 400, complete: false)
-    ], timeout: 0.15) == "completed"
+    ], timeout: 0.15)
     legacy.close()
-    let legacyRawOk = FileManager.default.contents(atPath: legacy.partialPath) == data.subdata(in: 0 ..< 400)
+    let legacyBytes = p2aFileBytes(legacy.partialPath)
     let key = p2aKey(1, 1)
     encryption.keyProvider = { key }
     encryption.encryptsWrites = true
     let resumed = P2AContextHarness(basePath: root, encryption: encryption)
     let l2 = resumed.fetch(range: 400 ..< 1000, results: [
         .dataPart(resourceOffset: 400, data: data.subdata(in: 400 ..< 1000), range: 0 ..< 600, complete: false)
-    ]) == "completed"
+    ])
     resumed.close()
-    let plainFullOk = FileManager.default.contents(atPath: resumed.fullPath) == data
+    let plainFull = p2aFileBytes(resumed.fullPath)
 
     let otherBase = root + "/other"
     try! FileManager.default.createDirectory(atPath: otherBase, withIntermediateDirectories: true)
@@ -1706,10 +1679,9 @@ private func p2aEncLegacyPlainUnverifiableLocked() -> [Any] {
     let e1 = encrypted.fetch(range: 0 ..< 1000, results: [
         .resourceSizeUpdated(1000),
         .dataPart(resourceOffset: 0, data: data.subdata(in: 0 ..< 400), range: 0 ..< 400, complete: false)
-    ], timeout: 0.15) == "completed"
+    ], timeout: 0.15)
     encrypted.close()
-    let encHasHdr = p2aHasHeader(encrypted.partialPath)
-    let before = FileManager.default.contents(atPath: encrypted.partialPath)
+    let before = p2aFileBytes(encrypted.partialPath)
     let wrongKey = MediaBoxEncryption()
     let otherKey = p2aKey(1, 9)
     wrongKey.keyProvider = { otherKey }
@@ -1717,12 +1689,10 @@ private func p2aEncLegacyPlainUnverifiableLocked() -> [Any] {
     let locked = P2AContextHarness(basePath: otherBase, encryption: wrongKey)
     let e2 = locked.fetch(range: 0 ..< 1000, results: [
         .dataPart(resourceOffset: 400, data: data.subdata(in: 400 ..< 1000), range: 0 ..< 600, complete: false)
-    ], timeout: 0.15) == "completed"
+    ], timeout: 0.15)
     locked.close()
     return [
-        l1, legacyRawOk, l2, plainFullOk,
-        e1, encHasHdr, e2,
-        FileManager.default.contents(atPath: encrypted.partialPath) == before,
+        l1, legacyBytes, l2, plainFull, e1, before, e2, p2aFileBytes(encrypted.partialPath),
         FileManager.default.fileExists(atPath: encrypted.metaPath),
         FileManager.default.fileExists(atPath: encrypted.fullPath)
     ]
@@ -1741,7 +1711,7 @@ private func p2aEncDiscardedMapFreshIV() -> [Any] {
         let base = root + "/" + damage
         try! FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true)
         let first = P2AContextHarness(basePath: base, encryption: encryption)
-        _ = first.fetch(range: 0 ..< 2000, results: [
+        let firstStatus = first.fetch(range: 0 ..< 2000, results: [
             .resourceSizeUpdated(2000),
             .dataPart(resourceOffset: 0, data: data.subdata(in: 0 ..< 1000), range: 0 ..< 1000, complete: false)
         ], timeout: 0.15)
@@ -1753,19 +1723,19 @@ private func p2aEncDiscardedMapFreshIV() -> [Any] {
         default: truncate(first.partialPath, 64 + 500)
         }
         let second = P2AContextHarness(basePath: base, encryption: encryption)
-        let dataComplete = second.data(range: 0 ..< 10)?.complete == true
+        let dataComplete = second.data(range: 0 ..< 10)?.complete
         let partialZero = fileSize(second.partialPath) ?? -1
         let completed = second.fetch(range: 0 ..< 2000, results: [
             .resourceSizeUpdated(2000),
             .dataPart(resourceOffset: 0, data: data, range: 0 ..< 2000, complete: false)
-        ]) == "completed"
-        let ivFresh = FileManager.default.contents(atPath: second.fullPath)?.subdata(in: 16 ..< 32) != firstIV
-        var readOk = false
+        ])
+        let secondIV = FileManager.default.contents(atPath: second.fullPath)?.subdata(in: 16 ..< 32)
+        var read: Data?
         if case let .reader(reader) = encryption.openReader(path: second.fullPath) {
-            readOk = reader.readAll() == data
+            read = reader.readAll()
         }
         second.close()
-        out.append([dataComplete, partialZero, completed, ivFresh, readOk])
+        out.append([p2aValue(dataComplete), partialZero, completed, firstStatus, p2aBytes(firstIV), p2aBytes(secondIV), aearlyBytes(read)])
     }
     return out
 }
@@ -1781,21 +1751,19 @@ private func p2aEncClearProviderNoCipher() -> [Any] {
     let data = p2aPayload(10_000)
     mediaBox.storeResourceData(id, data: data, synchronous: true)
     let path = mediaBox.storePathsForId(id).complete
-    let hasHdr = p2aHasHeader(path)
+    let header = aearlyHeader(path)
     mediaBox.encryptionKeyProvider = nil
     mediaBox.encryptWrites = false
     let stillConfigured = mediaBox.encryption.isConfigured
-    let readNil = mediaBox.readContent(MediaResourceData(path: path, offset: 0, size: Int64(data.count), complete: true)) == nil
-    let internalNil = mediaBox.internal_resourceData(id: id, size: Int64(data.count), in: 0 ..< 100) == nil
+    let content = mediaBox.readContent(MediaResourceData(path: path, offset: 0, size: Int64(data.count), complete: true))
+    let internalLength = mediaBox.internal_resourceData(id: id, size: Int64(data.count), in: 0 ..< 100)?.length
     let completeSize = p2aCompleteData(mediaBox, id)?.size ?? -1
     let rSync = p2aRangeRead(mediaBox, id, 0 ..< 100, synchronous: true)
     let rAsync = p2aRangeRead(mediaBox, id, 0 ..< 100, synchronous: false)
-    let syncBlocked = rSync?.0 == Data() && rSync?.1 == false
-    let asyncBlocked = rAsync?.0 == Data() && rAsync?.1 == false
     mediaBox.storeResourceData(MediaResourceId("after"), data: data, synchronous: true)
-    let afterPlain = FileManager.default.contents(atPath: mediaBox.storePathsForId(MediaResourceId("after")).complete) == data
+    let after = aearlyBytes(FileManager.default.contents(atPath: mediaBox.storePathsForId(MediaResourceId("after")).complete))
     let origKept = FileManager.default.fileExists(atPath: path)
-    return [hasHdr, stillConfigured, readNil, internalNil, completeSize, syncBlocked, asyncBlocked, afterPlain, origKept]
+    return [header, stillConfigured, aearlyBytes(content), p2aValue(internalLength), completeSize, aearlyRange(rSync), aearlyRange(rAsync), after, origKept]
 }
 
 private func p2aEncScratchSweptNotIndexed() -> [Any] {
@@ -1816,20 +1784,18 @@ private func p2aEncScratchSweptNotIndexed() -> [Any] {
     precondition(FileManager.default.createFile(atPath: fresh, contents: Data(count: 10)))
     let dirPath = base + "/j.mbtmp"
     try! FileManager.default.createDirectory(atPath: dirPath, withIntermediateDirectories: true)
-    var usage: [(id: String?, path: String, size: Int64)] = []
+    let usage = Atomic<[[Any]]>(value: [])
     let done = DispatchSemaphore(value: 0)
     let disp = mediaBox.collectAllResourceUsage().start(next: { value in
-        usage = value
+        _ = usage.swap(value.map { [$0.path, p2aValue($0.id), $0.size] as [Any] })
         done.signal()
     })
     _ = done.wait(timeout: .now() + 5.0)
     disp.dispose()
-    let scratchIdsAllNil = usage.filter { MediaBoxEncryption.isScratchFileName($0.path) }.allSatisfy { $0.id == nil }
-    let gIndexed = usage.contains(where: { $0.path == "g" && $0.id == "g" })
+    let records = usage.with { $0 }
     MediaBox.removeEncryptionScratchFiles(directories: [base, base + "/cache", base + "/short-cache"], olderThan: Int(Date().timeIntervalSince1970) - 600)
-    let leftoversRemaining = leftovers.filter { FileManager.default.fileExists(atPath: $0) }.count
-    let keptRemaining = (kept + [fresh, dirPath]).filter { FileManager.default.fileExists(atPath: $0) }.count
-    return [scratchIdsAllNil, gIndexed, leftoversRemaining, keptRemaining]
+    let presence = (leftovers + kept + [fresh, dirPath]).map { FileManager.default.fileExists(atPath: $0) }
+    return [records, presence]
 }
 
 private func p2aEncScratchOnlyAfterConfigured() -> [Any] {
@@ -1855,7 +1821,7 @@ private func p2aEncScratchOnlyAfterConfigured() -> [Any] {
     let unconfMarker = FileManager.default.fileExists(atPath: unconfigured.basePath + "/.encryption-configured")
     let unconfLeftover = leaveLeftover(unconfigured.basePath)
     let unconfSwept = MediaBox.removeEncryptionScratchFilesIfConfiguredBefore(basePath: unconfigured.basePath, olderThan: old + 60, enumerateDirectory: countingList)
-    let unconfListings = listings.count
+    let unconfListings = listings.map { aearlyRelative($0, to: unconfigured.basePath) }
     let unconfKept = FileManager.default.fileExists(atPath: unconfLeftover)
 
     var configuredResults: [[Any]] = []
@@ -1871,10 +1837,10 @@ private func p2aEncScratchOnlyAfterConfigured() -> [Any] {
         let markerAfterClear = FileManager.default.fileExists(atPath: configured.basePath + "/.encryption-configured")
         let leftover = leaveLeftover(configured.basePath)
         let swept = MediaBox.removeEncryptionScratchFilesIfConfiguredBefore(basePath: configured.basePath, olderThan: old + 60, enumerateDirectory: countingList)
-        let exactListings = listings == [configured.basePath, configured.basePath + "/cache", configured.basePath + "/short-cache"]
+        let relativeListings = listings.map { aearlyRelative($0, to: configured.basePath) }
         let leftoverExists = FileManager.default.fileExists(atPath: leftover)
         let markerKept = FileManager.default.fileExists(atPath: configured.basePath + "/.encryption-configured")
-        configuredResults.append([markerBefore, markerAfterClear, swept, exactListings, leftoverExists, markerKept])
+        configuredResults.append([markerBefore, markerAfterClear, swept, relativeListings, leftoverExists, markerKept])
     }
     return [unconfMarker, unconfSwept, unconfListings, unconfKept, configuredResults[0], configuredResults[1], MediaBoxEncryption.isInternalFileName(".encryption-configured")]
 }
@@ -1889,8 +1855,7 @@ private func p2aEncRelaunchNoProvider() -> [Any] {
     let completePath: String
     let partialPath: String
     let partialBefore: Data?
-    let hdrComplete: Bool
-    let hdrPartial: Bool
+    let completeHeader: Any
     do {
         let writer = MediaBox(basePath: path, isMainProcess: false)
         writer.encryptionKeyProvider = { p2aKey(1, 1) }
@@ -1900,27 +1865,24 @@ private func p2aEncRelaunchNoProvider() -> [Any] {
         p2aSettle(writer)
         completePath = writer.storePathsForId(completeId).complete
         partialPath = writer.storePathsForId(partialId).partial
-        hdrComplete = p2aHasHeader(completePath)
-        hdrPartial = p2aHasHeader(partialPath)
+        completeHeader = aearlyHeader(completePath)
         partialBefore = FileManager.default.contents(atPath: partialPath)
     }
     let relaunched = MediaBox(basePath: path, isMainProcess: false)
     relaunched.encryptWrites = false
     defer { p2aSettle(relaunched) }
     let configured = relaunched.encryption.isConfigured
-    let readNil = relaunched.readContent(MediaResourceData(path: completePath, offset: 0, size: Int64(data.count), complete: true)) == nil
-    let internalNil = relaunched.internal_resourceData(id: completeId, size: Int64(data.count), in: 0 ..< 100) == nil
+    let content = relaunched.readContent(MediaResourceData(path: completePath, offset: 0, size: Int64(data.count), complete: true))
+    let internalLength = relaunched.internal_resourceData(id: completeId, size: Int64(data.count), in: 0 ..< 100)?.length
     let completeSize = p2aCompleteData(relaunched, completeId)?.size ?? -1
     let rSync = p2aRangeRead(relaunched, completeId, 0 ..< 100, synchronous: true)
     let rAsync = p2aRangeRead(relaunched, completeId, 0 ..< 100, synchronous: false)
-    let syncBlocked = rSync?.0 == Data() && rSync?.1 == false
-    let asyncBlocked = rAsync?.0 == Data() && rAsync?.1 == false
     relaunched.storeResourceData(partialId, range: 100 ..< 200, data: data.subdata(in: 100 ..< 200))
     p2aSettle(relaunched)
-    let partialUnchanged = FileManager.default.contents(atPath: partialPath) == partialBefore
+    let partialAfter = FileManager.default.contents(atPath: partialPath)
     let partialCompleted = FileManager.default.fileExists(atPath: relaunched.storePathsForId(partialId).complete)
     let completeDiskCount = FileManager.default.contents(atPath: completePath)?.count ?? -1
-    return [hdrComplete, hdrPartial, configured, readNil, internalNil, completeSize, syncBlocked, asyncBlocked, partialUnchanged, partialCompleted, completeDiskCount]
+    return [completeHeader, p2aBytes(partialBefore?.prefix(8)), configured, aearlyBytes(content), p2aValue(internalLength), completeSize, aearlyRange(rSync), aearlyRange(rAsync), aearlyBytes(partialBefore), aearlyBytes(partialAfter), partialCompleted, completeDiskCount]
 }
 
 private func p2aEncCleanupKeepsMarkerJournal() -> [Any] {
@@ -1928,43 +1890,41 @@ private func p2aEncCleanupKeepsMarkerJournal() -> [Any] {
     p2aInitTempBox(root)
     let dir = root + "/scan"
     try! FileManager.default.createDirectory(atPath: dir + "/.purge-journal", withIntermediateDirectories: true)
-    let old = Int(Date().timeIntervalSince1970) - 30 * 86_400
     for name in [".encryption-configured", ".purge-journal/entry", "ordinary"] {
-        precondition(FileManager.default.createFile(atPath: dir + "/" + name, contents: Data(count: 4)))
-        var times = [timeval(tv_sec: old, tv_usec: 0), timeval(tv_sec: old, tv_usec: 0)]
-        precondition(lutimes(dir + "/" + name, &times) == 0)
+        let path = dir + "/" + name
+        precondition(FileManager.default.createFile(atPath: path, contents: Data(count: 4)))
+        p2aSetAge(path, seconds: 30 * 86_400)
     }
-    let future = Int(Date().timeIntervalSince1970) + 3600
     precondition(FileManager.default.createFile(atPath: dir + "/fresh", contents: Data(count: 4)))
-    var futureTimes = [timeval(tv_sec: future, tv_usec: 0), timeval(tv_sec: future, tv_usec: 0)]
-    precondition(lutimes(dir + "/fresh", &futureTimes) == 0)
+    p2aSetAge(dir + "/fresh", seconds: -3600)
     let queue = Queue(name: "p2a.Scan")
-    var mappedHasProtected = true
-    var mappedHasFresh = false
+    var mapped: [String] = []
     queue.sync {
         let database = TempScanDatabase(queue: queue, basePath: root + "/scan-db")!
         database.begin()
         var remaining = 100
         var seen = Set<FileIdentity>()
         _ = scanFiles(at: dir, olderThan: Int32(Date().timeIntervalSince1970), includeSubdirectories: true, performSizeMapping: true, tempDatabase: database, reportMemoryUsageInterval: 100, reportMemoryUsageRemaining: &remaining, seenLinkedInodes: &seen)
-        var mapped: [String] = []
         _ = scanFiles(at: dir, olderThan: 0, includeSubdirectories: true, performSizeMapping: true, tempDatabase: database, reportMemoryUsageInterval: 100, reportMemoryUsageRemaining: &remaining, seenLinkedInodes: &seen)
         database.commit()
         database.topByAccessTime { _, paths in
             mapped.append(contentsOf: paths)
             return true
         }
-        mappedHasProtected = mapped.contains(where: { $0.contains(".encryption-configured") || $0.contains(".purge-journal") })
-        mappedHasFresh = mapped.contains(where: { $0.hasSuffix("/fresh") })
         database.dispose()
     }
     return [
-        mappedHasProtected,
-        mappedHasFresh,
+        mapped.sorted(),
         FileManager.default.fileExists(atPath: dir + "/.encryption-configured"),
         FileManager.default.fileExists(atPath: dir + "/.purge-journal/entry"),
         FileManager.default.fileExists(atPath: dir + "/ordinary")
     ]
+}
+
+private func aearlySidecar(_ reader: MediaBoxFileReader.OpenResult, name: String) -> Any {
+    guard case let .reader(file) = reader, let bytes = file.readAll() else { return NSNull() }
+    try! bytes.write(to: URL(fileURLWithPath: directory + "/" + name))
+    return name
 }
 
 private func p2aEncIngestMovedCopied() -> [Any] {
@@ -1981,14 +1941,11 @@ private func p2aEncIngestMovedCopied() -> [Any] {
     let sourcePath = root + "/local-source"
     precondition(FileManager.default.createFile(atPath: sourcePath, contents: data))
     let moved = P2AContextHarness(basePath: movedBase, encryption: encryption)
-    let mDone = moved.fetch(range: 0 ..< 10, results: [.moveLocalFile(path: sourcePath)]) == "completed"
+    let mDone = moved.fetch(range: 0 ..< 10, results: [.moveLocalFile(path: sourcePath)])
     let sourceLeft = FileManager.default.fileExists(atPath: sourcePath)
-    let mHasHdr = p2aHasHeader(moved.fullPath)
+    let mHeader = aearlyHeader(moved.fullPath)
     let mSize = moved.data(range: 0 ..< Int64.max)?.size ?? -1
-    var mReadOk = false
-    if case let .reader(reader) = encryption.openReader(path: moved.fullPath) {
-        mReadOk = reader.readAll() == data
-    }
+    let mRead = aearlySidecar(encryption.openReader(path: moved.fullPath), name: "p2a-ingest-local.bin")
     let mTmpLeft = FileManager.default.fileExists(atPath: moved.fullPath + ".mbtmp")
     moved.close()
 
@@ -1997,14 +1954,11 @@ private func p2aEncIngestMovedCopied() -> [Any] {
     let tempFile = TempBox.shared.tempFile(fileName: "ingest.bin")
     precondition(FileManager.default.createFile(atPath: tempFile.path, contents: data))
     let temp = P2AContextHarness(basePath: tempBase, encryption: encryption)
-    let tDone = temp.fetch(range: 0 ..< 10, results: [.moveTempFile(file: tempFile)]) == "completed"
-    let tHasHdr = p2aHasHeader(temp.fullPath)
-    var tReadOk = false
-    if case let .reader(reader) = encryption.openReader(path: temp.fullPath) {
-        tReadOk = reader.readAll() == data
-    }
+    let tDone = temp.fetch(range: 0 ..< 10, results: [.moveTempFile(file: tempFile)])
+    let tHeader = aearlyHeader(temp.fullPath)
+    let tRead = aearlySidecar(encryption.openReader(path: temp.fullPath), name: "p2a-ingest-temp.bin")
     temp.close()
-    return [mDone, sourceLeft, mHasHdr, mSize, mReadOk, mTmpLeft, tDone, tHasHdr, tReadOk]
+    return [mDone, sourceLeft, mHeader, mSize, mRead, mTmpLeft, tDone, tHeader, tRead]
 }
 
 private func p2aEncReprCopyMovePurge() -> [Any] {
@@ -2024,8 +1978,8 @@ private func p2aEncReprCopyMovePurge() -> [Any] {
         stored.signal()
     })
     _ = stored.wait(timeout: .now() + 5.0)
-    let reprHdr = p2aHasHeader(storedPath)
-    let reprReadOk = mediaBox.readContent(MediaResourceData(path: storedPath, offset: 0, size: Int64(data.count), complete: true)) == data
+    let reprHeader = aearlyHeader(storedPath)
+    let reprRead = aearlyBytes(mediaBox.readContent(MediaResourceData(path: storedPath, offset: 0, size: Int64(data.count), complete: true)))
 
     let tempPath = root + "/repr-temp"
     precondition(FileManager.default.createFile(atPath: tempPath, contents: data))
@@ -2050,8 +2004,8 @@ private func p2aEncReprCopyMovePurge() -> [Any] {
         _ = sem.wait(timeout: .now() + 5.0)
         disp.dispose()
         let size1 = result?.size ?? -1
-        let hdr = result.map { p2aHasHeader($0.path) } ?? false
-        let readOk = result.flatMap { mediaBox.readContent($0) } == data
+        let header = result.map { aearlyHeader($0.path) } ?? NSNull()
+        let read = aearlyBytes(result.flatMap { mediaBox.readContent($0) })
         var cached: MediaResourceData?
         let again = DispatchSemaphore(value: 0)
         let againDisp = mediaBox.customResourceData(id: name, baseResourceId: "res", pathExtension: nil, complete: true, fetch: nil, keepDuration: .general, attemptSynchronously: true).start(next: { value in
@@ -2060,7 +2014,7 @@ private func p2aEncReprCopyMovePurge() -> [Any] {
         })
         _ = again.wait(timeout: .now() + 5.0)
         againDisp.dispose()
-        customResults.append([size1, hdr, readOk, cached?.size ?? -1])
+        customResults.append([size1, header, read, cached?.size ?? -1])
     }
 
     mediaBox.storeResourceData(MediaResourceId("from"), data: data, synchronous: true)
@@ -2069,22 +2023,22 @@ private func p2aEncReprCopyMovePurge() -> [Any] {
     let fromExists = FileManager.default.fileExists(atPath: mediaBox.storePathsForId(MediaResourceId("from")).complete)
     let copiedRd = p2aCompleteData(mediaBox, MediaResourceId("copied"))
     let movedRd = p2aCompleteData(mediaBox, MediaResourceId("moved"))
-    let copiedReadOk = copiedRd.flatMap { mediaBox.readContent($0) } == data
-    let movedReadOk = movedRd.flatMap { mediaBox.readContent($0) } == data
+    let copiedRead = aearlyBytes(copiedRd.flatMap { mediaBox.readContent($0) })
+    let movedRead = aearlyBytes(movedRd.flatMap { mediaBox.readContent($0) })
     let purged = DispatchSemaphore(value: 0)
     mediaBox.purgeResourceStorage([MediaResourceId("moved")], completion: { purged.signal() })
     _ = purged.wait(timeout: .now() + 5.0)
     let movedAfterPurge = FileManager.default.fileExists(atPath: mediaBox.storePathsForId(MediaResourceId("moved")).complete)
     return [
-        reprHdr,
-        reprReadOk,
+        reprHeader,
+        reprRead,
         customResults[0],
         customResults[1],
         fromExists,
         copiedRd?.size ?? -1,
-        copiedReadOk,
+        copiedRead,
         movedRd?.size ?? -1,
-        movedReadOk,
+        movedRead,
         movedAfterPurge
     ]
 }
@@ -2105,6 +2059,16 @@ private func p2aSetModified(_ path: String, secondsAgo: Int) {
     try! FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: path)
 }
 
+private func amigHeader(_ path: String) -> Any {
+    guard let file = FileHandle(forReadingAtPath: path) else { return NSNull() }
+    defer { file.closeFile() }
+    return p2aBytes(file.readData(ofLength: 8))
+}
+
+private func amigRead(_ path: String) -> Any {
+    return p2aBytes(MediaBoxContent.read(path: path))
+}
+
 private func p2aMigEncryptsPlainKeepsLinks() -> [Any] {
     let root = p2aTempDir("mig1")
     p2aInitTempBox(root)
@@ -2112,22 +2076,20 @@ private func p2aMigEncryptsPlainKeepsLinks() -> [Any] {
     let first = p2aPayload(120_000, seed: 1)
     let second = p2aPayload(70, seed: 2)
     let representation = p2aPayload(4000, seed: 3)
-    let linkedOk: Bool
+    let linkedPath: String?
     let reprPath: String
-    let plainHdrFirst: Bool
-    let plainHdrRepr: Bool
+    let plainHeaders: [Any]
     do {
         let plain = MediaBox(basePath: mediaPath, isMainProcess: false)
         plain.storeResourceData(MediaResourceId("first"), data: first, synchronous: true)
         plain.storeResourceData(MediaResourceId("second"), data: second, synchronous: true)
-        linkedOk = plain.completedResourceStoragePath(id: MediaResourceId("first"), pathExtension: "jpg") == mediaPath + "/first.jpg"
+        linkedPath = plain.completedResourceStoragePath(id: MediaResourceId("first"), pathExtension: "jpg")
         let sem = DispatchSemaphore(value: 0)
         plain.storeCachedResourceRepresentation("first", representationId: "thumb", keepDuration: .general, data: representation, completion: { _ in sem.signal() })
         precondition(sem.wait(timeout: .now() + 10) == .success)
         plain.dataQueue.sync {}
         reprPath = plain.cachedRepresentationStoragePathForId("first", representationId: "thumb", keepDuration: .general)
-        plainHdrFirst = p2aHasHeader(mediaPath + "/first")
-        plainHdrRepr = p2aHasHeader(reprPath)
+        plainHeaders = [mediaPath + "/first", reprPath].map(amigHeader)
         p2aSettle(plain)
     }
     let encrypted = MediaBox(basePath: mediaPath, isMainProcess: false)
@@ -2135,15 +2097,14 @@ private func p2aMigEncryptsPlainKeepsLinks() -> [Any] {
     encrypted.encryptWrites = true
     defer { p2aSettle(encrypted) }
     let res = p2aMigrate(encrypted)
-    let allHdr = [mediaPath + "/first", mediaPath + "/first.jpg", mediaPath + "/second", reprPath].allSatisfy { p2aHasHeader($0) }
-    let sameInode = p2aInode(mediaPath + "/first") == p2aInode(mediaPath + "/first.jpg")
-    let r1 = MediaBoxContent.read(path: mediaPath + "/first") == first
-    let r1Link = MediaBoxContent.read(path: mediaPath + "/first.jpg") == first
-    let r2 = MediaBoxContent.read(path: mediaPath + "/second") == second
-    let rRepr = MediaBoxContent.read(path: reprPath) == representation
-    let leftovers = ((try? FileManager.default.contentsOfDirectory(atPath: mediaPath)) ?? []).filter { $0.hasSuffix(".mbcopy") || $0.hasSuffix(".mbtmp") }.count
+    let paths = [mediaPath + "/first", mediaPath + "/first.jpg", mediaPath + "/second", reprPath]
+    let headers = paths.map(amigHeader)
+    let inodes = paths.prefix(2).map { p2aValue(p2aInode($0)) }
+    let contents = paths.map(amigRead)
+    let listing = try? FileManager.default.contentsOfDirectory(atPath: mediaPath)
     let again = p2aMigrate(encrypted)
-    return [linkedOk, plainHdrFirst, plainHdrRepr, res.encrypted, res.failed, allHdr, sameInode, r1, r1Link, r2, rRepr, leftovers, again.encrypted, again.alreadyEncrypted]
+    return [[p2aValue(linkedPath), paths[1]], plainHeaders, [res.encrypted, res.failed], headers, inodes,
+            contents, p2aValue(listing), [again.encrypted, again.alreadyEncrypted]]
 }
 
 private func p2aMigInUseDeferred() -> [Any] {
@@ -2162,13 +2123,12 @@ private func p2aMigInUseDeferred() -> [Any] {
     let keep = encrypted.keepResource(id: MediaResourceId("kept")).start()
     encrypted.dataQueue.sync {}
     let deferred = p2aMigrate(encrypted)
-    let hdrWhileKept = p2aHasHeader(mediaPath + "/kept")
+    let path = mediaPath + "/kept"
+    let whileKept = [amigHeader(path), amigRead(path)]
     keep.dispose()
     encrypted.dataQueue.sync {}
     let migrated = p2aMigrate(encrypted)
-    let hdrAfter = p2aHasHeader(mediaPath + "/kept")
-    let contentOk = MediaBoxContent.read(path: mediaPath + "/kept") == Data(repeating: 1, count: 100)
-    return [deferred.deferred, hdrWhileKept, migrated.encrypted, hdrAfter, contentOk]
+    return [deferred.deferred, whileKept, migrated.encrypted, [amigHeader(path), amigRead(path)]]
 }
 
 private func p2aMigStaleRemovedFreshKept() -> [Any] {
@@ -2207,8 +2167,7 @@ private func p2aMigReplacedKeyRemoved() -> [Any] {
     let mediaPath = root + "/media"
     let linkedPath: String
     let reprPath: String
-    let prevHdrSealed: Bool
-    let prevHdrRepr: Bool
+    let previousHeaders: [Any]
     do {
         let previous = MediaBox(basePath: mediaPath, isMainProcess: false)
         previous.encryptionKeyProvider = { MediaBoxEncryptionKey(id: 4, key: Data(repeating: 9, count: 32))! }
@@ -2220,8 +2179,7 @@ private func p2aMigReplacedKeyRemoved() -> [Any] {
         precondition(sem.wait(timeout: .now() + 10) == .success)
         previous.dataQueue.sync {}
         reprPath = previous.cachedRepresentationStoragePathForId("sealed", representationId: "thumb", keepDuration: .general)
-        prevHdrSealed = p2aHasHeader(mediaPath + "/sealed")
-        prevHdrRepr = p2aHasHeader(reprPath)
+        previousHeaders = [mediaPath + "/sealed", reprPath].map(amigHeader)
         p2aSettle(previous)
     }
     let plainData = p2aPayload(700, seed: 6)
@@ -2231,29 +2189,30 @@ private func p2aMigReplacedKeyRemoved() -> [Any] {
     current.encryptionKeyProvider = { p2aMigKey }
     current.encryptWrites = true
     defer { p2aSettle(current) }
-    let sealedUnreadableBefore = MediaBoxContent.read(path: mediaPath + "/sealed") == nil
+    let sealedBefore = amigRead(mediaPath + "/sealed")
     let res = p2aMigrate(current)
     current.dataQueue.sync {}
     let purgedSem = DispatchSemaphore(value: 0)
     current.dataQueue.async { purgedSem.signal() }
     precondition(purgedSem.wait(timeout: .now() + 10) == .success)
-    let sealedLeft = FileManager.default.fileExists(atPath: mediaPath + "/sealed")
-    let linkedLeft = FileManager.default.fileExists(atPath: linkedPath)
-    let reprLeft = FileManager.default.fileExists(atPath: reprPath)
-    let plainReadOk = MediaBoxContent.read(path: mediaPath + "/plain") == plainData
-    let plainHdr = p2aHasHeader(mediaPath + "/plain")
+    let remaining = [mediaPath + "/sealed", linkedPath, reprPath].map { FileManager.default.fileExists(atPath: $0) }
+    let plain = [amigRead(mediaPath + "/plain"), amigHeader(mediaPath + "/plain")]
     let suspendedAfter = current.isResourceStorageSuspended(MediaResourceId("sealed"))
     let refetched = p2aPayload(5000, seed: 15)
     current.storeResourceData(MediaResourceId("sealed"), data: refetched, synchronous: true)
-    let refetchedHdr = p2aHasHeader(mediaPath + "/sealed")
-    let refetchedRead = MediaBoxContent.read(path: mediaPath + "/sealed") == refetched
+    let stored = [amigHeader(mediaPath + "/sealed"), amigRead(mediaPath + "/sealed")]
     let delivered = DispatchSemaphore(value: 0)
+    var deliveredData: Data?
     let disp = current.resourceData(id: MediaResourceId("sealed")).start(next: { value in
-        if value.complete && value.read() == refetched { delivered.signal() }
+        if value.complete {
+            deliveredData = value.read()
+            delivered.signal()
+        }
     })
-    let deliveredOk = delivered.wait(timeout: .now() + 5) == .success
+    let wait = delivered.wait(timeout: .now() + 5)
     disp.dispose()
-    return [prevHdrSealed, prevHdrRepr, sealedUnreadableBefore, res.removedUnreadable, res.encrypted, sealedLeft, linkedLeft, reprLeft, plainReadOk, plainHdr, suspendedAfter, refetchedHdr, refetchedRead, deliveredOk]
+    return [previousHeaders, sealedBefore, [res.removedUnreadable, res.encrypted], remaining, plain,
+            suspendedAfter, stored, [p2aWaitOutcome(wait), p2aBytes(wait == .success ? deliveredData : nil)]]
 }
 
 private func p2aMigLateLinkDefers() -> [Any] {
@@ -2272,14 +2231,11 @@ private func p2aMigLateLinkDefers() -> [Any] {
     defer { p2aSettle(encrypted) }
     let lateLink = mediaPath + "/late.mp4"
     let deferred = p2aMigrate(encrypted, willCommit: { path in _ = link(path, lateLink) })
-    let hdrAfterDefer = p2aHasHeader(mediaPath + "/late")
-    let inodeEqBefore = p2aInode(mediaPath + "/late") == p2aInode(lateLink)
+    let paths = [mediaPath + "/late", lateLink]
+    let before = [paths.map(amigHeader), paths.map { p2aValue(p2aInode($0)) }, paths.map(amigRead)]
     let migrated = p2aMigrate(encrypted)
-    let hdrLate = p2aHasHeader(mediaPath + "/late")
-    let hdrLink = p2aHasHeader(lateLink)
-    let inodeEqAfter = p2aInode(mediaPath + "/late") == p2aInode(lateLink)
-    let readOk = MediaBoxContent.read(path: lateLink) == data
-    return [deferred.deferred, deferred.encrypted, hdrAfterDefer, inodeEqBefore, migrated.encrypted, hdrLate, hdrLink, inodeEqAfter, readOk]
+    let after = [paths.map(amigHeader), paths.map { p2aValue(p2aInode($0)) }, paths.map(amigRead)]
+    return [[deferred.deferred, deferred.encrypted], before, migrated.encrypted, after]
 }
 
 private func p2aMigFreshPartialSparse() -> [Any] {
@@ -2296,7 +2252,7 @@ private func p2aMigFreshPartialSparse() -> [Any] {
         p2aSettle(plain)
     }
     let partial = mediaPath + "/sparse_partial"
-    precondition(!p2aHasHeader(partial))
+    let hdrBefore = amigHeader(partial)
     let metaBefore = FileManager.default.contents(atPath: partial + ".meta")
     precondition(metaBefore != nil)
 
@@ -2305,26 +2261,24 @@ private func p2aMigFreshPartialSparse() -> [Any] {
     encrypted.encryptWrites = true
     defer { p2aSettle(encrypted) }
     let recent = p2aMigrate(encrypted)
-    let hdrRecent = p2aHasHeader(partial)
+    let hdrRecent = amigHeader(partial)
     p2aSetModified(partial, secondsAgo: 2 * 3600)
     let res = p2aMigrate(encrypted)
-    let hdrMigrated = p2aHasHeader(partial)
-    let metaPreserved = FileManager.default.contents(atPath: partial + ".meta") == metaBefore
-    let headOk = MediaBoxContent.read(path: partial, offset: 0, count: 1000) == head
-    let tailOk = MediaBoxContent.read(path: partial, offset: far, count: 1000) == tail
+    let hdrMigrated = amigHeader(partial)
+    let metaAfter = p2aFileBytes(partial + ".meta")
+    let headRead = p2aBytes(MediaBoxContent.read(path: partial, offset: 0, count: 1000))
+    let tailRead = p2aBytes(MediaBoxContent.read(path: partial, offset: far, count: 1000))
     var info = stat()
     precondition(lstat(partial, &info) == 0)
-    let sizeOk = Int64(info.st_size) == MediaBoxFileCipher.headerLength + far + 1000
-    let sparseOk = Int64(info.st_blocks) * 512 < 8 * 1024 * 1024
     let mbcopyExists = FileManager.default.fileExists(atPath: partial + ".mbcopy")
 
     let middle = p2aPayload(1000, seed: 23)
     encrypted.storeResourceData(MediaResourceId("sparse"), range: 1000 ..< 2000, data: middle)
     encrypted.dataQueue.sync {}
-    let hdrAfterWrite = p2aHasHeader(partial)
-    let middleOk = MediaBoxContent.read(path: partial, offset: 1000, count: 1000) == middle
-    let headStillOk = MediaBoxContent.read(path: partial, offset: 0, count: 1000) == head
-    return [recent.deferred, hdrRecent, res.encrypted, res.failed, hdrMigrated, metaPreserved, headOk, tailOk, sizeOk, sparseOk, mbcopyExists, hdrAfterWrite, middleOk, headStillOk]
+    return [recent.deferred, [hdrBefore, hdrRecent], [res.encrypted, res.failed], hdrMigrated, [p2aBytes(metaBefore), metaAfter],
+            [headRead, tailRead], [info.st_size, info.st_blocks], mbcopyExists, amigHeader(partial),
+            [p2aBytes(MediaBoxContent.read(path: partial, offset: 1000, count: 1000)),
+             p2aBytes(MediaBoxContent.read(path: partial, offset: 0, count: 1000))]]
 }
 
 private func p2aMigNoKeyOrWritesOff() -> [Any] {
@@ -2335,16 +2289,21 @@ private func p2aMigNoKeyOrWritesOff() -> [Any] {
     let plain = MediaBox(basePath: mediaPath, isMainProcess: false)
     defer { p2aSettle(plain) }
     plain.storeResourceData(MediaResourceId("a"), data: data, synchronous: true)
-    let before = p2aInode(mediaPath + "/a")
-    let r1Zero = p2aMigrate(plain) == MediaBoxEncryptionMigrationResult()
+    let path = mediaPath + "/a"
+    let before = p2aInode(path)
+    let first = p2aMigrate(plain)
+    let afterFirst = p2aInode(path)
+    let bytesAfterFirst = p2aFileBytes(path)
     let keyed = MediaBox(basePath: mediaPath, isMainProcess: false)
     defer { p2aSettle(keyed) }
     keyed.encryptionKeyProvider = { p2aMigKey }
     keyed.encryptWrites = false
-    let r2Zero = p2aMigrate(keyed) == MediaBoxEncryptionMigrationResult()
-    let sameInode = p2aInode(mediaPath + "/a") == before
-    let sameBytes = FileManager.default.contents(atPath: mediaPath + "/a") == data
-    return [r1Zero, r2Zero, sameInode, sameBytes]
+    let second = p2aMigrate(keyed)
+    let results: [[Any]] = [first, second].map {
+        [$0.encrypted, $0.alreadyEncrypted, $0.deferred, $0.failed, $0.removedStalePartials,
+         $0.removedUnreadable, $0.unchanged, p2aValue($0.watermarkLag)]
+    }
+    return [results, [before, afterFirst, p2aInode(path)].map { p2aValue($0) }, bytesAfterFirst, p2aFileBytes(path)]
 }
 
 private func p2aMigInternalNeverCandidates() -> [Any] {
@@ -2391,10 +2350,16 @@ private func p2aLegacyGroups(directory: String) -> [MediaBoxEncryptionMigrationG
     }
 }
 
-private func p2aDescribeGroups(_ groups: [MediaBoxEncryptionMigrationGroup]) -> [String] {
-    return groups.map { g in
-        "\(g.names.joined(separator: "|")) \(g.device):\(g.inode) \(g.size) \(g.modified.tv_sec).\(g.modified.tv_nsec) \(g.primaryName)"
-    }.sorted()
+private func amigGroups(_ groups: [MediaBoxEncryptionMigrationGroup]) -> [[Any]] {
+    return groups.map { [$0.names, $0.device, $0.inode, $0.size, $0.modified.tv_sec, $0.modified.tv_nsec, $0.primaryName] }
+}
+
+private func amigScanStatus(_ status: MediaBoxEncryptionMigrationScan) -> String {
+    switch status {
+    case .stopped: return "stopped"
+    case .incomplete: return "incomplete"
+    case .finished: return "finished"
+    }
 }
 
 private func p2aMigStreamingScanMatchesFull() -> [Any] {
@@ -2416,36 +2381,30 @@ private func p2aMigStreamingScanMatchesFull() -> [Any] {
     precondition(link(dir + "/file7", dir + "/file7.png") == 0)
     precondition(symlink(dir + "/file1", dir + "/symlinked") == 0)
 
-    let legacy = p2aDescribeGroups(p2aLegacyGroups(directory: dir))
-    var batchMatches = 0
-    for bs in [1, 7, 256, 10_000] {
-        if p2aDescribeGroups(MediaBox.migrationGroups(directory: dir, batchSize: bs)) == legacy {
-            batchMatches += 1
-        }
+    let legacy = amigGroups(p2aLegacyGroups(directory: dir))
+    let listings = [1, 7, 256, 10_000].map { size in
+        amigGroups(MediaBox.migrationGroups(directory: dir, batchSize: size))
     }
-    let groups = MediaBox.migrationGroups(directory: dir, batchSize: 7)
-    let bNames = groups.first(where: { $0.names.contains("b") })?.names ?? []
-    let cNames = groups.first(where: { $0.names.contains("c") })?.names ?? []
-    let pNames = groups.first(where: { $0.names.contains("p_partial") })?.names ?? []
+    let groups = amigGroups(MediaBox.migrationGroups(directory: dir, batchSize: 7))
 
     var stopped = 0
+    var stoppedBatches: [[[Any]]] = []
     var unchanged = 0
     let stopScan = MediaBox.scanMigrationGroups(directory: dir, changedSince: nil, unchanged: &unchanged, environment: MediaBoxEncryptionMigrationEnvironment(), batchSize: 5, { batch in
+        stoppedBatches.append(amigGroups(batch))
         stopped += batch.count
         return stopped < 10
     })
-    let stopStatus = stopScan == .stopped ? "stopped" : "other"
 
     var allUnchanged = 0
-    var visited = 0
+    var visited: [[[Any]]] = []
     let finScan = MediaBox.scanMigrationGroups(directory: dir, changedSince: Int(Int32.max), unchanged: &allUnchanged, environment: MediaBoxEncryptionMigrationEnvironment(), { batch in
-        visited += batch.count
+        visited.append(amigGroups(batch))
         return true
     })
-    let finStatus = finScan == .finished ? "finished" : "other"
-    let sinceZeroMatches = p2aDescribeGroups(MediaBox.migrationGroups(directory: dir, changedSince: 0)) == legacy
-    let missingEmpty = MediaBox.migrationGroups(directory: dir + "/missing").isEmpty
-    return [legacy.count, batchMatches, bNames, cNames, pNames, stopStatus, stopped, finStatus, visited, allUnchanged, sinceZeroMatches, missingEmpty]
+    return [legacy, listings, groups, [amigScanStatus(stopScan), stoppedBatches], [amigScanStatus(finScan), visited, allUnchanged],
+            amigGroups(MediaBox.migrationGroups(directory: dir, changedSince: 0)),
+            amigGroups(MediaBox.migrationGroups(directory: dir + "/missing"))]
 }
 
 private func p2aMigCompletedSkipsUnchanged() -> [Any] {
@@ -2476,10 +2435,6 @@ private func p2aMigCompletedSkipsUnchanged() -> [Any] {
     p2aWaitNextSecond()
     let second = p2aMigrate(encrypted)
     let quiet = p2aMigrate(encrypted)
-    var expectedQuiet = MediaBoxEncryptionMigrationResult()
-    expectedQuiet.unchanged = 6
-    expectedQuiet.watermarkLag = 0
-    let quietExact = quiet == expectedQuiet
 
     let late = p2aPayload(800, seed: 32)
     do {
@@ -2492,22 +2447,20 @@ private func p2aMigCompletedSkipsUnchanged() -> [Any] {
     handle.truncateFile(atOffset: 0)
     handle.write(overwritten)
     handle.closeFile()
-    let lateHdrBefore = p2aHasHeader(mediaPath + "/late")
-    let sealed3HdrBefore = p2aHasHeader(mediaPath + "/sealed3")
+    let latePaths = [mediaPath + "/late", mediaPath + "/sealed3"]
+    let before = latePaths.map(amigHeader)
 
     let found = p2aMigrate(encrypted)
     return [
         markerBefore,
-        [full.encrypted, full.alreadyEncrypted, full.unchanged, full.watermarkLag ?? -1],
+        [full.encrypted, full.alreadyEncrypted, full.unchanged, p2aValue(full.watermarkLag)],
         markerAfter,
         [second.encrypted, second.alreadyEncrypted, second.unchanged],
-        quietExact,
-        lateHdrBefore,
-        sealed3HdrBefore,
+        [quiet.encrypted, quiet.alreadyEncrypted, quiet.deferred, quiet.failed, quiet.removedStalePartials,
+         quiet.removedUnreadable, quiet.unchanged, p2aValue(quiet.watermarkLag)],
+        before,
         [found.encrypted, found.unchanged],
-        MediaBoxContent.read(path: mediaPath + "/late") == late,
-        MediaBoxContent.read(path: mediaPath + "/sealed3") == overwritten,
-        MediaBoxContent.read(path: mediaPath + "/plain") == firstPlain
+        (latePaths + [mediaPath + "/plain"]).map(amigRead)
     ]
 }
 
@@ -2519,18 +2472,19 @@ private func p2aMigWatermarkKeyClock() -> [Any] {
     let mediaPath = root + "/media"
     let markerPath = mediaPath + "/" + MediaBoxEncryption.migrationMarkerName
     let cipher = MediaBoxFileCipher(key: p2aMigKey)
-    let marker = cipher.migrationMarker(watermark: 1_700_000_000)
-    let decodedPos = cipher.migrationWatermark(marker: marker) ?? 0
-    let decodedNeg = cipher.migrationWatermark(marker: cipher.migrationMarker(watermark: -5)) ?? 0
+    let positive: Int64 = 1_700_000_000, negative: Int64 = -5
+    let marker = cipher.migrationMarker(watermark: positive)
+    let decodedPos = cipher.migrationWatermark(marker: marker)
+    let decodedNeg = cipher.migrationWatermark(marker: cipher.migrationMarker(watermark: negative))
     let sameIdOtherKey = MediaBoxFileCipher(key: MediaBoxEncryptionKey(id: p2aMigKey.id, key: Data(repeating: 7, count: 32))!)
-    let otherKeyNil = sameIdOtherKey.migrationWatermark(marker: marker) == nil
-    var corruptedNil = 0
-    for index in [0, 8, 9, 12, 16, 23, 24, 55] {
+    let otherKey = sameIdOtherKey.migrationWatermark(marker: marker)
+    let corruptions = [0, 8, 9, 12, 16, 23, 24, 55].map { index -> [Any] in
         var corrupted = marker
         corrupted[index] ^= 1
-        if cipher.migrationWatermark(marker: corrupted) == nil { corruptedNil += 1 }
+        return [index, p2aValue(cipher.migrationWatermark(marker: corrupted))]
     }
-    let shortNil = cipher.migrationWatermark(marker: marker.prefix(55)) == nil
+    let truncated = marker.prefix(55)
+    let short = cipher.migrationWatermark(marker: truncated)
     let internalMarker = MediaBoxEncryption.isInternalFileName(MediaBoxEncryption.migrationMarkerName)
 
     let encrypted = MediaBox(basePath: mediaPath, isMainProcess: false)
@@ -2539,34 +2493,23 @@ private func p2aMigWatermarkKeyClock() -> [Any] {
     defer { p2aSettle(encrypted) }
     encrypted.storeResourceData(MediaResourceId("sealed"), data: Data(repeating: 1, count: 100), synchronous: true)
     let now = Int(Date().timeIntervalSince1970)
-    let wroteFuture = MediaBox.writeMigrationWatermark(basePath: mediaPath, cipher: cipher, watermark: now + 1000)
-    let futureRejected = MediaBox.migrationWatermark(basePath: mediaPath, cipher: cipher, now: now) == nil
+    let futureWatermark = now + 1000
+    let wroteFuture = MediaBox.writeMigrationWatermark(basePath: mediaPath, cipher: cipher, watermark: futureWatermark)
+    let future = MediaBox.migrationWatermark(basePath: mediaPath, cipher: cipher, now: now)
     let futureUnchanged = p2aMigrate(encrypted).unchanged
-    let wroteOther = MediaBox.writeMigrationWatermark(basePath: mediaPath, cipher: sameIdOtherKey, watermark: now + 1000)
-    let otherRejected = MediaBox.migrationWatermark(basePath: mediaPath, cipher: cipher, now: now + 2000) == nil
+    let wroteOther = MediaBox.writeMigrationWatermark(basePath: mediaPath, cipher: sameIdOtherKey, watermark: futureWatermark)
+    let later = now + 2000
+    let other = MediaBox.migrationWatermark(basePath: mediaPath, cipher: cipher, now: later)
     let otherRes = p2aMigrate(encrypted)
     let rewritten = FileManager.default.contents(atPath: markerPath)!
-    let rewrittenValid = cipher.migrationWatermark(marker: rewritten) != nil
-    let rewrittenRejectedByOther = sameIdOtherKey.migrationWatermark(marker: rewritten) == nil
-    let tmpExists = FileManager.default.fileExists(atPath: markerPath + ".mbtmp")
     return [
-        marker.count,
-        decodedPos,
-        decodedNeg,
-        otherKeyNil,
-        corruptedNil,
-        shortNil,
-        internalMarker,
-        wroteFuture,
-        futureRejected,
-        futureUnchanged,
-        wroteOther,
-        otherRejected,
-        otherRes.unchanged,
-        otherRes.alreadyEncrypted,
-        rewrittenValid,
-        rewrittenRejectedByOther,
-        tmpExists
+        marker.count, [positive, p2aValue(decodedPos)], [negative, p2aValue(decodedNeg)], p2aValue(otherKey),
+        corruptions, [truncated.count, p2aValue(short)],
+        internalMarker, wroteFuture, [now, futureWatermark, p2aValue(future)], futureUnchanged,
+        wroteOther, [later, futureWatermark, p2aValue(other)],
+        otherRes.unchanged, otherRes.alreadyEncrypted, p2aValue(cipher.migrationWatermark(marker: rewritten)),
+        p2aValue(sameIdOtherKey.migrationWatermark(marker: rewritten)),
+        FileManager.default.fileExists(atPath: markerPath + ".mbtmp")
     ]
 }
 
@@ -2602,7 +2545,7 @@ private func p2aMigInterruptedKeepsWatermark() -> [Any] {
     var interrupted: MediaBox? = MediaBox(basePath: mediaPath, isMainProcess: false)
     interrupted?.encryptionKeyProvider = { p2aMigKey }
     interrupted?.encryptWrites = true
-    let isReleased: () -> Bool = { [weak box = interrupted] in box == nil }
+    weak var released = interrupted
     var markerDuringCommit: Data?
     var result = MediaBoxEncryptionMigrationResult()
     let done = DispatchSemaphore(value: 0)
@@ -2614,18 +2557,18 @@ private func p2aMigInterruptedKeepsWatermark() -> [Any] {
         done.signal()
     })
     precondition(done.wait(timeout: .now() + 25.0) == .success)
-    let releasedOk = isReleased()
-    let duringEq = markerDuringCommit == earlierMarker
-    let afterInterruptEq = FileManager.default.contents(atPath: markerPath) == earlierMarker
+    let remainingBox = released.map { String(describing: ObjectIdentifier($0)) }
+    let afterInterrupt = p2aFileBytes(markerPath)
 
     let resumed = MediaBox(basePath: mediaPath, isMainProcess: false)
     resumed.encryptionKeyProvider = { p2aMigKey }
     resumed.encryptWrites = true
     defer { p2aSettle(resumed) }
     let finished = p2aMigrate(resumed)
-    let allLateHdr = (0 ..< 3).allSatisfy { p2aHasHeader(mediaPath + "/late\($0)") }
-    let markerUpdated = FileManager.default.contents(atPath: markerPath) != earlierMarker
-    return [firstAlready, releasedOk, result.encrypted, duringEq, afterInterruptEq, finished.encrypted, finished.alreadyEncrypted, finished.unchanged, allLateHdr, markerUpdated]
+    let lateHeaders = (0 ..< 3).map { amigHeader(mediaPath + "/late\($0)") }
+    return [firstAlready, p2aValue(remainingBox), result.encrypted,
+            [p2aBytes(earlierMarker), p2aBytes(markerDuringCommit), afterInterrupt, p2aFileBytes(markerPath)],
+            [finished.encrypted, finished.alreadyEncrypted, finished.unchanged], lateHeaders]
 }
 
 private func p2aMigDeferredHoldsWatermark() -> [Any] {
@@ -2649,7 +2592,7 @@ private func p2aMigDeferredHoldsWatermark() -> [Any] {
     let keep = encrypted.keepResource(id: MediaResourceId("kept")).start()
     encrypted.dataQueue.sync {}
     let first = p2aMigrate(encrypted)
-    let keptHdrBefore = p2aHasHeader(mediaPath + "/kept")
+    let keptHdrBefore = amigHeader(mediaPath + "/kept")
     p2aWaitNextSecond()
     p2aWaitNextSecond()
     keep.dispose()
@@ -2660,8 +2603,8 @@ private func p2aMigDeferredHoldsWatermark() -> [Any] {
         keptHdrBefore,
         second.encrypted,
         second.unchanged,
-        MediaBoxContent.read(path: mediaPath + "/kept") == Data(repeating: 5, count: 300),
-        MediaBoxContent.read(path: mediaPath + "/young_partial", offset: 0, count: 1000) == Data(repeating: 6, count: 1000)
+        amigRead(mediaPath + "/kept"),
+        p2aBytes(MediaBoxContent.read(path: mediaPath + "/young_partial", offset: 0, count: 1000))
     ]
 }
 
@@ -2698,24 +2641,23 @@ private func p2aMigFailedDirReadNoWatermark() -> [Any] {
         let failed = p2aMigrate(encrypted)
         chmod(dir, 0o755)
         MediaBox.migrationEnvironment.readDirectoryEntry = { readdir($0) }
-        let failedLagNil = failed.watermarkLag == nil
         let markerAfterFail = FileManager.default.fileExists(atPath: markerPath)
-        let hdrAfterFail = p2aHasHeader(path)
+        let hdrAfterFail = amigHeader(path)
         p2aWaitNextSecond()
         let restored = p2aMigrate(encrypted)
         caseResults.append([
-            failedLagNil,
+            p2aValue(failed.watermarkLag),
             markerAfterFail,
             hdrAfterFail,
             restored.unchanged,
-            restored.watermarkLag != nil,
-            p2aHasHeader(path),
-            MediaBoxContent.read(path: path) == hidden
+            p2aValue(restored.watermarkLag),
+            amigHeader(path),
+            amigRead(path)
         ])
     }
     try! FileManager.default.removeItem(atPath: mediaPath + "/short-cache")
     let missing = p2aMigrate(encrypted)
-    return [caseResults[0], caseResults[1], caseResults[2], missing.watermarkLag ?? -1, FileManager.default.fileExists(atPath: markerPath)]
+    return [caseResults[0], caseResults[1], caseResults[2], p2aValue(missing.watermarkLag), FileManager.default.fileExists(atPath: markerPath)]
 }
 
 private func p2aMigRenamedInAfterScan() -> [Any] {
@@ -2726,10 +2668,10 @@ private func p2aMigRenamedInAfterScan() -> [Any] {
     let probeDir = root + "/probe"
     try! FileManager.default.createDirectory(atPath: probeDir, withIntermediateDirectories: true)
     let probeOk = MediaBox.renameUpdatesChangeTime(directory: probeDir)
-    let probeEmpty = ((try? FileManager.default.contentsOfDirectory(atPath: probeDir)) ?? ["?"]).isEmpty
+    let probeEntries = try? FileManager.default.contentsOfDirectory(atPath: probeDir)
     let missingProbe = MediaBox.renameUpdatesChangeTime(directory: probeDir + "/missing")
-    var waited = false
-    let probeAfterWait = MediaBox.renameUpdatesChangeTime(directory: probeDir, afterWait: { _ in waited = true })
+    var waits: [String] = []
+    let probeAfterWait = MediaBox.renameUpdatesChangeTime(directory: probeDir, afterWait: { waits.append($0) })
     let localVol = MediaBox.isLocalVolume(probeDir)
 
     MediaBox.migrationEnvironment.watermarkSlack = 0
@@ -2746,11 +2688,11 @@ private func p2aMigRenamedInAfterScan() -> [Any] {
     let firstOutside = outside + "/first"
     precondition(FileManager.default.createFile(atPath: firstOutside, contents: first))
     p2aWaitNextSecond()
-    let lag1 = p2aMigrate(encrypted).watermarkLag ?? -1
+    let lag1 = p2aMigrate(encrypted).watermarkLag
     p2aWaitNextSecond()
     precondition(rename(firstOutside, mediaPath + "/first") == 0)
     let afterRename = p2aMigrate(encrypted)
-    let readFirst = MediaBoxContent.read(path: mediaPath + "/first") == first
+    let readFirst = amigRead(mediaPath + "/first")
 
     MediaBox.migrationEnvironment.renameUpdatesChangeTime = { _ in false }
     let markerBeforeFalse = FileManager.default.fileExists(atPath: markerPath)
@@ -2763,12 +2705,12 @@ private func p2aMigRenamedInAfterScan() -> [Any] {
     p2aWaitNextSecond()
     precondition(rename(secondOutside, mediaPath + "/second") == 0)
     let found = p2aMigrate(encrypted)
-    let readSecond = MediaBoxContent.read(path: mediaPath + "/second") == second
+    let readSecond = amigRead(mediaPath + "/second")
     return [
-        probeOk, probeEmpty, missingProbe, probeAfterWait, waited, localVol,
-        lag1, afterRename.encrypted, afterRename.unchanged, readFirst,
-        markerBeforeFalse, unproven.unchanged, unproven.alreadyEncrypted, unproven.watermarkLag == nil, markerAfterFalse,
-        found.encrypted, found.unchanged, found.watermarkLag == nil, readSecond
+        probeOk, p2aValue(probeEntries), missingProbe, probeAfterWait, waits, localVol,
+        p2aValue(lag1), afterRename.encrypted, afterRename.unchanged, readFirst,
+        markerBeforeFalse, unproven.unchanged, unproven.alreadyEncrypted, p2aValue(unproven.watermarkLag), markerAfterFalse,
+        found.encrypted, found.unchanged, p2aValue(found.watermarkLag), readSecond
     ]
 }
 
@@ -2794,9 +2736,9 @@ private func p2aMigWrittenBehindCursor() -> [Any] {
             p2aWaitNextSecond()
         }
     })
-    let lateHdrAfterFirst = p2aHasHeader(mediaPath + "/late")
+    let lateHdrAfterFirst = amigHeader(mediaPath + "/late")
     let second = p2aMigrate(encrypted)
-    return [first.encrypted, first.watermarkLag ?? -1, lateHdrAfterFirst, second.encrypted, MediaBoxContent.read(path: mediaPath + "/late") == late]
+    return [first.encrypted, p2aValue(first.watermarkLag), lateHdrAfterFirst, second.encrypted, amigRead(mediaPath + "/late")]
 }
 
 private func p2aMigDefaultSlackTwoSeconds() -> [Any] {
@@ -2818,7 +2760,7 @@ private func p2aMigDefaultSlackTwoSeconds() -> [Any] {
     let recent = p2aPayload(400, seed: 81)
     precondition(FileManager.default.createFile(atPath: mediaPath + "/recent", contents: recent))
     let second = p2aMigrate(encrypted)
-    return [defaultSlack, first.alreadyEncrypted, first.watermarkLag ?? -1, second.unchanged, second.encrypted, MediaBoxContent.read(path: mediaPath + "/recent") == recent]
+    return [defaultSlack, first.alreadyEncrypted, p2aValue(first.watermarkLag), second.unchanged, second.encrypted, amigRead(mediaPath + "/recent")]
 }
 
 private func p2aMigClockStepNoWatermark() -> [Any] {
@@ -2837,15 +2779,21 @@ private func p2aMigClockStepNoWatermark() -> [Any] {
     var out: [[Any]] = []
     for step in [Int64(5_000_000_000), Int64(-5_000_000_000), Int64(500_000_000)] {
         unlink(markerPath)
-        var calls = 0
+        var samples: [[Int64]] = []
         MediaBox.migrationEnvironment.clock = {
-            calls += 1
-            return calls == 1 ? (wall, 0) : (wall + step, 500_000_000)
+            let sample = samples.isEmpty ? (wall, Int64(0)) : (wall + step, Int64(500_000_000))
+            samples.append([sample.0, sample.1])
+            return sample
         }
         let result = p2aMigrate(encrypted)
-        out.append([calls, result.alreadyEncrypted, result.watermarkLag != nil, FileManager.default.fileExists(atPath: markerPath)])
+        out.append([step, samples, result.alreadyEncrypted, p2aValue(result.watermarkLag), FileManager.default.fileExists(atPath: markerPath)])
     }
     return out
+}
+
+private func amigDevice(_ path: String) -> Any {
+    var info = stat()
+    return stat(path, &info) == 0 ? p2aValue(info.st_dev) : NSNull()
 }
 
 private func p2aMigOtherVolumeNoWatermark() -> [Any] {
@@ -2853,7 +2801,9 @@ private func p2aMigOtherVolumeNoWatermark() -> [Any] {
     p2aInitTempBox(root)
     let saved = MediaBox.migrationEnvironment
     defer { MediaBox.migrationEnvironment = saved }
-    let sameDevice = MediaBox.migrationDirectoriesShareDevice([root, root + "/missing", directory])
+    let initialPaths = [root, root + "/missing", directory]
+    let sameDevice = MediaBox.migrationDirectoriesShareDevice(initialPaths)
+    let initialDevices = initialPaths.map(amigDevice)
     let mediaPath = root + "/media"
     let markerPath = mediaPath + "/" + MediaBoxEncryption.migrationMarkerName
     let encrypted = MediaBox(basePath: mediaPath, isMainProcess: false)
@@ -2861,7 +2811,7 @@ private func p2aMigOtherVolumeNoWatermark() -> [Any] {
     encrypted.encryptWrites = true
     defer { p2aSettle(encrypted) }
     encrypted.storeResourceData(MediaResourceId("sealed"), data: Data(repeating: 1, count: 100), synchronous: true)
-    let firstLag = p2aMigrate(encrypted).watermarkLag ?? -1
+    let firstLag = p2aMigrate(encrypted).watermarkLag
     let markerAfterFirst = FileManager.default.fileExists(atPath: markerPath)
 
     var otherRoot: String?
@@ -2874,7 +2824,7 @@ private func p2aMigOtherVolumeNoWatermark() -> [Any] {
         }
     }
     let plain = p2aPayload(300, seed: 91)
-    let diffDevice: Bool
+    let otherVolume: [Any]
     let targetReadPath: String
     var cleanupDir: String?
     defer {
@@ -2884,7 +2834,7 @@ private func p2aMigOtherVolumeNoWatermark() -> [Any] {
         let elsewhere = otherRoot + "/p2a-xvol-" + UUID().uuidString
         try! FileManager.default.createDirectory(atPath: elsewhere, withIntermediateDirectories: true)
         cleanupDir = elsewhere
-        diffDevice = MediaBox.migrationDirectoriesShareDevice([root, elsewhere])
+        otherVolume = [MediaBox.migrationDirectoriesShareDevice([root, elsewhere]), [root, elsewhere].map(amigDevice)]
         try! FileManager.default.removeItem(atPath: mediaPath + "/short-cache")
         precondition(symlink(elsewhere, mediaPath + "/short-cache") == 0)
         let fd = open(elsewhere + "/sealed:thumb", O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR)
@@ -2896,15 +2846,16 @@ private func p2aMigOtherVolumeNoWatermark() -> [Any] {
         precondition(written == plain.count)
         targetReadPath = mediaPath + "/short-cache/sealed:thumb"
     } else {
-        diffDevice = MediaBox.migrationDirectoriesShareDevice([root, "/dev"])
+        otherVolume = [MediaBox.migrationDirectoriesShareDevice([root, "/dev"]), [root, "/dev"].map(amigDevice)]
         try! FileManager.default.removeItem(atPath: mediaPath + "/short-cache")
         precondition(symlink("/dev", mediaPath + "/short-cache") == 0)
         precondition(FileManager.default.createFile(atPath: mediaPath + "/plain", contents: plain))
         targetReadPath = mediaPath + "/plain"
     }
     let res = p2aMigrate(encrypted)
-    let readOk = MediaBoxContent.read(path: targetReadPath) == plain
-    return [sameDevice, diffDevice, firstLag, markerAfterFirst, res.unchanged, res.alreadyEncrypted, res.encrypted, res.watermarkLag == nil, FileManager.default.fileExists(atPath: markerPath), readOk]
+    return [[sameDevice, initialDevices], otherVolume, p2aValue(firstLag), markerAfterFirst, res.unchanged,
+            res.alreadyEncrypted, res.encrypted, p2aValue(res.watermarkLag),
+            FileManager.default.fileExists(atPath: markerPath), amigRead(targetReadPath)]
 }
 
 private func p2aMigNonLocalNoWatermark() -> [Any] {
@@ -2921,20 +2872,21 @@ private func p2aMigNonLocalNoWatermark() -> [Any] {
     defer { p2aSettle(encrypted) }
     encrypted.storeResourceData(MediaResourceId("sealed"), data: Data(repeating: 1, count: 100), synchronous: true)
     p2aWaitNextSecond()
-    let lag1 = p2aMigrate(encrypted).watermarkLag ?? -1
+    let lag1 = p2aMigrate(encrypted).watermarkLag
     let marker1 = FileManager.default.fileExists(atPath: markerPath)
     var asked: [String] = []
-    var probed = false
+    var probes: [String] = []
     MediaBox.migrationEnvironment.isLocalVolume = { path in
         asked.append(path)
         return false
     }
-    MediaBox.migrationEnvironment.renameUpdatesChangeTime = { _ in
-        probed = true
+    MediaBox.migrationEnvironment.renameUpdatesChangeTime = { path in
+        probes.append(path)
         return true
     }
     let remote = p2aMigrate(encrypted)
-    return [lag1, marker1, asked == [mediaPath], probed, remote.unchanged, remote.alreadyEncrypted, remote.watermarkLag == nil, FileManager.default.fileExists(atPath: markerPath)]
+    return [p2aValue(lag1), marker1, [asked, mediaPath], probes, remote.unchanged, remote.alreadyEncrypted,
+            p2aValue(remote.watermarkLag), FileManager.default.fileExists(atPath: markerPath)]
 }
 
 func phase2MediaAProbe(_ op: [Any]) -> [Any] {

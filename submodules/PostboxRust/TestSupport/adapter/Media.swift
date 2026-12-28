@@ -154,15 +154,16 @@ func mediaProbe(_ op: [Any]) -> [Any] {
         let source = first(media.fetchedResource(resource, parameters: nil, implNext: true)
             |> map { $0 == .remote ? "remote" : "local" }
             |> `catch` { _ -> Signal<String, NoError> in .single("error") })
+        media.dataQueue.sync {}
         return [source, calls.swap([])]
     case "cache", "representation":
         let variant = op[3] as! String
         let duration: CachedMediaRepresentationKeepDuration = (op[4] as! Bool) ? .shortLived : .general
         if action == "cache" {
             let data = bytes(op[5] as! String)
-            return [first(Signal<Bool, NoError> { subscriber in
+            return [first(Signal<String, NoError> { subscriber in
                 media.storeCachedResourceRepresentation(name, representationId: variant, keepDuration: duration, data: data) {
-                    subscriber.putNext(!$0.isEmpty)
+                    subscriber.putNext($0)
                     subscriber.putCompletion()
                 }
                 return EmptyDisposable

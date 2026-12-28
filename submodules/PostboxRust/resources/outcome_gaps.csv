@@ -1,0 +1,12 @@
+id,source,required_observation,status
+API-PARTITIONS,resources/overload-effects.csv,Resolve outstanding partitions and independent observations in the ten overload review groups for 1132 declarations,open
+SEED-PARTITIONS,resources/partition-models.csv,Review empty duplicate boundary ordering invalid failure and restart outcomes across the 15 seed models with unsupported outcomes identified separately,verified
+ADAPTER-ORACLES,resources/references.csv,Move remaining Swift fixture decisions and internal comparisons into Rust,open
+FAULT-22,reports/fault-audit.md,Observe the original 22 fault locations on live unmodified dependencies,simulated-only
+MIGRATION-18,Sources/PostboxUpgrade_18to19.swift,Preserve populated message history through conversion without the ValueBoxKey trap,diagnostic-only
+RECOVERY-PAGES,docs/acceptance.md,Interrupt page writes and file replacement at each upgrade boundary and verify atomic reopen,open
+COVERAGE-RAW,reports/reachability.csv,Resolve every uncovered range including every reviewed skip and missing branch counter,open
+STATEFUL-SEEDS,docs/acceptance.md,Verify at least 1000 sequences across seeds per stateful domain with minimized failures,verified
+MUTATIONS,reports/mutations.md,Reject every required behavior mutation independently across the corpus,open
+CANDIDATE,docs/acceptance.md,Run a genuine replacement and exchange stores in both directions,unavailable
+CONFIGURATION,resources/no-counters.csv,Verify platform-specific outcomes and classify sources without counters,unknown

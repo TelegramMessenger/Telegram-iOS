@@ -172,7 +172,9 @@ fn ordered_item_list_integrity_distinguishes_missing_rows_and_wrong_offsets() {
 
 #[test]
 fn external_list_commit_leaves_combined_watches_quiet_until_resubscription() {
-    one(
+    let mut rows = vec![];
+    step(
+        &mut rows,
         "LG06",
         json!([
             "listgaps",
@@ -189,6 +191,24 @@ fn external_list_commit_leaves_combined_watches_quiet_until_resubscription() {
             ["", ["cc"], "After", [[11, 1, [0, 20, "After"]]], [11]]
         ]),
     );
+    export_rows(&rows);
+    let want = expected(&rows);
+    for exe in backend_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("db")).unwrap();
+        let mut replies = run_batch(&exe, dir.path(), &rows);
+        let sequence = &mut replies[0]["reads"][1];
+        let [before, after] = sequence.as_array().unwrap().as_slice() else {
+            panic!("expected two external commit sequence numbers: {sequence}");
+        };
+        let (before, after) = (before.as_i64().unwrap(), after.as_i64().unwrap());
+        assert!(
+            after > before,
+            "external commit sequence {before} -> {after}"
+        );
+        *sequence = json!(true);
+        compare(&want, &replies).unwrap_or_else(|e| panic!("{exe}: {e}"));
+    }
 }
 
 #[test]

@@ -1,0 +1,18 @@
+case,kind,after,reason
+P2A15,decision,raw,Rust checks the disposal wait outcome and both file-existence observations.
+P2A16,projection,projection,The two results directly report partial and completed file presence.
+P2A17,projection,projection,The two results directly report partial and completed file presence.
+P2A18,projection,projection,The two results directly report temporary and cached file presence.
+P2A22,decision,raw,Rust checks the wait outcome alongside the resource access API result.
+P2A23,decision,raw,Rust checks the wait outcome and nullable lease presence.
+P2A31,decision,raw,Rust checks both resource names against the observed journal text.
+P2A32,projection,projection,The results directly report file and journal presence.
+P2A37,decision,raw,Rust checks each journal name set and both surviving-file observations.
+P2A44,decision,raw,Rust checks every API result and byte against an independent Rust reference for the three IVs.
+P2A47,decision,raw,Rust checks stored bytes and the copy result and source file presence.
+P2A48,decision,raw,Rust checks complete and partial file bytes.
+P2A52,decision,raw,Rust checks file bytes and sizes across all read and export paths.
+P2A54,decision,raw,Rust checks fetch outcomes and compares the partial bytes before and after reopening.
+P2A56,decision,raw,Rust checks fetch outcomes and plaintext bytes and the preserved encrypted file and header.
+P2A62,decision,raw,Rust checks the mapped path names and three file-presence results.
+P2A71,decision,raw,Rust checks all migration fields and file bytes and inode identity after each migration.

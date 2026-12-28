@@ -1,0 +1,383 @@
+December 28, 2026, 3c1574a8b61b3bdbf023c4633292e8b2f4daa09a, macOS arm64 Swift Debug
+Offline. Real Swift implementation. Full conformance and extended tests used identical probe bytes.
+resources/behavior-scope.json SHA-256 4464922955e225e77c23f08ebaa2406cf3dc1c284a28dec8a34c147e83c6e34b
+resources/corpus.csv SHA-256 d134339686586f190ab99692d9250524f8a2f1b81fe49c1933d866ea7097c590
+resources/seed-models.csv SHA-256 5ca6b57218c8ebdad3917b1cd01dadf6dbcd996cfc1b716eeca724e951ae256d
+tests/regressions.rs SHA-256 2e2ea52fca5c7ce6e99f635de9cf0234b113e4bd7d1680af4b1a78040d2a86d1
+reports/seeded.csv SHA-256 2288b72b8260f4c5cbce34b289b29e51b730cbbc46d19c0b012d0573d9e34398
+reports/pages.csv SHA-256 820141dc94f2121dd288c1fb57a5255d692e984f1ff298f4f357369546ff7533
+resources/boolean-baseline.csv SHA-256 90445e0d3612658c05b2995e1b0a9d4bee1bd850e66378823864de04444031c3
+resources/boolean-contracts.csv SHA-256 8f3bb41b333fbaa302d01eec82d96130a0f99789200e4a8b799e126f1d20125d
+reports/boolean-reads.csv SHA-256 c1735dfff67c2ea65f2c1c6e1703d36a53acc3610caf1c32576f89d4b174aedc
+reports/boolean-classification.csv SHA-256 d24f383677103370d72bfdd0d77dfcafdb3c93647ed743df71dd5f91a5fc016a
+reports/boolean-controls.csv SHA-256 90fe4c8292ad05be2368bdd2c75ece4551c481670ee749392ab62177a293a6e4
+reports/boolean-trace-changes.csv SHA-256 854314b7041cd04ca030e4a8d3352232def0caf353253520212504bb3942f7ff
+reports/boolean-reply-changes.csv SHA-256 d9456d7862c83c23b6e0df563156779ffb3dcb8c1023738aa7f23c2d3652b363
+resources/nested-controls.csv SHA-256 dae30dbabae3423e3c24c71e1a3ba59d391c95057c66a6855c2c648ca682d77f
+reports/nested-inventory.csv SHA-256 3b96179cc2b65a398b69b76ebf35d47342dee09d52935aed573f01c96201315b
+reports/nested-execution.csv SHA-256 592897e31d96b8f7717f1fb5f04f128556037a182750e7a642e3d3199cf73559
+reports/nested-controls.csv SHA-256 317168e8a83ec8e25c47db80cd9f4678f2fc92f2a1acfa765c08e5e98575a81e
+reports/fault-execution.txt SHA-256 8d9cdec5733512c363d37d58bba17dda10c1bdd7031828c64ca79024658ca494
+scripts/verify_nested.py SHA-256 5c1fecd8c072eb4a6dff73e94e4a5c321c4bbceae7620abdf3b48dce5bcf8619
+scripts/check_cleanup_load.py SHA-256 502f5796392684b3a12ee127aaed8dfd487c89cb6ff53750809fdd90fa7a621c
+scripts/test_verify_nested.py SHA-256 dd14ec05e3a26645e22114c8aabdc16dcafa81e10e9c33e5da99c4eab821cfe8
+Probe SHA-256 972740caaa57b3223586c1f285b5da270b25a593a5b038d9d9916870b054f6bb
+conformance exit 0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6636 filtered out; finished in 3.30s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 6633 filtered out; finished in 301.14s
+test result: ok. 6632 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 309.09s
+guards exit 0
+running 213 tests
+test all_fields ... ok
+test array_array ... ok
+test array_nil ... ok
+test array_data ... ok
+test array_object ... ok
+test array_super_encoder ... ok
+test array_super_decoder ... ok
+test binary_as_object ... ok
+test chat_dirty_group_cache ... ok
+test chat_duplicate_groups ... ok
+test chat_duplicate_higher ... ok
+test chat_duplicate_lower ... ok
+test chat_invalid_all ... ok
+test chat_invalid_entry ... ok
+test chat_invalid_inclusion ... ok
+test chat_invalid_range ... ok
+test collection_higher ... ok
+test chat_unrendered_additional ... ok
+test collection_items ... ok
+test collection_log_enumerate ... ok
+test collection_log_read ... ok
+test collection_log_missing ... ok
+test collection_lower ... ok
+test collection_log_update ... ok
+test collection_namespace ... ok
+test collection_missing_tail ... ok
+test collection_peer_missing ... ok
+test collection_ordered_missing ... ok
+test collection_pending_missing ... ok
+test collection_peer_read ... ok
+test collection_replace ... ok
+test collection_pending_read ... ok
+test collection_unordered_read ... ok
+test collection_search ... ok
+test collection_unordered_scan ... ok
+test current_bugs::clearing_notice_cache_with_pending_keys_is_rejected ... ok
+test current_bugs::raw_object_standard_decoder_is_unsupported ... ok
+test current_bugs::pinned_folder_archive_move_completes_without_duplicates ... ok
+test current_bugs::raw_object_standard_encoder_is_unsupported ... ok
+test current_bugs::vacuum_succeeds_after_size_on_the_same_handle ... ok
+test database_corrupt_step ... ok
+test database_corrupt_try_step ... ok
+test database_directory ... ok
+test database_empty_reopen ... ok
+test database_ignore_primary ... ok
+test database_invalid_key ... ok
+test database_missing_fts ... ok
+test database_missing_key ... ok
+test database_missing_name ... ok
+test database_missing_sql ... ok
+test database_moved_encrypted ... ok
+test database_moved_plain ... ok
+test database_null_fts_id ... ok
+test database_parent_file ... ok
+test database_readonly_drop ... ok
+test database_replace_index ... ok
+test database_replace_primary ... ok
+test database_rollback ... ok
+test database_rotation_directory ... ok
+test database_rotation_invalid ... ok
+test database_busy ... ok
+test database_rotation_locked ... ok
+test decode_bool ... ok
+test decode_double ... ok
+test decode_float ... ok
+test decode_generic ... ok
+test decode_int ... ok
+test decode_int16 ... ok
+test decode_int32 ... ok
+test decode_int64 ... ok
+test decode_int8 ... ok
+test decode_nil ... ok
+test decode_string ... ok
+test decode_uint ... ok
+test decode_uint16 ... ok
+test decode_uint32 ... ok
+test decode_uint64 ... ok
+test decode_uint8 ... ok
+test duplicate_hash ... ok
+test duplicate_type ... ok
+test encode_bool ... ok
+test encode_double ... ok
+test encode_float ... ok
+test encode_generic ... ok
+test encode_int ... ok
+test encode_int16 ... ok
+test encode_int32 ... ok
+test encode_int64 ... ok
+test encode_int8 ... ok
+test encode_nil ... ok
+test encode_string ... ok
+test encode_uint ... ok
+test encode_uint16 ... ok
+test encode_uint32 ... ok
+test encode_uint64 ... ok
+test encode_uint8 ... ok
+test field_array ... ok
+test field_object ... ok
+test field_super_decoder ... ok
+test field_super_encoder ... ok
+test history_custom ... ok
+test history_custom_tag ... ok
+test history_debug_list ... ok
+test history_global_earlier ... ok
+test history_global_later ... ok
+test history_global_window ... ok
+test history_invalid_kind ... ok
+test history_invalid_search ... ok
+test history_local_insert ... ok
+test history_local_update ... ok
+test history_orphan_search ... ok
+test history_scan_tag ... ok
+test history_scan_thread ... ok
+test history_search_id_overflow ... ok
+test history_search_missing_id ... ok
+test history_search_missing_namespace ... ok
+test history_search_namespace_overflow ... ok
+test history_search_peer_overflow ... ok
+test history_stored_counter ... ok
+test history_tag ... ok
+test history_thread ... ok
+test history_thread_tag ... ok
+test indexguard_message_id_overflow ... ok
+test indexguard_orphan_thread_tag ... ok
+test indexguard_reverse_missing_cache ... ok
+test indexguard_tag_overflow ... ok
+test indexguard_unknown_custom_tag ... ok
+test indexguard_unordered_missing_update ... ok
+test media_copy_missing ... ok
+test media_double_dispose ... ok
+test media_move_missing ... ok
+test media_partial_size ... ok
+test media_reference_kind ... ok
+test migration_inclusion_15 ... ok
+test migration_inclusion_16 ... ok
+test migration_inclusion_24 ... ok
+test migration_media_19 ... ok
+test migration_media_20 ... ok
+test migration_missing ... ok
+test migration_newer ... ok
+test database_unavailable ... ok
+test mixed_array ... ok
+test object_as_array ... ok
+test object_super_decoder ... ok
+test object_super_encoder ... ok
+test p1chattx_top_tagged_missing ... ok
+test p1chattx_with_all_messages_missing ... ok
+test p1histmig_fetch_missing_message ... ok
+test p1histmig_reverse_index_clear_cache ... ok
+test p1histmig_thread_index_missing_row ... ok
+test p1histmig_upgrade_18to19 ... ok
+test p1media_file_truncate_past_request ... ok
+test p1media_file_move_missing_size ... ok
+test p1storage_commit_non_utf8_error ... ok
+test p1storage_open_failure_wipe ... ok
+test p1storage_test_db_version_fail ... ok
+test p1storage_test_db_wal_fail ... ok
+test peer_behavior_missing_reset ... ok
+test peer_behavior_unknown_case ... ok
+test peer_contacts_clear_updated ... ok
+test peer_negative_legacy_id ... ok
+test peer_pending_view_missing_settings ... ok
+test peer_reverse_clear_updated ... ok
+test peer_reverse_duplicate ... ok
+test peer_reverse_invalid_length ... ok
+test peer_reverse_missing ... ok
+test peer_settings_invalid_current ... ok
+test peer_settings_invalid_pending ... ok
+test peer_settings_missing_commit ... ok
+test peer_table_missing_commit ... ok
+test peer_table_missing_dependent ... ok
+test peer_table_missing_updated ... ok
+test raw_array ... ok
+test raw_decode ... ok
+test raw_encode ... ok
+test read_array_array ... ok
+test read_array_nil ... ok
+test read_array_object ... ok
+test read_field_array ... ok
+test read_field_object ... ok
+test readstate_evicted_delta ... ok
+test readstate_global_kind ... ok
+test readstate_incoming_id ... ok
+test readstate_incoming_index ... ok
+test p1media_storage_box_open_failure ... ok
+test readstate_inverted_range ... ok
+test readstate_outgoing_id ... ok
+test readstate_outgoing_index ... ok
+test scalar_data ... ok
+test readstate_pending_summary ... ok
+test scalar_decoder ... ok
+test scalar_encoder ... ok
+test story_general_state_bad_prefix ... ok
+test story_additional_items_clear_pending ... ok
+test story_item_read_bad_length ... ok
+test story_item_read_bad_magic ... ok
+test story_item_stats_bad_length ... ok
+test story_item_stats_bad_magic ... ok
+test unbounded_integer ... ok
+test story_peer_state_written_prefix ... ok
+test window_custom_count ... ok
+test window_duplicate_higher ... ok
+test window_hole_tag ... ok
+test window_duplicate_lower ... ok
+test window_list_tag ... ok
+test window_missing ... ok
+test window_order_higher ... ok
+test window_order_lower ... ok
+test window_range_higher ... ok
+test window_range_lower ... ok
+test window_thread_tag ... ok
+test window_unread ... ok
+test wrong_binary_type ... ok
+test result: ok. 213 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.36s
+regressions exit 0
+running 4 tests
+test unequal_namespaces_must_not_each_precede_the_other ... ok
+test vacuum_should_succeed_after_size_query ... ok
+test album_should_rejoin_after_separator_is_deleted ... ok
+test pinned_folder_should_survive_archive_move ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+traces exit 0
+6636 Rust trace files, 30745 steps, 6704 fresh stores
+measure exit 0
+9465 verified Swift process profiles
+53690/54802 mapped lines (97.97%), 1112 missed, 12 files without counters
+Sources/AdditionalMessageHistoryViewData.swift
+Sources/CachedPeerData.swift
+Sources/InitialMessageHistoryData.swift
+Sources/MediaBoxFileContext.swift
+Sources/MediaResourceStatus.swift
+Sources/MessageHistoryOperation.swift
+Sources/OrderStatisticTable.swift
+Sources/OrderedList.swift
+Sources/PinnedItemId.swift
+Sources/PostboxAccess.swift
+Sources/RedBlackTree.swift
+Sources/Utils/PostboxCodingAdapter.swift
+41/46 original unresolved lines executed
+page_crash exit 0
+running 5 tests
+test committed_wal_page_recovers_an_overwritten_main_schema_page ... ok
+test process_exit_after_commit_recovers_the_migrated_rows ... ok
+test process_exit_during_copy_recovers_the_previous_rows ... ok
+test process_exit_with_new_version_inside_transaction_rolls_back ... ok
+test short_write_in_final_wal_page_recovers_the_previous_rows ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.51s
+seeded exit 0
+running 15 tests
+test d01 has been running for over 60 seconds
+test d02 has been running for over 60 seconds
+test d03 has been running for over 60 seconds
+test d04 has been running for over 60 seconds
+test d05 has been running for over 60 seconds
+test d06 has been running for over 60 seconds
+test d07 has been running for over 60 seconds
+test d08 has been running for over 60 seconds
+test d09 has been running for over 60 seconds
+test d10 has been running for over 60 seconds
+test d11 has been running for over 60 seconds
+test d12 has been running for over 60 seconds
+test d01 ... ok
+test d09 ... ok
+test d10 ... ok
+test d13 has been running for over 60 seconds
+test d05 ... ok
+test d11 ... ok
+test d12 ... ok
+test d04 ... ok
+test d07 ... ok
+test d06 ... ok
+test d14 has been running for over 60 seconds
+test d08 ... ok
+test d15 has been running for over 60 seconds
+test d03 ... ok
+test d15 ... ok
+test d13 ... ok
+test d14 ... ok
+test d02 ... ok
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 705.65s
+api exit 0
+7 isolated attribution runs
+strict exit 1
+3 process interruption cases and 2 simulated file damage cases verified
+15000 sequences, 141703 steps, 768 process reopens
+9252 Swift batches and 213 guard processes verified
+6636 traces, 1127 profile links, 5 invariant links
+{"errors": 3, "eventful": 1072, "interrupts": 3, "replies": 30742, "restart": 2546, "silent": 29670}
+Comparison ledger SHA-256 eff0aa5106b78074d88c85db83e6539f17c02f0a62abef230ba75f954603bc0d
+Uncovered behavior obligations: API-PARTITIONS, SEED-PARTITIONS, ADAPTER-ORACLES, FAULT-22, MIGRATION-18, RECOVERY-PAGES, COVERAGE-RAW, MUTATIONS, CANDIDATE, CONFIGURATION
+progress exit 1
+Overall progress: 97.97%. 53690/54802 mapped Swift lines.
+Uncovered lines: 1112
+Uncovered functions: 266
+Uncovered regions: 814
+Unmeasured branches
+Separate disposable copy only, 20 passed and 22 copied lines observed. See reports/fault-execution.txt.
+3 process interruption cases and 2 simulated file damage cases verified
+50 exit, metadata, row, key-set, temporary-table and neighbor mutations rejected
+90 missing, extra, reordered, status, read and event mutations rejected
+233 boolean-only reply steps in 74 tests, 91 single booleans
+62 real responses changed individually and rejected by Rust
+Verified 120 tests and 283 reviewed reply steps with 62 negative controls
+{('decision', 'raw'): 59, ('api', 'api'): 188, ('projection', 'projection'): 33, ('projection', 'raw'): 3}
+Verified 120 tests and 283 reviewed reply steps with 62 negative controls
+{('decision', 'raw'): 59, ('api', 'api'): 188, ('projection', 'projection'): 33, ('projection', 'raw'): 3}
+Rejected change to scope
+Rejected change to log
+Rejected change to log
+Rejected change to controls/0.control
+Rejected change to controls/controls.csv
+Rejected change to controls/controls.csv
+Rejected change to export/adapted.array_record_preserves_three_mib_between_small_chunks.jsonl
+Rejected change to observed/adapted.array_record_preserves_three_mib_between_small_chunks.jsonl
+Rejected change to observed/adapted.array_record_preserves_three_mib_between_small_chunks.jsonl
+Rejected change to raw_replies/adapted.array_record_preserves_three_mib_between_small_chunks.jsonl
+Rejected change to raw_replies/adapted.array_record_preserves_three_mib_between_small_chunks.jsonl
+58 real responses changed individually and rejected by Rust
+Verified 9 baseline traces, 3 cleanup schedules and 58 rejected mutations
+Verified 9 baseline traces, 3 cleanup schedules and 58 rejected mutations
+Rejected mutation for scope
+Rejected mutation for cleanup_schedule.log
+Rejected mutation for conformance.log
+Rejected mutation for controls/0.control
+Rejected mutation for controls/controls.csv
+Rejected mutation for controls/controls.csv
+Rejected mutation for export/phase2_media_a.enc_keystream_matches_reference_unaligned_and_counter_carry.jsonl
+Rejected mutation for observed/phase2_media_a.enc_keystream_matches_reference_unaligned_and_counter_carry.jsonl
+Rejected mutation for raw_replies/phase2_media_a.enc_keystream_matches_reference_unaligned_and_counter_carry.jsonl
+Rejected mutation for raw_replies/phase2_media_a.enc_keystream_matches_reference_unaligned_and_counter_carry.jsonl
+IV 0 matched OpenSSL across all 5000 bytes, 7 offsets, 6 concatenated pieces and the decrypted window
+IV 1 matched OpenSSL across all 5000 bytes, 7 offsets, 6 concatenated pieces and the decrypted window
+IV 2 matched OpenSSL across all 5000 bytes, 7 offsets, 6 concatenated pieces and the decrypted window
+Concurrent exit codes [0, 0, 0, 0]
+Schedule group 0 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.71s
+Schedule group 1 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.61s
+Schedule group 2 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.67s
+Schedule group 3 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.09s
+Concurrent exit codes [0, 0, 0, 0]
+Schedule group 0 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.53s
+Schedule group 1 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.45s
+Schedule group 2 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.41s
+Schedule group 3 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.50s
+Focused cleanup_schedule test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.25s
+Focused conformance test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 6628 filtered out; finished in 5.25s
+Boolean test result: ok. 120 passed; 0 failed; 0 ignored; 0 measured; 6517 filtered out; finished in 26.02s
+verify_references 652 reviewed declarations, 652 matched, 0 partial, 0 gaps
+verify_public_api 2078 declarations, 1127 direct mappings, 5 observable no-ops, 946 type-only, 0 unverified
+verify_migrations Verified 13/13 PostboxUpgrade files (v12->v25), 13 per-upgrade Phase 5 tests, 11 chain/recovery tests, 3 lifecycle guards
+verify_storage_format Storage format verification: 22 Rust byte-level tests, 14/14 PostboxCoding tags, 35 Postbox SQLite tables, 4/4 storage layers, 15 independent Rust primitives -> reports/storage-format.md
+test_verify_public_api OK
+test_verify_behavior OK
+skips test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

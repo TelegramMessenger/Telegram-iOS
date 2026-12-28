@@ -127,6 +127,11 @@ private func p3MigSeedStore(
     }
 }
 
+private func p3MigOpenRaw(_ dbPath: String, _ queue: Queue) -> SqliteValueBox {
+    SqliteValueBox(basePath: dbPath, queue: queue, isTemporary: false, isReadOnly: false,
+        useCaches: false, removeDatabaseOnError: false, encryptionParameters: nil, upgradeProgress: { _ in })!
+}
+
 private func p3MigStep(_ op: [Any]) -> [Any] {
     let start = (op[2] as! NSNumber).int32Value
     let seeds = op[3] as! [[Any]]
@@ -141,18 +146,6 @@ private func p3MigStep(_ op: [Any]) -> [Any] {
 
     let queue = Queue(name: "postbox-p3mig-step")
     let metadataSpec = MetadataTable.tableSpec(0)
-    func openRaw() -> SqliteValueBox {
-        SqliteValueBox(
-            basePath: dbPath,
-            queue: queue,
-            isTemporary: false,
-            isReadOnly: false,
-            useCaches: false,
-            removeDatabaseOnError: false,
-            encryptionParameters: nil,
-            upgradeProgress: { _ in }
-        )!
-    }
 
     p3MigSeedStore(dbPath, queue: queue, version: start, masterClientId: masterClientId, seeds: seeds, encrypted: false)
 
@@ -162,7 +155,7 @@ private func p3MigStep(_ op: [Any]) -> [Any] {
         var standaloneReturnedNil = true
         var beforeVersion: Any = NSNull()
         do {
-            let db = openRaw()
+            let db = p3MigOpenRaw(dbPath, queue)
             let metadata = MetadataTable(valueBox: db, table: metadataSpec, useCaches: false)
             beforeVersion = metadata.userVersion().map { $0 as Any } ?? NSNull()
             switch operation {
@@ -185,7 +178,7 @@ private func p3MigStep(_ op: [Any]) -> [Any] {
                 }
             }
         }
-        let reopened = openRaw()
+        let reopened = p3MigOpenRaw(dbPath, queue)
         defer { reopened.internalClose() }
         let metadata = MetadataTable(valueBox: reopened, table: metadataSpec, useCaches: false)
         reads = [
@@ -214,18 +207,6 @@ private func p3MigStepChain(_ op: [Any]) -> [Any] {
 
     let queue = Queue(name: "postbox-p3mig-chain")
     let metadataSpec = MetadataTable.tableSpec(0)
-    func openRaw() -> SqliteValueBox {
-        SqliteValueBox(
-            basePath: dbPath,
-            queue: queue,
-            isTemporary: false,
-            isReadOnly: false,
-            useCaches: false,
-            removeDatabaseOnError: false,
-            encryptionParameters: nil,
-            upgradeProgress: { _ in }
-        )!
-    }
 
     p3MigSeedStore(dbPath, queue: queue, version: start, masterClientId: 4242, seeds: seeds, encrypted: false)
 
@@ -239,7 +220,7 @@ private func p3MigStepChain(_ op: [Any]) -> [Any] {
             }
             var progressLog: [Int] = []
             do {
-                let db = openRaw()
+                let db = p3MigOpenRaw(dbPath, queue)
                 let metadata = MetadataTable(valueBox: db, table: metadataSpec, useCaches: false)
                 let observedBefore = metadata.userVersion()!
                 switch operation {
@@ -259,7 +240,7 @@ private func p3MigStepChain(_ op: [Any]) -> [Any] {
                         db.internalClose()
                     }
                 }
-                let verify = openRaw()
+                let verify = p3MigOpenRaw(dbPath, queue)
                 let verifyMeta = MetadataTable(valueBox: verify, table: metadataSpec, useCaches: false)
                 let observedAfter = verifyMeta.userVersion()!
                 verify.internalClose()
@@ -267,7 +248,7 @@ private func p3MigStepChain(_ op: [Any]) -> [Any] {
                 current = observedAfter
             }
         }
-        let finalDb = openRaw()
+        let finalDb = p3MigOpenRaw(dbPath, queue)
         defer { finalDb.internalClose() }
         let finalMeta = MetadataTable(valueBox: finalDb, table: metadataSpec, useCaches: false)
         result = [
@@ -430,16 +411,7 @@ private func p3MigOpenChain(_ op: [Any]) -> [Any] {
             }
             var stepInfo: [Any] = []
             queue.sync {
-                let db = SqliteValueBox(
-                    basePath: dbPath,
-                    queue: queue,
-                    isTemporary: false,
-                    isReadOnly: false,
-                    useCaches: false,
-                    removeDatabaseOnError: false,
-                    encryptionParameters: nil,
-                    upgradeProgress: { _ in }
-                )!
+                let db = p3MigOpenRaw(dbPath, queue)
                 let meta = MetadataTable(valueBox: db, table: MetadataTable.tableSpec(0), useCaches: false)
                 let before = meta.userVersion().map { $0 as Any } ?? NSNull()
                 var progressLog: [Int] = []
@@ -489,7 +461,7 @@ private func p3MigOpenChain(_ op: [Any]) -> [Any] {
             }
             let rollbackOk = holder.execute("ROLLBACK")
             let closedOk = SqliteValueBox.closeConnection(holder)
-            results.append([modeOk && beginOk && writeOk, outcomeName, progress.swap([]), rollbackOk && closedOk])
+            results.append([[modeOk, beginOk, writeOk], outcomeName, progress.swap([]), [rollbackOk, closedOk]])
         case "corrupt-db":
             closeActive()
             let payload = bytes(action[1] as! String)
@@ -515,6 +487,55 @@ private func p3MigOpenChain(_ op: [Any]) -> [Any] {
     return results
 }
 
+private func p3MigPageCrash(_ op: [Any]) -> [Any] {
+    let action = op[1] as! String
+    let dbPath = directory + "/store"
+    let queue = Queue(name: "postbox-p3mig-page-crash")
+    if action == "crash-seed" {
+        p3MigSeedStore(dbPath, queue: queue, version: (op[2] as! NSNumber).int32Value,
+            masterClientId: (op[3] as! NSNumber).int64Value, seeds: op[4] as! [[Any]], encrypted: false)
+        return []
+    }
+
+    var reads: [Any] = []
+    queue.sync {
+        let db = p3MigOpenRaw(dbPath, queue)
+        defer { db.internalClose() }
+        let metadata = MetadataTable(valueBox: db, table: MetadataTable.tableSpec(0), useCaches: false)
+        func metadataReads() -> [Any] {
+            [metadata.userVersion().map { $0 as Any } ?? NSNull(), metadata.masterClientId()]
+        }
+
+        if action == "crash-inspect" {
+            reads = metadataReads() + p3MigRunQueries(db, op[2] as! [[Any]])
+            return
+        }
+
+        let version = (op[2] as! NSNumber).int32Value
+        let cutoff = (op[3] as? NSNumber)?.intValue
+        guard case let .inplace(migrate)? = registeredUpgrades()[version] else {
+            fatalError("missing in-place upgrade for \(version)")
+        }
+        func interrupt(_ progress: Int?) -> Never {
+            let marker = ["interrupted", progress.map { $0 as Any } ?? NSNull()] + metadataReads()
+            responseStream.write(try! JSONSerialization.data(withJSONObject: marker) + Data([10]))
+            _exit(77)
+        }
+
+        db.begin()
+        migrate(metadata, db, { progress in
+            let basisPoints = p3MigBasisPoints(progress)
+            if let cutoff, basisPoints >= cutoff {
+                interrupt(basisPoints)
+            }
+        })
+        precondition(cutoff == nil, "migration did not reach the requested interruption")
+        db.commit()
+        interrupt(nil)
+    }
+    return reads
+}
+
 func phase3MigrationsProbe(_ op: [Any]) -> [Any] {
     _ = Phase3MigrationMedia.register
     switch op[1] as! String {
@@ -529,6 +550,8 @@ func phase3MigrationsProbe(_ op: [Any]) -> [Any] {
         return p3MigStepChain(op)
     case "open-chain":
         return p3MigOpenChain(op)
+    case "crash-seed", "crash-migrate", "crash-inspect":
+        return p3MigPageCrash(op)
     default:
         fatalError("unknown phase3MigrationsProbe: \(op)")
     }

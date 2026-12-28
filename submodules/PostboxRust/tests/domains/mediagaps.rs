@@ -65,7 +65,9 @@ fn mediagaps_import_export_and_bounded_read_paths() {
 fn mediagaps_shared_custom_replay_and_whole_file_replacement() {
     for protected in [false, true] {
         for source in ["file", "path"] {
-            gap_case(
+            let mut rows = vec![];
+            push(
+                &mut rows,
                 &format!("gap-custom-{source}-{protected}"),
                 json!(["mediagaps", "cache", protected, "12345678", source]),
                 json!([
@@ -78,7 +80,19 @@ fn mediagaps_shared_custom_replay_and_whole_file_replacement() {
                     false,
                     [true, true, protected, "12345678"]
                 ]),
+                json!([]),
             );
+            export_rows(&rows);
+            let want = expected(&rows);
+            for exe in backend_paths() {
+                let dir = tempfile::tempdir().unwrap();
+                fs::create_dir(dir.path().join("db")).unwrap();
+                let mut replies = run_batch(&exe, dir.path(), &rows);
+                let suffix = &mut replies[0]["reads"][4][1];
+                assert_eq!(*suffix, ".png");
+                *suffix = json!(true);
+                compare(&want, &replies).unwrap_or_else(|e| panic!("{exe}: {e}"));
+            }
         }
     }
 }

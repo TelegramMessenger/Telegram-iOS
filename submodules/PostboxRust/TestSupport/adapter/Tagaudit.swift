@@ -131,7 +131,7 @@ private func tagauditExternal(_ op: [Any]) -> [Any] {
     })
     first(reader.transaction { _ in () })
     let restoredEvents = values.swap([])
-    return [initial, after > before, externalEvents, fresh, restoredEvents, sample(first(reader.combinedView(keys: keys)))]
+    return [initial, [before, after], externalEvents, fresh, restoredEvents, sample(first(reader.combinedView(keys: keys)))]
 }
 
 func tagauditProbe(_ op: [Any]) -> [Any] {

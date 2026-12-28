@@ -41,7 +41,25 @@ fn entry_wrappers_agree_on_wire_format_and_reject_absent_or_wrong_legacy_type() 
             json!([]),
         );
     }
-    check(rows)
+    export_rows(&rows);
+    let want = expected(&rows);
+    for exe in backend_paths() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("db")).unwrap();
+        let mut replies = run_batch(&exe, root.path(), &rows);
+        for reply in &mut replies {
+            let reads = reply["reads"].as_array_mut().unwrap();
+            assert_eq!(reads.len(), 9);
+            let [entry, preference] = reads[2].as_array().unwrap().as_slice() else {
+                panic!("invalid entry payloads: {}", reads[2]);
+            };
+            reads[2] = json!(entry.as_str().unwrap() == preference.as_str().unwrap());
+            for index in [3, 5, 7, 8] {
+                reads[index] = json!(reads[index].is_null());
+            }
+        }
+        compare(&want, &replies).unwrap_or_else(|e| panic!("{exe}: {e}"));
+    }
 }
 #[test]
 fn preference_age_and_clear_keep_pending_write_and_drop_unmodified_values() {
@@ -94,7 +112,28 @@ fn periodic_trim_evicts_over_limit_cache_and_preserves_all_persisted_peers() {
         json!([1025, true, 0, 1025]),
         json!([]),
     );
-    check(rows);
+    export_rows(&rows);
+    let want = expected(&rows);
+    for exe in backend_paths() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("db")).unwrap();
+        let mut replies = run_batch(&exe, root.path(), &rows);
+        let reads = replies[0]["reads"].as_array_mut().unwrap();
+        assert_eq!(reads.len(), 4);
+        let messages = reads[1].as_array().unwrap();
+        reads[1] = json!(messages.iter().any(|message| {
+            let message = message.as_str().unwrap();
+            message.contains("Postbox memory caches trimmed:")
+                && message.contains("CachedPeerDataTable")
+        }));
+        let peers = reads[3].as_array().unwrap();
+        assert_eq!(peers.len(), 1025);
+        for (n, peer_ids) in (1..=1025).zip(peers) {
+            assert_eq!(peer_ids, &json!([n + 5000]), "cached peer {n}");
+        }
+        reads[3] = json!(peers.len());
+        compare(&want, &replies).unwrap_or_else(|e| panic!("{exe}: {e}"));
+    }
 }
 
 #[test]

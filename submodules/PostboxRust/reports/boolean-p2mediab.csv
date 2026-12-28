@@ -1,0 +1,24 @@
+case,kind,after,reason
+P2MB18,api,api,FileManager reports existence of the database files and the unrelated file.
+P2MB24,projection,raw,Rust checks file creation and the reported file-map error.
+P2MB35,decision,raw,Rust compares the touch timestamp and the unchanged file timestamps.
+P2MB36,decision,raw,Rust compares the marker timestamp and the elapsed time against the existing bounds.
+P2MB37,decision,raw,Rust checks the finished scan count and the target and link existence observations.
+P2MB38,decision,raw,Rust checks the finished scan count and which files remain.
+P2MB39,decision,raw,Rust checks the finished scan count and which files remain.
+P2MB40,decision,raw,Rust checks the finished scan count and the kept cache files.
+P2MB41,decision,raw,Rust checks the finished scan count and the kept files.
+P2MB43,decision,raw,Rust checks ordered scan events for overlap and unmatched starts or finishes.
+P2MB44,decision,raw,Rust checks the finished scan count and cancellation log and surviving oldest file.
+P2MB46,projection,raw,Rust checks the optional content and lease and the copy error.
+P2MB47,decision,raw,Rust checks the header and exact bytes from the full and window reads.
+P2MB51,projection,raw,Rust checks the optional lease path alongside the file existence results.
+P2MB53,decision,raw,Rust compares the two lease paths and checks existence throughout the lease lifetime.
+P2MB54,decision,raw,Rust checks the active lease count and fresh bytes alongside the purge results.
+P2MB55,api,api,FileManager reports existence before and after the keep-alive period.
+P2MB58,decision,raw,Rust checks optional content and size and lease and the copy error and exact plaintext bytes.
+P2MB60,decision,raw,Rust checks the header prefixes and exact bytes for each configuration.
+P2MB63,decision,raw,Rust compares the observed resource paths and checks the missing path.
+P2MB73,decision,raw,Rust checks all row payloads and the expected full-text match alongside the SQLite API results.
+P2MB78,decision,raw,Rust checks probe states and result codes and the existing per-probe time bound.
+P2MB81,decision,raw,Rust checks exact before and after database and WAL snapshots plus the probe results and row counts.

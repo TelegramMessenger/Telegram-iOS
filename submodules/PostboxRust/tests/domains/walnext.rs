@@ -33,7 +33,7 @@ fn directory_in_place_of_database_stops_at_the_first_open_failure() {
         &mut rows,
         "WAL-PATH",
         json!(["walnext", "directory"]),
-        json!([true, true, true]),
+        json!(["unavailable", [10, 14], [10, 14], null, null]),
         json!([]),
     );
     check(rows)
