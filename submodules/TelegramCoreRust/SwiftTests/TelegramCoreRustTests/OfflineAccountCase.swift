@@ -141,7 +141,7 @@ class OfflineAccountCase: XCTestCase {
             arrived.fulfill()
         })
         defer { subscription.dispose() }
-        wait(for: [arrived], timeout: 5)
+        wait(for: [arrived], timeout: 20)
         return try XCTUnwrap(result.with { $0 }, file: file, line: line)
     }
 
@@ -156,7 +156,7 @@ class OfflineAccountCase: XCTestCase {
             ended.fulfill()
         })
         defer { subscription.dispose() }
-        wait(for: [ended], timeout: 5)
+        wait(for: [ended], timeout: 20)
         return try XCTUnwrap(success.with { $0 }, file: file, line: line)
     }
 

@@ -104,3 +104,21 @@ The Rust tests under `tests/linked/calls_*.rs` pin the current behavior.
 - State/ConferenceCallE2EContext.swift, the requests that remove participants map success to true and pollBlocksAndRetry to false, and the result is read as shouldRetry. Successful removals are sent again and failed ones are forgotten.
 - TelegramEngine/Calls/GroupCalls.swift, sending without a random ID generates one ID for the local message and another for the request, so the local message never receives the server ID.
 - In the same file, the message limits from `stars_groupcall_message_limits` store a pin period of 0 for every nonzero value. The tests also show that the whole list is ignored for JSON numbers.
+
+## Cloud drafts and poll votes
+
+The Rust tests under `tests/linked/synch_*.rs` pin the exact request bytes sent now.
+
+- State/ManagedSynchronizeChatInputStateOperations.swift and TelegramEngine/Messages/ClearCloudDrafts.swift set flag bit 0 for the reply of messages.saveDraft, but the scheme puts reply_to at bit 4. The reply, topic and monoforum peer are never sent, so a topic draft is saved as a draft of the whole chat.
+- In the first file, the suggested post is built without the flag for its price, so the price is not sent.
+- State/MessageCounterExecutors.swift sets a saved peer for poll votes in a monoforum thread, but messages.readPollVotes has no such field. The request covers the whole chat.
+
+## Account and contacts
+
+- Account/Account.swift, decryptedNotificationPayload checks for 8 bytes and then reads the first 24. A payload of 8 to 23 bytes with a matching key ID stops the process. Found by reading the source.
+- TelegramEngine/Contacts/ImportContact.swift computes the flag for the contact note and then sends 0, so the note never reaches the server.
+- State/SynchronizeSavedGifsOperation.swift, toggleGifSaved calls removeSavedSticker when a GIF is removed.
+
+## Sending messages
+
+- State/PendingMessageManager.swift, an album or a forward that is answered with FILE_REFERENCE_EXPIRED stops the process. The error matches both the prefix `FILE_REFERENCE_` and the suffix `_EXPIRED`, which share an underscore, so the range between them is inverted. No test pins it yet because the test process stops too. A single message that is not a forward handles the same answer.
