@@ -4,6 +4,7 @@ use std::io;
 use std::ops::Range;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::byte_ranges::ByteRanges;
@@ -20,6 +21,11 @@ pub struct RequestId(u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FetchId(u64);
+
+fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FetchPriority {
@@ -116,7 +122,6 @@ pub struct MediaFile {
     paths: FilePaths,
     encryption: Arc<MediaEncryption>,
     partial: Option<PartialFile>,
-    next_request: u64,
     events: Vec<FileEvent>,
 }
 
@@ -132,7 +137,7 @@ struct PartialFile {
     ranges: BTreeMap<RequestId, Option<ByteRanges>>,
     wanted: Vec<(Range<i64>, FetchPriority)>,
     fetch: Option<Fetch>,
-    fetch_count: u64,
+    has_fetched: bool,
 }
 
 fn clamped(range: &Range<i64>, path: &Path, size: u64) -> FileData {
@@ -143,16 +148,24 @@ fn clamped(range: &Range<i64>, path: &Path, size: u64) -> FileData {
 
 impl MediaFile {
     pub fn new(paths: FilePaths, encryption: Arc<MediaEncryption>) -> Self {
-        Self { paths, encryption, partial: None, next_request: 0, events: Vec::new() }
+        Self { paths, encryption, partial: None, events: Vec::new() }
     }
 
     pub fn take_events(&mut self) -> Vec<FileEvent> {
         std::mem::take(&mut self.events)
     }
 
-    fn next_request(&mut self) -> RequestId {
-        self.next_request += 1;
-        RequestId(self.next_request)
+    pub fn is_idle(&self) -> bool {
+        self.events.is_empty() && self.partial.as_ref().is_none_or(PartialFile::is_idle)
+    }
+
+    pub fn close(&mut self) {
+        let Some(mut partial) = self.partial.take() else { return };
+        partial.stop_fetch(&mut self.events);
+        let PartialFile { fetches, data, statuses, ranges, .. } = partial;
+        let requests =
+            fetches.into_keys().chain(data.into_keys()).chain(statuses.into_keys()).chain(ranges.into_keys());
+        self.events.extend(requests.map(FileEvent::Failed));
     }
 
     fn partial(&mut self) -> (&mut PartialFile, &mut Vec<FileEvent>) {
@@ -161,13 +174,13 @@ impl MediaFile {
     }
 
     pub fn data(&mut self, range: Range<i64>, is_incremental: bool, waits_for_fetch: bool) -> RequestId {
-        let id = self.next_request();
+        let (id, range) = (RequestId(next_id()), range.start.max(0)..range.end.max(0));
         if let Some(size) = self.encryption.content_size(&self.paths.complete) {
             self.events.push(FileEvent::Data(id, clamped(&range, &self.paths.complete, size)));
             return id;
         }
         let (partial, events) = self.partial();
-        let waits_for_fetch = waits_for_fetch && partial.fetch_count == 0;
+        let waits_for_fetch = waits_for_fetch && !partial.has_fetched;
         let mut request = DataRequest { range, is_incremental, waits_for_fetch, reported: None };
         if !partial.report_data(id, &mut request, events) {
             partial.data.insert(id, request);
@@ -184,7 +197,7 @@ impl MediaFile {
     }
 
     fn request(&mut self, request: RangeRequest) -> RequestId {
-        let id = self.next_request();
+        let id = RequestId(next_id());
         if self.paths.complete.exists() {
             self.events.push(FileEvent::Done(id));
             return id;
@@ -201,7 +214,7 @@ impl MediaFile {
     }
 
     pub fn status(&mut self, size: Option<i64>) -> RequestId {
-        let id = self.next_request();
+        let id = RequestId(next_id());
         if self.paths.complete.exists() {
             self.events.extend([FileEvent::Status(id, FileStatus::Local), FileEvent::Done(id)]);
             return id;
@@ -214,7 +227,7 @@ impl MediaFile {
     }
 
     pub fn ranges(&mut self) -> RequestId {
-        let id = self.next_request();
+        let id = RequestId(next_id());
         if let Some(size) = self.encryption.content_size(&self.paths.complete) {
             self.events.extend([FileEvent::Ranges(id, (0..size as i64).into()), FileEvent::Done(id)]);
             return id;
@@ -301,8 +314,16 @@ impl PartialFile {
             ranges: BTreeMap::new(),
             wanted: Vec::new(),
             fetch: None,
-            fetch_count: 0,
+            has_fetched: false,
         }
+    }
+
+    fn is_idle(&self) -> bool {
+        self.fetch.is_none()
+            && self.fetches.is_empty()
+            && self.data.is_empty()
+            && self.statuses.is_empty()
+            && self.ranges.is_empty()
     }
 
     fn is_current(&self, id: FetchId) -> bool {
@@ -335,8 +356,8 @@ impl PartialFile {
                 self.stop_fetch(events);
             } else {
                 let fetch = self.fetch.get_or_insert_with(|| {
-                    self.fetch_count += 1;
-                    Fetch { id: FetchId(self.fetch_count), ranges_at_start: self.map.ranges().clone() }
+                    self.has_fetched = true;
+                    Fetch { id: FetchId(next_id()), ranges_at_start: self.map.ranges().clone() }
                 });
                 events.push(FileEvent::Fetch(fetch.id, wanted));
             }
@@ -556,7 +577,7 @@ impl PartialFile {
             partial(around.map_or(0, |stored| stored.end.min(range.end) - range.start), false)
         };
         let is_complete = data.is_complete;
-        request.waits_for_fetch &= !is_complete && self.fetch_count == 0;
+        request.waits_for_fetch &= !is_complete && !self.has_fetched;
         if !request.waits_for_fetch && request.reported.as_ref() != Some(&data) {
             request.reported = Some(data.clone());
             events.push(FileEvent::Data(id, data));

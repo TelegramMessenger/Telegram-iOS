@@ -25,11 +25,11 @@ use crate::files::set_time;
 use crate::media::contents;
 use crate::{bytes, list, long, text, unsupported};
 
-const CUTOFF: i64 = 1_000_000_000;
+pub const CUTOFF: i64 = 1_000_000_000;
 const SCAN_TIME: i64 = 4_000_000_000;
 const PATIENCE: Duration = Duration::from_secs(3);
 
-fn seed(root: &Path, item: &[Value]) {
+pub fn seed(root: &Path, item: &[Value]) {
     let path = root.join(text(&item[0]));
     fs::create_dir_all(path.parent().expect("folder")).expect("folder");
     if item[1].is_null() {

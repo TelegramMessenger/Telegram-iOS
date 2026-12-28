@@ -5,6 +5,8 @@ mod files;
 mod keys;
 mod lists;
 mod media;
+mod media_box;
+mod media_scenarios;
 mod queries;
 mod storage;
 mod sweep;
@@ -15,10 +17,13 @@ use std::rc::Rc;
 
 use postbox_core::host::Host;
 use postbox_core::key::Key;
+use postbox_core::media_cipher::MediaEncryption;
 use postbox_core::postbox::{Error, Postbox, Tables, ViewId};
 use postbox_core::preferences::{PreferencesSelection, PreferencesView};
 use postbox_core::value_box::{CipherKey, Encryption, Options};
 use serde_json::{json, Value};
+
+use crate::media_box::MediaProbe;
 
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -84,6 +89,7 @@ pub struct Probe {
     watch: Option<ViewId>,
     events: Samples,
     lists: Watch,
+    media: Option<MediaProbe>,
 }
 
 impl Probe {
@@ -106,6 +112,7 @@ impl Probe {
             watch: None,
             events: Samples::default(),
             lists: Watch::default(),
+            media: None,
         }
     }
 
@@ -188,11 +195,17 @@ impl Probe {
         Ok(result)
     }
 
+    fn media(&mut self) -> &mut MediaProbe {
+        let path = format!("{}/media", self.directory);
+        self.media.get_or_insert_with(|| MediaProbe::open(&path, true, MediaEncryption::default()))
+    }
+
     fn run(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
         match op[0].as_str().expect("operation name") {
             "watch" => self.watch(&op[1..]).map(|()| Vec::new()),
             "unwatch" | "restart" => {
                 self.unwatch();
+                self.media = None;
                 Ok(Vec::new())
             }
             "tx" => self.preferences(&op[1..]),
@@ -213,8 +226,10 @@ impl Probe {
             "partialnext" => Ok(media::partial_next(&self.directory, op)),
             "encryption" => Ok(media::encryption(&self.directory, op)),
             "fetch" if op[1] == "reentry" => Ok(media::reentry(&self.directory, &bytes(&op[2]))),
-            "p2mediaa" => Ok(media::scenario(&self.directory, text(&op[1]))),
+            "p2mediaa" => Ok(media_scenarios::run(&self.directory, text(&op[1]))
+                .unwrap_or_else(|| media::scenario(&self.directory, text(&op[1])))),
             "content" => Ok(content::run(&self.directory, op)),
+            "fetch" => Ok(self.media().fetch(&op[1..])),
             "leasenext" => Ok(content::lease_race(&self.directory, op)),
             "medialast" if op[1] == "truncate" => Ok(content::failed_export(&self.directory, op)),
             "medialast" if op[1] == "expired" => Ok(sweep::dropped_key(&self.directory, op)),
@@ -222,6 +237,11 @@ impl Probe {
             "protected" if op[1] == "leases" => Ok(content::recreated_leases(&self.directory)),
             "mediagaps" if op[1] == "cursor" => Ok(content::cursor(&self.directory, op)),
             "mediaaudit" if op[1] == "copy" => Ok(content::temporary_copy(&self.directory, op)),
+            "media" => Ok(self.media().run(op)),
+            "mediaextra" => Ok(media_box::extra(&self.directory, op)),
+            "mediaedge" => Ok(media_box::edge(&self.directory, op)),
+            "files" if op[1] == "media" => Ok(media_box::holds(&self.directory, &op[2..])),
+            "purge" if ["files", "queue"].contains(&text(&op[1])) => Ok(self.media().purge(op)),
             "files" => Ok(files::run(&self.directory, op)),
             "fileaudit" if op[1] == "stats" => Ok(files::stats(&self.directory)),
             "fileaudit" if op[1] == "access" => Ok(sweep::access()),

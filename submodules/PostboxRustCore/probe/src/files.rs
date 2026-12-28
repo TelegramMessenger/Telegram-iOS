@@ -92,7 +92,7 @@ fn seed(path: PathBuf, size: usize, timestamp: u64) {
 }
 
 pub fn set_time(path: &Path, time: SystemTime) {
-    let file = File::options().write(true).open(path).expect("file");
+    let file = File::open(path).expect("file");
     file.set_times(FileTimes::new().set_modified(time)).expect("a new date");
 }
 

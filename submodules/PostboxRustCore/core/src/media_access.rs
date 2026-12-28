@@ -9,6 +9,12 @@ pub struct AccessTicket {
     generation: u64,
 }
 
+impl AccessTicket {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
 #[derive(Default)]
 struct Resource {
     generation: u64,

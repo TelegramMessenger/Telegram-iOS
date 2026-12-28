@@ -64,11 +64,11 @@ fn size_of(path: &Path) -> Option<u64> {
     fs::metadata(path).ok().map(|metadata| metadata.len())
 }
 
-fn pairs(ranges: &ByteRanges) -> Value {
+pub fn pairs(ranges: &ByteRanges) -> Value {
     ranges.as_slice().iter().map(|range| json!([range.start, range.end])).collect()
 }
 
-fn status_name(status: FileStatus) -> &'static str {
+pub fn status_name(status: FileStatus) -> &'static str {
     match status {
         FileStatus::Local => "local",
         FileStatus::Remote { .. } => "remote",
@@ -658,7 +658,7 @@ pub fn scenario(directory: &str, name: &str) -> Vec<Value> {
     }
 }
 
-fn encode(status: FileStatus) -> Value {
+pub fn encode(status: FileStatus) -> Value {
     let number = |progress: f32| if progress.fract() == 0.0 { json!(progress as i64) } else { json!(progress) };
     match status {
         FileStatus::Local => json!(["local"]),

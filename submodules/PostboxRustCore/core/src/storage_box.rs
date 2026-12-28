@@ -28,7 +28,7 @@ pub struct MediaReference {
 }
 
 impl MediaReference {
-    const NONE: Self = Self { peer: 0, message_namespace: 0, message: 0 };
+    pub const NONE: Self = Self { peer: 0, message_namespace: 0, message: 0 };
 
     fn read(key: &[u8]) -> Self {
         Self {
