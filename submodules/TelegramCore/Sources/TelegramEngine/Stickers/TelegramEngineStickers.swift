@@ -261,6 +261,10 @@ public extension TelegramEngine {
             }
         }
 
+        public func removeSavedSticker(id: EngineMedia.Id) -> Signal<Void, NoError> {
+            return TelegramCore.removeSavedSticker(postbox: self.account.postbox, mediaId: id)
+        }
+
         public func removeSavedGif(id: EngineMedia.Id) -> Signal<Void, NoError> {
             return TelegramCore.removeSavedGif(postbox: self.account.postbox, mediaId: id)
         }
