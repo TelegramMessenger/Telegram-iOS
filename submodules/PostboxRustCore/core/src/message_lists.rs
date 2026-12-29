@@ -77,6 +77,10 @@ impl MessageList {
         indices
     }
 
+    pub fn all(&self) -> Vec<MessageIndex> {
+        self.indices(&self.prefix, &self.prefix.successor(), 0)
+    }
+
     pub fn earlier(&self, start: Start, minimum: Option<MessageIndex>, limit: usize) -> Vec<MessageIndex> {
         let from = match start.index.map(|index| self.key(index)) {
             Some(key) if start.is_inclusive => key.successor(),

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::history_metadata::{CustomSpace, HistoryMetadata};
@@ -377,6 +377,20 @@ impl HoleTables {
             result.extend(list.above(id).map(|hole| (space, hole)));
             start = list.prefix.successor();
         }
+    }
+
+    pub fn places_of_tag(&self, tag: u32) -> BTreeSet<(PeerId, Option<i64>, i32)> {
+        let mut places = BTreeSet::new();
+        for (table, start) in [(self.ids.main, 8), (self.ids.threads, 16)] {
+            self.value_box.scan_keys(TableSpec::compact(table), |key| {
+                if key.u32_at(start + 4) == tag {
+                    let thread = Some(8).filter(|place| *place < start).map(|place| key.i64_at(place));
+                    places.insert((PeerId::from_i64(key.i64_at(0)), thread, key.i32_at(start)));
+                }
+                true
+            });
+        }
+        places
     }
 
     pub fn custom_places(&self, peer: PeerId, namespace: i32, with_regular_tag: bool) -> Vec<HolePlace> {

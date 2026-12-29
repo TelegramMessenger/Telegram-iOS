@@ -25,8 +25,9 @@ use std::cell::RefCell;
 use std::io::{self, BufRead, Write};
 use std::rc::Rc;
 
+use postbox_core::counters::KINDS;
 use postbox_core::host::{AttributeInfo, CachedPeerData, Host, MediaInfo, Object, Peer, Transliteration};
-use postbox_core::ids::MessageId;
+use postbox_core::ids::{MessageId, PeerId};
 use postbox_core::key::Key;
 use postbox_core::postbox::{Error, Postbox, Tables, ViewId};
 use postbox_core::preferences::{PreferencesSelection, PreferencesView};
@@ -86,6 +87,14 @@ impl Host for Fixtures {
 
     fn mark_counters_read(&self, kinds: i32, attributes: &mut Vec<Object>, _: &mut Vec<Object>) {
         convert::mark_read(kinds, attributes);
+    }
+
+    fn kept_counter_kinds(&self, _: PeerId, peer: Option<&[u8]>, thread: Option<i64>) -> i32 {
+        if thread.is_none() || peer.is_some_and(fixtures::is_forum) {
+            KINDS.iter().sum()
+        } else {
+            0
+        }
     }
 
     fn media(&self, media: &[u8]) -> MediaInfo {

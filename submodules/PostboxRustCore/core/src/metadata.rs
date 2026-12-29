@@ -6,6 +6,7 @@ use crate::value_box::{TableSpec, ValueBox};
 const USER_VERSION: i64 = 1;
 const TRANSACTION_STATE_VERSION: i64 = 3;
 const REMOTE_CONTACT_COUNT: i64 = 6;
+const MESSAGE_COUNTERS_CONVERTED: i64 = 7;
 
 pub struct MetadataTable {
     value_box: Rc<ValueBox>,
@@ -50,5 +51,13 @@ impl MetadataTable {
 
     pub fn set_remote_contact_count(&self, count: i32) {
         self.write(REMOTE_CONTACT_COUNT, &count.to_le_bytes());
+    }
+
+    pub fn message_counters_converted(&self) -> bool {
+        self.read::<1>(MESSAGE_COUNTERS_CONVERTED).is_some_and(|flag| flag[0] != 0)
+    }
+
+    pub fn set_message_counters_converted(&self, converted: bool) {
+        self.write(MESSAGE_COUNTERS_CONVERTED, &[u8::from(converted)]);
     }
 }

@@ -13,6 +13,7 @@ use crate::view::assign;
 pub const MENTION: i32 = 1;
 pub const REACTION: i32 = 2;
 pub const POLL_VOTE: i32 = 4;
+pub const KINDS: [i32; 3] = [MENTION, REACTION, POLL_VOTE];
 
 const PREFIX_LENGTH: usize = 21;
 
@@ -24,6 +25,10 @@ pub struct CounterKey {
 }
 
 impl CounterKey {
+    pub fn of_chat(peer: PeerId, kind: i32) -> Self {
+        Self { peer, thread: None, kind }
+    }
+
     fn prefix(&self) -> Key {
         let thread = Key::from_i64(self.peer.to_i64()).with_i64(self.thread.unwrap_or(0));
         thread.with_u8(u8::from(self.thread.is_some())).with_i32(self.kind)

@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use crate::counters::KINDS;
 use crate::ids::{MediaId, MessageId, PeerId};
 use crate::key::Key;
 use crate::stories::StoryId;
@@ -136,4 +137,8 @@ pub trait Host {
     }
 
     fn mark_counters_read(&self, _kinds: i32, _attributes: &mut Vec<Object>, _media: &mut Vec<Object>) {}
+
+    fn kept_counter_kinds(&self, _id: PeerId, _peer: Option<&[u8]>, _thread: Option<i64>) -> i32 {
+        KINDS.iter().sum()
+    }
 }

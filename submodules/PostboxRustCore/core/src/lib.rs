@@ -2,6 +2,7 @@
 
 mod buffer;
 pub mod collections;
+mod counter_conversion;
 pub mod counters;
 mod deleted_messages;
 pub mod entry_table;

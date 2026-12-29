@@ -1,14 +1,17 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use postbox_core::counters::{CounterKey, CounterStats, MENTION, POLL_VOTE, REACTION};
 use postbox_core::history_holes::{HistoryPart, MessageNamespaces};
+use postbox_core::holes::{HolePlace, HoleSpace};
 use postbox_core::host::Object;
 use postbox_core::id_ranges::IdRanges;
 use postbox_core::ids::{MessageId, PeerId};
 use postbox_core::message::{StoreMessage, StoredForward};
 use postbox_core::postbox::{Error, Postbox, Transaction};
 use postbox_core::seed::Seed;
+use postbox_core::tag_summaries::TagSummaryKey;
+use postbox_core::tag_views::{InvalidTagSummaries, InvalidTagSummariesView};
 use postbox_core::value_box::Options;
 use serde_json::{json, Value};
 
@@ -54,7 +57,7 @@ fn keys(mut keys: Vec<CounterKey>) -> Value {
     keys.iter().map(|key| json!([key.peer.to_i64(), key.thread.unwrap_or(0), key.kind])).collect()
 }
 
-fn step(tx: &mut Transaction, mark: &mut i64, a: &[Value]) -> Option<Value> {
+fn step(tx: &mut Transaction, is_main_process: bool, mark: &mut i64, a: &[Value]) -> Option<Value> {
     let action = text(&a[0]);
     let peer = PeerId::from_i64(a.get(1).and_then(Value::as_i64).unwrap_or(0));
     let id = |place: usize, namespace| MessageId { peer, namespace, id: int(&a[place]) };
@@ -62,7 +65,24 @@ fn step(tx: &mut Transaction, mark: &mut i64, a: &[Value]) -> Option<Value> {
     let key = || CounterKey { peer, thread: thread(2), kind: int(&a[3]) };
     let poll = |id: &Value, label: &Value| object(&json!([id, label]));
     let counters = &tx.tables().history.counters;
+    let tag = || long(&a[3]) as u32;
+    let summary = |namespace| TagSummaryKey { peer, namespace, tag: tag(), thread: thread(2), custom_tag: None };
+    let place = || HolePlace::new(peer, 0, thread(2), HoleSpace::Tag(tag()));
     match action {
+        "convert" => {
+            if flag(&a[1]) {
+                tx.tables().metadata.set_message_counters_converted(false);
+            }
+            if is_main_process {
+                tx.convert_tagged_counters();
+            }
+            return Some(json!(tx.tables().metadata.message_counters_converted()));
+        }
+        "summary" => tx.replace_tag_summary(&summary(int(&a[4])), int(&a[5]), int(&a[6])),
+        "legacy" => return Some(json!(tx.tag_summary(&summary(int(&a[4]))).map(|summary| summary.count))),
+        "invalidate" => tx.invalidate_tag_summary(&summary(0)),
+        "hole" => tx.add_hole(&place(), &(int(&a[4])..=int(&a[5]))),
+        "holes" => return Some(ranges(&tx.holes(&place(), &(1..=12)))),
         "keys" => return Some(keys(counters.all_keys())),
         "list" => return Some(keys(counters.keys(peer))),
         "takeClear" => return Some(keys(counters.take_moved_after_clear(long(&a[1]) as f64))),
@@ -155,12 +175,13 @@ fn step(tx: &mut Transaction, mark: &mut i64, a: &[Value]) -> Option<Value> {
 
 impl Probe {
     pub fn convert(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
-        if op[2].is_string() {
-            unsupported("convert of mentions only");
-        }
+        let converts_mentions_only = op[2].is_string();
+        let mut tagged_counters = BTreeMap::from([(MENTION, 32), (REACTION, 2048), (POLL_VOTE, 32768)]);
+        tagged_counters.retain(|kind, _| !converts_mentions_only || *kind == MENTION);
         let seed = Seed {
             holes: [(0, [(0, BTreeSet::new())].into())].into(),
             thread_holes: Box::new(|_, _| vec![0]),
+            tagged_counters,
             counter_pending_reads: [(0, MENTION), (1, REACTION | POLL_VOTE)].into(),
             ..fixtures::seed()
         };
@@ -175,13 +196,22 @@ impl Probe {
         let path = format!("{}/convert-{}", self.directory, self.own_databases);
         let mut postbox = Postbox::open(&path, options, Rc::new(Fixtures), seed)?;
         let (mut reads, mut mark) = (Vec::new(), 0);
-        for actions in &op[2..] {
-            if actions[0][0] == "flush" {
-                postbox.clear_memory_caches();
-                continue;
+        for actions in &op[2 + usize::from(converts_mentions_only)..] {
+            match actions[0][0].as_str() {
+                Some("flush") => {
+                    postbox.clear_memory_caches();
+                    continue;
+                }
+                Some("invalid") => {
+                    let source = InvalidTagSummaries { tag: long(&actions[0][1]) as u32, namespace: 0, peer: None };
+                    let view = postbox.read(|tables| InvalidTagSummariesView::new(tables, source))?;
+                    reads.push(json!(view.entries().len()));
+                    continue;
+                }
+                _ => {}
             }
             let transact = |tx: &mut Transaction| -> Vec<_> {
-                list(actions).iter().filter_map(|action| step(tx, &mut mark, list(action))).collect()
+                list(actions).iter().filter_map(|action| step(tx, flag(&op[1]), &mut mark, list(action))).collect()
             };
             reads.extend(postbox.transaction(transact)?);
         }

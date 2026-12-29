@@ -173,6 +173,27 @@ impl TagSummaryTables {
         self.custom_tags(key).into_iter().filter_map(count).collect()
     }
 
+    pub fn remove_tag(&self, tag: u32) -> Vec<(TagSummaryKey, TagSummary)> {
+        let start = Key::new().with_u32(tag);
+        let mut removed = Vec::new();
+        self.value_box.range(self.summaries, &start, &start.successor(), 0, |key, value| {
+            if let (thread, None) = read_space(key) {
+                let key = TagSummaryKey {
+                    peer: PeerId::from_i64(key.i64_at(4)),
+                    namespace: key.i32_at(12),
+                    tag,
+                    thread,
+                    custom_tag: None,
+                };
+                removed.extend(read_summary(value).map(|summary| (key, summary)));
+            }
+            true
+        });
+        self.value_box.remove_range(self.summaries, &start, &start.successor());
+        self.cache.borrow_mut().retain(|key, _| key.tag != tag);
+        removed
+    }
+
     pub fn invalidated(&self, key: &TagSummaryKey) -> Option<InvalidatedSummary> {
         let value = self.value_box.get(self.invalidated, &invalidated_key(key))?;
         Some(InvalidatedSummary { key: key.clone(), version: Reader::new(&value).i32()? })
@@ -211,9 +232,13 @@ impl TagSummaryTables {
 
     pub fn confirm(&self, entry: &InvalidatedSummary, changes: &mut TagSummaryChanges) {
         if self.invalidated(&entry.key).is_some_and(|current| current.version == entry.version) {
-            self.value_box.remove(self.invalidated, &invalidated_key(&entry.key), false);
-            changes.invalidated.push(InvalidatedSummaryOperation::Remove(entry.key.clone()));
+            self.remove_invalidated(&entry.key, changes);
         }
+    }
+
+    pub fn remove_invalidated(&self, key: &TagSummaryKey, changes: &mut TagSummaryChanges) {
+        self.value_box.remove(self.invalidated, &invalidated_key(key), false);
+        changes.invalidated.push(InvalidatedSummaryOperation::Remove(key.clone()));
     }
 
     pub fn clear_memory_cache(&self) {

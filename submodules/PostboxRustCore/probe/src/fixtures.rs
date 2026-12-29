@@ -44,6 +44,10 @@ pub fn peer(object: &[u8]) -> Peer {
     }
 }
 
+pub fn is_forum(peer: &[u8]) -> bool {
+    value(peer)[6] == true
+}
+
 pub fn cached_peer_data(object: &[u8]) -> CachedPeerData {
     CachedPeerData { peers: list(&value(object)[0]).iter().filter_map(peer_id).collect() }
 }
