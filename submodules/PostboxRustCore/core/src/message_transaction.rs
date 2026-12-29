@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::counters::CounterKey;
+use crate::history_input::HistoryLocation;
 use crate::holes::{HolePlace, HoleSpace};
 use crate::host::Object;
 use crate::id_ranges::IdRanges;
@@ -8,7 +9,7 @@ use crate::ids::{IdRange, MediaId, MessageId, MessageIndex, PeerId};
 use crate::message::{flags, single_tags, StoreMessage, StoredMessage};
 use crate::message_tags::{GlobalTagEntry, GlobalTagOperation};
 use crate::postbox::Transaction;
-use crate::read_states::{PeerReadStates, ReadSync};
+use crate::read_states::{unread_count, PeerReadStates, ReadSync};
 use crate::recent_messages::uptime;
 use crate::tag_summaries::{InvalidatedSummary, TagSummary, TagSummaryKey};
 
@@ -211,15 +212,16 @@ impl Transaction<'_> {
         let table = &self.tables.history.global_tags;
         table.prepare(tags);
         let is_hole = |tag| matches!(table.get(tag, index), Some(GlobalTagEntry::Hole(_)));
-        if single_tags(tags).all(is_hole) {
-            let operations = &mut self.changes.messages.global_tags;
-            for tag in single_tags(tags) {
-                table.remove(tag, index);
-                operations.push(GlobalTagOperation::Remove(vec![(tag, index)]));
-                if let Some(updated) = updated {
-                    table.add_hole(tag, updated);
-                    operations.push(GlobalTagOperation::InsertHole(tag, updated));
-                }
+        if !single_tags(tags).all(is_hole) {
+            return;
+        }
+        let operations = &mut self.changes.messages.global_tags;
+        for tag in single_tags(tags) {
+            table.remove(tag, index);
+            operations.push(GlobalTagOperation::Remove(vec![(tag, index)]));
+            if let Some(updated) = updated {
+                table.add_hole(tag, updated);
+                operations.push(GlobalTagOperation::InsertHole(tag, updated));
             }
         }
         self.add_messages(messages);
@@ -278,7 +280,14 @@ impl Transaction<'_> {
     }
 
     pub fn read_interactively(&mut self, index: MessageIndex) -> Vec<MessageId> {
-        self.tables.history.read_interactively(index, &mut self.changes.messages)
+        let history = &self.tables.history;
+        if let HistoryLocation::Joined { earlier: Some(earlier), .. } = self.tables.chat_location(index.id.peer, None) {
+            let is_unread = history.read_states.get(earlier.peer).is_some_and(|states| unread_count(&states) != 0);
+            if let Some(top) = is_unread.then(|| history.top(earlier.peer)).flatten() {
+                history.read_namespace(top, &mut self.changes.messages);
+            }
+        }
+        history.read_interactively(index, &mut self.changes.messages)
     }
 
     pub fn mark_unread(&mut self, peer: PeerId, namespace: i32, is_marked_unread: bool, is_interactive: bool) {

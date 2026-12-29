@@ -4,11 +4,12 @@ use std::{env, fs, process};
 
 use postbox_core::additional_chats::AdditionalChat;
 use postbox_core::host::{AttributeInfo, CachedPeerData, Host, MediaInfo, Peer, Transliteration};
-use postbox_core::ids::{MessageId, PeerId};
+use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::key::Key;
-use postbox_core::message::StoreMessage;
+use postbox_core::message::{flags, StoreMessage};
 use postbox_core::message_actions::MessageEvents;
 use postbox_core::postbox::Postbox;
+use postbox_core::read_states::ReadState;
 use postbox_core::seed::Seed;
 use postbox_core::value_box::Options;
 
@@ -55,13 +56,23 @@ fn message(id: i32, text: &str) -> StoreMessage {
     message
 }
 
-#[test]
-fn an_action_changes_new_messages_in_the_same_transaction() {
-    let folder = env::temp_dir().join(format!("postbox-actions-{}", process::id()));
+fn with_postbox(name: &str, check: impl FnOnce(&mut Postbox)) {
+    let folder = env::temp_dir().join(format!("postbox-{name}-{}", process::id()));
     let options =
         Options { is_temporary: true, is_read_only: false, use_caches: true, remove_on_error: false, encryption: None };
     let mut postbox =
         Postbox::open(folder.to_str().unwrap(), options, Rc::new(TextOnly), Seed::default()).ok().unwrap();
+    check(&mut postbox);
+    drop(postbox);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn an_action_changes_new_messages_in_the_same_transaction() {
+    with_postbox("actions", check_actions);
+}
+
+fn check_actions(postbox: &mut Postbox) {
     let peer = message(1, "").peer;
     let calls = Rc::new(RefCell::new(Vec::new()));
     let log = calls.clone();
@@ -81,11 +92,38 @@ fn an_action_changes_new_messages_in_the_same_transaction() {
             })
             .unwrap()
     };
-    assert_eq!(texts(&mut postbox, 1), ["seen", "plain"]);
+    assert_eq!(texts(postbox, 1), ["seen", "plain"]);
     assert_eq!(calls.take(), [vec!["unseen", "plain"], vec!["seen"]]);
     postbox.unwatch(action);
-    assert_eq!(texts(&mut postbox, 3), ["unseen", "plain"]);
+    assert_eq!(texts(postbox, 3), ["unseen", "plain"]);
     assert!(calls.take().is_empty());
-    drop(postbox);
-    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn reading_a_chat_reads_the_earlier_messages_of_its_other_namespaces() {
+    with_postbox("reading", |postbox| {
+        let [read, earlier, later] = [(0, 1, 100), (1, 1, 90), (1, 2, 110)].map(|(namespace, id, timestamp)| {
+            let id = MessageId { namespace, ..message(id, "").index().unwrap().id };
+            MessageIndex { id, timestamp }
+        });
+        let unread = |postbox: &mut Postbox| {
+            let states = postbox.read(|tables| tables.history.read_states.get(read.id.peer)).unwrap().unwrap();
+            states.values().map(|state| state.count).collect::<Vec<_>>()
+        };
+        postbox
+            .transaction(|tx| {
+                let incoming = |index: MessageIndex| {
+                    let mut message = StoreMessage::new(index.id, index.timestamp);
+                    message.data.flags = flags::INCOMING;
+                    message
+                };
+                tx.add_messages([read, earlier, later].map(incoming).into());
+                let states = [(0, ReadState::ids(0, 0, 1, 1, false)), (1, ReadState::ids(0, 0, 2, 2, false))];
+                tx.reset_read_states(&[(read.id.peer, states.into())].into());
+            })
+            .unwrap();
+        assert_eq!(unread(postbox), [1, 2]);
+        postbox.transaction(|tx| tx.read_interactively(read)).unwrap();
+        assert_eq!(unread(postbox), [0, 1]);
+    });
 }

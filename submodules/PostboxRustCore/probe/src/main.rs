@@ -3,6 +3,7 @@
 mod anchor;
 mod audits;
 mod chat_checks;
+mod chat_openings;
 mod chats;
 mod complete_history;
 mod convert;
@@ -500,6 +501,8 @@ impl Probe {
             },
             "peeraudit" => self.peer_audit(op),
             "peergaps" => self.peer_gaps(op),
+            "postgaps" => self.chat_openings(op),
+            "opaudit" => self.audited_operations(op),
             "ranges" => self.ranges(op),
             "reindex" => self.reindex(op),
             "references" => self.references(op),

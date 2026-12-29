@@ -22,12 +22,13 @@ POSTBOX_BACKEND=candidate POSTBOX_CANDIDATE="$PWD/../PostboxRustCore/target/debu
     cargo test --locked --test conformance
 ```
 
-5,671 tests of the suite pass on Linux. A full run takes about five minutes, because two tests wait for a lock that long. For an operation it doesn't have the probe stops with "unsupported operation", and the test fails. In the parts that are done:
+5,678 tests of the suite pass on Linux. A full run takes about five minutes, because two tests wait for a lock that long. For an operation it doesn't have the probe stops with "unsupported operation", and the test fails. In the parts that are done:
 
 - all of `storage_matrix`, `list_matrix`, `preference_matrix`, `story_matrix`, `list_boundaries`, `lists`, `story_boundaries`, `stories`, `peer_matrix`, `peers`, `identity`, `message_matrix`, `message_boundaries`, `messages`, `groups`, `references`, `ops`, `queue_matrix`, `queue_boundaries`, `hole_matrix`, `hole_boundaries`, `unread_matrix`, `storage_review`, `queries`, `sqlnext`, `walnext`, `snapshotnext`, `durability`, `recovery`, `storegaps`, `storeaudit`, `database_checks`, `portable_wal` and the preference tests in `conformance.rs` pass;
 - in `peeraudit`, `peergaps` and `states` the tests pass, except those that compare objects of Swift or reach into its tables;
 - all of `peer_boundaries`, `tags`, `tagextra` and `global` passes, in `tagaudit` and `taglast` the tests pass, except those that compare objects of Swift or reach into its tables, and except `taglast::custom_tag_summaries_…`, see below;
 - all of `history`, `anchor`, `holdback`, `windows`, `drafts` and `watchers` passes, in `replay` all but the test that looks at entries of Swift that aren't rendered yet, in `viewgaps` all but `combined_histories_…`, see below;
+- in `opaudit` and `postgaps` the tests pass, except three: copying a database next to files of an earlier copy, `transactionSignal` and `loadedPeerWithId`;
 - all of `holes`, `interestedge` and `spaces` passes, in `index` and `rulegaps` the tests that ask for the Swift rules alone, see below;
 - in `phase2_history_misc_d` the tests pass, except ten, which look at objects of Swift or count the reads of one of its tables;
 - in `phase2_index_counters_c` the tests pass, except 32 that read the decisions of the Lean rules or their bindings;

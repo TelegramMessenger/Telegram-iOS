@@ -52,6 +52,7 @@ pub const IDENTITY_CACHE: Class = class("IdentityCache", &[("p", Longs), ("m", L
 pub const PRESENCE: Class = class("ProbePresence", &[("v", Int)]);
 pub const IDENTITY_PRESENCE: Class = class("IdentityPresence", &[("i", Int)]);
 pub const SETTINGS: Class = class("ProbePeerSettings", &[("v", Int), ("r", Int)]);
+pub const DATED_SETTINGS: Class = class("PostgapsSettings", &[("v", Int), ("d", Int)]);
 pub const IDENTITY_SETTINGS: Class = class("IdentitySettings", &[("i", Int)]);
 pub const CHAT_STATE: Class = class("ProbeChatState", &[("l", Text), ("c", Int)]);
 pub const FOLDER_ITEM: Class = class("ProbeFolderItem", &[("p", Long), ("h", Flag)]);
@@ -72,7 +73,7 @@ pub const RECORD: Class = class("MaintenanceRecord", &[("l", Text)]);
 pub const LIST_VALUE: Class = class("ListFixtureValue", &[("v", Text)]);
 pub const LIST_ITEM: Class = class("ListFixtureItem", &[("i", Int), ("d", Long), ("v", Text), ("k", BytesList)]);
 
-const CLASSES: [Class; 28] = [
+const CLASSES: [Class; 29] = [
     PEER,
     EXTRA_PEER,
     TIMING_PEER,
@@ -82,6 +83,7 @@ const CLASSES: [Class; 28] = [
     PRESENCE,
     IDENTITY_PRESENCE,
     SETTINGS,
+    DATED_SETTINGS,
     IDENTITY_SETTINGS,
     CHAT_STATE,
     FOLDER_ITEM,

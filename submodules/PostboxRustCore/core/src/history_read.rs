@@ -4,7 +4,7 @@ use crate::history::{HistoryTables, MessageChanges, MessageOperation};
 use crate::holes::HolePlace;
 use crate::ids::{IdRange, MessageId, MessageIndex, PeerId};
 use crate::message::{flags, message_record, StoredMessage};
-use crate::message_lists::read_index;
+use crate::message_lists::{read_index, Start};
 use crate::read_states::{IncomingCount, PeerReadStates, ReadOutcome, ReadPosition, ReadState, ReadSync, TopMessage};
 
 impl HistoryTables {
@@ -133,6 +133,23 @@ impl HistoryTables {
     }
 
     pub fn read_interactively(&self, index: MessageIndex, changes: &mut MessageChanges) -> Vec<MessageId> {
+        let states = self.read_states.get(index.id.peer).unwrap_or_default();
+        let mut read = self.read_namespace(index, changes);
+        for (namespace, _) in states.iter().filter(|(_, state)| state.count != 0) {
+            if *namespace == index.id.namespace {
+                continue;
+            }
+            let id = MessageId { namespace: *namespace, id: 1, ..index.id };
+            let list = self.lists.history(id.peer, *namespace);
+            let start = Start::at(MessageIndex { id, ..index });
+            if let Some(latest) = list.earlier(start, None, 1).first() {
+                read.extend(self.read_namespace(*latest, changes));
+            }
+        }
+        read
+    }
+
+    pub(crate) fn read_namespace(&self, index: MessageIndex, changes: &mut MessageChanges) -> Vec<MessageId> {
         let peer = index.id.peer;
         let outcome =
             self.read_up_to(index).unwrap_or_else(|| ReadOutcome { needs_validation: true, ..ReadOutcome::default() });
