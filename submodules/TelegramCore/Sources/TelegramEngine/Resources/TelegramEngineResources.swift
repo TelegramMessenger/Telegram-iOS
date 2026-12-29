@@ -634,6 +634,51 @@ public extension TelegramEngine {
             self.account.postbox.mediaBox.moveResourceData(from: MediaResourceId(from.stringRepresentation), to: MediaResourceId(to.stringRepresentation), synchronous: synchronous)
         }
 
+        public var didRemoveResources: Signal<Void, NoError> {
+            return self.account.postbox.mediaBox.didRemoveResources
+        }
+
+        public func addRecentDownloadItem(_ item: RecentDownloadItem) -> Signal<Never, NoError> {
+            return TelegramCore.addRecentDownloadItem(postbox: self.account.postbox, item: item)
+        }
+
+        public func recentDownloadItems() -> Signal<[RenderedRecentDownloadItem], NoError> {
+            return TelegramCore.recentDownloadItems(postbox: self.account.postbox)
+        }
+
+        public func markAllRecentDownloadItemsAsSeen() -> Signal<Never, NoError> {
+            return TelegramCore.markAllRecentDownloadItemsAsSeen(postbox: self.account.postbox)
+        }
+
+        public func clearRecentDownloadList() -> Signal<Never, NoError> {
+            return TelegramCore.clearRecentDownloadList(postbox: self.account.postbox)
+        }
+
+        public func keepResource(id: EngineMediaResource.Id) -> Signal<Never, NoError> {
+            return self.account.postbox.mediaBox.keepResource(id: MediaResourceId(id.stringRepresentation))
+        }
+
+        public func releaseMemory(includingDatabase: Bool) {
+            if includingDatabase {
+                self.account.postbox.releaseMemory()
+            } else {
+                self.account.postbox.mediaBox.storageBox.releaseMemory()
+                self.account.postbox.mediaBox.cacheStorageBox.releaseMemory()
+            }
+        }
+
+        public func clearCaches() {
+            self.account.postbox.clearCaches()
+        }
+
+        public func setMaxStoreTimes(general: Int32, shortLived: Int32, gigabytesLimit: Int32) {
+            self.account.postbox.mediaBox.setMaxStoreTimes(general: general, shortLived: shortLived, gigabytesLimit: gigabytesLimit)
+        }
+
+        public func copyResourceData(id: EngineMediaResource.Id, fromTempPath: String, synchronous: Bool) -> Bool {
+            return self.account.postbox.mediaBox.copyResourceData(MediaResourceId(id.stringRepresentation), fromTempPath: fromTempPath, synchronous: synchronous)
+        }
+
         public func copyResourceData(id: EngineMediaResource.Id, fromTempPath: String) {
             self.account.postbox.mediaBox.copyResourceData(MediaResourceId(id.stringRepresentation), fromTempPath: fromTempPath)
         }
