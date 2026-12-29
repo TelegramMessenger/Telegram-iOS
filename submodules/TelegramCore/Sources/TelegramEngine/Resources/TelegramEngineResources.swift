@@ -101,6 +101,8 @@ func bufferedFetch(_ signal: Signal<EngineMediaResource.Fetch.Result, EngineMedi
     }
 }
 
+public typealias EngineResourceDataRangeMode = ResourceDataRangeMode
+
 public final class EngineMediaResource: Equatable {
     public enum CacheTimeout {
         case `default`
@@ -542,7 +544,11 @@ public extension TelegramEngine {
         }
 
         public func rangeData(resource: EngineMediaResource, size: Int64, range: Range<Int64>) -> Signal<(Data, Bool), NoError> {
-            return self.account.postbox.mediaBox.resourceData(resource._asResource(), size: size, in: range)
+            return self.rangeData(resource: resource, size: size, range: range, mode: .complete)
+        }
+
+        public func rangeData(resource: EngineMediaResource, size: Int64, range: Range<Int64>, mode: EngineResourceDataRangeMode = .complete, notifyAboutIncomplete: Bool = false, attemptSynchronously: Bool = false) -> Signal<(Data, Bool), NoError> {
+            return self.account.postbox.mediaBox.resourceData(resource._asResource(), size: size, in: range, mode: mode, notifyAboutIncomplete: notifyAboutIncomplete, attemptSynchronously: attemptSynchronously)
         }
 
         public func cachedRepresentation(resource: EngineMediaResource, representation: EngineMediaResourceRepresentation, pathExtension: String? = nil, complete: Bool, fetch: Bool = true, attemptSynchronously: Bool = false) -> Signal<EngineMediaResource.ResourceData, NoError> {
