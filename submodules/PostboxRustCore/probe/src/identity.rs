@@ -7,14 +7,76 @@ use postbox_core::host::{Object, PeerName};
 use postbox_core::ids::{MessageId, PeerId};
 use postbox_core::postbox::{Error, Transaction};
 use postbox_core::read_states::{ReadPosition, ReadState};
+use postbox_core::rendered_message::Message;
+use postbox_core::stories::PeerStoryState;
 use postbox_core::threads::ThreadInfo;
+use postbox_core::view::{CombinedPart, CombinedView, ViewKey};
 use serde_json::{json, Value};
 
-use crate::fixtures::{object, text_message};
+use crate::fixtures::{cached_peer_data, object, text_message, value};
+use crate::stories::stats_row;
 use crate::{int, list, long, text, unsupported, Probe};
 
 fn peer_id(value: &Value) -> PeerId {
     PeerId::from_i64(long(value))
+}
+
+fn message_id(fields: &[Value]) -> MessageId {
+    MessageId { peer: peer_id(&fields[0]), namespace: 0, id: int(&fields[1]) }
+}
+
+fn settings_value(settings: Option<&Object>) -> Option<Value> {
+    Some(value(settings?)[0].clone())
+}
+
+fn cached_value(object: Option<&Object>) -> Value {
+    let Some(data) = object.map(|object| cached_peer_data(object)) else { return Value::Null };
+    let peers: Vec<_> = data.peers.into_iter().map(PeerId::to_i64).collect();
+    let messages: Vec<_> = data.messages.into_iter().map(|id| [id.peer.to_i64(), id.id.into()]).collect();
+    json!([peers, messages])
+}
+
+fn texts(messages: &BTreeMap<MessageId, Message>) -> Value {
+    let row =
+        |(id, message): (&MessageId, &Message)| (format!("{}:{}", id.peer.to_i64(), id.id), json!(message.stored.text));
+    Value::Object(messages.iter().map(row).collect())
+}
+
+fn by_peer<T>(values: &BTreeMap<PeerId, T>, value: impl Fn(&T) -> Value) -> Value {
+    Value::Object(values.iter().map(|(id, item)| (id.to_i64().to_string(), value(item))).collect())
+}
+
+fn part_fields(part: &CombinedPart) -> Value {
+    match part {
+        CombinedPart::Peer(view) => json!({
+            "peers": by_peer(&view.peers, |peer| value(peer)["title"].clone()),
+            "presence": by_peer(&view.presences, |presence| value(presence)),
+            "cached": cached_value(view.cached_data.as_ref()),
+            "associated": by_peer(&view.associated_cached_data, |data| cached_value(Some(data))),
+            "messages": texts(&view.messages),
+            "contact": view.is_contact,
+            "group": view.group,
+            "settings": settings_value(view.notification_settings.as_ref()),
+            "stories": view.story_stats.map(stats_row),
+            "memberStories": by_peer(&view.member_story_stats, |stats| stats_row(*stats)),
+        }),
+        CombinedPart::CachedPeerData(view) => json!([cached_value(view.data()), texts(view.messages())]),
+        CombinedPart::BasicPeer(view) => {
+            json!([view.is_contact, view.group, settings_value(view.notification_settings.as_ref())])
+        }
+        _ => unreachable!("only requested parts"),
+    }
+}
+
+fn view_key(selector: &Value) -> ViewKey {
+    let id = peer_id(&selector[1]);
+    match text(&selector[0]) {
+        "peer" => ViewKey::Peer(id),
+        "cache" => ViewKey::CachedPeerData((id, false)),
+        "cacheMessages" => ViewKey::CachedPeerData((id, true)),
+        "basic" => ViewKey::BasicPeer(id),
+        name => unsupported(&format!("identity view {name}")),
+    }
 }
 
 fn filter(options: &Value) -> Option<ChatFilter> {
@@ -46,16 +108,34 @@ fn step(tx: &mut Transaction, a: &Value, reads: &mut Vec<Value>) {
             tx.set_chat_inclusion(peer(), a[2].as_i64().map_or(ChatInclusion::Excluded, |_| included()));
         }
         "message" => {
-            let id = MessageId { peer: peer(), namespace: 0, id: int(&a[2]) };
+            let id = message_id(&list(a)[1..]);
             let mut message = text_message(id, 100 + id.id, text(&a[3]));
             message.data.thread = a[4].as_i64();
             tx.add_messages(vec![message]);
         }
+        "presence" => tx.set_presence(peer(), object(&a[2])),
+        "cached" => tx.update_cached_peer_data(peer(), |_| Some(object(&json!([a[2], null, a[3]])))),
+        "delete" => tx.delete_messages(&[message_id(&list(a)[1..])], |_| {}),
         "current" => tx.set_notification_settings(peer(), object(&json!([a[2]]))),
+        "pending" => {
+            let settings = a[2].as_i64().map(|_| object(&json!([a[2]])));
+            tx.set_pending_notification_settings(peer(), settings);
+        }
+        "resetSettings" => tx.reset_notification_settings(&object(&json!([a[1]]))),
+        "settings" => {
+            let entry = tx.tables().peers.notifications.get(peer());
+            reads.push(json!([settings_value(entry.effective()), settings_value(entry.pending.as_ref())]));
+        }
         "unread" => {
             let position = ReadPosition::Ids { incoming: 0, outgoing: 0, known: 0 };
             let state = ReadState { position, count: int(&a[2]), is_marked_unread: false };
             tx.reset_read_states(&[(peer(), [(0, state)].into())].into());
+        }
+        "inexactStory" => tx.set_inexact_top_story(peer(), int(&a[2]), a[3] == true),
+        "clearStory" => tx.clear_inexact_top_story(peer()),
+        "seenStory" => {
+            let state = a[2].as_i64().map(|_| PeerStoryState { entry: vec![0], max_seen_id: int(&a[2]) });
+            tx.set_peer_story_state(peer(), state.as_ref());
         }
         "search" => {
             let row = |(id, peers): (PeerId, BTreeMap<PeerId, Object>)| {
@@ -77,14 +157,27 @@ fn step(tx: &mut Transaction, a: &Value, reads: &mut Vec<Value>) {
 }
 
 impl Probe {
-    pub fn identity(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
-        if text(&op[1]) != "tx" {
-            unsupported(&format!("identity {}", op[1]));
-        }
+    fn change_identities(&mut self, actions: &[Value]) -> Result<Vec<Value>, Error> {
         self.postbox.transaction(|tx| {
             let mut reads = Vec::new();
-            op[2..].iter().for_each(|a| step(tx, a, &mut reads));
+            actions.iter().for_each(|a| step(tx, a, &mut reads));
             reads
         })
+    }
+
+    pub fn identity(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
+        if text(&op[1]) == "tx" {
+            return self.change_identities(&op[2..]);
+        }
+        let keys: Vec<_> = list(&op[2]).iter().map(view_key).collect();
+        let fields = |view: &CombinedView| view.parts().iter().map(part_fields).collect();
+        let (id, samples) = self.sample(|tables| CombinedView::new(tables, &keys), fields)?;
+        let mut output = vec![json!(samples.take())];
+        for actions in &op[3..] {
+            let reads = self.change_identities(list(actions))?;
+            output.push(json!([reads, samples.take()]));
+        }
+        self.postbox.unwatch(id);
+        Ok(output)
     }
 }

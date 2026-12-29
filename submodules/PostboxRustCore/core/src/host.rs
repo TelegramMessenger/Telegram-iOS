@@ -97,6 +97,7 @@ impl Peer {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CachedPeerData {
     pub peers: BTreeSet<PeerId>,
+    pub messages: BTreeSet<MessageId>,
     pub associated_history: Option<MessageId>,
 }
 

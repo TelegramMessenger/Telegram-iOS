@@ -98,6 +98,7 @@ pub fn cached_peer_data(object: &[u8]) -> CachedPeerData {
     let id = |id: &Value| MessageId { peer: PeerId::from_i64(long(&id[0])), namespace: 0, id: int(&id[1]) };
     CachedPeerData {
         peers: list(&fields[0]).iter().filter_map(peer_id).collect(),
+        messages: fields[2].as_array().into_iter().flatten().map(id).collect(),
         associated_history: fields[1].is_array().then(|| id(&fields[1])),
     }
 }

@@ -66,7 +66,7 @@ fn view_key(name: &str, arguments: &[Value]) -> ViewKey {
     let peers = || arguments.iter().map(peer).collect::<BTreeSet<_>>();
     match name {
         "associated" => ViewKey::AssociatedPeers(peers()),
-        "cached" => ViewKey::CachedPeerData(peer(&arguments[0])),
+        "cached" => ViewKey::CachedPeerData((peer(&arguments[0]), false)),
         "basic" => ViewKey::BasicPeer(peer(&arguments[0])),
         "peer" => ViewKey::Peer(peer(&arguments[0])),
         "contacts" => ViewKey::Contacts(ContactSelection {

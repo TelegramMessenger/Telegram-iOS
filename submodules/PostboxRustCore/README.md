@@ -22,10 +22,10 @@ POSTBOX_BACKEND=candidate POSTBOX_CANDIDATE="$PWD/../PostboxRustCore/target/debu
     cargo test --locked --test conformance
 ```
 
-5,126 tests of the suite pass on Linux. A full run takes about five minutes, because two tests wait for a lock that long. For an operation it doesn't have the probe stops with "unsupported operation", and the test fails. In the parts that are done:
+5,134 tests of the suite pass on Linux. A full run takes about five minutes, because two tests wait for a lock that long. For an operation it doesn't have the probe stops with "unsupported operation", and the test fails. In the parts that are done:
 
-- all of `storage_matrix`, `list_matrix`, `preference_matrix`, `story_matrix`, `list_boundaries`, `lists`, `story_boundaries`, `stories`, `peer_matrix`, `peers`, `message_matrix`, `message_boundaries`, `messages`, `groups`, `references`, `ops`, `queue_matrix`, `queue_boundaries`, `hole_matrix`, `hole_boundaries`, `unread_matrix`, `storage_review`, `queries`, `sqlnext`, `walnext`, `snapshotnext`, `durability`, `recovery`, `storegaps`, `storeaudit`, `database_checks`, `portable_wal` and the preference tests in `conformance.rs` pass;
-- in `peer_boundaries`, `peeraudit`, `peergaps` and `states` the tests that need no messages, chat list, drafts or imported contacts pass;
+- all of `storage_matrix`, `list_matrix`, `preference_matrix`, `story_matrix`, `list_boundaries`, `lists`, `story_boundaries`, `stories`, `peer_matrix`, `peers`, `identity`, `message_matrix`, `message_boundaries`, `messages`, `groups`, `references`, `ops`, `queue_matrix`, `queue_boundaries`, `hole_matrix`, `hole_boundaries`, `unread_matrix`, `storage_review`, `queries`, `sqlnext`, `walnext`, `snapshotnext`, `durability`, `recovery`, `storegaps`, `storeaudit`, `database_checks`, `portable_wal` and the preference tests in `conformance.rs` pass;
+- in `peer_boundaries`, `peeraudit`, `peergaps` and `states` the tests pass, except those that need typing drafts or imported contacts, compare objects of Swift or reach into its tables;
 - in `tags`, `tagextra`, `tagaudit`, `taglast` and `global` the tests that need no history view, chat list or second process pass, except `taglast::custom_tag_summaries_…`, see below;
 - in `holes` and `watchers` the tests that need no history view pass;
 - all of `chatlast`, `chats`, `folders` and `pages` passes, in `badgegaps`, `chataudit`, `chatgaps`, `reindex` and `replaychats` the tests pass, except those that compare objects of Swift or reach into its tables;

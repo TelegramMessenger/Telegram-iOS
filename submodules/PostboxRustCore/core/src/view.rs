@@ -229,7 +229,8 @@ combined_views! {
     StoryStats(peers: BTreeSet<PeerId>) => StoryStatsView |tables| StoryStatsView::new(&tables.stories, peers);
     StoryExpiration => StoryExpirationView |tables| StoryExpirationView::new(&tables.stories);
     AssociatedPeers(peers: BTreeSet<PeerId>) => AssociatedPeersView |tables| AssociatedPeersView::new(tables, peers);
-    CachedPeerData(peer: PeerId) => CachedPeerDataView |tables| CachedPeerDataView::new(tables, peer);
+    CachedPeerData(source: (PeerId, bool)) => CachedPeerDataView
+        |tables| CachedPeerDataView::new(tables, source.0, source.1);
     BasicPeer(peer: PeerId) => BasicPeerView |tables| BasicPeerView::new(tables, peer);
     Peer(peer: PeerId) => PeerView |tables| PeerView::new(tables, peer);
     Contacts(selection: ContactSelection) => ContactsView

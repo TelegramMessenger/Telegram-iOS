@@ -40,6 +40,16 @@ pub enum MessageOperation {
     UpdateReadState(PeerReadStates),
 }
 
+impl MessageOperation {
+    pub(crate) fn changes_any(&self, messages: &BTreeSet<MessageId>) -> bool {
+        match self {
+            Self::Insert(message) => messages.contains(&message.index.id),
+            Self::Remove(removed) => removed.iter().any(|message| messages.contains(&message.index.id)),
+            _ => false,
+        }
+    }
+}
+
 pub type PeerOperations = BTreeMap<PeerId, Vec<MessageOperation>>;
 pub type UpdatedMedia = BTreeMap<MediaId, Option<Object>>;
 

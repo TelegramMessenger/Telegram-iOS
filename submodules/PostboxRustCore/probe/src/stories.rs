@@ -54,7 +54,7 @@ fn items(items: &[StoryItem]) -> Value {
     items.iter().map(row).collect()
 }
 
-fn stats_row(stats: StoryStats) -> Value {
+pub fn stats_row(stats: StoryStats) -> Value {
     json!([stats.total, stats.unseen, stats.has_unseen_close_friends, stats.has_live_items])
 }
 

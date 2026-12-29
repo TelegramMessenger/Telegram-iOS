@@ -1,8 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::chat_list::{ChatInclusion, GroupId};
 use crate::host::Object;
-use crate::ids::PeerId;
+use crate::ids::{MessageId, PeerId};
 use crate::postbox::{Changes, Tables};
+use crate::rendered_message::Message;
 use crate::stories::StoryStats;
 use crate::view::{assign, View};
 
@@ -58,12 +60,19 @@ impl View for AssociatedPeersView {
 
 pub struct CachedPeerDataView {
     peer: PeerId,
+    follows_messages: bool,
     data: Option<Object>,
+    messages: BTreeMap<MessageId, Message>,
 }
 
 impl CachedPeerDataView {
-    pub fn new(tables: &Tables, peer: PeerId) -> Self {
-        Self { peer, data: tables.peers.cached_data.get(peer) }
+    pub fn new(tables: &Tables, peer: PeerId, follows_messages: bool) -> Self {
+        let data = tables.peers.cached_data.get(peer);
+        Self { peer, follows_messages, messages: tables.cached_messages(data.as_ref()), data }
+    }
+
+    pub fn messages(&self) -> &BTreeMap<MessageId, Message> {
+        &self.messages
     }
 
     pub fn data(&self) -> Option<&Object> {
@@ -72,11 +81,20 @@ impl CachedPeerDataView {
 }
 
 impl View for CachedPeerDataView {
-    fn replay(&mut self, _: &Tables, changes: &Changes) -> bool {
-        let updated = changes.peers.cached_data.get(&self.peer).map(|(_, data)| data.clone());
+    fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
+        let updated = changes.peers.cached_data.get(&self.peer).map(|(_, data)| data);
         let is_updated = updated.is_some();
-        self.data = updated.or(self.data.take());
-        is_updated
+        self.data = updated.or(self.data.as_ref()).cloned();
+        if !self.follows_messages {
+            return is_updated;
+        }
+        let messages = message_ids(tables, self.data.as_ref());
+        let peers: BTreeSet<_> = messages.iter().map(|id| id.peer).collect();
+        let has_changed_message = peers.into_iter().any(|peer| has_changed_message(changes, peer, &messages));
+        if is_updated || has_changed_message {
+            self.messages = tables.cached_messages(self.data.as_ref());
+        }
+        is_updated || has_changed_message
     }
 }
 
@@ -85,6 +103,7 @@ pub struct BasicPeerView {
     pub peer: Option<Object>,
     pub notification_settings: Option<Object>,
     pub is_contact: bool,
+    pub group: Option<GroupId>,
 }
 
 impl BasicPeerView {
@@ -94,6 +113,7 @@ impl BasicPeerView {
             peer: tables.peers.peers.get(id),
             notification_settings: tables.peers.notifications.effective(id),
             is_contact: tables.peers.is_contact(id),
+            group: tables.chat_group(id),
         }
     }
 }
@@ -112,6 +132,9 @@ impl View for BasicPeerView {
         if changes.peers.contacts.is_some() {
             updated |= assign(&mut self.is_contact, tables.peers.is_contact(self.id));
         }
+        if changes.chats.inclusions.contains_key(&self.id) {
+            updated |= assign(&mut self.group, tables.chat_group(self.id));
+        }
         updated
     }
 }
@@ -127,6 +150,8 @@ pub struct PeerView {
     pub is_contact: bool,
     pub story_stats: Option<StoryStats>,
     pub member_story_stats: PeerMap<StoryStats>,
+    pub messages: BTreeMap<MessageId, Message>,
+    pub group: Option<GroupId>,
 }
 
 impl PeerView {
@@ -145,6 +170,8 @@ impl PeerView {
             peers: load(&related, |id| peers.peers.get(id)),
             presences: load(&related, |id| peers.presences.get(id)),
             notification_settings: peers.notifications.effective(contact),
+            messages: tables.cached_messages(cached_data.as_ref()),
+            group: tables.chat_group(id),
             cached_data,
             associated_cached_data: associated_cached_data.into_iter().collect(),
             is_contact: peers.is_contact(contact),
@@ -168,6 +195,15 @@ impl PeerView {
         let related = related(tables, self.id, self.cached_data.as_ref());
         copy_updated(&mut self.peers, &related, &changes.peers.peers)
             | copy_updated(&mut self.presences, &related, &changes.peers.presences)
+    }
+
+    fn replay_messages(&mut self, tables: &Tables, changes: &Changes, previous: &BTreeSet<MessageId>) -> bool {
+        let messages = message_ids(tables, self.cached_data.as_ref());
+        let is_updated = messages != *previous || has_changed_message(changes, self.id, &messages);
+        if is_updated {
+            self.messages = tables.cached_messages(self.cached_data.as_ref());
+        }
+        is_updated
     }
 
     fn replay_associated(&mut self, tables: &Tables, changes: &Changes) -> bool {
@@ -208,6 +244,29 @@ impl PeerView {
     }
 }
 
+fn message_ids(tables: &Tables, cached_data: Option<&Object>) -> BTreeSet<MessageId> {
+    cached_data.map(|data| tables.peers.host().cached_peer_data(data).messages).unwrap_or_default()
+}
+
+fn has_changed_message(changes: &Changes, peer: PeerId, messages: &BTreeSet<MessageId>) -> bool {
+    let operations = changes.messages.operations.get(&peer).into_iter().flatten();
+    !messages.is_empty() && operations.into_iter().any(|operation| operation.changes_any(messages))
+}
+
+impl Tables {
+    fn cached_messages(&self, cached_data: Option<&Object>) -> BTreeMap<MessageId, Message> {
+        let ids = message_ids(self, cached_data).into_iter();
+        ids.filter_map(|id| Some((id, self.message(id)?))).collect()
+    }
+
+    fn chat_group(&self, peer: PeerId) -> Option<GroupId> {
+        match self.chat_list.place(peer).inclusion {
+            ChatInclusion::Included { group, .. } => Some(group),
+            ChatInclusion::Excluded => None,
+        }
+    }
+}
+
 fn members(tables: &Tables, cached_data: Option<&Object>) -> BTreeSet<PeerId> {
     cached_data.map(|data| tables.peers.host().cached_peer_data(data).peers).unwrap_or_default()
 }
@@ -223,10 +282,15 @@ fn related(tables: &Tables, id: PeerId, cached_data: Option<&Object>) -> BTreeSe
 
 impl View for PeerView {
     fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
+        let messages = message_ids(tables, self.cached_data.as_ref());
         let mut updated = self.replay_peers(tables, changes);
+        updated |= self.replay_messages(tables, changes, &messages);
         updated |= self.replay_associated(tables, changes);
         if let Some(contacts) = &changes.peers.contacts {
             updated |= assign(&mut self.is_contact, contacts.contains(&self.contact));
+        }
+        if changes.chats.inclusions.contains_key(&self.id) {
+            updated |= assign(&mut self.group, tables.chat_group(self.id));
         }
         self.replay_stories(tables, changes) | updated
     }

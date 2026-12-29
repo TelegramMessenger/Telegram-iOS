@@ -2,15 +2,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use postbox_core::host::{Object, PeerName};
-use postbox_core::ids::PeerId;
+use postbox_core::ids::{MessageId, PeerId};
 use postbox_core::key::Key;
+use postbox_core::message::flags;
 use postbox_core::peer_views::PeerView;
 use postbox_core::postbox::{Error, Postbox, Tables};
+use postbox_core::read_states::{unread_count, ReadPosition, ReadState};
+use postbox_core::rendered_message::Message;
 use postbox_core::value_box::Options;
 use postbox_core::view::{CombinedPart, CombinedView, ViewKey};
 use serde_json::{json, Value};
 
-use crate::fixtures::{object, value};
+use crate::fixtures::{object, text_message, value};
 use crate::{list, long, main_options, text, Fixtures, Probe, Samples};
 
 fn peer(raw: &Value) -> PeerId {
@@ -181,9 +184,51 @@ impl Probe {
         Ok(output)
     }
 
+    fn replay_cached_messages(&mut self) -> Result<Vec<Value>, Error> {
+        let owner = PeerId::from_i64(21);
+        let [cached, unrelated] = [1, 2].map(|id| MessageId { peer: owner, namespace: 0, id });
+        let message = |id: MessageId| {
+            let mut message = text_message(id, id.id + 40, "fixture message");
+            message.data.author = Some(owner);
+            message.data.flags = flags::INCOMING;
+            message
+        };
+        self.postbox.transaction(|tx| {
+            tx.update_peer(owner, |_| Some(fixture(21, "Owner", None)));
+            tx.add_messages([cached, unrelated].map(message).to_vec());
+            tx.update_cached_peer_data(owner, |_| Some(object(&json!([[], null, [[21, cached.id]]]))));
+        })?;
+        let ids = |messages: &BTreeMap<MessageId, Message>| messages.keys().map(|id| id.id).collect::<Vec<_>>();
+        let shown = move |part: &CombinedPart| match part {
+            CombinedPart::Peer(view) => ids(&view.messages),
+            CombinedPart::CachedPeerData(view) => ids(view.messages()),
+            _ => unreachable!("only requested parts"),
+        };
+        let keys = [ViewKey::Peer(owner), ViewKey::CachedPeerData((owner, true))];
+        let fields = move |view: &CombinedView| view.parts().iter().map(shown).collect();
+        let (_, samples) = self.sample(|tables| CombinedView::new(tables, &keys), fields)?;
+        let mut output = vec![json!(samples.take())];
+        let count = self.postbox.transaction(|tx| {
+            let position = ReadPosition::Ids { incoming: 0, outgoing: 0, known: 2 };
+            let state = ReadState { position, count: 2, is_marked_unread: false };
+            tx.reset_read_states(&[(owner, [(0, state)].into())].into());
+            tx.tables().history.read_states.get(owner).as_ref().map(unread_count)
+        })?;
+        output.push(json!([count, samples.take()]));
+        for id in [unrelated, cached] {
+            let exists = self.postbox.transaction(|tx| {
+                tx.delete_messages(&[id], |_| {});
+                [cached, unrelated].map(|id| tx.tables().message(id).is_some())
+            })?;
+            output.push(json!([exists, samples.take()]));
+        }
+        Ok(output)
+    }
+
     pub fn peer_audit(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
         match text(&op[1]) {
             "cacheReplay" => self.replace_cached_peers(),
+            "messageReplay" => self.replay_cached_messages(),
             "absentPeer" => self.settings_before_peer(),
             name => crate::unsupported(&format!("peeraudit {name}")),
         }
