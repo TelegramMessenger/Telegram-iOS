@@ -352,17 +352,13 @@ impl MediaIndex {
         kept: &[ResourceId],
     ) -> Result<Vec<ResourceId>, sqlite::Error> {
         self.write(|index| {
-            let mut items = HashMap::new();
-            index.value_box.scan(ITEMS, |key, value| {
-                if let Some(item) = Item::from_bytes(value).filter(|item| content_types.contains(&item.content_type)) {
-                    items.insert(hash_at(key, 0), item.id);
-                }
-                true
-            });
-            items.extend(also.iter().map(|id| (md5(id), id.clone())));
-            if let Some(peer) = peer {
-                items.retain(|hash, _| index.peers_of(hash).contains(&peer));
-            }
+            let found = match peer {
+                Some(peer) => index.items_of(peer),
+                None => index.items(),
+            };
+            let found = found.into_iter().filter(|item| content_types.contains(&item.content_type)).map(|item| item.id);
+            let also = also.iter().filter(|id| peer.is_none_or(|peer| index.peers_of(&md5(id)).contains(&peer)));
+            let items = found.chain(also.cloned()).map(|id| (md5(&id), id)).collect();
             index.remove_except(items, kept)
         })
     }
@@ -406,10 +402,19 @@ impl MediaIndex {
         })
     }
 
+    fn items(&self) -> Vec<Item> {
+        let mut items = Vec::new();
+        self.value_box.scan(ITEMS, |_, value| {
+            items.extend(Item::from_bytes(value));
+            true
+        });
+        items
+    }
+
     fn items_of(&self, peer: i64) -> Vec<Item> {
         let start = Key::from_i64(peer);
         let mut hashes = Vec::new();
-        self.value_box.range_keys(PEER_ITEMS, &start, &start.successor(), 0, |key| {
+        self.value_box.range_keys(PEER_ITEMS, &start, &start.clone().with_bytes(&[0xff; 17]), 0, |key| {
             hashes.push(hash_at(key, 8));
             true
         });
@@ -472,28 +477,26 @@ impl MediaIndex {
                 peer.entry(key[8]).or_default().size = size(value);
                 true
             });
-            let mut owners = Vec::new();
-            let mut seen = HashSet::new();
-            index.value_box.scan_keys(PEER_ITEMS, |key| {
-                if peer_at(key, 0) != NO_PEER && seen.insert(hash_at(key, 8)) {
-                    owners.push((peer_at(key, 0), hash_at(key, 8)));
+            let mut owners = HashMap::new();
+            index.value_box.scan_keys(REFERENCES, |key| {
+                if peer_at(key, 16) != NO_PEER {
+                    owners.entry(hash_at(key, 0)).or_insert_with(|| reference(key));
                 }
                 true
             });
-            for (peer, hash) in owners {
-                let Some(item) = index.item(&hash).filter(|item| item.size != 0 && item.content_type != 0) else {
-                    continue;
-                };
-                let references = index.references_of(&hash);
-                let first = references.iter().find(|reference| reference.peer == peer);
-                let Some(first) = first.filter(|reference| reference.message != 0) else { continue };
-                let peer = PeerId::from_i64(peer);
-                let message = MessageId { peer, namespace: first.namespace.into(), id: first.message };
-                let peer_sizes = sizes.peers.get_mut(&peer).and_then(|sizes| sizes.get_mut(&item.content_type));
-                for sizes in sizes.total.get_mut(&item.content_type).into_iter().chain(peer_sizes) {
-                    *sizes.messages.entry(message).or_default() += item.size;
+            index.value_box.scan(ITEMS, |key, value| {
+                let item = Item::from_bytes(value).filter(|item| item.size != 0 && item.content_type != 0);
+                let owner = owners.get(&hash_at(key, 0)).filter(|owner| owner.message != 0);
+                if let Some((item, owner)) = item.zip(owner) {
+                    let peer = PeerId::from_i64(owner.peer);
+                    let message = MessageId { peer, namespace: owner.namespace.into(), id: owner.message };
+                    let peer_sizes = sizes.peers.get_mut(&peer).and_then(|sizes| sizes.get_mut(&item.content_type));
+                    for sizes in sizes.total.get_mut(&item.content_type).into_iter().chain(peer_sizes) {
+                        *sizes.messages.entry(message).or_default() += item.size;
+                    }
                 }
-            }
+                true
+            });
             sizes
         })
     }
