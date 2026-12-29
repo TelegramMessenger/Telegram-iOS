@@ -15,6 +15,7 @@ use crate::ids::PeerId;
 use crate::interface_states::InterfaceStateTables;
 use crate::item_cache::{CacheEntryId, ItemCacheTable};
 use crate::key::Key;
+use crate::message_actions::MessageAction;
 use crate::metadata::{MediaEncryptionKey, MetadataTable};
 use crate::notification_settings::NotificationTableIds;
 use crate::operation_log::{LogEntry, LogEntryUpdate, LogOperation, OperationLogTables};
@@ -232,6 +233,7 @@ pub struct Postbox {
     tables: Tables,
     views: Vec<(ViewId, Box<dyn Observed>)>,
     hole_watches: Vec<(ViewId, HoleWatch)>,
+    pub(crate) message_actions: Vec<MessageAction>,
     next_view: u64,
     transaction_state_version: i64,
     external_commits: i64,
@@ -240,6 +242,7 @@ pub struct Postbox {
 pub struct Transaction<'a> {
     pub(crate) tables: &'a Tables,
     pub(crate) changes: Changes,
+    pub(crate) message_actions: &'a [MessageAction],
     after_commit: Vec<Callback>,
     external_commits: i64,
 }
@@ -307,6 +310,7 @@ impl Postbox {
             tables,
             views: Vec::new(),
             hole_watches: Vec::new(),
+            message_actions: Vec::new(),
             next_view: 0,
             transaction_state_version,
             external_commits: 0,
@@ -370,6 +374,7 @@ impl Postbox {
         let mut transaction = Transaction {
             tables: &self.tables,
             changes: Changes::default(),
+            message_actions: &self.message_actions,
             after_commit: Vec::new(),
             external_commits: self.external_commits,
         };
@@ -444,13 +449,14 @@ impl Postbox {
         Ok(id)
     }
 
-    fn next_id(&mut self) -> ViewId {
+    pub(crate) fn next_id(&mut self) -> ViewId {
         self.next_view += 1;
         ViewId(self.next_view)
     }
 
     pub fn unwatch(&mut self, id: ViewId) {
         self.hole_watches.retain(|(other, _)| *other != id);
+        self.message_actions.retain(|action| action.id != id);
         let Some(place) = self.views.iter().position(|(other, _)| *other == id) else { return };
         let mut unwanted = WantedHoles::default();
         self.views.remove(place).1.add_wanted_holes(&mut unwanted);

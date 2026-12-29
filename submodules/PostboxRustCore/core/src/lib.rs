@@ -56,6 +56,7 @@ pub mod media_purge;
 pub mod media_usage;
 pub mod media_volume;
 pub mod message;
+pub mod message_actions;
 pub mod message_ids;
 pub mod message_index;
 pub mod message_lists;

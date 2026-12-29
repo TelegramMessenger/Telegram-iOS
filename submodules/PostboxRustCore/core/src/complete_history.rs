@@ -9,6 +9,7 @@ use crate::id_ranges::IdRanges;
 use crate::ids::{IdRange, MessageId, MessageIndex, PeerId};
 use crate::key::Key;
 use crate::message::{StoreMessage, StoredMessage};
+use crate::message_actions::MessageEvents;
 use crate::message_lists::Start;
 use crate::postbox::{Tables, Transaction};
 use crate::value_box::{TableSpec, ValueBox};
@@ -417,16 +418,26 @@ impl Tables {
 }
 
 impl Transaction<'_> {
+    fn store(&mut self, messages: Vec<StoreMessage>, stored: StoredWhere) -> BTreeMap<i64, MessageId> {
+        let chats = self.messages_for_actions(&messages);
+        let ids = self.tables.store(messages, stored, &mut self.changes.messages);
+        for (peer, messages) in chats {
+            self.run_message_actions(peer, &messages, MessageEvents::Stored);
+            self.run_message_actions(peer, &messages, MessageEvents::StoredOrUpdated);
+        }
+        ids
+    }
+
     pub fn add_messages(&mut self, messages: Vec<StoreMessage>) -> BTreeMap<i64, MessageId> {
-        self.tables.store(messages, StoredWhere::Anywhere, &mut self.changes.messages)
+        self.store(messages, StoredWhere::Anywhere)
     }
 
     pub fn add_newest_messages(&mut self, messages: Vec<StoreMessage>) -> BTreeMap<i64, MessageId> {
-        self.tables.store(messages, StoredWhere::Newest, &mut self.changes.messages)
+        self.store(messages, StoredWhere::Newest)
     }
 
     pub fn add_messages_in_order(&mut self, messages: Vec<StoreMessage>) -> BTreeMap<i64, MessageId> {
-        self.tables.store(messages, StoredWhere::InOrder, &mut self.changes.messages)
+        self.store(messages, StoredWhere::InOrder)
     }
 
     pub fn fill_history(
@@ -435,16 +446,19 @@ impl Transaction<'_> {
         place: &HolePlace,
         range: &IdRange,
     ) -> BTreeMap<i64, MessageId> {
-        self.tables.store(messages, StoredWhere::Filled(place, range), &mut self.changes.messages)
+        self.store(messages, StoredWhere::Filled(place, range))
     }
 
     pub fn update_message(&mut self, id: MessageId, update: impl FnOnce(&StoredMessage) -> Option<StoreMessage>) {
         let Some(previous) = self.message(id) else { return };
-        if let Some(message) = update(&previous) {
-            self.tables.history.replace(id, message, &mut self.changes.messages);
-            if let Some(message) = self.message(id) {
-                self.tables.hole_joined_spaces(&previous, &message, &mut self.changes.messages.holes);
-            }
+        let Some(message) = update(&previous) else { return };
+        let updated = self.has_message_actions(id.peer).then(|| message.clone());
+        self.tables.history.replace(id, message, &mut self.changes.messages);
+        if let Some(message) = self.message(id) {
+            self.tables.hole_joined_spaces(&previous, &message, &mut self.changes.messages.holes);
+        }
+        if let Some(message) = updated {
+            self.run_message_actions(id.peer, &[message], MessageEvents::StoredOrUpdated);
         }
     }
 
