@@ -391,6 +391,19 @@ public extension TelegramEngine {
             return _internal_communityParticipantJoinedChats(account: self.account, communityId: communityId, participantId: participantId)
         }
 
+        public func associatedPeerIds(peerIds: Set<EnginePeer.Id>) -> Signal<[EnginePeer.Id: Set<EnginePeer.Id>], NoError> {
+            let key = PostboxViewKey.associatedPeerIds(peerIds: peerIds)
+            return self.account.postbox.combinedView(keys: [key])
+            |> map { view -> [EnginePeer.Id: Set<EnginePeer.Id>] in
+                guard let associations = view.views[key] as? AssociatedPeerIdsView else { return [:] }
+                return associations.associatedPeerIds.compactMapValues { ids in
+                    let chats = ids.filter { $0.namespace == Namespaces.Peer.SecretChat }
+                    return chats.isEmpty ? nil : chats
+                }
+            }
+            |> distinctUntilChanged
+        }
+
         public func createSecretChat(peerId: PeerId) -> Signal<PeerId, CreateSecretChatError> {
             return _internal_createSecretChat(account: self.account, peerId: peerId)
         }
