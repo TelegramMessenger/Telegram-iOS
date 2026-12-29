@@ -146,4 +146,58 @@ impl MessageLists {
     pub fn thread_tag(&self, peer: PeerId, namespace: i32, thread: i64, tag: u32) -> MessageList {
         self.list(self.thread_tags, Key::from_i64(peer.to_i64()).with_i64(thread).with_u32(tag), peer, namespace)
     }
+
+    pub fn thread_ids(&self, peer: PeerId, namespace: i32) -> Vec<i64> {
+        let end = Key::from_i64(peer.to_i64()).successor();
+        let mut start = Key::from_i64(peer.to_i64());
+        let mut threads = Vec::new();
+        loop {
+            let mut next = None;
+            self.value_box.range_keys(self.threads, &start, &end, 1, |key| {
+                next = Some(key.i64_at(8));
+                false
+            });
+            let Some(thread) = next else { return threads };
+            if self.thread(peer, namespace, thread).latest().is_some() {
+                threads.push(thread);
+            }
+            start = Key::from_i64(peer.to_i64()).with_i64(thread).successor();
+        }
+    }
+}
+
+pub struct CustomTagIds {
+    value_box: Rc<ValueBox>,
+    spec: TableSpec,
+}
+
+impl CustomTagIds {
+    pub fn new(value_box: Rc<ValueBox>, id: i32) -> Self {
+        Self { value_box, spec: TableSpec::compact(id) }
+    }
+
+    pub fn existing(&self, tag: &[u8]) -> Option<i32> {
+        let value = self.value_box.get(self.spec, tag)?;
+        value.get(..4)?.try_into().ok().map(i32::from_le_bytes)
+    }
+
+    pub fn get(&self, tag: &[u8], next_id: impl FnOnce() -> i32) -> i32 {
+        self.existing(tag).unwrap_or_else(|| {
+            let id = next_id();
+            self.value_box.set(self.spec, tag, &id.to_le_bytes());
+            id
+        })
+    }
+
+    pub fn tag(&self, id: i32) -> Option<Vec<u8>> {
+        let mut tag = None;
+        self.value_box.scan(self.spec, |key, value| {
+            let is_found = value.get(..4) == Some(&id.to_le_bytes());
+            if is_found {
+                tag = Some(key.to_vec());
+            }
+            !is_found
+        });
+        tag
+    }
 }

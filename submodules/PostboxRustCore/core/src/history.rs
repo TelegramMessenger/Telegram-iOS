@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use crate::deleted_messages::DeletedMessages;
 use crate::history_metadata::HistoryMetadata;
+use crate::holes::{HoleChanges, HoleTableIds, HoleTables};
 use crate::host::{Host, Object};
 use crate::ids::{MediaId, MessageId, MessageIndex, PeerId};
 use crate::key::Key;
@@ -11,7 +12,7 @@ use crate::media::{MediaRow, MediaTable};
 use crate::message::{flags, message_record, NewMessage, StoreMessage, StoredMessage};
 use crate::message_ids::{FailedTable, UniqueIdTable, UnsentOperation, UnsentTable};
 use crate::message_index::MessageIndexTable;
-use crate::message_lists::{MessageListIds, MessageLists, Start};
+use crate::message_lists::{CustomTagIds, MessageListIds, MessageLists, Start};
 use crate::pending_actions::{PendingActionChanges, PendingActionTables};
 use crate::seed::Seed;
 use crate::text_index::TextIndex;
@@ -42,11 +43,16 @@ pub struct MessageChanges {
     pub media: UpdatedMedia,
     pub unsent: Vec<UnsentOperation>,
     pub pending_actions: PendingActionChanges,
+    pub holes: HoleChanges,
 }
 
 impl MessageChanges {
     pub fn is_empty(&self) -> bool {
-        self.operations.is_empty() && self.media.is_empty() && self.unsent.is_empty() && self.pending_actions.is_empty()
+        self.operations.is_empty()
+            && self.media.is_empty()
+            && self.unsent.is_empty()
+            && self.pending_actions.is_empty()
+            && self.holes.is_empty()
     }
 
     pub fn add_operation(&mut self, peer: PeerId, operation: MessageOperation) {
@@ -65,8 +71,9 @@ pub struct HistoryTables {
     pub(crate) host: Rc<dyn Host>,
     pub(crate) seed: Rc<Seed>,
     pub(crate) spec: TableSpec,
-    pub metadata: HistoryMetadata,
+    pub metadata: Rc<HistoryMetadata>,
     pub index: MessageIndexTable,
+    pub holes: HoleTables,
     pub lists: MessageLists,
     pub media: MediaTable,
     pub unique_ids: UniqueIdTable,
@@ -95,14 +102,18 @@ fn failed_together(first: &StoredMessage, second: &StoredMessage) -> bool {
 impl HistoryTables {
     pub fn new(value_box: &Rc<ValueBox>, host: Rc<dyn Host>, seed: Rc<Seed>) -> Self {
         let store = || value_box.clone();
+        let metadata = Rc::new(HistoryMetadata::new(store(), 10));
+        let custom_tags = CustomTagIds::new(store(), 81);
+        let hole_ids = HoleTableIds { main: 56, threads: 63, custom_tags: 82, custom_tags_with_tags: 84 };
         let list_ids = MessageListIds { history: 7, tags: 12, threads: 62, thread_tags: 71 };
         Self {
             value_box: store(),
             host,
             seed: seed.clone(),
             spec: TableSpec::binary(list_ids.history),
-            metadata: HistoryMetadata::new(store(), 10),
             index: MessageIndexTable::new(store(), seed.clone(), 4, 3),
+            holes: HoleTables::new(store(), metadata.clone(), custom_tags, seed, hole_ids),
+            metadata,
             lists: MessageLists::new(store(), list_ids),
             media: MediaTable::new(store(), 6),
             unique_ids: UniqueIdTable::new(store(), 32),

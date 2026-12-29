@@ -2,6 +2,7 @@
 
 mod fixtures;
 mod groups;
+mod holes;
 mod keys;
 mod lists;
 mod messages;
@@ -249,6 +250,7 @@ impl Probe {
             "interrupt" => self.interrupt(op),
             "callbacks" => self.callbacks(),
             "groups" => self.groups(op),
+            "holes" => self.holes(op),
             "lists" => self.lists(op),
             "messages" => self.messages(op),
             "ops" => self.ops(op),

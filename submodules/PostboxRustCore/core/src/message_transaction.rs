@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::holes::{HolePlace, HoleSpace, ALL_IDS};
 use crate::host::Object;
+use crate::id_ranges::IdRanges;
 use crate::ids::{IdRange, MediaId, MessageId, MessageIndex, PeerId};
 use crate::message::{StoreMessage, StoredMessage};
 use crate::postbox::Transaction;
@@ -8,6 +10,21 @@ use crate::postbox::Transaction;
 impl Transaction<'_> {
     pub fn add_messages(&mut self, messages: Vec<StoreMessage>) -> BTreeMap<i64, MessageId> {
         self.tables.history.add(messages, &mut self.changes.messages)
+    }
+
+    pub fn add_newest_messages(&mut self, messages: Vec<StoreMessage>) -> BTreeMap<i64, MessageId> {
+        let mut earliest: BTreeMap<(PeerId, i32), i32> = BTreeMap::new();
+        for message in &messages {
+            if let Some(id) = message.id {
+                let entry = earliest.entry((message.peer, message.namespace)).or_insert(id);
+                *entry = id.min(*entry);
+            }
+        }
+        let ids = self.add_messages(messages);
+        for ((peer, namespace), id) in earliest {
+            self.close_history_range(&HolePlace::everywhere(peer, namespace, None), &(id..=*ALL_IDS.end()));
+        }
+        ids
     }
 
     pub fn message(&self, id: MessageId) -> Option<StoredMessage> {
@@ -107,5 +124,42 @@ impl Transaction<'_> {
 
     pub fn store_media(&mut self, media: &Object) {
         self.tables.history.store_media(media);
+    }
+
+    pub fn add_hole(&mut self, place: &HolePlace, range: &IdRange) {
+        self.tables.history.holes.add(place, range, &mut self.changes.messages.holes);
+    }
+
+    pub fn add_hole_everywhere(&mut self, peer: PeerId, namespace: i32, range: &IdRange) {
+        self.tables.history.add_hole_everywhere(peer, namespace, range, &mut self.changes.messages.holes);
+    }
+
+    pub fn close_history_range(&mut self, place: &HolePlace, range: &IdRange) {
+        self.tables.history.holes.remove(place, range, &mut self.changes.messages.holes);
+    }
+
+    pub fn mark_history_start(&mut self, id: MessageId, thread: Option<i64>) {
+        self.tables.history.mark_history_start(id, thread, &mut self.changes.messages.holes);
+    }
+
+    pub fn holes(&self, place: &HolePlace, range: &IdRange) -> IdRanges {
+        let mut holes = self.tables.history.holes.closest(place, range);
+        if *range.start() > i32::MIN {
+            holes.remove(&(i32::MIN..=*range.start() - 1));
+        }
+        if *range.end() < i32::MAX {
+            holes.remove(&(*range.end() + 1..=i32::MAX));
+        }
+        holes
+    }
+
+    pub fn holes_with(&self, id: MessageId, thread: Option<i64>) -> BTreeMap<HoleSpace, IdRange> {
+        let holes = &self.tables.history.holes;
+        if thread.is_some() {
+            return holes.containing(id.peer, id.namespace, thread, id.id);
+        }
+        let mut found = holes.containing(id.peer, id.namespace, None, id.id.saturating_sub(1));
+        found.retain(|_, range| range.contains(&id.id));
+        found
     }
 }

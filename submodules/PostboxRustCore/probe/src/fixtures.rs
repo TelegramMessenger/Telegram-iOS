@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use postbox_core::host::{CachedPeerData, MediaInfo, Object, Peer, PeerName, Transliteration};
 use postbox_core::ids::{MediaId, PeerId};
@@ -9,7 +9,13 @@ use serde_json::Value;
 use crate::{list, long, text};
 
 pub fn seed() -> Seed {
-    Seed { global_id_namespaces: BTreeSet::from([(1, 0)]), text_index_namespaces: BTreeSet::from([0]) }
+    Seed {
+        global_id_namespaces: BTreeSet::from([(1, 0)]),
+        text_index_namespaces: BTreeSet::from([0]),
+        holes: BTreeMap::from([(3, BTreeMap::from([(0, BTreeSet::new())]))]),
+        upgraded_holes: BTreeMap::new(),
+        thread_holes: Box::new(|peer, thread| if peer == 3 && thread.is_some() { vec![0] } else { Vec::new() }),
+    }
 }
 
 pub fn object(value: &Value) -> Object {
