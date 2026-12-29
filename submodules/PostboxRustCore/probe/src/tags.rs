@@ -3,15 +3,16 @@ use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::message::{flags, StoreMessage};
 use postbox_core::message_lists::Start;
 use postbox_core::message_views::LocalTagView;
-use postbox_core::postbox::{Changes, Error, Tables, Transaction};
+use postbox_core::postbox::{Changes, Error, Postbox, Tables, Transaction};
 use postbox_core::rendered_message::Message;
 use postbox_core::tag_summaries::TagSummaryKey;
 use postbox_core::tag_views::{CustomTagCountsView, TagSummaryView};
 use postbox_core::view::View;
 use serde_json::{json, Value};
 
+use crate::audits::external_commits;
 use crate::fixtures::{object, value};
-use crate::{bytes, hex, int, list, long, text, unsupported, Probe};
+use crate::{bytes, hex, int, list, long, sample, text, unsupported, Probe};
 
 pub fn custom_tag(attribute: &[u8]) -> Option<Vec<u8>> {
     let tag = value(attribute);
@@ -124,7 +125,7 @@ fn counts(view: &CustomTagCountsView) -> Value {
     Value::Object(view.counts().iter().map(|(tag, count)| (hex(tag), json!(count))).collect())
 }
 
-fn page_row(row: &GlobalTagRow) -> Value {
+pub fn page_row(row: &GlobalTagRow) -> Value {
     let kind = match row {
         GlobalTagRow::Message(_) => "message",
         GlobalTagRow::Hole(_) => "hole",
@@ -202,22 +203,30 @@ impl Probe {
     }
 
     pub fn tag_pages(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
-        if text(&op[1]) != "view" {
-            unsupported("tagextra of another process");
-        }
-        let write = |probe: &mut Self, actions: &Value| {
-            probe.postbox.transaction(|tx| list(actions).iter().for_each(|a| change_page(tx, list(a))))
+        let write = |postbox: &mut Postbox, actions: &Value| {
+            postbox.transaction(|tx| list(actions).iter().for_each(|a| change_page(tx, list(a))))
         };
-        write(self, &op[5])?;
         let position = op[4].as_array().map_or(MessageIndex::HIGHEST, |pair| MessageIndex {
             id: MessageId { peer: PeerId::from_i64(909), namespace: 0, id: int(&pair[0]) },
             timestamp: int(&pair[1]),
         });
         let key = GlobalTagKey { tag: long(&op[2]) as u32, position, count: long(&op[3]) as usize };
+        if text(&op[1]) == "external" {
+            let mut reader = self.open_client("tagextra-external")?;
+            write(&mut reader, &op[5])?;
+            let (_, samples) = sample(&mut reader, |tables| GlobalTagView::new(tables, key), page)?;
+            let before = external_commits(&mut reader)?;
+            let initial = samples.take();
+            write(&mut self.open_client("tagextra-external")?, &op[6])?;
+            let is_noticed = external_commits(&mut reader)? > before;
+            let fresh = reader.read(|tables| page(&GlobalTagView::new(tables, key)))?;
+            return Ok(vec![initial.into(), samples.take().into(), json!(is_noticed), fresh]);
+        }
+        write(&mut self.postbox, &op[5])?;
         let (id, samples) = self.sample(|tables| GlobalTagView::new(tables, key), page)?;
         let mut output = vec![Value::Array(samples.take())];
         for actions in &op[6..] {
-            write(self, actions)?;
+            write(&mut self.postbox, actions)?;
             output.push(Value::Array(samples.take()));
         }
         self.postbox.unwatch(id);

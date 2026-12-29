@@ -33,6 +33,10 @@ fn item(raw: &Value) -> Item {
     Item { index, object: json!([raw[2], raw[3]]).to_string().into_bytes() }
 }
 
+pub fn single_item(id: i64, title: &str) -> Item {
+    item(&json!([0, id, title, []]))
+}
+
 fn items(raw: &Value) -> Vec<Item> {
     list(raw).iter().map(item).collect()
 }
@@ -81,7 +85,7 @@ fn cache_id(raw: &Value) -> CacheEntryId {
     CacheEntryId { collection: long(&raw[1]) as i8, key: key(&raw[2]) }
 }
 
-fn part_result(part: &CombinedPart, key: &ViewKey) -> Value {
+pub fn part_result(part: &CombinedPart, key: &ViewKey) -> Value {
     match (part, key) {
         (CombinedPart::OrderedList(view), _) => view.items().iter().map(ordered_result).collect(),
         (CombinedPart::CachedItem(view), _) => json!(view.value().map(hex)),

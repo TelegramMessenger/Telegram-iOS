@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 
+mod audits;
 mod chat_checks;
 mod chats;
 mod convert;
 mod counters;
+mod external;
 mod fixtures;
 mod folders;
 mod global;
@@ -30,6 +32,7 @@ mod tags;
 mod threads;
 mod timing;
 mod unread;
+mod viewgaps;
 mod watchers;
 
 use std::cell::RefCell;
@@ -193,6 +196,14 @@ pub struct Watch {
     pub samples: Samples,
 }
 
+pub type Sampled = (ViewId, Samples);
+
+impl From<Sampled> for Watch {
+    fn from((id, samples): Sampled) -> Self {
+        Self { id: Some(id), samples }
+    }
+}
+
 impl Watch {
     pub fn stop(&mut self, postbox: &mut Postbox) {
         if let Some(id) = self.id.take() {
@@ -209,6 +220,7 @@ pub struct Probe {
     events: Samples,
     own_databases: u32,
     counters: Watch,
+    clients: external::Clients,
     folders: Watch,
     last_chats: last_chats::LastChats,
     chat_checks: BTreeMap<String, chat_checks::ChatChecks>,
@@ -222,6 +234,7 @@ pub struct Probe {
     stories: Watch,
     timing: BTreeMap<String, Watch>,
     unread: Option<unread::Unread>,
+    view_gaps: viewgaps::ViewGaps,
     watchers: watchers::Watchers,
 }
 
@@ -244,7 +257,25 @@ fn open_own(directory: &str, name: &str, host: Fixtures, seed: Seed) -> Result<P
     Postbox::open(&format!("{directory}/{name}"), options, Rc::new(host), seed)
 }
 
+pub fn sample<V: View>(
+    postbox: &mut Postbox,
+    view: impl FnOnce(&Tables) -> V,
+    snapshot: impl Fn(&V) -> Value + 'static,
+) -> Result<Sampled, Error> {
+    let samples = Samples::default();
+    let taken = samples.clone();
+    Ok((postbox.watch(view, move |view| taken.push(snapshot(view)))?, samples))
+}
+
 impl Probe {
+    fn open_client(&self, folder: &str) -> Result<Postbox, Error> {
+        let directory = format!("{}/{folder}", self.directory);
+        let encryption =
+            main_options(false).encryption.map(|options| Encryption { force_if_not_set: false, ..options });
+        let options = Options { is_temporary: true, encryption, ..main_options(false) };
+        Postbox::open(&directory, options, Rc::<Fixtures>::default(), fixtures::seed())
+    }
+
     fn open(directory: &str, create: bool) -> Self {
         let mut postbox = Postbox::open(directory, main_options(create), Rc::<Fixtures>::default(), fixtures::seed())
             .expect("open failed");
@@ -257,6 +288,7 @@ impl Probe {
             events: Samples::default(),
             own_databases: 0,
             counters: Watch::default(),
+            clients: external::Clients::default(),
             folders: Watch::default(),
             last_chats: last_chats::LastChats::default(),
             chat_checks: BTreeMap::new(),
@@ -270,6 +302,7 @@ impl Probe {
             stories: Watch::default(),
             timing: BTreeMap::new(),
             unread: None,
+            view_gaps: viewgaps::ViewGaps::default(),
             watchers: watchers::Watchers::default(),
         }
     }
@@ -278,10 +311,8 @@ impl Probe {
         &mut self,
         view: impl FnOnce(&Tables) -> V,
         snapshot: impl Fn(&V) -> Value + 'static,
-    ) -> Result<(ViewId, Samples), Error> {
-        let samples = Samples::default();
-        let taken = samples.clone();
-        Ok((self.postbox.watch(view, move |view| taken.push(snapshot(view)))?, samples))
+    ) -> Result<Sampled, Error> {
+        sample(&mut self.postbox, view, snapshot)
     }
 
     fn unwatch(&mut self) {
@@ -397,6 +428,9 @@ impl Probe {
             "tags" => self.tags(op),
             "taglast" => self.tag_counts(op),
             "tagextra" => self.tag_pages(op),
+            "tagaudit" => self.tagaudit(op),
+            "listgaps" => self.listgaps(op),
+            "external" => self.external(op),
             "convert" => self.convert(op),
             "counters" => self.counters(op),
             "threads" => self.threads(op),
@@ -404,6 +438,7 @@ impl Probe {
             "identity" => self.identity(op),
             "timing" => self.timing(op),
             "unread" => self.unread(op),
+            "viewgaps" => self.viewgaps(op),
             "watchers" => self.watchers(op),
             "storage" => Ok(storage::run(&self.directory, op)),
             "durability" => Ok(keys::durability(&self.directory, op)),

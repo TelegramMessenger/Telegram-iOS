@@ -34,7 +34,7 @@ fn page(view: &GlobalTagView) -> Value {
     json!([id(view.earlier()), view.rows().iter().map(row).collect::<Vec<_>>(), id(view.later())])
 }
 
-fn invalid_fields(view: &InvalidTagSummariesView) -> Vec<(TagSummaryKey, i32)> {
+pub fn invalid_fields(view: &InvalidTagSummariesView) -> Vec<(TagSummaryKey, i32)> {
     let mut entries = view.entries().to_vec();
     let nil_last = |entry: &InvalidatedSummary| {
         let TagSummaryKey { peer, thread, custom_tag, .. } = entry.key.clone();

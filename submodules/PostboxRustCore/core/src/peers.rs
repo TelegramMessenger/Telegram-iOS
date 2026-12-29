@@ -107,9 +107,14 @@ impl AssociationTable {
 struct TimeoutTable {
     value_box: Rc<ValueBox>,
     spec: TableSpec,
+    updated: RefCell<BTreeMap<(u32, PeerId), bool>>,
 }
 
 impl TimeoutTable {
+    fn key(timestamp: u32, peer: PeerId) -> Key {
+        Key::new().with_u32(timestamp).with_i64(peer.to_i64())
+    }
+
     fn earliest(&self) -> Option<(PeerId, u32)> {
         let mut result = None;
         let (start, end) = (Key::from(vec![0; 12]), Key::from(vec![0xff; 12]));
@@ -120,17 +125,24 @@ impl TimeoutTable {
         result
     }
 
-    fn set(&self, peer: PeerId, timestamp: u32, is_present: bool) -> bool {
-        let key = Key::new().with_u32(timestamp).with_i64(peer.to_i64());
-        if self.value_box.exists(self.spec, &key) == is_present {
-            return false;
+    fn set(&self, peer: PeerId, timestamp: u32, is_present: bool) {
+        let mut updated = self.updated.borrow_mut();
+        let current = updated.get(&(timestamp, peer)).copied();
+        let was_present = current.unwrap_or_else(|| self.value_box.exists(self.spec, &Self::key(timestamp, peer)));
+        if was_present != is_present {
+            updated.insert((timestamp, peer), is_present);
         }
-        if is_present {
-            self.value_box.set(self.spec, &key, &[]);
-        } else {
-            self.value_box.remove(self.spec, &key, false);
+    }
+
+    fn before_commit(&self) {
+        for ((timestamp, peer), is_present) in self.updated.take() {
+            let key = Self::key(timestamp, peer);
+            if is_present {
+                self.value_box.set(self.spec, &key, &[]);
+            } else {
+                self.value_box.remove(self.spec, &key, false);
+            }
         }
-        true
     }
 }
 
@@ -247,7 +259,11 @@ impl PeerTables {
                 cached: RefCell::default(),
                 updated: RefCell::default(),
             },
-            timeouts: TimeoutTable { value_box: store(), spec: TableSpec::binary(ids.timeouts) },
+            timeouts: TimeoutTable {
+                value_box: store(),
+                spec: TableSpec::binary(ids.timeouts),
+                updated: RefCell::default(),
+            },
             host,
         }
     }
@@ -340,8 +356,8 @@ impl PeerTables {
         self.timeouts.earliest()
     }
 
-    pub fn remove_timeout(&self, peer: PeerId, timestamp: u32, changes: &mut PeerChanges) {
-        changes.timeouts |= self.timeouts.set(peer, timestamp, false);
+    pub fn remove_timeout(&self, peer: PeerId, timestamp: u32) {
+        self.timeouts.set(peer, timestamp, false);
     }
 
     pub(crate) fn update_timeouts(&self, changes: &mut PeerChanges) {
@@ -352,9 +368,12 @@ impl PeerTables {
                 continue;
             }
             for (timestamp, is_present) in [(previous, false), (current, true)] {
-                changes.timeouts |= timestamp.is_some_and(|timestamp| self.timeouts.set(id, timestamp, is_present));
+                if let Some(timestamp) = timestamp {
+                    self.timeouts.set(id, timestamp, is_present);
+                }
             }
         }
+        changes.timeouts = !self.timeouts.updated.borrow().is_empty();
     }
 
     pub fn clear_memory_cache(&self) {
@@ -387,5 +406,6 @@ impl PeerTables {
         self.presences.before_commit();
         self.names.before_commit(self);
         self.associations.before_commit();
+        self.timeouts.before_commit();
     }
 }

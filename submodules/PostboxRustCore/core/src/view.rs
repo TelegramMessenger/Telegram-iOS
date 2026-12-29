@@ -22,7 +22,7 @@ use crate::peer_views::{
 };
 use crate::pending_actions::{PendingActionsSummaryView, PendingActionsView, SummaryKey};
 use crate::postbox::{Changes, Tables};
-use crate::preferences::PreferencesView;
+use crate::preferences::{PreferencesSelection, PreferencesView};
 use crate::read_states::{ReadSyncView, UnreadStateView};
 use crate::stories::{
     StoryExpirationView, StoryGroup, StoryGroupView, StoryId, StoryItemsView, StoryStateSource, StoryStateView,
@@ -187,6 +187,8 @@ macro_rules! combined_views {
 }
 
 combined_views! {
+    Preferences(selection: PreferencesSelection) => PreferencesView
+        |tables| PreferencesView::new(&tables.preferences, selection);
     OrderedList(id: i32) => OrderedListView |tables| OrderedListView::new(&tables.ordered_lists, id);
     CachedItem(id: CacheEntryId) => CachedItemView |tables| CachedItemView::new(&tables.item_cache, id);
     CollectionInfo(id: CollectionId) => CollectionInfoView |tables| CollectionInfoView::new(&tables.collections, id);

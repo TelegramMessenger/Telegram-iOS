@@ -553,7 +553,7 @@ impl Transaction<'_> {
     }
 
     pub fn remove_peer_timeout(&mut self, peer: PeerId, timestamp: u32) {
-        self.tables.peers.remove_timeout(peer, timestamp, &mut self.changes.peers);
+        self.tables.peers.remove_timeout(peer, timestamp);
     }
 
     pub fn set_remote_contact_count(&mut self, count: i32) {

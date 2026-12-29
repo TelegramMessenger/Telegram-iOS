@@ -40,7 +40,7 @@ fn interface_fields(state: Option<&InterfaceState>) -> Value {
     json!([state.override_timestamp, scroll, associated, state.data.as_deref().map(hex)])
 }
 
-fn notice_key(value: &[Value]) -> Key {
+pub fn notice_key(value: &[Value]) -> Key {
     Key::from([bytes(&value[0]), bytes(&value[1])].concat())
 }
 

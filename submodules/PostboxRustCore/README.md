@@ -22,14 +22,14 @@ POSTBOX_BACKEND=candidate POSTBOX_CANDIDATE="$PWD/../PostboxRustCore/target/debu
     cargo test --locked --test conformance
 ```
 
-5,134 tests of the suite pass on Linux. A full run takes about five minutes, because two tests wait for a lock that long. For an operation it doesn't have the probe stops with "unsupported operation", and the test fails. In the parts that are done:
+5,145 tests of the suite pass on Linux. A full run takes about five minutes, because two tests wait for a lock that long. For an operation it doesn't have the probe stops with "unsupported operation", and the test fails. In the parts that are done:
 
 - all of `storage_matrix`, `list_matrix`, `preference_matrix`, `story_matrix`, `list_boundaries`, `lists`, `story_boundaries`, `stories`, `peer_matrix`, `peers`, `identity`, `message_matrix`, `message_boundaries`, `messages`, `groups`, `references`, `ops`, `queue_matrix`, `queue_boundaries`, `hole_matrix`, `hole_boundaries`, `unread_matrix`, `storage_review`, `queries`, `sqlnext`, `walnext`, `snapshotnext`, `durability`, `recovery`, `storegaps`, `storeaudit`, `database_checks`, `portable_wal` and the preference tests in `conformance.rs` pass;
 - in `peer_boundaries`, `peeraudit`, `peergaps` and `states` the tests pass, except those that need typing drafts or imported contacts, compare objects of Swift or reach into its tables;
-- in `tags`, `tagextra`, `tagaudit`, `taglast` and `global` the tests that need no history view, chat list or second process pass, except `taglast::custom_tag_summaries_…`, see below;
+- in `tags`, `tagextra`, `tagaudit`, `taglast` and `global` the tests that need no history view pass, except `taglast::custom_tag_summaries_…`, see below;
 - in `holes` and `watchers` the tests that need no history view pass;
 - all of `chatlast`, `chats`, `folders` and `pages` passes, in `badgegaps`, `chataudit`, `chatgaps`, `reindex` and `replaychats` the tests pass, except those that compare objects of Swift or reach into its tables;
-- all of `counters`, `convert`, `ranges`, `threads`, `timing` and `unread` passes;
+- all of `counters`, `convert`, `external`, `ranges`, `threads`, `timing` and `unread` passes;
 - 11 in `phase1_storage` look at the text of Swift's log and at functions that only its adapter calls;
 - `storage::value_box_key_comparison_and_binary_operations` is about `ValueBoxKey`.
 
@@ -45,6 +45,5 @@ The 555 tests of `codec` need its own program, see its README.
 - Encoded values are plain bytes. The app supplies what depends on their type through `Host`.
 - Custom tags with a count in a whole chat (`getCustomTags` without a topic) include the tags of its topics, as in Swift after a commit. In Swift the ones changed in the current transaction are left out until it commits.
 - `between` has an end that is included or not, as the caller says. Swift includes it in topics and custom tags and leaves it out in a whole chat.
-- `PeerTimeoutView` changes with the transaction that changes a timeout. The view in Swift reads the table before the change is written, so it keeps the old value until the next change.
 - Databases of older schema versions aren't upgraded yet: `open` returns `UnsupportedSchema`.
 - After a change of the unread totals `UnreadCountsView` shows the preference of its `Total` entry as it is stored. The view in Swift keeps the old one if the preference changed in an earlier transaction that left the totals alone.
