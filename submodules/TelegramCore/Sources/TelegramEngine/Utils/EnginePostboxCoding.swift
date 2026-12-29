@@ -38,6 +38,11 @@ public typealias EngineRawItemCollectionInfoEntry = ItemCollectionInfoEntry
 public typealias EngineRawItemCollectionItem = ItemCollectionItem
 public typealias EngineRawMedia = Media
 public typealias EngineRawMessage = Message
+public typealias EngineRawRenderedPeer = RenderedPeer
+public typealias EnginePeerAndThreadId = PeerAndThreadId
+public typealias EnginePeerIndexNameRepresentation = PeerIndexNameRepresentation
+public typealias EngineRawPeerPresencesView = PeerPresencesView
+public typealias EngineRawPeerStoryStatsView = PeerStoryStatsView
 public typealias EngineRawPeer = Peer
 public typealias EngineRawMediaResource = MediaResource
 public typealias EngineRawMediaResourceId = MediaResourceId
@@ -90,4 +95,12 @@ public func enginePersistentHash32(_ string: String) -> Int32 {
 
 public func engineDeclareEncodable(_ type: Any.Type, f: @escaping (EnginePostboxDecoder) -> EnginePostboxCoding) {
     declareEncodable(type, f: f)
+}
+
+public func engineArePeerArraysEqual(_ lhs: [EngineRawPeer], _ rhs: [EngineRawPeer]) -> Bool {
+    return arePeerArraysEqual(lhs, rhs)
+}
+
+public func engineStringIndexTokens(_ string: String, transliteration: EngineStringIndexTokenTransliteration) -> [EngineDataBuffer] {
+    return stringIndexTokens(string, transliteration: transliteration)
 }

@@ -400,6 +400,26 @@ public extension TelegramEngine {
             return _internal_communityParticipantJoinedChats(account: self.account, communityId: communityId, participantId: participantId)
         }
 
+        public func peerView(id: EnginePeer.Id, updateData: Bool = false) -> Signal<EngineRawPeerView, NoError> {
+            return self.account.viewTracker.peerView(id, updateData: updateData)
+        }
+
+        public func storedPeerView(id: EnginePeer.Id) -> Signal<EngineRawPeerView, NoError> {
+            return self.account.postbox.peerView(id: id)
+        }
+
+        public func storyStats(peerIds: Set<EnginePeer.Id>) -> Signal<[EnginePeer.Id: EnginePeerStoryStats], NoError> {
+            let key = PostboxViewKey.peerStoryStats(peerIds: peerIds)
+            return self.account.postbox.combinedView(keys: [key])
+            |> map { ($0.views[key] as? PeerStoryStatsView)?.storyStats ?? [:] }
+        }
+
+        public func presences(peerIds: Set<EnginePeer.Id>) -> Signal<[EnginePeer.Id: EngineRawPeerPresence], NoError> {
+            let key = PostboxViewKey.peerPresences(peerIds: peerIds)
+            return self.account.postbox.combinedView(keys: [key])
+            |> map { ($0.views[key] as? PeerPresencesView)?.presences ?? [:] }
+        }
+
         public func associatedPeerIds(peerIds: Set<EnginePeer.Id>) -> Signal<[EnginePeer.Id: Set<EnginePeer.Id>], NoError> {
             let key = PostboxViewKey.associatedPeerIds(peerIds: peerIds)
             return self.account.postbox.combinedView(keys: [key])
