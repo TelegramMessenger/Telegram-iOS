@@ -1261,6 +1261,37 @@ public extension TelegramEngine {
             }
         }
         
+        public func tailChatListView(groupId: EnginePeerGroupId, filterPredicate: EngineChatListFilterPredicate? = nil, count: Int, shouldLoadCanMessagePeer: Bool = false) -> Signal<(EngineRawChatListView, EngineViewUpdateType), NoError> {
+            return self.account.viewTracker.tailChatListView(groupId: groupId, filterPredicate: filterPredicate, count: count, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer)
+        }
+
+        public func aroundChatListView(groupId: EnginePeerGroupId, filterPredicate: EngineChatListFilterPredicate? = nil, index: EngineChatListIndex, count: Int, shouldLoadCanMessagePeer: Bool = false) -> Signal<(EngineRawChatListView, EngineViewUpdateType), NoError> {
+            return self.account.viewTracker.aroundChatListView(groupId: groupId, filterPredicate: filterPredicate, index: index, count: count, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer)
+        }
+
+        public func chatListCounts(predicates: [EngineChatListFilterPredicate?]) -> Signal<[Int], NoError> {
+            return self.account.postbox.transaction { transaction in
+                predicates.map { $0.map(transaction.getChatCountMatchingPredicate) ?? 0 }
+            }
+        }
+
+        public func latestChatListHole(groupId: EnginePeerGroupId) -> Signal<EngineChatListHole?, NoError> {
+            let key = PostboxViewKey.allChatListHoles(groupId)
+            return self.account.postbox.combinedView(keys: [key])
+            |> map { ($0.views[key] as? AllChatListHolesView)?.latestHole }
+            |> distinctUntilChanged
+        }
+
+        public func completeChatListPeers(groupIds: [EnginePeerGroupId]) -> Signal<[EnginePeer]?, NoError> {
+            return self.account.postbox.transaction { transaction in
+                guard groupIds.allSatisfy({ transaction.allChatListHoles(groupId: $0).isEmpty }) else { return nil }
+                var seen = Set<EnginePeer.Id>()
+                return groupIds.flatMap { transaction.chatListGetAllPeerIds(groupId: $0) }.compactMap { id in
+                    seen.insert(id).inserted ? transaction.getPeer(id).map(EnginePeer.init) : nil
+                }
+            }
+        }
+
         public func chatListPeerIds(groupId: EngineChatList.Group) -> Signal<[EnginePeer.Id], NoError> {
             return self.account.postbox.transaction { $0.chatListGetAllPeerIds(groupId: groupId._asGroup()) }
         }
