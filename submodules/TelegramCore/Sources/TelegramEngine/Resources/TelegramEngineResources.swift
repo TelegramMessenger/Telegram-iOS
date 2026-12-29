@@ -670,6 +670,18 @@ public extension TelegramEngine {
             return TelegramCore.clearRecentDownloadList(postbox: self.account.postbox)
         }
 
+        public func trackResourceStorage(_ id: EngineMediaResource.Id) {
+            self.account.postbox.mediaBox.trackResourceStorage(MediaResourceId(id.stringRepresentation))
+        }
+
+        public func resumeResourceStorage(_ id: EngineMediaResource.Id) {
+            self.account.postbox.mediaBox.resumeResourceStorage(MediaResourceId(id.stringRepresentation))
+        }
+
+        public func purgeResourceStorage(_ ids: [EngineMediaResource.Id], scanDirectories: Bool = false, completion: @escaping () -> Void = {}) {
+            self.account.postbox.mediaBox.purgeResourceStorage(ids.map { MediaResourceId($0.stringRepresentation) }, scanDirectories: scanDirectories, completion: completion)
+        }
+
         public func keepResource(id: EngineMediaResource.Id) -> Signal<Never, NoError> {
             return self.account.postbox.mediaBox.keepResource(id: MediaResourceId(id.stringRepresentation))
         }
