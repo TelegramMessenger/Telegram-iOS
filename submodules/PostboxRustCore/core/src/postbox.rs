@@ -14,7 +14,7 @@ use crate::ids::PeerId;
 use crate::interface_states::InterfaceStateTables;
 use crate::item_cache::{CacheEntryId, ItemCacheTable};
 use crate::key::Key;
-use crate::metadata::MetadataTable;
+use crate::metadata::{MediaEncryptionKey, MetadataTable};
 use crate::notification_settings::NotificationTableIds;
 use crate::operation_log::{LogEntry, LogEntryUpdate, LogOperation, OperationLogTables};
 use crate::ordered_list::{OrderedEntry, OrderedListTable, OrderedOperations};
@@ -329,6 +329,17 @@ impl Postbox {
             transaction.fail_unsent_messages(now);
             use_caches && is_reindexed
         })
+    }
+
+    pub fn media_encryption_key(
+        &self,
+        create: impl FnOnce() -> Option<MediaEncryptionKey>,
+    ) -> Option<MediaEncryptionKey> {
+        let metadata = &self.tables.metadata;
+        if metadata.media_encryption_key().is_none() && !self.value_box.options().is_temporary {
+            metadata.set_media_encryption_key(&create()?);
+        }
+        metadata.media_encryption_key()
     }
 
     pub fn reindex_unread_counters(&mut self) -> Result<(), Error> {

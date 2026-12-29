@@ -117,6 +117,9 @@ pub fn media(object: &[u8]) -> MediaInfo {
     if fields["attachment"].is_array() {
         return replay::attached(&fields["attachment"]);
     }
+    if let Some(keeps_message_sending) = fields["sending"].as_bool() {
+        return MediaInfo { keeps_message_sending, ..MediaInfo::default() };
+    }
     MediaInfo { id: fields[0].as_i64().map(media_id), ..MediaInfo::default() }
 }
 

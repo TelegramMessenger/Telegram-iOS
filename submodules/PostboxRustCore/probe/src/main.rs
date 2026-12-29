@@ -25,6 +25,7 @@ mod interest;
 mod keys;
 mod last_chats;
 mod lists;
+mod media_files;
 mod messages;
 mod opening;
 mod ops;
@@ -240,6 +241,7 @@ pub struct Probe {
     chats: chats::Chats,
     watch: Option<ViewId>,
     events: Samples,
+    opened: opening::Opened,
     own_databases: u32,
     counters: Watch,
     clients: external::Clients,
@@ -315,6 +317,7 @@ impl Probe {
             chats: chats::Chats::default(),
             watch: None,
             events: Samples::default(),
+            opened: opening::Opened::default(),
             own_databases: 0,
             counters: Watch::default(),
             clients: external::Clients::default(),
@@ -456,6 +459,8 @@ impl Probe {
             "interestedge" => self.interest(op),
             "lists" => self.lists(op),
             "messages" => self.messages(op),
+            "open" => self.opened(op),
+            "openedge" => self.open_edges(op),
             "ops" => self.ops(op),
             "peers" => self.peers(op),
             "p2histd" => self.history_checks(op),
@@ -491,6 +496,11 @@ impl Probe {
             "viewgaps" => self.viewgaps(op),
             "watchers" => self.watchers(op),
             "windows" => self.windows(op),
+            "encryption" => Ok(media_files::encryption(&self.directory, op)),
+            "filegaps" => Ok(media_files::gaps(&self.directory, op)),
+            "media" => Ok(media_files::media(&self.directory, op)),
+            "p1media" | "p2mediaa" => Ok(media_files::cipher(&self.directory, op)),
+            "p3fmt" => Ok(media_files::formats(&self.directory, op)),
             "storage" => Ok(storage::run(&self.directory, op)),
             "durability" => Ok(keys::durability(&self.directory, op)),
             "recovery" => Ok(keys::recovery(&self.directory, op)),

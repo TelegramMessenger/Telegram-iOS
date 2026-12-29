@@ -33,6 +33,10 @@ impl OpenObserver for Progress {
 }
 
 impl Progress {
+    pub fn values(&self) -> &[f32] {
+        &self.0
+    }
+
     fn basis_points(&self) -> Value {
         self.0.iter().map(|value| json!(basis_points(*value))).collect()
     }
@@ -51,7 +55,7 @@ fn table(id: &Value) -> TableSpec {
     }
 }
 
-fn store(folder: &str, options: Options) -> Option<(Rc<ValueBox>, MetadataTable)> {
+pub fn store(folder: &str, options: Options) -> Option<(Rc<ValueBox>, MetadataTable)> {
     let store = Rc::new(ValueBox::open(folder, options).ok()?);
     Some((store.clone(), MetadataTable::new(store, 0)))
 }

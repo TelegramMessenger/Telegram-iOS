@@ -8,6 +8,19 @@ const TRANSACTION_STATE_VERSION: i64 = 3;
 const MASTER_CLIENT_ID: i64 = 4;
 const REMOTE_CONTACT_COUNT: i64 = 6;
 const MESSAGE_COUNTERS_CONVERTED: i64 = 7;
+const MEDIA_ENCRYPTION_KEY: i64 = 8;
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct MediaEncryptionKey {
+    pub id: u32,
+    pub key: [u8; 32],
+}
+
+impl MediaEncryptionKey {
+    pub fn new(id: u32, key: &[u8]) -> Option<Self> {
+        Some(Self { id, key: key.try_into().ok()? })
+    }
+}
 
 pub struct MetadataTable {
     value_box: Rc<ValueBox>,
@@ -68,5 +81,15 @@ impl MetadataTable {
 
     pub fn set_message_counters_converted(&self, converted: bool) {
         self.write(MESSAGE_COUNTERS_CONVERTED, &[u8::from(converted)]);
+    }
+
+    pub fn media_encryption_key(&self) -> Option<MediaEncryptionKey> {
+        let value = self.value_box.get(self.spec, &Key::from_i64(MEDIA_ENCRYPTION_KEY))?;
+        let (id, key) = value.split_first_chunk()?;
+        MediaEncryptionKey::new(u32::from_le_bytes(*id), key)
+    }
+
+    pub fn set_media_encryption_key(&self, key: &MediaEncryptionKey) {
+        self.write(MEDIA_ENCRYPTION_KEY, &[&key.id.to_le_bytes()[..], &key.key].concat());
     }
 }
