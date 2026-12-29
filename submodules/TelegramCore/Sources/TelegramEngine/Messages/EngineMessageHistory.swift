@@ -92,6 +92,10 @@ extension TelegramEngine.Messages {
         }
     }
 
+    public func messagesAtIds(_ ids: [EngineMessage.Id]) -> Signal<[EngineMessage], NoError> {
+        return self.account.postbox.messagesAtIds(ids) |> map { $0.map(EngineMessage.init) }
+    }
+
     public func existingLocalMessageIds(_ ids: Set<EngineMessage.Id>) -> Signal<Set<EngineMessage.Id>, NoError> {
         return self.account.postbox.transaction { existingMessageIds(transaction: $0, ids: ids) }
     }
