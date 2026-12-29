@@ -11,9 +11,10 @@ use postbox_core::rendered_message::Message;
 use postbox_core::view::{CombinedPart, ViewKey};
 use serde_json::{json, Value};
 
-use crate::fixtures::{media_id, object, title, value};
+use crate::fixtures::{cached_data, media_id, title};
 use crate::history::ids;
 use crate::history_checks::{message, put_peer, user, ALL};
+use crate::objects::{value, MEDIA, PEER, REFERENCE};
 use crate::{sample, table_checks, text, unsupported, Samples};
 
 const SHARED: i64 = 9_999_999;
@@ -196,7 +197,7 @@ fn joined_history(postbox: Postbox, name: &str) -> Result<Vec<Value>, Error> {
     if is_clipped {
         room.put([1, 2, 3].map(|id| tagged(group, 0, id, id * 100)).into())?;
         room.put([10, 11].map(|id| tagged(channel, 0, id, id * 100)).into())?;
-        let earlier = object(&json!([[], [group.to_i64(), 3]]));
+        let earlier = cached_data(json!([]), Some(MessageId { peer: group, namespace: 0, id: 3 }));
         room.postbox.transaction(|tx| {
             tx.add_hole(&HolePlace::new(channel, 0, None, HoleSpace::Tag(1)), &(1..=9));
             tx.update_cached_peer_data(channel, |_| Some(earlier));
@@ -287,7 +288,7 @@ fn late_target(postbox: Postbox) -> Result<Vec<Value>, Error> {
     };
     let samples = room.watch(HistoryAnchor::Latest, 10, |_| {}, answered)?;
     let mut reply = message(room.peer, 2, 20, "m2");
-    reply.data.attributes = vec![object(&json!([target.peer.to_i64(), 0, target.id]))];
+    reply.data.attributes = vec![REFERENCE.object(&json!([target.peer.to_i64(), 0, target.id]))];
     room.put(vec![reply.clone()])?;
     room.postbox.transaction(|tx| {
         tx.add_messages(vec![message(target.peer, 7, 5, "m7")]);
@@ -303,8 +304,8 @@ fn cached_peers(postbox: Postbox, is_updated: bool) -> Result<Vec<Value>, Error>
         for (id, title) in [(499, "container"), (501, "bot"), (502, "user")] {
             put_peer(tx, user(id), title, false);
         }
-        tx.update_peer(chat, |_| Some(object(&json!([500, "chat", null, 499, false]))));
-        tx.update_cached_peer_data(chat, |_| Some(object(&json!([[501]]))));
+        tx.update_peer(chat, |_| Some(PEER.object(&json!([500, "chat", 499]))));
+        tx.update_cached_peer_data(chat, |_| Some(cached_data(json!([501]), None)));
     })?;
     let peers = move |view: &HistoryView| match view.companions() {
         [CombinedPart::Peer(view)] => {
@@ -316,7 +317,7 @@ fn cached_peers(postbox: Postbox, is_updated: bool) -> Result<Vec<Value>, Error>
     let samples =
         room.watch(HistoryAnchor::Latest, 10, |request| request.companions = vec![ViewKey::Peer(chat)], peers)?;
     if is_updated {
-        room.postbox.transaction(|tx| tx.update_cached_peer_data(chat, |_| Some(object(&json!([[502]])))))?;
+        room.postbox.transaction(|tx| tx.update_cached_peer_data(chat, |_| Some(cached_data(json!([502]), None))))?;
     }
     Ok(samples.take())
 }
@@ -341,11 +342,11 @@ fn hole_in_transaction(postbox: Postbox) -> Result<Vec<Value>, Error> {
 }
 
 fn embedded(label: String) -> Object {
-    object(&json!([null, label]))
+    MEDIA.object(&json!([null, label]))
 }
 
 fn referenced(id: i64, label: String) -> Object {
-    object(&json!([id, label]))
+    MEDIA.object(&json!([id, label]))
 }
 
 fn interest_message(peer: PeerId, id: i32, content: usize, version: usize) -> StoreMessage {

@@ -8,7 +8,8 @@ use postbox_core::postbox::{Error, Transaction};
 use postbox_core::read_states::{ReadPosition, ReadState};
 use serde_json::{json, Value};
 
-use crate::fixtures::{media, object, text_message, value};
+use crate::fixtures::{cached_data, media, text_message};
+use crate::objects::{value, PEER, SHARED_MEDIA};
 use crate::{int, list, long, text, unsupported, Probe};
 
 const CHAT: PeerId = PeerId { namespace: 0, id: 614 };
@@ -17,11 +18,12 @@ const AUTHOR: PeerId = PeerId { namespace: 0, id: 616 };
 const SHARED: MediaId = MediaId { namespace: 57, id: 11 };
 
 fn shared(label: &Value, peer: i64) -> Object {
-    object(&json!({ "shared": [label, peer] }))
+    SHARED_MEDIA.object(&json!([label, peer]))
 }
 
 pub fn shared_info(fields: &Value) -> MediaInfo {
-    MediaInfo { id: Some(SHARED), peers: vec![PeerId::from_i64(long(&fields[1]))], ..MediaInfo::default() }
+    let Some(peer) = fields[1].as_i64() else { return MediaInfo::default() };
+    MediaInfo { id: Some(SHARED), peers: vec![PeerId::from_i64(peer)], ..MediaInfo::default() }
 }
 
 fn snapshot(view: &InterestView) -> Value {
@@ -30,8 +32,7 @@ fn snapshot(view: &InterestView) -> Value {
         HoleDirection::Range { start, end } => vec![start, end],
     });
     let row = |item: &InterestMedia| {
-        let fields = value(&item.media);
-        let label = if fields.is_object() { &fields["shared"][0] } else { &fields[1] };
+        let label = &value(&item.media)[0];
         let peers: Vec<_> = media(&item.media).peers.iter().map(|peer| peer.to_i64()).collect();
         json!([item.index.id.id, label, peers, item.is_author_contact])
     };
@@ -41,11 +42,11 @@ fn snapshot(view: &InterestView) -> Value {
 
 fn put_media(tx: &mut Transaction, id: impl Fn(i32) -> MessageId) {
     for (peer, title) in [(CHAT, "Room"), (AUTHOR, "Sender")] {
-        tx.update_peer(peer, |_| Some(object(&json!([peer.to_i64(), title, null, null, false]))));
+        tx.update_peer(peer, |_| Some(PEER.object(&json!([peer.to_i64(), title]))));
     }
     tx.replace_contacts([AUTHOR].into());
     let shared = || shared(&json!("old"), 620);
-    let media = [Vec::new(), vec![object(&json!([null, "inline"])), shared()], vec![shared()]];
+    let media = [Vec::new(), vec![SHARED_MEDIA.object(&json!(["inline"])), shared()], vec![shared()]];
     let messages = (1..).zip(media).map(|(number, media)| {
         let mut message = text_message(id(number), number * 10, "media");
         message.data.flags = flags::INCOMING;
@@ -72,8 +73,9 @@ impl Probe {
                 tx.reset_read_states(&[(peer, [(0, state)].into())].into());
             }
             "associated" => {
-                let data = json!([[CHANNEL.to_i64()], [CHANNEL.to_i64(), 4]]);
-                tx.update_cached_peer_data(peer, |_| Some(object(&data)));
+                let earlier = MessageId { peer: CHANNEL, namespace: 0, id: 4 };
+                let data = cached_data(json!([CHANNEL.to_i64()]), Some(earlier));
+                tx.update_cached_peer_data(peer, |_| Some(data));
             }
             name => unsupported(&format!("interestedge {name}")),
         })?;

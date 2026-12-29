@@ -15,7 +15,8 @@ use postbox_core::threads::{ThreadInfo, ThreadListState, ThreadPosition};
 use serde_json::{json, Value};
 
 use crate::convert::ranges;
-use crate::fixtures::{object, text_message};
+use crate::fixtures::text_message;
+use crate::objects::PEER;
 use crate::{bytes, hex, list, open_own, recent_checks, sample, text, unsupported, window_checks, Fixtures, Probe};
 
 pub const ALL: IdRange = 1..=i32::MAX - 1;
@@ -31,7 +32,7 @@ pub fn message(peer: PeerId, id: i32, timestamp: i32, text: &str) -> StoreMessag
 }
 
 pub fn put_peer(tx: &mut Transaction, peer: PeerId, title: &str, is_forum: bool) {
-    let value = object(&json!([peer.to_i64(), title, null, null, false, null, is_forum]));
+    let value = PEER.object(&json!([peer.to_i64(), title, null, null, false, is_forum]));
     tx.update_peer(peer, |_| Some(value));
 }
 

@@ -11,7 +11,7 @@ use postbox_core::rendered_message::Message;
 use postbox_core::typing_drafts::{DraftPlace, TypedPlacesView, TypingDraft, TypingDraftView};
 use serde_json::{json, Value};
 
-use crate::fixtures::{object, value};
+use crate::objects::{value, PEER, TAG};
 use crate::unread::flag;
 use crate::{int, list, text, unsupported, Probe, Sampled, Watch};
 
@@ -36,7 +36,7 @@ fn place_fields((peer, thread): DraftPlace) -> Value {
 }
 
 fn attributes(tags: &Value) -> Vec<Vec<u8>> {
-    list(tags).iter().map(object).collect()
+    list(tags).iter().map(|tag| TAG.object(tag)).collect()
 }
 
 fn attribute_fields(attributes: &[Vec<u8>]) -> Vec<Value> {
@@ -134,7 +134,7 @@ fn perform(tx: &mut Transaction, a: &Value) -> Option<Value> {
     match text(&a[0]) {
         "peers" => {
             for id in &list(a)[1..] {
-                tx.update_peer(peer(id), |_| Some(object(&json!([number(id), id]))));
+                tx.update_peer(peer(id), |_| Some(PEER.object(&json!([number(id), id]))));
             }
             None
         }

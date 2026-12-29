@@ -16,7 +16,8 @@ use postbox_core::wanted_holes::WantedHistory;
 use serde_json::{json, Value};
 
 use crate::external::{preference_values, selection};
-use crate::fixtures::{object, text_message, title};
+use crate::fixtures::{cached_data, text_message, title};
+use crate::objects::PEER;
 use crate::watchers::{sorted, space_fields};
 use crate::{bytes, int, key, list, long, text, unsupported, Probe, Samples};
 
@@ -121,7 +122,7 @@ fn write(tx: &mut Transaction, a: &Value) {
     match text(&a[0]) {
         "pref" => tx.set_preferences_entry(key(&a[1]), a[2].as_str().map(|_| bytes(&a[2]))),
         "peer" => {
-            tx.update_peer(subject(), |_| Some(object(&json!([a[1], a[2], null, null, false]))));
+            tx.update_peer(subject(), |_| Some(PEER.object(&json!([a[1], a[2]]))));
         }
         "include" => tx.set_chat_inclusion(subject(), ChatInclusion::Included { group: 0, pin: None, minimum: None }),
         "message" => {
@@ -130,8 +131,8 @@ fn write(tx: &mut Transaction, a: &Value) {
             tx.add_messages(vec![message]);
         }
         "migrate" => {
-            let earlier = a[2].as_i64().map(|peer| [peer, 1]);
-            tx.update_cached_peer_data(subject(), |_| Some(object(&json!([[], earlier]))));
+            let earlier = |peer| MessageId { peer: PeerId::from_i64(peer), namespace: 0, id: 1 };
+            tx.update_cached_peer_data(subject(), |_| Some(cached_data(json!([]), a[2].as_i64().map(earlier))));
         }
         name @ ("hole" | "close") => {
             let place = HolePlace::new(subject(), 0, a[2].as_i64(), space(&a[3]));

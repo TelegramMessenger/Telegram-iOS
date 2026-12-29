@@ -5,7 +5,7 @@ use postbox_core::postbox::{Error, Transaction};
 use postbox_core::rendered_message::Message;
 use serde_json::{json, Value};
 
-use crate::fixtures::{object, value};
+use crate::objects::{value, LINKS, PEER, REFERENCE, REPLY, TIME};
 use crate::{int, list, long, replay, text, Probe};
 
 fn peer_id(value: &Value) -> Option<PeerId> {
@@ -30,17 +30,19 @@ fn index_fields(index: MessageIndex) -> Value {
 
 pub fn attribute(object: &[u8]) -> AttributeInfo {
     let fields = value(object);
-    if let Some(time) = fields["time"].as_array() {
-        return AttributeInfo { timestamp: Some((long(&time[0]) as u16, int(&time[1]))), ..AttributeInfo::default() };
+    if TIME.is(object) {
+        AttributeInfo { timestamp: Some((long(&fields[0]) as u16, int(&fields[1]))), ..AttributeInfo::default() }
+    } else if LINKS.is(object) {
+        replay::linked(&fields)
+    } else if REFERENCE.is(object) {
+        let target = id(&fields);
+        AttributeInfo { peers: vec![target.peer], messages: vec![target], ..AttributeInfo::default() }
+    } else if REPLY.is(object) {
+        let target = MessageId { peer: PeerId::from_i64(long(&fields[0])), namespace: 0, id: int(&fields[1]) };
+        AttributeInfo { messages: vec![target], ..AttributeInfo::default() }
+    } else {
+        AttributeInfo::default()
     }
-    if fields["links"].is_array() {
-        return replay::linked(&fields["links"]);
-    }
-    if !fields.is_array() {
-        return AttributeInfo::default();
-    }
-    let target = id(&fields);
-    AttributeInfo { peers: vec![target.peer], messages: vec![target], ..AttributeInfo::default() }
 }
 
 fn forward(value: &Value) -> Option<StoredForward> {
@@ -65,7 +67,7 @@ fn message(value: &Value) -> StoreMessage {
     data.flags = value["flags"].as_u64().unwrap_or(0) as u32;
     data.author = peer_id(&value["author"]);
     data.text = value["text"].as_str().unwrap_or("").to_owned();
-    data.attributes = value["refs"].as_array().into_iter().flatten().map(object).collect();
+    data.attributes = value["refs"].as_array().into_iter().flatten().map(|id| REFERENCE.object(id)).collect();
     data.forward = forward(&value["forward"]);
     message
 }
@@ -137,7 +139,7 @@ fn perform(tx: &mut Transaction, a: &[Value]) -> Option<Value> {
     match text(&a[0]) {
         "peers" => {
             for peer in list(&a[1]) {
-                let fixture = object(&json!([peer, peer.to_string(), null, null, false, null]));
+                let fixture = PEER.object(&json!([peer, peer.to_string()]));
                 tx.update_peer(PeerId::from_i64(long(peer)), |_| Some(fixture));
             }
             None

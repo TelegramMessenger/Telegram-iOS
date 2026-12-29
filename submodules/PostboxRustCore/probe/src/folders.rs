@@ -13,17 +13,17 @@ use postbox_core::postbox::{Error, Transaction};
 use postbox_core::read_states::{unread_count, ReadPosition, ReadState};
 use serde_json::{json, Value};
 
-use crate::fixtures::{object, value};
+use crate::objects::{value, FOLDER_ITEM};
 use crate::unread::flag;
 use crate::{hex, int, list, long, text, unsupported, Probe};
 
 fn item(value: &Value) -> Object {
-    object(&json!({"peer": value[0], "includesEmpty": flag(&value[1])}))
+    FOLDER_ITEM.object(&json!([value[0], flag(&value[1])]))
 }
 
 pub fn additional_chat(item: &[u8]) -> AdditionalChat {
     let item = value(item);
-    AdditionalChat { peer: PeerId::from_i64(long(&item["peer"])), includes_empty: item["includesEmpty"] == true }
+    AdditionalChat { peer: PeerId::from_i64(long(&item[0])), includes_empty: item[1] == true }
 }
 
 fn items(items: &[Object]) -> Value {

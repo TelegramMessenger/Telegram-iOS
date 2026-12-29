@@ -10,7 +10,8 @@ use postbox_core::preferences::{PreferencesSelection, PreferencesView};
 use postbox_core::view::{CombinedPart, CombinedView, ViewKey};
 use serde_json::{json, Value};
 
-use crate::fixtures::{object, text_message};
+use crate::fixtures::text_message;
+use crate::objects::TIMING_PEER;
 use crate::states::notice_key;
 use crate::unread::flag;
 use crate::{bytes, hex, int, key, list, long, sample, text, unsupported, Probe, Sampled, Watch};
@@ -81,7 +82,7 @@ fn step(tx: &mut Transaction, a: &Value, reads: &mut Vec<Value>) {
     match text(&a[0]) {
         "counter" => tx.reset_counter(&counter(&a[1]), 50, (int(&a[2]), flag(&a[3])), &[]),
         "timeout" => {
-            let peer = object(&json!([a[1], "", null, null, false, null, false, a[2]]));
+            let peer = TIMING_PEER.object(&json!([a[1], a[2]]));
             tx.update_peer(PeerId::from_i64(long(&a[1])), |_| Some(peer));
         }
         "sequence" => reads.push(json!(tx.external_commits().to_string())),

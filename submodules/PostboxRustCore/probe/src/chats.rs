@@ -9,7 +9,8 @@ use postbox_core::message::{flags, StoreMessage};
 use postbox_core::postbox::{Error, Transaction};
 use serde_json::{json, Value};
 
-use crate::fixtures::{self, object};
+use crate::fixtures::{self, cached_data};
+use crate::objects::PEER;
 use crate::{int, list, long, text, unsupported, Probe, Watch};
 
 #[derive(Default)]
@@ -55,7 +56,7 @@ fn step(tx: &mut Transaction, a: &Value, hidden: &Cell<Option<PeerId>>) -> Optio
     match text(&a[0]) {
         "peer" => {
             let id = peer(&a[1]);
-            let fixture = object(&json!([id.to_i64(), a[2], null, null, false, null]));
+            let fixture = PEER.object(&json!([id.to_i64(), a[2]]));
             tx.update_peer(id, |_| Some(fixture));
         }
         "include" => {
@@ -74,7 +75,7 @@ fn step(tx: &mut Transaction, a: &Value, hidden: &Cell<Option<PeerId>>) -> Optio
         "delete" => tx.delete_messages(&[MessageId { peer: peer(&a[1]), namespace: 0, id: int(&a[2]) }], |_| {}),
         "allow" => {
             hidden.set(None);
-            tx.update_cached_peer_data(peer(&a[1]), |_| Some(object(&json!([[]]))));
+            tx.update_cached_peer_data(peer(&a[1]), |_| Some(cached_data(json!([]), None)));
         }
         "pin" => tx.set_pinned_chats(int(&a[1]), &peers(&a[2])),
         "pins" => return Some(encoded(tx.pinned_chats(int(&a[1])))),

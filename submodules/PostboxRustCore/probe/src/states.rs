@@ -9,7 +9,7 @@ use postbox_core::threads::{ThreadListState, ThreadPosition};
 use postbox_core::typing_drafts::{DraftPlace, TypedPlacesView, TypingDraft, TypingDraftView};
 use serde_json::{json, Value};
 
-use crate::fixtures::{object, value};
+use crate::objects::{value, CHAT_STATE, PEER};
 use crate::unread::flag;
 use crate::{bytes, hex, int, list, long, text, Probe, Samples};
 
@@ -59,9 +59,9 @@ fn step(tx: &mut Transaction, a: &[Value], reads: &mut Vec<Value>) {
             reads.push(interface_fields(state.as_ref()));
         }
         "setChat" => {
-            tx.set_chat_state(peer(&a[1]), &object(&json!([a[2], a[3]])));
+            tx.set_chat_state(peer(&a[1]), &CHAT_STATE.object(&json!([a[2], a[3]])));
         }
-        "peer" => tx.update_peer(peer(&a[1]), |_| Some(object(&json!([a[1], a[2]])))),
+        "peer" => tx.update_peer(peer(&a[1]), |_| Some(PEER.object(&json!([a[1], a[2]])))),
         "setDraft" => {
             let place = place(&a[1..]);
             let draft = a[3].as_i64().map(|id| TypingDraft {

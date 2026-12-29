@@ -9,6 +9,7 @@ use postbox_core::postbox::{Error, Transaction, ViewId};
 use postbox_core::view::{CombinedPart, CombinedView, ViewKey};
 use serde_json::{json, Value};
 
+use crate::objects::{value, PAYLOAD};
 use crate::{int, list, long, text, Probe, Samples};
 
 pub type Watches = BTreeMap<String, (ViewId, Samples)>;
@@ -40,11 +41,11 @@ fn message(id: MessageId, state: &str) -> StoreMessage {
 }
 
 fn payload(value: &Value) -> Vec<u8> {
-    text(value).into()
+    PAYLOAD.object(value)
 }
 
-fn payload_text(object: &[u8]) -> &str {
-    std::str::from_utf8(object).expect("payload text")
+fn payload_text(object: &[u8]) -> Value {
+    value(object)
 }
 
 fn log_fields(entry: &LogEntry) -> Value {

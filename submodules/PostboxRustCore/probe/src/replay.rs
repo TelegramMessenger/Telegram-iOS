@@ -14,8 +14,9 @@ use postbox_core::threads::ThreadInfo;
 use postbox_core::view::{CombinedPart, ViewKey};
 use serde_json::{json, Value};
 
-use crate::fixtures::{cached_peer_data, object, text_message, title, value, PEER_THREADS};
+use crate::fixtures::{cached_peer_data, text_message, title, PEER_THREADS};
 use crate::history::{anchor_value, ids};
+use crate::objects::{value, ATTACHMENT, LINKS, PEER};
 use crate::unread::flag;
 use crate::{bytes, hex, int, list, long, text, unsupported, Probe};
 
@@ -36,7 +37,7 @@ pub fn linked(ids: &Value) -> AttributeInfo {
 }
 
 fn attachment(label: &str, peer: i64) -> Object {
-    object(&json!({ "attachment": [label, peer] }))
+    ATTACHMENT.object(&json!([label, peer]))
 }
 
 pub fn attached(fields: &Value) -> MediaInfo {
@@ -55,8 +56,7 @@ fn put(tx: &mut Transaction, a: &Value) {
         let mut message = text_message(id(number), number * 10, &format!("m{number}"));
         message.media = options["media"].as_str().map(|label| attachment(label, 9932)).into_iter().collect();
         let data = &mut message.data;
-        data.attributes =
-            options["refs"].as_array().map(|refs| object(&json!({ "links": refs }))).into_iter().collect();
+        data.attributes = options["refs"].as_array().map(|_| LINKS.object(&options["refs"])).into_iter().collect();
         data.grouping_key = options["group"].as_i64();
         data.thread = options["thread"].as_i64();
         data.flags = if options["out"].as_bool() == Some(true) { 0 } else { flags::INCOMING };
@@ -72,8 +72,8 @@ fn perform(tx: &mut Transaction, a: &Value) {
         "peers" => {
             for fields in &list(a)[1..] {
                 let peer = PeerId::from_i64(long(&fields[0]));
-                let value = json!([peer.to_i64(), fields[1], null, null, false, null, peer == OWNER]);
-                tx.update_peer(peer, |_| Some(object(&value)));
+                let value = json!([peer.to_i64(), fields[1], null, null, false, peer == OWNER]);
+                tx.update_peer(peer, |_| Some(PEER.object(&value)));
             }
         }
         "put" => put(tx, a),
@@ -85,11 +85,8 @@ fn perform(tx: &mut Transaction, a: &Value) {
             let replacement = a[1].as_str().map(|label| attachment(label, long(&a[2])));
             tx.update_media(MEDIA, replacement.as_ref());
         }
-        "cache" => {
-            let links: Vec<_> = list(&a[1]).iter().map(|number| json!([OWNER.to_i64(), number])).collect();
-            tx.update_cached_peer_data(OWNER, |_| Some(object(&json!([[], null, links]))));
-        }
-        "chat" => tx.set_chat_state(OWNER, &object(&a[1])),
+        "cache" => tx.update_cached_peer_data(OWNER, |_| Some(LINKS.object(&a[1]))),
+        "chat" => tx.set_chat_state(OWNER, &LINKS.object(&a[1])),
         "story" => tx.set_story(StoryId { peer: SENDER, id: int(&a[1]) }, &bytes(&a[2])),
         "items" => {
             let items = list(&a[1]).iter().map(|number| StoryItem {
@@ -154,7 +151,7 @@ fn snapshot(view: &HistoryView, mode: &str) -> Value {
             json!([stats, stories.collect::<Vec<_>>()])
         }
         "media" => {
-            let label = |media: &Object| value(media)["attachment"][0].clone();
+            let label = |media: &Object| value(media)[0].clone();
             let rows = messages.map(|(message, _)| {
                 let labels: Vec<_> = message.media.iter().map(label).collect();
                 let peers = [9932, 9933].into_iter().filter_map(|peer| message.peers.get(&PeerId::from_i64(peer)));

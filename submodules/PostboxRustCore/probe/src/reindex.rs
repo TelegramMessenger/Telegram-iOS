@@ -10,7 +10,7 @@ use postbox_core::seed::Seed;
 use postbox_core::unread_counters::{unread_sum, UnreadCount};
 use serde_json::{json, Value};
 
-use crate::fixtures::object;
+use crate::objects::PEER;
 use crate::unread::flag;
 use crate::{int, list, long, open_own, text, unsupported, Fixtures, Probe};
 
@@ -35,7 +35,7 @@ fn step(tx: &mut Transaction, a: &Value, reads: &mut Vec<Value>) {
     let peer = || PeerId::from_i64(long(&a[1]));
     match text(&a[0]) {
         "seed" => {
-            tx.update_peer(peer(), |_| Some(object(&json!([a[1], "item"]))));
+            tx.update_peer(peer(), |_| Some(PEER.object(&json!([a[1], "item"]))));
             tx.set_chat_inclusion(peer(), included(int(&a[2])));
             tx.add_messages(vec![StoreMessage::new(MessageId { peer: peer(), namespace: 0, id: 1 }, int(&a[3]))]);
         }

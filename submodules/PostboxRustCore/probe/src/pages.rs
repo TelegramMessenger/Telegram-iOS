@@ -13,7 +13,7 @@ use postbox_core::message::StoreMessage;
 use postbox_core::postbox::{Error, Transaction};
 use serde_json::{json, Value};
 
-use crate::fixtures::object;
+use crate::objects::PEER;
 use crate::{int, list, long, text, unsupported, Probe, Watch};
 
 fn peer(value: &Value) -> PeerId {
@@ -87,7 +87,7 @@ fn step(tx: &mut Transaction, a: &Value, hidden: &mut HiddenChats, reads: &mut V
     match text(&a[0]) {
         "seed" => {
             let id = peer(&a[1]);
-            let fixture = object(&json!([a[1], format!("peer-{}", id.to_i64()), null, null, false, null]));
+            let fixture = PEER.object(&json!([a[1], format!("peer-{}", id.to_i64())]));
             tx.update_peer(id, |_| Some(fixture));
             tx.set_chat_inclusion(id, ChatInclusion::Included { group: int(&a[4]), pin: None, minimum: None });
             let mut message = StoreMessage::new(MessageId { peer: id, namespace: 0, id: int(&a[2]) }, int(&a[3]));

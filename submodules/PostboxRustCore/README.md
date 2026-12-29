@@ -41,6 +41,8 @@ POSTBOX_BACKEND=candidate POSTBOX_CANDIDATE="$PWD/../PostboxRustCore/target/debu
 
 The 555 tests of `codec` need its own program, see its README.
 
+The objects of the tests are stored as Swift stores them, so with `POSTBOX_BACKEND=both` the two programs can take turns on one database. That needs a Mac. `cargo test -p postbox-probe` compares the bytes of the objects with ones that Swift wrote.
+
 ## Differences from Swift
 
 - An open that fails returns an `OpenFailure`. Swift returns `nil` or stops the process, depending on the kind of client. What is deleted, and when, is the same.

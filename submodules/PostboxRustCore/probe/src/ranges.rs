@@ -11,6 +11,7 @@ use postbox_core::tag_summaries::TagSummaryKey;
 use serde_json::{json, Value};
 
 use crate::convert::ranges;
+use crate::objects::TAG;
 use crate::unread::flag;
 use crate::{bytes, hex, int, list, long, text, unsupported, Probe};
 
@@ -24,7 +25,7 @@ fn message(row: &Value, peer: PeerId, namespace: i32) -> StoreMessage {
     message.data.tags = row["tag"].as_u64().unwrap_or(0) as u32;
     message.data.author = id("author");
     message.data.text = "range".to_owned();
-    message.data.attributes = row["custom"].as_array().into_iter().flatten().map(crate::fixtures::object).collect();
+    message.data.attributes = row["custom"].as_array().into_iter().flatten().map(|tag| TAG.object(tag)).collect();
     message.data.forward = id("forward").map(|author| StoredForward {
         author: Some(author),
         source: Some(PeerId::from_i64(FORWARD_SOURCE)),

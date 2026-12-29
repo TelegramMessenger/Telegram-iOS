@@ -14,8 +14,9 @@ use postbox_core::threads::{ThreadInfo, ThreadListState, ThreadPosition};
 use postbox_core::view::{CombinedPart, CombinedView, ViewKey};
 use serde_json::{json, Value};
 
-use crate::fixtures::{object, text_message};
+use crate::fixtures::text_message;
 use crate::history::{ids, update_name};
+use crate::objects::PEER;
 use crate::unread::flag;
 use crate::{int, list, long, text, unsupported, Probe};
 
@@ -77,7 +78,7 @@ fn change(tx: &mut Transaction, peer: PeerId, a: &Value) {
         "include" => {
             for id in list(&a[1]) {
                 let peer = PeerId::from_i64(long(id));
-                tx.update_peer(peer, |_| Some(object(&json!([id, format!("peer-{id}"), null, null, false]))));
+                tx.update_peer(peer, |_| Some(PEER.object(&json!([id, format!("peer-{id}")]))));
                 tx.set_chat_inclusion(peer, ChatInclusion::Included { group: 0, pin: None, minimum: None });
             }
         }

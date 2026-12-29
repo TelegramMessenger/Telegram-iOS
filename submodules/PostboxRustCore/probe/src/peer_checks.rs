@@ -13,7 +13,8 @@ use postbox_core::value_box::Options;
 use postbox_core::view::{CombinedPart, CombinedView, ViewKey};
 use serde_json::{json, Value};
 
-use crate::fixtures::{object, text_message, value};
+use crate::fixtures::{cached_data, text_message};
+use crate::objects::{value, EXTRA_PEER, IDENTITY_CACHE, PEER, PRESENCE, SETTINGS};
 use crate::{list, long, main_options, text, Fixtures, Probe, Samples};
 
 fn peer(raw: &Value) -> PeerId {
@@ -49,15 +50,15 @@ fn change(postbox: &mut Postbox, actions: &Value) -> Result<Vec<Value>, Error> {
             let peer = || id.expect("peer");
             match text(&a[0]) {
                 "peer" => {
-                    let fields = json!([a[1], a[2], a[3], null, !a[3].is_null()]);
-                    tx.update_peer(peer(), |_| Some(object(&fields)));
+                    let fields = json!([a[1], a[2], null, a[3], !a[3].is_null()]);
+                    tx.update_peer(peer(), |_| Some(PEER.object(&fields)));
                 }
-                "current" => tx.set_notification_settings(peer(), object(&json!([a[2], a[3]]))),
+                "current" => tx.set_notification_settings(peer(), SETTINGS.object(&json!([a[2], a[3]]))),
                 "pending" => {
-                    let settings = a[2].as_i64().map(|value| object(&json!([value, null])));
+                    let settings = a[2].as_i64().map(|value| SETTINGS.object(&json!([value])));
                     tx.set_pending_notification_settings(peer(), settings);
                 }
-                "presence" => tx.set_presence(peer(), object(&a[2])),
+                "presence" => tx.set_presence(peer(), PRESENCE.object(&a[2])),
                 "seq" => reads.push(json!(tx.external_commits())),
                 "read" => {
                     let peers = &tx.tables().peers;
@@ -126,7 +127,10 @@ fn shared(directory: &str, op: &[Value]) -> Result<Vec<Value>, Error> {
 }
 
 fn fixture(id: i64, title: &str, additional: Option<i64>) -> Object {
-    object(&json!([id, title, null, null, false, additional]))
+    match additional {
+        Some(additional) => EXTRA_PEER.object(&json!([id, additional])),
+        None => PEER.object(&json!([id, title])),
+    }
 }
 
 impl Probe {
@@ -156,7 +160,7 @@ impl Probe {
         let samples = self.watch_peer(owner, cached)?;
         self.postbox.transaction(|tx| {
             for member in [3, 4] {
-                tx.update_cached_peer_data(owner, |_| Some(object(&json!([[member], null]))));
+                tx.update_cached_peer_data(owner, |_| Some(cached_data(json!([member]), None)));
             }
         })?;
         Ok(samples.take())
@@ -164,7 +168,7 @@ impl Probe {
 
     fn settings_before_peer(&mut self) -> Result<Vec<Value>, Error> {
         let id = PeerId::from_i64(91);
-        self.postbox.transaction(|tx| tx.set_notification_settings(id, object(&json!([7, null]))))?;
+        self.postbox.transaction(|tx| tx.set_notification_settings(id, SETTINGS.object(&json!([7]))))?;
         let settings =
             |view: &PeerView| view.notification_settings.as_deref().map_or(Value::Null, |data| value(data)[0].clone());
         let samples = self.watch_peer(id, settings)?;
@@ -178,7 +182,7 @@ impl Probe {
         }
         self.postbox.transaction(|tx| {
             tx.update_peer(id, |_| Some(fixture(91, "Arrived", None)));
-            tx.set_notification_settings(id, object(&json!([8, null])));
+            tx.set_notification_settings(id, SETTINGS.object(&json!([8])));
         })?;
         output.push(json!(samples.take()));
         Ok(output)
@@ -196,7 +200,7 @@ impl Probe {
         self.postbox.transaction(|tx| {
             tx.update_peer(owner, |_| Some(fixture(21, "Owner", None)));
             tx.add_messages([cached, unrelated].map(message).to_vec());
-            tx.update_cached_peer_data(owner, |_| Some(object(&json!([[], null, [[21, cached.id]]]))));
+            tx.update_cached_peer_data(owner, |_| Some(IDENTITY_CACHE.object(&json!([[], [21, cached.id]]))));
         })?;
         let ids = |messages: &BTreeMap<MessageId, Message>| messages.keys().map(|id| id.id).collect::<Vec<_>>();
         let shown = move |part: &CombinedPart| match part {

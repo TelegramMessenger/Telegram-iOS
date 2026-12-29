@@ -14,8 +14,9 @@ use postbox_core::seed::{HoleTags, Seed};
 use serde_json::{json, Value};
 
 use crate::convert::{ids, ranges};
-use crate::fixtures::{object, text_message};
+use crate::fixtures::text_message;
 use crate::history_checks::put_peer;
+use crate::objects::TAG;
 use crate::unread::flag;
 use crate::{bytes, hex, int, list, long, sample, text, unsupported, Probe, Samples};
 
@@ -45,7 +46,7 @@ fn message(id: MessageId, timestamp: i32, thread: &Value, tags: &Value, custom_t
     let mut message = text_message(id, timestamp, "history");
     message.data.thread = thread.as_i64();
     message.data.tags = long(tags) as u32;
-    message.data.attributes = custom_tags.iter().map(object).collect();
+    message.data.attributes = custom_tags.iter().map(|tag| TAG.object(tag)).collect();
     message
 }
 
@@ -308,7 +309,7 @@ impl Probe {
             }),
             ..index_seed()
         };
-        let mut postbox = crate::open_kept(&self.directory, "first-complete-history", seed)?;
+        let mut postbox = crate::open_kept(&self.directory, "anchor-seed", seed)?;
         let (mut reads, mut shown) = (Vec::new(), Samples::default());
         for step in list(&op[2]) {
             let peer = PeerId { namespace: int(&step[0]), id: long(&step[1]) };

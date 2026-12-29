@@ -18,7 +18,8 @@ use postbox_core::threads::ThreadInfo;
 use postbox_core::view::View;
 use serde_json::{json, Value};
 
-use crate::fixtures::{object, text_message, topics_preference, value};
+use crate::fixtures::{cached_data, text_message, topics_preference};
+use crate::objects::{value, PEER, PRESENCE};
 use crate::{int, list, long, open_own, text, unsupported, Fixtures, Probe, Watch};
 
 const TAG: u32 = 8;
@@ -64,7 +65,7 @@ fn step(tx: &mut Transaction, a: &Value) -> Option<Value> {
         "remove" => tx.replace_chat_list_hole(int(&a[1]), hole(int(&a[2])), None),
         "hole" => tx.add_chat_list_hole(ROOT_GROUP, hole(int(&a[1]))),
         "peer" => {
-            tx.update_peer(peer(), |_| Some(object(&json!([a[1], "chat", null, null, false, null, a[2]]))));
+            tx.update_peer(peer(), |_| Some(PEER.object(&json!([a[1], "chat", null, null, false, a[2]]))));
             tx.set_chat_inclusion(peer(), ChatInclusion::Included { group: ROOT_GROUP, pin: None, minimum: None });
         }
         "send" => {
@@ -78,8 +79,8 @@ fn step(tx: &mut Transaction, a: &Value) -> Option<Value> {
             let info = ThreadInfo { data: vec![1], unread: int(&a[2]), ..ThreadInfo::default() };
             tx.set_thread_info(peer(), 1, Some(info));
         }
-        "cache" => tx.update_cached_peer_data(peer(), |_| Some(object(&json!([[a[2]]])))),
-        "presence" => tx.set_presence(peer(), object(&a[2])),
+        "cache" => tx.update_cached_peer_data(peer(), |_| Some(cached_data(json!([a[2]]), None))),
+        "presence" => tx.set_presence(peer(), PRESENCE.object(&a[2])),
         "pin" => {
             let peers: Vec<_> = list(&a[1]).iter().map(|peer| PeerId::from_i64(long(peer))).collect();
             tx.set_pinned_chats(ROOT_GROUP, &peers);

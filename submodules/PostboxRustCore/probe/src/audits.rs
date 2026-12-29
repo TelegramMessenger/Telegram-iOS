@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use crate::fixtures::text_message;
 use crate::global::invalid_fields;
 use crate::lists::{part_result, single_item};
+use crate::objects::LIST_VALUE;
 use crate::tags::page_row;
 use crate::{bytes, hex, int, key, list, long, sample, text, unsupported, Probe, Sampled};
 
@@ -172,10 +173,7 @@ impl Probe {
             postbox.transaction(|tx| {
                 tx.put_cache_entry(cache.clone(), &entry.contents);
                 tx.replace_ordered_list(ORDERED_LIST, vec![entry]);
-                tx.replace_collections(
-                    collection.namespace,
-                    &[(collection, text(&row[2]).as_bytes().to_vec(), vec![item])],
-                );
+                tx.replace_collections(collection.namespace, &[(collection, LIST_VALUE.object(&row[2]), vec![item])]);
             })
         };
         let mut reader = self.open_client("listgaps-external")?;

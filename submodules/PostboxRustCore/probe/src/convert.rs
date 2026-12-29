@@ -15,7 +15,8 @@ use postbox_core::tag_views::{InvalidTagSummaries, InvalidTagSummariesView};
 use postbox_core::value_box::Options;
 use serde_json::{json, Value};
 
-use crate::fixtures::{self, object, value};
+use crate::fixtures;
+use crate::objects::{value, COUNTED, MEDIA, PEER, PENDING_READ};
 use crate::unread::flag;
 use crate::{int, list, long, text, unsupported, Fixtures, Probe};
 
@@ -23,11 +24,11 @@ const IS_IMPORTED: i32 = 1;
 const COUNTED_POLL: &str = "counter:pollVote";
 
 fn counter_attribute(kinds: i32) -> Object {
-    object(&json!({ "kinds": kinds }))
+    COUNTED.object(&json!(kinds))
 }
 
 fn attribute_kinds(attributes: &[Object]) -> Option<i64> {
-    value(attributes.first()?)["kinds"].as_i64()
+    value(attributes.first()?).as_i64()
 }
 
 pub fn counter_kinds(attributes: &[Object], media: &[Object]) -> i32 {
@@ -63,7 +64,7 @@ fn step(tx: &mut Transaction, is_main_process: bool, mark: &mut i64, a: &[Value]
     let id = |place: usize, namespace| MessageId { peer, namespace, id: int(&a[place]) };
     let thread = |place: usize| a.get(place).and_then(Value::as_i64);
     let key = || CounterKey { peer, thread: thread(2), kind: int(&a[3]) };
-    let poll = |id: &Value, label: &Value| object(&json!([id, label]));
+    let poll = |id: &Value, label: &Value| MEDIA.object(&json!([id, label]));
     let counters = &tx.tables().history.counters;
     let tag = || long(&a[3]) as u32;
     let summary = |namespace| TagSummaryKey { peer, namespace, tag: tag(), thread: thread(2), custom_tag: None };
@@ -100,7 +101,7 @@ fn step(tx: &mut Transaction, is_main_process: bool, mark: &mut i64, a: &[Value]
             return Some(Value::Array(stats));
         }
         "peer" => {
-            let fixture = object(&json!([a[1], "Legacy", null, null, false, null, a[2]]));
+            let fixture = PEER.object(&json!([a[1], "Legacy", null, null, false, a[2]]));
             tx.update_peer(peer, |_| Some(fixture));
         }
         "add" | "edit" => {
@@ -147,7 +148,7 @@ fn step(tx: &mut Transaction, is_main_process: bool, mark: &mut i64, a: &[Value]
             tx.update_media(fixtures::media_id(long(&a[2])), Some(&poll(&a[2], &a[3])));
         }
         "pending" => {
-            let action = flag(&a[5]).then(|| object(&json!("read")));
+            let action = flag(&a[5]).then(|| PENDING_READ.object(&Value::Null));
             tx.set_pending_action(id(2, int(&a[3])), int(&a[4]) as u32, action);
         }
         "reset" => tx.reset_counter(&key(), int(&a[4]), (int(&a[5]), flag(&a[6])), &ids(&a[7])),

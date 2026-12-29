@@ -14,7 +14,8 @@ use postbox_core::threads::ThreadInfo;
 use postbox_core::view::View;
 use serde_json::{json, Value};
 
-use crate::fixtures::{object, text_message, title, topics_preference};
+use crate::fixtures::{cached_data, text_message, title, topics_preference};
+use crate::objects::PEER;
 use crate::pages::inclusion_fields;
 use crate::{hex, int, key, long, open_own, text, unsupported, Fixtures, Probe};
 
@@ -88,7 +89,7 @@ fn held_fields(view: &ChatListView) -> Value {
 fn step(tx: &mut Transaction, held: &mut Option<ChatListView>, a: &Value) -> Option<Value> {
     let peer = || PeerId::from_i64(long(&a[1]));
     let store_peer = |tx: &mut Transaction, id: i64, title: &str, associated: &Value, is_forum: bool| {
-        let fixture = object(&json!([id, title, associated, null, associated.is_i64(), null, is_forum]));
+        let fixture = PEER.object(&json!([id, title, null, associated, associated.is_i64(), is_forum]));
         tx.update_peer(PeerId::from_i64(id), |_| Some(fixture));
     };
     let send = |tx: &mut Transaction, id: i32, timestamp: i32, thread: Option<i64>, is_failed: bool| {
@@ -99,14 +100,14 @@ fn step(tx: &mut Transaction, held: &mut Option<ChatListView>, a: &Value) -> Opt
     };
     let show_as_regular = |tx: &mut Transaction, is_regular: bool| {
         let peers: &[i64] = if is_regular { &[REGULAR] } else { &[] };
-        tx.update_cached_peer_data(peer(), |_| Some(object(&json!([peers]))));
+        tx.update_cached_peer_data(peer(), |_| Some(cached_data(json!(peers), None)));
     };
     match text(&a[0]) {
         "peer" => store_peer(tx, long(&a[1]), text(&a[2]), &a[4], a[3] == true),
         "seed" => {
             let is_forum = a[3] == true;
             let associated = a.get(4).map_or(Value::Null, |_| json!(ACCOUNT));
-            let fixture = object(&json!([a[1], "peer", associated, null, false, null, is_forum]));
+            let fixture = PEER.object(&json!([a[1], "peer", null, associated, false, is_forum]));
             tx.update_peer(peer(), |_| Some(fixture));
             tx.set_chat_inclusion(peer(), included(int(&a[2])));
             send(tx, 10, int(&a[1]), is_forum.then_some(1), false);

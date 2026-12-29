@@ -10,7 +10,7 @@ use postbox_core::recent_messages::{DeletedMessages, EditedMessages};
 use postbox_core::time_attributes::TimeAttributesView;
 use serde_json::{json, Value};
 
-use crate::fixtures::{object, value};
+use crate::objects::{value, TIME, TIMING_PEER};
 use crate::unread::flag;
 use crate::{int, list, long, text, unsupported, Probe, Watch};
 
@@ -38,7 +38,7 @@ fn message(a: &[Value]) -> StoreMessage {
         "failed" => flags::FAILED,
         _ => 0,
     };
-    message.data.attributes = list(&a[5]).iter().map(|time| object(&json!({ "time": time }))).collect();
+    message.data.attributes = list(&a[5]).iter().map(|time| TIME.object(time)).collect();
     message.data.author = a[6].is_string().then(|| peer(&a[6]));
     message
 }
@@ -94,12 +94,12 @@ fn perform(tx: &mut Transaction, a: &[Value]) -> Option<Value> {
         "delete" => tx.delete_messages(&a[1..].iter().map(id).collect::<Vec<_>>(), |_| {}),
         "clear-attribute" => tx.clear_time_attribute(id(&a[1]), long(&a[2]) as u16),
         "set-peer" => {
-            let fixture = object(&json!([peer(&a[1]).to_i64(), "timing", null, null, false, null, false, a[2]]));
+            let fixture = TIMING_PEER.object(&json!([peer(&a[1]).to_i64(), a[2]]));
             tx.update_peer(peer(&a[1]), |_| Some(fixture));
         }
         "get-peer" => {
             let peer = tx.tables().peers.peers.get(peer(&a[1]));
-            return Some(peer.map_or(Value::Null, |peer| value(&peer)[7].take()));
+            return Some(peer.map_or(Value::Null, |peer| value(&peer)[1].take()));
         }
         "clear-peer" => tx.remove_peer_timeout(peer(&a[1]), long(&a[2]) as u32),
         "offset-pending" => tx.move_unsent_messages(id(&a[1]), &ids(&a[2]).collect(), int(&a[3])),

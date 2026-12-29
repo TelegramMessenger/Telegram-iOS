@@ -34,6 +34,7 @@ mod media_index;
 mod media_leases;
 mod media_leftovers;
 mod messages;
+mod objects;
 mod opening;
 mod ops;
 mod pages;

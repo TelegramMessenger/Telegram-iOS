@@ -14,12 +14,11 @@ use postbox_core::view::View;
 use serde_json::{json, Value};
 
 use crate::audits::external_commits;
-use crate::fixtures::{object, value};
+use crate::objects::{value, TAG};
 use crate::{bytes, hex, int, list, long, sample, text, unsupported, Probe};
 
 pub fn custom_tag(attribute: &[u8]) -> Option<Vec<u8>> {
-    let tag = value(attribute);
-    tag.is_string().then(|| bytes(&tag))
+    TAG.is(attribute).then(|| bytes(&value(attribute)))
 }
 
 const SUMMARY_PEER: i64 = 713;
@@ -53,7 +52,7 @@ fn step(tx: &mut Transaction, peer: PeerId, a: &[Value]) -> Option<Value> {
             message.data.tags = mask(3);
             message.data.local_tags = mask(4);
             message.data.global_tags = mask(5);
-            message.data.attributes = list(&a[6]).iter().map(object).collect();
+            message.data.attributes = list(&a[6]).iter().map(|tag| TAG.object(tag)).collect();
             message.data.thread = a[7].as_i64();
             message.data.text = "tag".to_owned();
             if name == "add" {

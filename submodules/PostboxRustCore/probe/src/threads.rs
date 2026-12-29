@@ -8,14 +8,14 @@ use postbox_core::threads::{ThreadInfo, ThreadItem, ThreadListState, ThreadPosit
 use serde_json::{json, Value};
 
 use crate::convert::ranges;
-use crate::fixtures::{object, value};
+use crate::objects::{value, PEER};
 use crate::unread::flag;
 use crate::{bytes, hex, int, list, long, text, unsupported, Probe};
 
 const OWNER: i64 = 9500;
 
 fn store_peer(tx: &mut Transaction, id: PeerId, title: &str, is_forum: bool) {
-    let peer = object(&json!([id.to_i64(), title, null, null, false, null, is_forum]));
+    let peer = PEER.object(&json!([id.to_i64(), title, null, null, false, is_forum]));
     tx.update_peer(id, |_| Some(peer));
 }
 

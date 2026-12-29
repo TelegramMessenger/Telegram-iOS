@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use postbox_core::chat_filter::{ChatFacts, ChatFilter};
@@ -13,7 +13,8 @@ use postbox_core::threads::ThreadInfo;
 use postbox_core::view::{CombinedPart, CombinedView, ViewKey};
 use serde_json::{json, Value};
 
-use crate::fixtures::{cached_peer_data, object, text_message, value};
+use crate::fixtures::{cached_peer_data, text_message};
+use crate::objects::{value, IDENTITY_CACHE, IDENTITY_PEER, IDENTITY_PRESENCE, IDENTITY_SETTINGS};
 use crate::stories::stats_row;
 use crate::{int, list, long, text, unsupported, Probe};
 
@@ -26,7 +27,23 @@ fn message_id(fields: &[Value]) -> MessageId {
 }
 
 fn settings_value(settings: Option<&Object>) -> Option<Value> {
-    Some(value(settings?)[0].clone())
+    Some(value(settings?))
+}
+
+fn peer_object(fields: &Value) -> Object {
+    let aliases = fields["aliases"].as_array().map_or(&[][..], Vec::as_slice);
+    IDENTITY_PEER.object(&json!([
+        fields["id"],
+        fields["title"],
+        aliases,
+        fields["overrides"],
+        fields["last"],
+        fields["phone"],
+        fields["associated"],
+        fields["additional"],
+        fields["container"],
+        fields["notificationPeer"]
+    ]))
 }
 
 fn cached_value(object: Option<&Object>) -> Value {
@@ -49,7 +66,7 @@ fn by_peer<T>(values: &BTreeMap<PeerId, T>, value: impl Fn(&T) -> Value) -> Valu
 fn part_fields(part: &CombinedPart) -> Value {
     match part {
         CombinedPart::Peer(view) => json!({
-            "peers": by_peer(&view.peers, |peer| value(peer)["title"].clone()),
+            "peers": by_peer(&view.peers, |peer| value(peer)[1].clone()),
             "presence": by_peer(&view.presences, |presence| value(presence)),
             "cached": cached_value(view.cached_data.as_ref()),
             "associated": by_peer(&view.associated_cached_data, |data| cached_value(Some(data))),
@@ -100,7 +117,7 @@ fn filter(options: &Value) -> Option<ChatFilter> {
 fn step(tx: &mut Transaction, a: &Value, reads: &mut Vec<Value>) {
     let peer = || peer_id(&a[1]);
     match text(&a[0]) {
-        "peer" => tx.update_peer(peer_id(&a[1]["id"]), |_| Some(object(&a[1]))),
+        "peer" => tx.update_peer(peer_id(&a[1]["id"]), |_| Some(peer_object(&a[1]))),
         "contacts" => tx.replace_contacts(list(a)[1..].iter().map(peer_id).collect()),
         "group" => {
             let minimum = a[3].as_i64().map(|_| int(&a[3]));
@@ -113,15 +130,20 @@ fn step(tx: &mut Transaction, a: &Value, reads: &mut Vec<Value>) {
             message.data.thread = a[4].as_i64();
             tx.add_messages(vec![message]);
         }
-        "presence" => tx.set_presence(peer(), object(&a[2])),
-        "cached" => tx.update_cached_peer_data(peer(), |_| Some(object(&json!([a[2], null, a[3]])))),
+        "presence" => tx.set_presence(peer(), IDENTITY_PRESENCE.object(&a[2])),
+        "cached" => {
+            let peers: BTreeSet<_> = list(&a[2]).iter().map(long).collect();
+            let messages: BTreeSet<_> = list(&a[3]).iter().map(|id| [long(&id[0]), long(&id[1])]).collect();
+            let messages: Vec<_> = messages.into_iter().flatten().collect();
+            tx.update_cached_peer_data(peer(), |_| Some(IDENTITY_CACHE.object(&json!([peers, messages]))));
+        }
         "delete" => tx.delete_messages(&[message_id(&list(a)[1..])], |_| {}),
-        "current" => tx.set_notification_settings(peer(), object(&json!([a[2]]))),
+        "current" => tx.set_notification_settings(peer(), IDENTITY_SETTINGS.object(&a[2])),
         "pending" => {
-            let settings = a[2].as_i64().map(|_| object(&json!([a[2]])));
+            let settings = a[2].as_i64().map(|_| IDENTITY_SETTINGS.object(&a[2]));
             tx.set_pending_notification_settings(peer(), settings);
         }
-        "resetSettings" => tx.reset_notification_settings(&object(&json!([a[1]]))),
+        "resetSettings" => tx.reset_notification_settings(&IDENTITY_SETTINGS.object(&a[1])),
         "settings" => {
             let entry = tx.tables().peers.notifications.get(peer());
             reads.push(json!([settings_value(entry.effective()), settings_value(entry.pending.as_ref())]));

@@ -12,8 +12,9 @@ use postbox_core::threads::ThreadInfo;
 use postbox_core::typing_drafts::TypingDraft;
 use serde_json::{json, Value};
 
-use crate::fixtures::{object, text_message};
+use crate::fixtures::text_message;
 use crate::history::{change_holes, ids, update_name};
+use crate::objects::{PEER, REPLY, TAG};
 use crate::{bytes, int, list, long, text, Probe};
 
 const AUTHOR: PeerId = PeerId { namespace: 0, id: 910 };
@@ -30,9 +31,9 @@ fn put(tx: &mut Transaction, peer: PeerId, a: &Value) {
         let content = options["text"].as_str().map_or_else(|| format!("m{number}"), str::to_owned);
         let mut message = text_message(index.id, index.timestamp, &content);
         let data = &mut message.data;
-        let reply = options["reply"].as_i64().map(|id| json!([peer.to_i64(), 0, id]));
-        let custom = options["custom"].as_str().map(|tag| json!(tag));
-        data.attributes = reply.iter().chain(&custom).map(object).collect();
+        let reply = options["reply"].as_i64().map(|id| REPLY.object(&json!([peer.to_i64(), id])));
+        let custom = options["custom"].as_str().map(|tag| TAG.object(&json!(tag)));
+        data.attributes = reply.into_iter().chain(custom).collect();
         data.flags = if is_set("pending") {
             flags::UNSENT
         } else if is_set("out") {
@@ -55,7 +56,7 @@ fn perform(tx: &mut Transaction, peer: PeerId, a: &Value) {
     match text(&a[0]) {
         "peers" => {
             for (id, title) in [(peer, "chat"), (AUTHOR, "sender")] {
-                let value = object(&json!([id.to_i64(), title, null, null, false]));
+                let value = PEER.object(&json!([id.to_i64(), title]));
                 tx.update_peer(id, |_| Some(value));
             }
         }

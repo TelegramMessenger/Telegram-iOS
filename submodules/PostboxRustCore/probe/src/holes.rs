@@ -9,8 +9,9 @@ use postbox_core::postbox::{Error, Transaction};
 use postbox_core::read_states::{ReadPosition, ReadState};
 use serde_json::{json, Value};
 
-use crate::fixtures::{media_id, object, text_message, title, value};
+use crate::fixtures::{interest_media_id, text_message, title};
 use crate::history::ids;
+use crate::objects::{value, INTEREST_MEDIA, PEER};
 use crate::{bytes, int, list, long, text, unsupported, Probe, Watch};
 
 pub fn space(value: &Value) -> HoleSpace {
@@ -119,13 +120,13 @@ fn perform(a: &Value, tx: &mut Transaction, reads: &mut Vec<Value>) {
             }
         }
         "peer" => {
-            let value = object(&json!([peer.to_i64(), a[2], null, null, false]));
+            let value = PEER.object(&json!([peer.to_i64(), a[2]]));
             tx.update_peer(peer, |_| Some(value));
         }
         name @ ("message" | "edit") => {
             let id = id(int(&a[4]));
             let mut message = message(id.id);
-            message.media = list(&a[5]).iter().map(object).collect();
+            message.media = list(&a[5]).iter().map(|media| INTEREST_MEDIA.object(media)).collect();
             if name == "edit" {
                 tx.update_message(id, |_| Some(message));
             } else {
@@ -133,8 +134,8 @@ fn perform(a: &Value, tx: &mut Transaction, reads: &mut Vec<Value>) {
             }
         }
         "updateMedia" => {
-            let update = a[3].as_str().map(|_| object(&json!([a[2], a[3]])));
-            tx.update_media(media_id(long(&a[2])), update.as_ref());
+            let update = a[3].as_str().map(|_| INTEREST_MEDIA.object(&json!([a[2], a[3]])));
+            tx.update_media(interest_media_id(long(&a[2])), update.as_ref());
         }
         "readState" => {
             let position = ReadPosition::Ids { incoming: int(&a[3]), outgoing: int(&a[3]), known: int(&a[4]) };

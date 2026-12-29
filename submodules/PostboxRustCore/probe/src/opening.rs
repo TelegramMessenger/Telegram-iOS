@@ -13,7 +13,8 @@ use postbox_core::unread_counters::{unread_sum, UnreadCount, UnreadTotals};
 use postbox_core::value_box::{Options, TableSpec};
 use serde_json::{json, Value};
 
-use crate::fixtures::{object, text_message, value};
+use crate::fixtures::text_message;
+use crate::objects::{value, PEER, PENDING_MEDIA};
 use crate::upgrades::{store, Progress};
 use crate::{bytes, fixtures, hex, int, key, list, long, main_options, text, unsupported, Fixtures, Probe};
 
@@ -130,7 +131,7 @@ fn edge_message(tx: &Transaction, message: &StoredMessage) -> Value {
     fields.extend([
         json!(message.author.map(PeerId::to_i64)),
         json!(message.forward.as_ref().map(edge_forward)),
-        media.iter().map(|media| value(media)["sending"].clone()).collect(),
+        media.iter().map(|media| value(media)).collect(),
     ]);
     Value::Array(fields)
 }
@@ -148,7 +149,7 @@ fn edge_step(tx: &mut Transaction, a: &Value) -> Option<Value> {
     match text(&a[0]) {
         "peers" => {
             for id in &list(a)[1..] {
-                let peer = object(&json!([id, id.to_string(), null, null, false]));
+                let peer = PEER.object(&json!([id, id.to_string()]));
                 tx.update_peer(PeerId::from_i64(long(id)), |_| Some(peer));
             }
         }
@@ -166,8 +167,7 @@ fn edge_step(tx: &mut Transaction, a: &Value) -> Option<Value> {
                 psa_type: Some("fixture PSA".to_owned()),
                 flags: 1,
             });
-            let media = |keeps_sending: &Value| object(&json!({ "sending": keeps_sending }));
-            message.media = list(&a[4]).iter().map(media).collect();
+            message.media = list(&a[4]).iter().map(|keeps_sending| PENDING_MEDIA.object(keeps_sending)).collect();
             tx.add_messages(vec![message]);
         }
         "message" => return Some(json!(tx.message(message_id(&a[1])).map(|message| edge_message(tx, &message)))),

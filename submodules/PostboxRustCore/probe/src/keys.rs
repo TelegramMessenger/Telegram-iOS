@@ -23,6 +23,8 @@ const COMPACT_ROWS: TableSpec = TableSpec::compact(1000);
 const TEXTS: i32 = 2000;
 const PROBE_KEY: CipherKey = CipherKey { key: [1; 32], salt: [2; 16] };
 
+const AGAIN: i32 = if cfg!(target_vendor = "apple") { 35 } else { 11 };
+
 type StepHook<'a> = Box<dyn FnMut(Step) -> bool + 'a>;
 
 #[derive(Default)]
@@ -251,7 +253,7 @@ fn recovery_action(action: &[Value], path: &str) -> Value {
             let is_key_rejected = sqlite::primary_code(code) == sqlite::NOTADB;
             json!([is_key_rejected, sqlite::is_transient(code), sqlite::is_lock_contention(code)])
         }
-        "errnoPolicy" => json!([1, 13, 24, 23, 12, 28, 11, 4, 5, 21, 0].map(counts_as_open_failure)),
+        "errnoPolicy" => json!([1, 13, 24, 23, 12, 28, AGAIN, 4, 5, 21, 0].map(counts_as_open_failure)),
         "open" => recovery_open(action, path),
         "state" => state(probe_key(path, &required(&action[1])).state),
         "keyCodes" => {

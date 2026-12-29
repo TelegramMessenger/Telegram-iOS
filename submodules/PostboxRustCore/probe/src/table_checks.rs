@@ -9,8 +9,9 @@ use postbox_core::read_states::ReadSync;
 use postbox_core::view::View;
 use serde_json::{json, Value};
 
-use crate::fixtures::{media_id, object, value};
+use crate::fixtures::media_id;
 use crate::history_checks::{message, user};
+use crate::objects::{value, MEDIA};
 use crate::{sample, unsupported};
 
 const CHAT: PeerId = PeerId { namespace: 0, id: 300 };
@@ -209,7 +210,7 @@ impl Media {
 
 fn with_media(peer: PeerId, id: i32, media: &[(Option<i64>, &str)]) -> StoreMessage {
     let mut message = message(peer, id, 1000 + id, "");
-    message.media = media.iter().map(|media| object(&json!(media))).collect();
+    message.media = media.iter().map(|media| MEDIA.object(&json!(media))).collect();
     message
 }
 

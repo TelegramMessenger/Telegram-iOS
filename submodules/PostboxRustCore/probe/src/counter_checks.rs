@@ -13,8 +13,9 @@ use postbox_core::tag_summaries::TagSummaryKey;
 use serde_json::{json, Value};
 
 use crate::convert::{ranges, stats_fields};
-use crate::fixtures::{object, text_message};
+use crate::fixtures::text_message;
 use crate::history_checks::{put_peer, user};
+use crate::objects::COUNTED;
 use crate::{sample, unsupported, Probe};
 
 const CHAT: PeerId = PeerId { namespace: 0, id: 960 };
@@ -37,7 +38,7 @@ fn key(peer: PeerId, thread: Option<i64>, kind: i32) -> CounterKey {
 
 fn message(peer: PeerId, id: i32, timestamp: i32, is_member: bool) -> StoreMessage {
     let mut message = text_message(MessageId { peer, namespace: 0, id }, timestamp, "");
-    message.data.attributes = vec![object(&json!({ "kinds": if is_member { MENTION } else { 0 } }))];
+    message.data.attributes = vec![COUNTED.object(&json!(if is_member { MENTION } else { 0 }))];
     message
 }
 

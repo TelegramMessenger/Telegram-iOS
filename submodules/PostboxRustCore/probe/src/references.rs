@@ -5,7 +5,8 @@ use postbox_core::postbox::{Error, Transaction};
 use postbox_core::rendered_message::Message;
 use serde_json::{json, Value};
 
-use crate::fixtures::{media_id, object, value};
+use crate::fixtures::media_id;
+use crate::objects::{value, MEDIA};
 use crate::{int, list, long, text, Probe};
 
 fn message_id(value: &Value) -> MessageId {
@@ -22,7 +23,7 @@ fn message(a: &Value) -> StoreMessage {
     let mut message = StoreMessage::new(id, 200 + id.id);
     message.data.text = text(&a[2]).to_owned();
     message.data.grouping_key = a[4].as_i64();
-    message.media = list(&a[3]).iter().map(object).collect();
+    message.media = list(&a[3]).iter().map(|media| MEDIA.object(media)).collect();
     message
 }
 
@@ -37,14 +38,14 @@ fn perform(a: &Value, tx: &mut Transaction) -> Option<Value> {
             confirmed.id = Some(int(&a[2]));
             tx.update_message(message_id(&a[1]), |_| Some(confirmed));
         }
-        "store" => tx.store_media(&object(&json!([a[1], a[2]]))),
+        "store" => tx.store_media(&MEDIA.object(&json!([a[1], a[2]]))),
         "get" => return Some(json!(tx.tables().message(message_id(&a[1])).as_ref().map(fields))),
         "media" => {
             let media = tx.tables().history.media(media_id(long(&a[1])));
             return Some(media.map_or(Value::Null, |media| value(&media)));
         }
         "update" => {
-            let media = (!a[2].is_null()).then(|| object(&json!([a[1], a[2]])));
+            let media = (!a[2].is_null()).then(|| MEDIA.object(&json!([a[1], a[2]])));
             let updated = tx.update_media(media_id(long(&a[1])), media.as_ref());
             return Some(updated.iter().map(|index| index.id.id).collect());
         }

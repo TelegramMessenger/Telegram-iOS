@@ -14,7 +14,8 @@ use postbox_core::threads::ThreadInfo;
 use postbox_core::unread_counters::UnreadCount;
 use serde_json::{json, Value};
 
-use crate::fixtures::{cached_peer_data, object, text_message, title, topics_preference, value};
+use crate::fixtures::{cached_data, cached_peer_data, text_message, title, topics_preference};
+use crate::objects::{value, PEER};
 use crate::{bytes, hex, int, list, long, open_own, text, unsupported, Fixtures, Probe, Samples, Watch};
 
 const ACCOUNT: i64 = 90;
@@ -110,7 +111,7 @@ fn migrate(tx: &mut Transaction, a: &Value, external: &mut Option<ChatListView>,
     match text(&a[0]) {
         "start" => {
             for (id, title, is_forum) in [(LEGACY, "Legacy", false), (FORUM, "Forum", true)] {
-                let peer = object(&json!([id.to_i64(), title, null, null, false, null, is_forum]));
+                let peer = PEER.object(&json!([id.to_i64(), title, null, null, false, is_forum]));
                 tx.update_peer(id, |_| Some(peer));
             }
             tx.set_chat_inclusion(FORUM, ChatInclusion::Included { group: 0, pin: None, minimum: None });
@@ -128,7 +129,7 @@ fn migrate(tx: &mut Transaction, a: &Value, external: &mut Option<ChatListView>,
         }
         "topic" => tx.set_thread_info(FORUM, 1, Some(ThreadInfo { data: bytes(&a[1]), ..ThreadInfo::default() })),
         "cache" => {
-            let data = object(&json!([[a[1]], [LEGACY.to_i64(), 6]]));
+            let data = cached_data(json!([a[1]]), Some(MessageId { peer: LEGACY, namespace: 0, id: 6 }));
             tx.update_cached_peer_data(FORUM, |_| Some(data));
         }
         "capture" => *external = Some(ChatListView::new(tx.tables(), ChatListRequest::top(0, 12))),

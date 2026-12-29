@@ -16,8 +16,9 @@ use postbox_core::read_states::{unread_count, PeerReadStates, ReadState};
 use postbox_core::view::{CombinedPart, ViewKey};
 use serde_json::{json, Value};
 
-use crate::fixtures::{object, text_message, title};
+use crate::fixtures::{cached_data, text_message, title};
 use crate::history::{anchor_value, change_holes, ids, update_name};
+use crate::objects::PEER;
 use crate::unread::flag;
 use crate::{bytes, hex, int, list, long, text, Probe};
 
@@ -43,7 +44,7 @@ fn store_peers(tx: &mut Transaction, peer: PeerId) {
         (ALIAS, "alias", Some(AUTHOR.id), None),
     ];
     for (peer, title, associated, container) in peers {
-        let value = object(&json!([peer.to_i64(), title, associated, container, associated.is_some()]));
+        let value = PEER.object(&json!([peer.to_i64(), title, container, associated, associated.is_some()]));
         tx.update_peer(peer, |_| Some(value));
     }
 }
@@ -53,13 +54,13 @@ fn perform(tx: &mut Transaction, peer: PeerId, a: &Value) {
     match text(&a[0]) {
         "peers" => store_peers(tx, peer),
         "title" => {
-            let author = object(&json!([AUTHOR.to_i64(), a[1], null, null, false]));
+            let author = PEER.object(&json!([AUTHOR.to_i64(), a[1]]));
             tx.update_peer(AUTHOR, |_| Some(author));
         }
         "contacts" => tx.replace_contacts(list(&a[1]).iter().map(|peer| PeerId::from_i64(long(peer))).collect()),
         "related" => {
-            let earlier = a[2].as_i64().map(|id| [OLD.to_i64(), id]);
-            tx.update_cached_peer_data(peer, |_| Some(object(&json!([a[1], earlier]))));
+            let earlier = a[2].as_i64().map(|_| MessageId { peer: OLD, namespace: 0, id: int(&a[2]) });
+            tx.update_cached_peer_data(peer, |_| Some(cached_data(a[1].clone(), earlier)));
         }
         "pref" => tx.set_preferences_entry(preference(), Some(bytes(&a[1]))),
         "cache" if a[1].is_null() => tx.remove_cache_entry(cache_id()),

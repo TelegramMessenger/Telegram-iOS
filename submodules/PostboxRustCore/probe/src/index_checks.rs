@@ -11,7 +11,8 @@ use postbox_core::seed::Seed;
 use serde_json::{json, Value};
 
 use crate::convert::ranges;
-use crate::fixtures::{object, text_message};
+use crate::fixtures::text_message;
+use crate::objects::TAG;
 use crate::{hex, open_kept, unsupported, Probe};
 
 const PEER: PeerId = PeerId { namespace: 0, id: 1 };
@@ -57,7 +58,7 @@ fn with_tags(id: i32, tags: u32) -> StoreMessage {
 
 fn with_custom_tag(id: i32, tags: u32) -> StoreMessage {
     let mut message = with_tags(id, tags);
-    message.data.attributes = vec![object(&json!(hex(CUSTOM)))];
+    message.data.attributes = vec![TAG.object(&json!(hex(CUSTOM)))];
     message
 }
 

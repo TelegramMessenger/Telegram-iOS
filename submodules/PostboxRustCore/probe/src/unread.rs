@@ -15,7 +15,7 @@ use postbox_core::value_box::Options;
 use postbox_core::view::{CombinedPart, CombinedView, ViewKey};
 use serde_json::{json, Value};
 
-use crate::fixtures::object;
+use crate::objects::PEER;
 use crate::{bytes, hex, int, list, long, main_options, text, unsupported, Fixtures, Probe, Watch};
 
 const TAG: i32 = 1;
@@ -102,7 +102,7 @@ fn step(tx: &mut Transaction, held: &mut Option<UnreadCountsView>, a: &Value) ->
     let ids = |ids: Vec<MessageId>| Some(ids.iter().map(|id| id.id).collect());
     match text(&a[0]) {
         "peer" => {
-            let fixture = object(&json!([a[1], "chat", a.get(3), null, false, null, flag(&a[2])]));
+            let fixture = PEER.object(&json!([a[1], "chat", null, a.get(3), false, flag(&a[2])]));
             tx.update_peer(target, |_| Some(fixture));
         }
         "include" => {

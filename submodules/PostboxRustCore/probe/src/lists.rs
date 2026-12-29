@@ -10,27 +10,20 @@ use postbox_core::unordered_list::UnorderedEntry;
 use postbox_core::view::{CombinedPart, CombinedView, ViewKey};
 use serde_json::{json, Value};
 
+use crate::objects::{value, LIST_ITEM, LIST_VALUE};
 use crate::{bytes, hex, int, key, list, long, text, Probe};
 
 pub fn item_index_keys(item: &[u8]) -> Vec<Vec<u8>> {
-    list(&fixture_value(item)[1]).iter().map(bytes).collect()
+    list(&value(item)[3]).iter().map(bytes).collect()
 }
 
 fn fixture(value: &Value) -> Vec<u8> {
-    text(value).as_bytes().to_vec()
-}
-
-fn fixture_value(item: &[u8]) -> Value {
-    serde_json::from_slice(item).expect("list item")
-}
-
-fn fixture_text(object: &[u8]) -> Value {
-    json!(String::from_utf8_lossy(object))
+    LIST_VALUE.object(value)
 }
 
 fn item(raw: &Value) -> Item {
     let index = ItemIndex { index: int(&raw[0]), id: long(&raw[1]) };
-    Item { index, object: json!([raw[2], raw[3]]).to_string().into_bytes() }
+    Item { index, object: LIST_ITEM.object(raw) }
 }
 
 pub fn single_item(id: i64, title: &str) -> Item {
@@ -42,8 +35,7 @@ fn items(raw: &Value) -> Vec<Item> {
 }
 
 fn item_result(item: &Item) -> Value {
-    let value = fixture_value(&item.object);
-    json!([item.index.index, item.index.id, value[0], value[1]])
+    value(&item.object)
 }
 
 fn item_results(items: &[Item]) -> Value {
@@ -63,7 +55,7 @@ fn ordered_result(entry: &OrderedEntry) -> Value {
 }
 
 fn unordered_results(entries: &[UnorderedEntry]) -> Value {
-    entries.iter().map(|entry| json!([hex(&entry.id), entry.hash, fixture_text(&entry.contents)])).collect()
+    entries.iter().map(|entry| json!([hex(&entry.id), entry.hash, value(&entry.contents)])).collect()
 }
 
 fn namespaces(raw: &Value) -> Vec<i32> {
@@ -89,11 +81,11 @@ pub fn part_result(part: &CombinedPart, key: &ViewKey) -> Value {
     match (part, key) {
         (CombinedPart::OrderedList(view), _) => view.items().iter().map(ordered_result).collect(),
         (CombinedPart::CachedItem(view), _) => json!(view.value().map(hex)),
-        (CombinedPart::CollectionInfo(view), _) => view.info().map_or(Value::Null, fixture_text),
+        (CombinedPart::CollectionInfo(view), _) => view.info().map_or(Value::Null, value),
         (CombinedPart::CollectionInfos(view), ViewKey::CollectionInfos(namespaces)) => {
             let rows = |namespace: &i32| -> Value {
                 let row = |entry: &postbox_core::collections::CollectionInfoEntry| {
-                    json!([entry.id.id, fixture_text(&entry.info), entry.count, optional_item(&entry.first_item)])
+                    json!([entry.id.id, value(&entry.info), entry.count, optional_item(&entry.first_item)])
                 };
                 view.entries(*namespace).iter().map(row).collect()
             };
@@ -113,7 +105,7 @@ fn window_result(view: &CollectionsView) -> Value {
     let ordered =
         |view: &postbox_core::ordered_list::OrderedListView| view.items().iter().map(ordered_result).collect::<Value>();
     let info = |(info, item): &(postbox_core::collections::CollectionInfo, Option<Item>)| {
-        json!([info.id.namespace, info.id.id, fixture_text(&info.object), optional_item(item)])
+        json!([info.id.namespace, info.id.id, value(&info.object), optional_item(item)])
     };
     json!([
         view.ordered().iter().map(ordered).collect::<Value>(),
@@ -215,7 +207,7 @@ fn perform(a: &Value, tx: &mut Transaction, reads: &mut Vec<Value>) {
             let proposed: BTreeMap<_, _> = list(&a[2]).iter().map(|row| (key(&row[0]), long(&row[1]))).collect();
             let difference = tx.tables().unordered_lists.difference(&key(&a[1]), &proposed);
             reads.push(json!([
-                difference.meta_info.as_deref().map(fixture_text),
+                difference.meta_info.as_deref().map(value),
                 difference.added.iter().map(|key| hex(key)).collect::<Value>(),
                 unordered_results(&difference.removed),
                 unordered_results(&difference.updated),
@@ -237,25 +229,27 @@ fn perform(a: &Value, tx: &mut Transaction, reads: &mut Vec<Value>) {
         "collectionItemsReplace" => tx.replace_collection_items(collection_id(), &items(&a[3])),
         "collectionRemove" => tx.remove_collection(collection_id()),
         "collectionInfo" => {
-            reads.push(collections().info(collection_id()).map_or(Value::Null, |info| fixture_text(&info.object)));
+            reads.push(collections().info(collection_id()).map_or(Value::Null, |info| value(&info.object)));
         }
         "collectionInfos" => {
             let infos = collections().infos(int(&a[1]));
-            reads.push(infos.iter().map(|info| json!([info.id.id, fixture_text(&info.object)])).collect());
+            reads.push(infos.iter().map(|info| json!([info.id.id, value(&info.object)])).collect());
         }
         "collectionItems" => reads.push(item_results(&collections().items(collection_id()))),
         "collections" => {
             let infos = collections().infos(int(&a[1]));
             let row = |info: &postbox_core::collections::CollectionInfo| {
-                json!([info.id.id, fixture_text(&info.object), item_results(&collections().items(info.id))])
+                json!([info.id.id, value(&info.object), item_results(&collections().items(info.id))])
             };
             reads.push(infos.iter().map(row).collect());
         }
         "collection" => {
             let info = collections().info(collection_id());
-            reads.push(info.map_or(Value::Null, |info| {
-                json!([fixture_text(&info.object), item_results(&collections().items(info.id))])
-            }));
+            reads.push(
+                info.map_or(Value::Null, |info| {
+                    json!([value(&info.object), item_results(&collections().items(info.id))])
+                }),
+            );
         }
         "collectionSearch" => {
             let mut keys: Vec<_> = list(&a[3]).iter().map(key).collect();
