@@ -48,6 +48,37 @@ final class EngineTransactionTests: XCTestCase {
         return try XCTUnwrap(result.with { $0 }, file: file, line: line)
     }
 
+    func testSentIdBeforeAndAfterDelivery() throws {
+        let peerId = SparseFixtures.groupId
+        let local = MessageId(peerId: peerId, namespace: Namespaces.Message.Local, id: 1)
+        let cloud = SparseFixtures.messageId(peerId, 42)
+        func message(_ id: MessageId) -> StoreMessage {
+            return StoreMessage(id: id, customStableId: nil, globallyUniqueId: 123, groupingKey: nil, threadId: nil, timestamp: 100, flags: id == local ? [.Unsent] : [], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: nil, text: "test", attributes: [], media: [])
+        }
+        try value(postbox.transaction { _ = $0.addMessages([message(local)], location: .Random) })
+        let lookup = trackedSentMessageId(postbox: postbox, peerId: peerId, globallyUniqueId: 123)
+        let initial = expectation(description: "local")
+        let sent = expectation(description: "sent")
+        let removed = expectation(description: "removed")
+        let events = Atomic<[MessageId?]>(value: [])
+        let disposable = lookup.start(next: { id in
+            switch events.modify({ $0 + [id] }).count {
+            case 1: initial.fulfill()
+            case 2: sent.fulfill()
+            case 3: removed.fulfill()
+            default: XCTFail("Unexpected emission")
+            }
+        })
+        defer { disposable.dispose() }
+        wait(for: [initial], timeout: 5)
+        try value(postbox.transaction { $0.updateMessage(local, update: { _ in .update(message(cloud)) }) })
+        wait(for: [sent], timeout: 5)
+        XCTAssertEqual(try value(lookup), cloud)
+        try value(postbox.transaction { $0.deleteMessages([cloud], forEachMedia: nil) })
+        wait(for: [removed], timeout: 5)
+        XCTAssertEqual(events.with { $0 }, [nil, cloud, nil])
+    }
+
     private struct Entry: Codable, Equatable {
         let count: Int32
     }

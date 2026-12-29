@@ -77,6 +77,10 @@ extension TelegramEngine.Messages {
         return self.account.postbox.messageView(id) |> map { $0.message.map(EngineMessage.init) }
     }
 
+    public func sentMessageId(peerId: EnginePeer.Id, globallyUniqueId: Int64) -> Signal<EngineMessage.Id?, NoError> {
+        return trackedSentMessageId(postbox: self.account.postbox, peerId: peerId, globallyUniqueId: globallyUniqueId)
+    }
+
     public func unsentMessageIds(peerId: EnginePeer.Id? = nil) -> Signal<Set<EngineMessage.Id>, NoError> {
         return self.account.postbox.unsentMessageIdsView() |> map { view in
             guard let peerId = peerId else { return view.ids }
@@ -138,6 +142,22 @@ extension TelegramEngine.Messages {
             return ids
         } |> mapToSignal { self.deleteMessagesInteractively(messageIds: $0, type: .forLocalPeer) }
     }
+}
+
+func trackedSentMessageId(postbox: Postbox, peerId: EnginePeer.Id, globallyUniqueId: Int64) -> Signal<EngineMessage.Id?, NoError> {
+    return postbox.unsentMessageIdsView()
+    |> mapToSignal { _ in
+        postbox.transaction { $0.messageIdForGloballyUniqueMessageId(peerId: peerId, id: globallyUniqueId) }
+    }
+    |> distinctUntilChanged
+    |> mapToSignal { id -> Signal<EngineMessage.Id?, NoError> in
+        guard let id = id else { return .single(nil) }
+        return postbox.messageView(id) |> map { view -> EngineMessage.Id? in
+            guard let message = view.message, message.globallyUniqueId == globallyUniqueId, message.id.namespace == Namespaces.Message.Cloud else { return nil }
+            return message.id
+        }
+    }
+    |> distinctUntilChanged
 }
 
 func storedMessageBounds(_ range: Range<Int32>) -> ClosedRange<Int32>? {
