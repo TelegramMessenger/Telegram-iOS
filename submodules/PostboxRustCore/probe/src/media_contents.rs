@@ -9,7 +9,7 @@ use postbox_core::metadata::MediaEncryptionKey;
 use serde_json::{json, Value};
 
 use crate::media_files::{payload, storage};
-use crate::{bytes, hex, list, long, media_leases, text, unsupported};
+use crate::{bytes, hex, list, long, media_leases, media_leftovers, text, unsupported};
 
 pub struct Media {
     pub contents: MediaContents,
@@ -40,7 +40,7 @@ impl Media {
         })
     }
 
-    fn part(&self, path: &str, offset: i64, count: i64) -> Value {
+    pub fn part(&self, path: &str, offset: i64, count: i64) -> Value {
         optional(self.contents.reader(path).and_then(|reader| reader.read_part(offset, count)))
     }
 }
@@ -146,7 +146,7 @@ pub fn truncated(root: &str, op: &[Value]) -> Vec<Value> {
     ]
 }
 
-fn numbered_key(id: u32, seed: usize) -> MediaEncryptionKey {
+pub fn numbered_key(id: u32, seed: usize) -> MediaEncryptionKey {
     MediaEncryptionKey { id, key: std::array::from_fn(|index| (index * 11 + seed) as u8) }
 }
 
@@ -262,6 +262,7 @@ pub fn checks(name: &str) -> Option<fn(&str) -> Vec<Value>> {
         "content_copy_semantics" => Some(copies),
         "content_export_atomic" => Some(exports),
         "content_append_writer" => Some(appended),
+        "content_protected_dirs" => Some(media_leftovers::protected_folders),
         name => media_leases::checks(name),
     }
 }

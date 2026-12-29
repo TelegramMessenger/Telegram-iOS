@@ -36,7 +36,7 @@ pub struct MediaCursor {
 
 pub struct MediaAppender(MediaReader);
 
-fn as_folder(path: &str) -> String {
+pub(crate) fn as_folder(path: &str) -> String {
     format!("{}/", path.strip_suffix('/').unwrap_or(path))
 }
 

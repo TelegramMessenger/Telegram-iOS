@@ -3,7 +3,8 @@ use postbox_sqlite::crypto::{aes256_ctr, fill_random, hmac_sha256};
 use crate::metadata::MediaEncryptionKey;
 
 pub const HEADER_LENGTH: usize = 64;
-const SIGNATURE: [u8; 8] = *b"TGMBENC1";
+pub(crate) const SIGNATURE_LENGTH: usize = 8;
+const SIGNATURE: [u8; SIGNATURE_LENGTH] = *b"TGMBENC1";
 const VERSION: u8 = 1;
 const MARKER_VERSION: u8 = 1;
 const MARKER_LENGTH: usize = 56;

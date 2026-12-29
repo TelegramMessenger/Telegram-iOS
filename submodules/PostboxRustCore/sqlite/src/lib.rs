@@ -2,6 +2,7 @@
 
 pub mod crypto;
 pub mod process;
+pub mod volume;
 
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr, CString};
 use std::rc::Rc;

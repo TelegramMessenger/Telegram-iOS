@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use crate::media_cipher::{has_signature, Keystream, Marker, MediaCipher, HEADER_LENGTH};
 use crate::metadata::MediaEncryptionKey;
 
+pub const CONFIGURED_MARKER_NAME: &str = ".encryption-configured";
 pub const MIGRATED_MARKER_NAME: &str = ".encryption-migrated";
 const SCRATCH_SUFFIXES: [&str; 3] = [".mbtmp", ".mbcopy", ".mbrotate"];
 const CHUNK: usize = 1 << 20;
@@ -41,7 +42,7 @@ pub struct MediaReader {
     pub(crate) keystream: Option<Keystream>,
 }
 
-fn read_full(file: &File, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
+pub(crate) fn read_full(file: &File, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
     let mut total = 0;
     while total < buffer.len() {
         match file.read_at(&mut buffer[total..], offset + total as u64) {

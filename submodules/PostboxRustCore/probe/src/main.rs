@@ -30,6 +30,7 @@ mod media_contents;
 mod media_files;
 mod media_index;
 mod media_leases;
+mod media_leftovers;
 mod messages;
 mod opening;
 mod ops;
@@ -535,12 +536,18 @@ impl Probe {
                 "cursor" => Ok(media_contents::cursor(&self.directory, op)),
                 name => unsupported(name),
             },
+            "purge" => Ok(match text(&op[1]) {
+                "scan" => media_leftovers::unreadable(&self.directory, op),
+                "scratch" => media_leftovers::scratch(&self.directory, op),
+                name => unsupported(name),
+            }),
             "leasenext" => {
                 Ok(media_files::in_folder(&self.directory, "leasenext", |root| media_leases::interleaved(root, op)))
             }
             "protected" => {
                 let run = match text(&op[1]) {
                     "leases" => media_leases::recovery,
+                    "content-recovery" => media_leftovers::recovery,
                     name => unsupported(name),
                 };
                 Ok(media_files::in_folder(&self.directory, "protected", run))
@@ -548,6 +555,8 @@ impl Probe {
             "medialast" => {
                 let run = match text(&op[1]) {
                     "truncate" => media_contents::truncated,
+                    "expired" => media_leftovers::expired,
+                    "interrupted" => media_leftovers::interrupted,
                     name => unsupported(name),
                 };
                 Ok(media_files::in_folder(&self.directory, "media-last", |root| run(root, op)))
