@@ -127,6 +127,7 @@ pub trait KeyBytes {
     fn i32_at(&self, offset: usize) -> i32;
     fn u32_at(&self, offset: usize) -> u32;
     fn i64_at(&self, offset: usize) -> i64;
+    fn native_u16_at(&self, offset: usize) -> u16;
 }
 
 fn part<const N: usize>(bytes: &[u8], offset: usize) -> [u8; N] {
@@ -144,5 +145,9 @@ impl KeyBytes for [u8] {
 
     fn i64_at(&self, offset: usize) -> i64 {
         i64::from_be_bytes(part(self, offset))
+    }
+
+    fn native_u16_at(&self, offset: usize) -> u16 {
+        u16::from_ne_bytes(part(self, offset))
     }
 }

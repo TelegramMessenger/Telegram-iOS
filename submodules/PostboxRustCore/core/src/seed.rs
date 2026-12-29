@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ids::PeerId;
+use crate::ids::{MessageIndex, PeerId};
 use crate::read_states::ReadState;
 
 pub type HoleTags = BTreeMap<i32, BTreeMap<i32, BTreeSet<u32>>>;
@@ -12,6 +12,8 @@ pub struct Seed {
     pub summary_tags: u32,
     pub chat_namespaces: BTreeSet<i32>,
     pub default_read_states: BTreeMap<i32, ReadState>,
+    pub chat_list_hole: Option<MessageIndex>,
+    pub chat_group_hole: Option<MessageIndex>,
     pub counter_namespace: i32,
     pub counter_pending_reads: BTreeMap<u32, i32>,
     pub tagged_counters: BTreeMap<i32, u32>,
@@ -28,6 +30,8 @@ impl Default for Seed {
             summary_tags: 0,
             chat_namespaces: BTreeSet::new(),
             default_read_states: BTreeMap::new(),
+            chat_list_hole: None,
+            chat_group_hole: None,
             counter_namespace: 0,
             counter_pending_reads: BTreeMap::new(),
             tagged_counters: BTreeMap::new(),

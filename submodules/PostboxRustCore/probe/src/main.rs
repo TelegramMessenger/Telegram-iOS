@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 
+mod chats;
 mod convert;
 mod counters;
 mod fixtures;
+mod folders;
 mod global;
 mod groups;
 mod holes;
@@ -10,6 +12,7 @@ mod keys;
 mod lists;
 mod messages;
 mod ops;
+mod pages;
 mod peer_checks;
 mod peers;
 mod queries;
@@ -151,6 +154,9 @@ pub struct Probe {
     events: Samples,
     own_databases: u32,
     counters: Watch,
+    folders: Watch,
+    last_chats: Option<Postbox>,
+    pages: Watch,
     lists: Watch,
     ops: ops::Watches,
     peers: Watch,
@@ -184,6 +190,9 @@ impl Probe {
             events: Samples::default(),
             own_databases: 0,
             counters: Watch::default(),
+            folders: Watch::default(),
+            last_chats: None,
+            pages: Watch::default(),
             lists: Watch::default(),
             ops: ops::Watches::default(),
             peers: Watch::default(),
@@ -291,6 +300,11 @@ impl Probe {
             "tx" => self.preferences(&op[1..]),
             "interrupt" => self.interrupt(op),
             "callbacks" => self.callbacks(),
+            "chats" => self.chats(op),
+            "chatgaps" => Ok(self.chat_gaps(op)),
+            "chatlast" => self.last_chats(op),
+            "pages" => self.pages(op),
+            "folders" => self.folders(op),
             "global" => self.global(op),
             "groups" => self.groups(op),
             "holes" => self.holes(op),

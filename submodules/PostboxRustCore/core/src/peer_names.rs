@@ -14,6 +14,7 @@ use crate::value_box::{TableSpec, ValueBox};
 pub struct NameCategories(i32);
 
 impl NameCategories {
+    pub const CHATS: Self = Self(1);
     pub const CONTACTS: Self = Self(2);
 
     fn with(self, category: Self, is_included: bool) -> Self {

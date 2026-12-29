@@ -1,6 +1,12 @@
 #![forbid(unsafe_code)]
 
+pub mod additional_chats;
 mod buffer;
+mod chat_commit;
+pub mod chat_list;
+pub mod chat_marks;
+pub mod chat_queries;
+pub mod chat_views;
 pub mod collections;
 mod counter_conversion;
 pub mod counters;

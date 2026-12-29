@@ -6,8 +6,10 @@ use crate::ids::{MessageId, PeerId};
 use crate::key::{Key, KeyBytes};
 use crate::value_box::{TableSpec, ValueBox};
 
+const CHAT_LIST_INITIALIZED: i8 = 0;
 const NEXT_MESSAGE_ID: i8 = 2;
 const NEXT_STABLE_ID: i8 = 3;
+const CHAT_GROUP_INITIALIZED: i8 = 6;
 const HISTORY_INITIALIZED: i8 = 9;
 const TAG_INITIALIZED: i8 = 12;
 const THREAD_HOLES_INITIALIZED: i8 = 13;
@@ -90,6 +92,13 @@ impl HistoryMetadata {
 
     fn read_i32(&self, key: &Key) -> Option<i32> {
         self.value_box.get(self.spec, key).and_then(number).map(i32::from_le_bytes)
+    }
+
+    pub fn mark_chat_list(&self, group: i32) -> bool {
+        self.mark_once(match group {
+            0 => Key::new().with_i8(CHAT_LIST_INITIALIZED),
+            _ => Key::new().with_i32(group).with_i8(CHAT_GROUP_INITIALIZED),
+        })
     }
 
     pub fn mark_history(&self, peer: PeerId) -> bool {

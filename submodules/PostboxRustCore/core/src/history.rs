@@ -257,6 +257,12 @@ impl HistoryTables {
         self.stored(*near.first()?)
     }
 
+    pub fn top(&self, peer: PeerId) -> Option<MessageIndex> {
+        let namespaces = self.index.namespaces(peer);
+        let chat_namespaces = namespaces.intersection(&self.seed.chat_namespaces);
+        chat_namespaces.filter_map(|namespace| self.lists.history(peer, *namespace).latest()).max()
+    }
+
     fn run(
         &self,
         index: MessageIndex,

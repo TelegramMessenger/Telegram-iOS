@@ -1,5 +1,8 @@
 use std::collections::BTreeSet;
 
+use crate::additional_chats::AdditionalChatsView;
+use crate::chat_list::GroupId;
+use crate::chat_views::{ChatPlaceView, LatestChatHoleView, ListedChatView};
 use crate::collections::{CollectionId, CollectionIdsView, CollectionInfoView, CollectionInfosView, CollectionsView};
 use crate::counters::{CounterKey, CounterStatsView};
 use crate::entry_table::{ChatStateView, NoticeView};
@@ -86,6 +89,10 @@ views! {
     ThreadHolesView: |tables, changes| (tables, changes);
     SavedChatCountView: |tables, changes| (tables, changes);
     InterfaceStateView: |tables, changes| (tables, changes);
+    LatestChatHoleView: |tables, changes| (tables, changes);
+    ChatPlaceView: |tables, changes| (tables, changes);
+    ListedChatView: |tables, changes| (tables, changes);
+    AdditionalChatsView: |_tables, changes| (changes);
     CounterStatsView: |tables, changes| (tables, changes);
     TimeAttributesView: |tables, changes| (&tables.history.time_attributes, &changes.messages.time_attributes);
     ChatStateView: |tables, changes| (tables, changes);
@@ -168,6 +175,10 @@ combined_views! {
         |tables| ThreadHolesView::new(tables, source.0, source.1, source.2);
     SavedChatCount(peer: PeerId) => SavedChatCountView |tables| SavedChatCountView::new(tables, peer);
     InterfaceState(peer: PeerId) => InterfaceStateView |tables| InterfaceStateView::new(tables, peer);
+    LatestChatHole(group: GroupId) => LatestChatHoleView |tables| LatestChatHoleView::new(tables, group);
+    ChatPlace(peer: PeerId) => ChatPlaceView |tables| ChatPlaceView::new(tables, peer);
+    ListedChat(peer: PeerId) => ListedChatView |tables| ListedChatView::new(tables, peer);
+    AdditionalChats => AdditionalChatsView |tables| AdditionalChatsView::new(&tables.additional_chats);
     CounterStats(keys: BTreeSet<CounterKey>) => CounterStatsView |tables| CounterStatsView::new(tables, keys);
     PendingActions(kind: u32) => PendingActionsView |tables| PendingActionsView::new(&tables.history.pending_actions, kind);
     PendingActionsSummary(key: SummaryKey) => PendingActionsSummaryView

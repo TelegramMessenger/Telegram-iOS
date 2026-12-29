@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use crate::additional_chats::AdditionalChatTable;
+use crate::chat_list::{ChatChanges, ChatListTables};
 use crate::collections::{CollectionChanges, CollectionId, CollectionTables, Item};
 use crate::entry_table::EntryTable;
 use crate::history::{HistoryTables, MessageChanges};
@@ -56,12 +58,15 @@ pub struct Tables {
     pub history: HistoryTables,
     pub threads: ThreadTables,
     pub interface_states: InterfaceStateTables,
+    pub chat_list: ChatListTables,
+    pub additional_chats: AdditionalChatTable,
 }
 
 impl Tables {
     fn new(value_box: &Rc<ValueBox>, host: Rc<dyn Host>, seed: Seed) -> Self {
         let seed = Rc::new(seed);
         let store = || value_box.clone();
+        let history = HistoryTables::new(value_box, host.clone(), seed.clone());
         Self {
             metadata: MetadataTable::new(store(), 0),
             collections: CollectionTables::new(store(), host.clone(), 21, 22, 36),
@@ -92,14 +97,16 @@ impl Tables {
             chat_states: EntryTable::new(store(), TableSpec::int64(13)),
             notices: PreferencesTable::new(store(), TableSpec::compact(43)),
             keychain: EntryTable::new(store(), TableSpec::binary(1)),
-            history: HistoryTables::new(value_box, host.clone(), seed.clone()),
             threads: ThreadTables::new(
                 store(),
                 host,
-                seed,
+                seed.clone(),
                 ThreadTableIds { indices: 72, items: 73, summaries: 75, pinned: 76, list_states: 77 },
             ),
             interface_states: InterfaceStateTables::new(store(), 67, 68),
+            chat_list: ChatListTables::new(store(), history.metadata.clone(), seed, 8, 9),
+            additional_chats: AdditionalChatTable::new(store(), 55),
+            history,
         }
     }
 
@@ -135,6 +142,7 @@ pub struct Changes {
     pub messages: MessageChanges,
     pub threads: ThreadChanges,
     pub interface_states: BTreeSet<PeerId>,
+    pub chats: ChatChanges,
 }
 
 impl Changes {
@@ -152,6 +160,7 @@ impl Changes {
             && self.messages.is_empty()
             && self.threads.is_empty()
             && self.interface_states.is_empty()
+            && self.chats.is_empty()
     }
 }
 
@@ -250,6 +259,7 @@ impl Postbox {
         };
         let result = body(&mut transaction);
         let Transaction { mut changes, after_commit, .. } = transaction;
+        self.tables.commit_chat_list(&mut changes);
         self.tables.history.counters.commit(&mut changes.messages.counters);
         self.tables.threads.commit(&self.tables.history.lists, &mut changes.threads);
         self.tables.peers.update_timeouts(&mut changes.peers);
