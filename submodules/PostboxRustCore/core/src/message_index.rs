@@ -203,4 +203,19 @@ impl MessageIndexTable {
     pub fn clear_memory_cache(&self) {
         self.namespaces.borrow_mut().clear();
     }
+
+    pub fn below(&self, id: MessageId) -> Option<MessageIndex> {
+        if id.id <= 0 {
+            return None;
+        }
+        self.indices(id.peer, id.namespace, &key(id), &namespace_key(id.peer, id.namespace), 1).pop()
+    }
+
+    pub fn above(&self, id: MessageId) -> Option<MessageIndex> {
+        if id.id == i32::MAX {
+            return None;
+        }
+        let end = namespace_key(id.peer, id.namespace).successor();
+        self.indices(id.peer, id.namespace, &key(id), &end, 1).pop().filter(|index| index.id.id > id.id)
+    }
 }

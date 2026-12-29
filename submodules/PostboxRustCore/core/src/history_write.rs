@@ -7,12 +7,35 @@ use crate::media::MediaRow;
 use crate::message::{flags, message_record, single_tags, NewMessage, StoreMessage, StoredMessage};
 use crate::message_index::IndexOperation;
 use crate::message_lists::MessageList;
+use crate::message_tags::{GlobalTagEntry, GlobalTagOperation, LocalTagOperation};
 
 type Groups = BTreeMap<MessageId, u32>;
 
 enum MediaPlace {
     Embedded,
     Shared,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Membership<'a> {
+    index: MessageIndex,
+    tags: u32,
+    thread: Option<i64>,
+    custom_tags: &'a [Vec<u8>],
+}
+
+impl<'a> From<&'a StoredMessage> for Membership<'a> {
+    fn from(message: &'a StoredMessage) -> Self {
+        let StoredMessage { index, tags, thread, custom_tags, .. } = message;
+        Self { index: *index, tags: *tags, thread: *thread, custom_tags }
+    }
+}
+
+impl<'a> From<&'a NewMessage> for Membership<'a> {
+    fn from(message: &'a NewMessage) -> Self {
+        let NewMessage { index, data, custom_tags, .. } = message;
+        Self { index: *index, tags: data.tags, thread: data.thread, custom_tags }
+    }
 }
 
 pub(crate) fn by_peer<T>(items: impl IntoIterator<Item = T>, peer: impl Fn(&T) -> PeerId) -> BTreeMap<PeerId, Vec<T>> {
@@ -50,12 +73,20 @@ impl HistoryTables {
         self.value_box.set(self.spec, &self.key(message.index), &message_record::encode(message));
     }
 
-    fn lists_with(&self, index: MessageIndex, tags: u32, thread: Option<i64>) -> Vec<MessageList> {
+    fn lists_with(&self, membership: &Membership) -> Vec<MessageList> {
+        let Membership { index, tags, thread, custom_tags } = *membership;
         let MessageId { peer, namespace, .. } = index.id;
         let mut lists: Vec<_> = single_tags(tags).map(|tag| self.lists.tag(peer, namespace, tag)).collect();
         if let Some(thread) = thread {
             lists.push(self.lists.thread(peer, namespace, thread));
             lists.extend(single_tags(tags).map(|tag| self.lists.thread_tag(peer, namespace, thread, tag)));
+        }
+        for custom_tag in custom_tags {
+            for thread in std::iter::once(None).chain(thread.map(Some)) {
+                let list = |tag| self.custom_list(peer, namespace, thread, custom_tag, tag);
+                lists.push(list(None));
+                lists.extend(single_tags(tags).map(|tag| list(Some(tag))));
+            }
         }
         lists
     }
@@ -267,6 +298,7 @@ impl HistoryTables {
             group_stable_id: group,
             embedded_media,
             referenced_media,
+            custom_tags: message.custom_tags,
             ..message.data.into_record()
         };
         self.store(&stored);
@@ -288,9 +320,13 @@ impl HistoryTables {
         if flags::is_failed(message.flags) {
             self.failed.add(id);
         }
-        for list in self.lists_with(message.index, message.tags, message.thread) {
-            list.add(message.index);
+        self.lists_with(&Membership::from(&message)).iter().for_each(|list| list.add(message.index));
+        for tag in single_tags(message.global_tags) {
+            if self.global_tags.add_message(tag, message.index) {
+                changes.global_tags.push(GlobalTagOperation::InsertMessage(tag, message.clone().into()));
+            }
         }
+        self.local_tags.set(id, message.local_tags, 0, &mut changes.local_tags);
         message
     }
 
@@ -319,7 +355,9 @@ impl HistoryTables {
         if !kept_actions.contains(&id) {
             self.pending_actions.remove_message(id, &mut changes.pending_actions);
         }
-        self.lists_with(index, message.tags, message.thread).iter().for_each(|list| list.remove(index));
+        self.lists_with(&Membership::from(&message)).iter().for_each(|list| list.remove(index));
+        single_tags(message.global_tags).for_each(|tag| self.global_tags.remove(tag, index));
+        self.local_tags.set(id, 0, message.local_tags, &mut changes.local_tags);
         for media in &message.referenced_media {
             self.release_media(*media);
         }
@@ -331,11 +369,23 @@ impl HistoryTables {
     }
 
     fn update_lists(&self, previous: &StoredMessage, message: &NewMessage) {
-        let (old, new) = ((previous.index, previous.tags, previous.thread), &message.data);
-        if old != (message.index, new.tags, new.thread) {
-            self.lists_with(old.0, old.1, old.2).iter().for_each(|list| list.remove(old.0));
-            let lists = self.lists_with(message.index, new.tags, new.thread);
-            lists.iter().for_each(|list| list.add(message.index));
+        let (old, new) = (Membership::from(previous), Membership::from(message));
+        if old != new {
+            self.lists_with(&old).iter().for_each(|list| list.remove(old.index));
+            self.lists_with(&new).iter().for_each(|list| list.add(new.index));
+        }
+    }
+
+    fn update_local_tags(&self, previous: &StoredMessage, id: MessageId, tags: u32, changes: &mut MessageChanges) {
+        let (old_id, old_tags) = (previous.index.id, previous.local_tags);
+        let operations = &mut changes.local_tags;
+        if old_id != id && (old_tags | tags) != 0 {
+            self.local_tags.set(old_id, 0, old_tags, operations);
+            self.local_tags.set(id, tags, 0, operations);
+        } else if old_tags != tags {
+            self.local_tags.set(id, tags, old_tags, operations);
+        } else {
+            operations.extend(single_tags(tags).map(|tag| LocalTagOperation::Update(tag, id)));
         }
     }
 
@@ -389,7 +439,7 @@ impl HistoryTables {
         self.value_box.remove(self.spec, &self.key(index), true);
         self.update_lists(&previous, &message);
         self.update_state_lists(&previous, &message, changes);
-        let NewMessage { index: new_index, mut data, media, .. } = message;
+        let NewMessage { index: new_index, mut data, custom_tags, media, .. } = message;
         let merge = AttributeMerge {
             previous_attributes: &previous.attributes,
             previous_text: &previous.text,
@@ -399,11 +449,19 @@ impl HistoryTables {
         if keeps_local_tags {
             data.local_tags = previous.local_tags;
         }
+        self.update_local_tags(&previous, new_index.id, data.local_tags, changes);
+        if previous.global_tags != 0 {
+            single_tags(previous.global_tags).for_each(|tag| self.global_tags.remove(tag, index));
+            changes.global_tags.push(GlobalTagOperation::Remove(vec![(previous.global_tags, index)]));
+        }
+        let global_tags: Vec<_> =
+            single_tags(data.global_tags).filter(|tag| self.global_tags.add_message(*tag, new_index)).collect();
         let mut stored = StoredMessage {
             index: new_index,
             stable_id: previous.stable_id,
             stable_version: previous.stable_version.wrapping_add(1),
             group_stable_id: previous.group_stable_id,
+            custom_tags,
             ..data.into_record()
         };
         let mut refreshed = Vec::new();
@@ -428,6 +486,8 @@ impl HistoryTables {
         for (id, media) in refreshed {
             self.update_media(id, Some(&media), changes);
         }
+        let inserted = global_tags.into_iter().map(|tag| GlobalTagOperation::InsertMessage(tag, stored.clone().into()));
+        changes.global_tags.extend(inserted);
         Some((stored, RemovedMessage { index, tags: previous.tags, thread: previous.thread }))
     }
 
@@ -435,8 +495,18 @@ impl HistoryTables {
         let Some(previous) = self.get(index) else { return };
         let media = self.message_media(&previous);
         let moved = MessageIndex { id: index.id, timestamp };
-        let message = NewMessage { index: moved, stable_id: None, data: previous.into(), media };
+        let (tags, custom_tags) = (previous.global_tags, previous.custom_tags.clone());
+        let message = NewMessage { index: moved, stable_id: None, data: previous.into(), custom_tags, media };
+        let start = changes.global_tags.len();
         self.update(index, message, false, changes);
+        let kept = changes.global_tags[start..].iter().fold(0, |tags, operation| match operation {
+            GlobalTagOperation::InsertMessage(tag, _) => tags | tag,
+            _ => tags,
+        });
+        if tags != 0 && kept == tags {
+            changes.global_tags.truncate(start);
+            changes.global_tags.push(GlobalTagOperation::UpdateTimestamp(tags, index, timestamp));
+        }
     }
 
     fn removal_runs(&self, mut indices: Vec<MessageIndex>) -> Vec<Vec<MessageIndex>> {
@@ -469,12 +539,18 @@ impl HistoryTables {
         changes: &mut MessageChanges,
     ) {
         for run in self.removal_runs(removed) {
-            let mut rows = Vec::new();
+            let (mut rows, mut global_tags) = (Vec::new(), Vec::new());
             for index in &run {
                 let message = self.remove(*index, kept_actions, changes).unwrap_or_default();
                 rows.push(RemovedMessage { index: *index, tags: message.tags, thread: message.thread });
+                if message.global_tags != 0 {
+                    global_tags.push((message.global_tags, *index));
+                }
             }
             changes.add_operation(peer, MessageOperation::Remove(rows));
+            if !global_tags.is_empty() {
+                changes.global_tags.push(GlobalTagOperation::Remove(global_tags));
+            }
             let mut groups = Groups::new();
             self.join_groups(run[0], &mut groups);
             changes.add_groups(peer, groups);
@@ -527,6 +603,7 @@ impl HistoryTables {
             let mut operations = Vec::new();
             for message in &messages {
                 ids.extend(message.data.unique_id.map(|unique_id| (unique_id, message.index.id)));
+                self.global_tags.prepare(message.data.global_tags);
             }
             messages.into_iter().for_each(|message| self.index.add(message, &mut operations));
             self.apply(peer, operations, changes);
@@ -581,6 +658,14 @@ impl HistoryTables {
         }
         self.removed_media(&operations, each_media);
         self.apply(peer, operations, changes);
+    }
+
+    pub fn delete_with_global_tags(&self, each_media: &mut dyn FnMut(&Object), changes: &mut MessageChanges) {
+        let messages = self.global_tags.all().into_iter().filter_map(|entry| match entry {
+            GlobalTagEntry::Message(index) => Some(index.id),
+            GlobalTagEntry::Hole(_) => None,
+        });
+        self.delete(&messages.collect::<Vec<_>>(), each_media, changes);
     }
 
     pub fn set_grouping_key(&self, ids: &[MessageId], key: i64, changes: &mut MessageChanges) {

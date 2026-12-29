@@ -6,13 +6,14 @@ use crate::deleted_messages::DeletedMessages;
 use crate::history_metadata::HistoryMetadata;
 use crate::holes::{HoleChanges, HoleTableIds, HoleTables};
 use crate::host::{Host, Object};
-use crate::ids::{MediaId, MessageId, MessageIndex, PeerId};
+use crate::ids::{IdRange, MediaId, MessageId, MessageIndex, PeerId};
 use crate::key::Key;
 use crate::media::{MediaRow, MediaTable};
 use crate::message::{flags, message_record, NewMessage, StoreMessage, StoredMessage};
 use crate::message_ids::{FailedTable, UniqueIdTable, UnsentOperation, UnsentTable};
 use crate::message_index::MessageIndexTable;
-use crate::message_lists::{CustomTagIds, MessageListIds, MessageLists, Start};
+use crate::message_lists::{CustomTagIds, MessageList, MessageListIds, MessageLists, Start};
+use crate::message_tags::{GlobalTagOperation, GlobalTagTable, LocalTagOperation, LocalTagTable};
 use crate::pending_actions::{PendingActionChanges, PendingActionTables};
 use crate::seed::Seed;
 use crate::text_index::TextIndex;
@@ -44,6 +45,8 @@ pub struct MessageChanges {
     pub unsent: Vec<UnsentOperation>,
     pub pending_actions: PendingActionChanges,
     pub holes: HoleChanges,
+    pub global_tags: Vec<GlobalTagOperation>,
+    pub local_tags: Vec<LocalTagOperation>,
 }
 
 impl MessageChanges {
@@ -53,6 +56,8 @@ impl MessageChanges {
             && self.unsent.is_empty()
             && self.pending_actions.is_empty()
             && self.holes.is_empty()
+            && self.global_tags.is_empty()
+            && self.local_tags.is_empty()
     }
 
     pub fn add_operation(&mut self, peer: PeerId, operation: MessageOperation) {
@@ -79,6 +84,8 @@ pub struct HistoryTables {
     pub unique_ids: UniqueIdTable,
     pub unsent: UnsentTable,
     pub failed: FailedTable,
+    pub global_tags: GlobalTagTable,
+    pub local_tags: LocalTagTable,
     pub text_index: TextIndex,
     pub pending_actions: PendingActionTables,
     pub(crate) deleted: RefCell<DeletedMessages>,
@@ -105,7 +112,14 @@ impl HistoryTables {
         let metadata = Rc::new(HistoryMetadata::new(store(), 10));
         let custom_tags = CustomTagIds::new(store(), 81);
         let hole_ids = HoleTableIds { main: 56, threads: 63, custom_tags: 82, custom_tags_with_tags: 84 };
-        let list_ids = MessageListIds { history: 7, tags: 12, threads: 62, thread_tags: 71 };
+        let list_ids = MessageListIds {
+            history: 7,
+            tags: 12,
+            threads: 62,
+            thread_tags: 71,
+            custom_tags: 83,
+            custom_tags_with_tags: 85,
+        };
         Self {
             value_box: store(),
             host,
@@ -119,6 +133,8 @@ impl HistoryTables {
             unique_ids: UniqueIdTable::new(store(), 32),
             unsent: UnsentTable::new(store(), 11),
             failed: FailedTable::new(store(), 49),
+            global_tags: GlobalTagTable::new(store(), 39),
+            local_tags: LocalTagTable::new(store(), 52),
             text_index: TextIndex::new(store(), 41),
             pending_actions: PendingActionTables::new(store(), 45, 46),
             deleted: RefCell::default(),
@@ -128,6 +144,7 @@ impl HistoryTables {
     pub fn clear_memory_cache(&self) {
         self.metadata.clear_memory_cache();
         self.index.clear_memory_cache();
+        self.global_tags.clear_memory_cache();
         self.pending_actions.clear_memory_cache();
     }
 
@@ -195,7 +212,8 @@ impl HistoryTables {
             Some(id) => MessageId { peer, namespace, id },
             None => self.metadata.next_message_id(peer, namespace),
         };
-        NewMessage { index: MessageIndex { id, timestamp }, stable_id, data, media }
+        let custom_tags = self.host.custom_tags(&data.attributes);
+        NewMessage { index: MessageIndex { id, timestamp }, stable_id, data, custom_tags, media }
     }
 
     pub fn was_deleted_recently(&self, id: MessageId) -> bool {
@@ -283,5 +301,37 @@ impl HistoryTables {
 
     pub fn failed_ids(&self) -> BTreeSet<MessageId> {
         self.failed.all().into_iter().collect()
+    }
+
+    pub fn list(&self, peer: PeerId, namespace: i32, thread: Option<i64>, tag: Option<u32>) -> MessageList {
+        match (thread, tag) {
+            (None, None) => self.lists.history(peer, namespace),
+            (None, Some(tag)) => self.lists.tag(peer, namespace, tag),
+            (Some(thread), None) => self.lists.thread(peer, namespace, thread),
+            (Some(thread), Some(tag)) => self.lists.thread_tag(peer, namespace, thread, tag),
+        }
+    }
+
+    pub fn custom_list(
+        &self,
+        peer: PeerId,
+        namespace: i32,
+        thread: Option<i64>,
+        custom_tag: &[u8],
+        tag: Option<u32>,
+    ) -> MessageList {
+        self.lists.custom_tag(peer, namespace, thread, self.holes.custom_tag_id(custom_tag), tag)
+    }
+
+    pub fn list_in_id_range(
+        &self,
+        list: &MessageList,
+        ids: &IdRange,
+        from_upper: bool,
+        limit: usize,
+    ) -> Vec<MessageIndex> {
+        let id = |id: i32| MessageId { peer: list.peer(), namespace: list.namespace(), id };
+        let (after, before) = (self.index.below(id(*ids.start())), self.index.above(id(*ids.end())));
+        list.in_id_range(ids, after, before, from_upper, limit)
     }
 }

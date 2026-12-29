@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::history::MessageOperation;
 use crate::ids::{MessageId, PeerId};
+use crate::message_tags::LocalTagOperation;
 use crate::postbox::{Changes, Tables};
 use crate::rendered_message::Message;
 
@@ -137,5 +138,41 @@ impl MessageGroupView {
             self.messages = tables.message_group(self.id).unwrap_or_default();
         }
         is_affected
+    }
+}
+
+pub struct LocalTagView {
+    tag: u32,
+    messages: BTreeMap<MessageId, Message>,
+}
+
+impl LocalTagView {
+    pub fn new(tables: &Tables, tag: u32) -> Self {
+        let ids = tables.history.local_tags.get(tag).into_iter();
+        Self { tag, messages: ids.filter_map(|id| Some((id, tables.message(id)?))).collect() }
+    }
+
+    pub fn messages(&self) -> &BTreeMap<MessageId, Message> {
+        &self.messages
+    }
+
+    pub fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
+        let mut is_updated = false;
+        for operation in &changes.messages.local_tags {
+            let is_message_updated = match operation {
+                LocalTagOperation::Insert(tag, id) if *tag == self.tag => tables.message(*id).is_some_and(|message| {
+                    self.messages.insert(*id, message);
+                    true
+                }),
+                LocalTagOperation::Remove(tag, id) if *tag == self.tag => self.messages.remove(id).is_some(),
+                LocalTagOperation::Update(tag, id) if *tag == self.tag => {
+                    let shown = self.messages.get_mut(id).zip(tables.message(*id));
+                    shown.map(|(shown, message)| *shown = message).is_some()
+                }
+                _ => false,
+            };
+            is_updated |= is_message_updated;
+        }
+        is_updated
     }
 }

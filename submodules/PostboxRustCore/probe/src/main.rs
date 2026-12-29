@@ -14,12 +14,13 @@ mod references;
 mod states;
 mod storage;
 mod stories;
+mod tags;
 
 use std::cell::RefCell;
 use std::io::{self, BufRead, Write};
 use std::rc::Rc;
 
-use postbox_core::host::{AttributeInfo, CachedPeerData, Host, MediaInfo, Peer, Transliteration};
+use postbox_core::host::{AttributeInfo, CachedPeerData, Host, MediaInfo, Object, Peer, Transliteration};
 use postbox_core::key::Key;
 use postbox_core::postbox::{Error, Postbox, Tables, ViewId};
 use postbox_core::preferences::{PreferencesSelection, PreferencesView};
@@ -67,6 +68,10 @@ impl Host for Fixtures {
 
     fn attribute(&self, attribute: &[u8]) -> AttributeInfo {
         groups::attribute(attribute)
+    }
+
+    fn custom_tags(&self, attributes: &[Object]) -> Vec<Vec<u8>> {
+        attributes.iter().filter_map(|attribute| tags::custom_tag(attribute)).collect()
     }
 
     fn media(&self, media: &[u8]) -> MediaInfo {
@@ -260,6 +265,8 @@ impl Probe {
             "references" => self.references(op),
             "states" => self.states(op),
             "stories" => self.stories(op),
+            "tags" => self.tags(op),
+            "tagextra" => self.tag_pages(op),
             "storage" => Ok(storage::run(&self.directory, op)),
             "durability" => Ok(keys::durability(&self.directory, op)),
             "recovery" => Ok(keys::recovery(&self.directory, op)),

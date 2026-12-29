@@ -120,5 +120,6 @@ pub struct NewMessage {
     pub index: MessageIndex,
     pub stable_id: Option<u32>,
     pub data: MessageData,
+    pub custom_tags: Vec<Vec<u8>>,
     pub media: Vec<Object>,
 }

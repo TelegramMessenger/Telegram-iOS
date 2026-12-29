@@ -125,5 +125,9 @@ pub trait Host {
         first == second
     }
 
+    fn custom_tags(&self, _attributes: &[Object]) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
+
     fn merge_attributes(&self, _attributes: &mut Vec<Object>, _merge: &AttributeMerge) {}
 }

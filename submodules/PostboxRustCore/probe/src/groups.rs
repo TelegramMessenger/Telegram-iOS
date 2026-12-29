@@ -29,7 +29,11 @@ fn index_fields(index: MessageIndex) -> Value {
 }
 
 pub fn attribute(object: &[u8]) -> AttributeInfo {
-    let target = id(&value(object));
+    let fields = value(object);
+    if fields.is_string() {
+        return AttributeInfo::default();
+    }
+    let target = id(&fields);
     AttributeInfo { peers: vec![target.peer], messages: vec![target], ..AttributeInfo::default() }
 }
 

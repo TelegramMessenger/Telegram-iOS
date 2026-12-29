@@ -4,7 +4,8 @@ use crate::holes::{HolePlace, HoleSpace, ALL_IDS};
 use crate::host::Object;
 use crate::id_ranges::IdRanges;
 use crate::ids::{IdRange, MediaId, MessageId, MessageIndex, PeerId};
-use crate::message::{StoreMessage, StoredMessage};
+use crate::message::{single_tags, StoreMessage, StoredMessage};
+use crate::message_tags::{GlobalTagEntry, GlobalTagOperation};
 use crate::postbox::Transaction;
 
 impl Transaction<'_> {
@@ -161,5 +162,33 @@ impl Transaction<'_> {
         let mut found = holes.containing(id.peer, id.namespace, None, id.id.saturating_sub(1));
         found.retain(|_, range| range.contains(&id.id));
         found
+    }
+
+    pub fn replace_global_tag_hole(
+        &mut self,
+        tags: u32,
+        index: MessageIndex,
+        updated: Option<MessageIndex>,
+        messages: Vec<StoreMessage>,
+    ) {
+        let table = &self.tables.history.global_tags;
+        table.prepare(tags);
+        let is_hole = |tag| matches!(table.get(tag, index), Some(GlobalTagEntry::Hole(_)));
+        if single_tags(tags).all(is_hole) {
+            let operations = &mut self.changes.messages.global_tags;
+            for tag in single_tags(tags) {
+                table.remove(tag, index);
+                operations.push(GlobalTagOperation::Remove(vec![(tag, index)]));
+                if let Some(updated) = updated {
+                    table.add_hole(tag, updated);
+                    operations.push(GlobalTagOperation::InsertHole(tag, updated));
+                }
+            }
+        }
+        self.add_messages(messages);
+    }
+
+    pub fn delete_messages_with_global_tags(&mut self) {
+        self.tables.history.delete_with_global_tags(&mut |_| {}, &mut self.changes.messages);
     }
 }

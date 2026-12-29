@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::ids::{MessageId, MessageIndex, PeerId};
+use crate::ids::{IdRange, MessageId, MessageIndex, PeerId};
 use crate::key::{Key, KeyBytes};
 use crate::value_box::{TableSpec, ValueBox};
 
@@ -95,6 +95,31 @@ impl MessageList {
         self.indices(&from, &self.prefix.successor(), limit)
     }
 
+    pub fn in_id_range(
+        &self,
+        ids: &IdRange,
+        after: Option<MessageIndex>,
+        before: Option<MessageIndex>,
+        from_upper: bool,
+        limit: usize,
+    ) -> Vec<MessageIndex> {
+        let mut low = after.map_or_else(|| self.prefix.clone(), |index| self.key(index));
+        let mut high = before.map_or_else(|| self.prefix.successor(), |index| self.key(index));
+        if low >= high {
+            (low, high) = (self.prefix.clone(), self.prefix.successor());
+        }
+        let (start, end) = if from_upper { (high, low) } else { (low, high) };
+        let mut indices = Vec::new();
+        self.value_box.range_keys(self.spec, &start, &end, 0, |key| {
+            let index = read_index(self.peer, key);
+            if ids.contains(&index.id.id) {
+                indices.push(index);
+            }
+            limit == 0 || indices.len() < limit
+        });
+        indices
+    }
+
     pub fn latest(&self) -> Option<MessageIndex> {
         self.earlier(Start::EDGE, None, 1).pop()
     }
@@ -106,6 +131,8 @@ pub struct MessageListIds {
     pub tags: i32,
     pub threads: i32,
     pub thread_tags: i32,
+    pub custom_tags: i32,
+    pub custom_tags_with_tags: i32,
 }
 
 pub struct MessageLists {
@@ -114,6 +141,8 @@ pub struct MessageLists {
     tags: TableSpec,
     threads: TableSpec,
     thread_tags: TableSpec,
+    custom_tags: TableSpec,
+    custom_tags_with_tags: TableSpec,
 }
 
 impl MessageLists {
@@ -124,6 +153,8 @@ impl MessageLists {
             tags: TableSpec::compact(ids.tags),
             threads: TableSpec::compact(ids.threads),
             thread_tags: TableSpec::compact(ids.thread_tags),
+            custom_tags: TableSpec::compact(ids.custom_tags),
+            custom_tags_with_tags: TableSpec::compact(ids.custom_tags_with_tags),
         }
     }
 
@@ -145,6 +176,21 @@ impl MessageLists {
 
     pub fn thread_tag(&self, peer: PeerId, namespace: i32, thread: i64, tag: u32) -> MessageList {
         self.list(self.thread_tags, Key::from_i64(peer.to_i64()).with_i64(thread).with_u32(tag), peer, namespace)
+    }
+
+    pub fn custom_tag(
+        &self,
+        peer: PeerId,
+        namespace: i32,
+        thread: Option<i64>,
+        custom_tag: i32,
+        tag: Option<u32>,
+    ) -> MessageList {
+        let space = Key::from_i64(peer.to_i64()).with_i64(thread.unwrap_or(0)).with_i32(custom_tag);
+        match tag {
+            Some(tag) => self.list(self.custom_tags_with_tags, space.with_u32(tag), peer, namespace),
+            None => self.list(self.custom_tags, space, peer, namespace),
+        }
     }
 
     pub fn thread_ids(&self, peer: PeerId, namespace: i32) -> Vec<i64> {
