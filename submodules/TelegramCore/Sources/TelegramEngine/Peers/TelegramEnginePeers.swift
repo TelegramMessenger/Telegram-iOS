@@ -400,6 +400,14 @@ public extension TelegramEngine {
             return _internal_communityParticipantJoinedChats(account: self.account, communityId: communityId, participantId: participantId)
         }
 
+        public func channelStatsContext(peerId: EnginePeer.Id) -> ChannelStatsContext {
+            return ChannelStatsContext(postbox: self.account.postbox, network: self.account.network, peerId: peerId)
+        }
+
+        public func groupStatsContext(peerId: EnginePeer.Id) -> GroupStatsContext {
+            return GroupStatsContext(postbox: self.account.postbox, network: self.account.network, accountPeerId: self.account.peerId, peerId: peerId)
+        }
+
         public func peerView(id: EnginePeer.Id, updateData: Bool = false) -> Signal<EngineRawPeerView, NoError> {
             return self.account.viewTracker.peerView(id, updateData: updateData)
         }

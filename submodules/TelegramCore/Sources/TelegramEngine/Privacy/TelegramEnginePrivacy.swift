@@ -73,17 +73,25 @@ public extension TelegramEngine {
             return _internal_updateCloseFriends(account: self.account, peerIds: peerIds)
         }
         
+        public func newSessionReviews() -> Signal<[NewSessionReview], NoError> {
+            return TelegramCore.newSessionReviews(postbox: self.account.postbox)
+        }
+
+        public func removeNewSessionReviews(ids: [Int64]) -> Signal<Never, NoError> {
+            return TelegramCore.removeNewSessionReviews(postbox: self.account.postbox, ids: ids)
+        }
+
         public func cleanupSessionReviews() -> Signal<Never, NoError> {
             return _internal_cleanupSessionReviews(account: self.account)
         }
         
         public func confirmNewSessionReview(id: Int64) -> Signal<Never, NoError> {
-            let _ = removeNewSessionReviews(postbox: self.account.postbox, ids: [id]).start()
+            let _ = self.removeNewSessionReviews(ids: [id]).start()
             return _internal_confirmNewSessionReview(account: self.account, id: id)
         }
         
         public func terminateAnotherSession(id: Int64) -> Signal<Never, TerminateSessionError> {
-            let _ = removeNewSessionReviews(postbox: self.account.postbox, ids: [id]).start()
+            let _ = self.removeNewSessionReviews(ids: [id]).start()
             
             return terminateAccountSession(account: self.account, hash: id)
             |> ignoreValues
