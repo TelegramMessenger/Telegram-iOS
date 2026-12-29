@@ -2,6 +2,7 @@
 
 mod buffer;
 pub mod byte_ranges;
+pub mod cached_media;
 pub mod collections;
 pub mod host;
 pub mod item_cache;

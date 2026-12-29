@@ -10,7 +10,7 @@ use crate::media_access::{AccessTicket, MediaAccess};
 use crate::media_cipher::{with_suffix, MediaEncryption, ReadFailure};
 use crate::media_cleanup::{MediaFolders, CONFIGURED_MARKER, PURGE_JOURNAL};
 use crate::media_content::replace_file;
-use crate::media_file::FilePaths;
+use crate::media_file::{mark_used, FilePaths};
 use crate::media_file_map::FileMap;
 use crate::purge_journal::PurgeJournal;
 
@@ -143,8 +143,16 @@ impl MediaFolder {
         self.path.join(kind.folder()).join(format!("{id}:{variant}"))
     }
 
+    pub(crate) fn cached_files(&self, id: &str, variant: &str, kind: CacheKind) -> (PathBuf, PathBuf) {
+        (self.cached(&format!("{id}{PARTIAL}"), variant, kind), self.cached(id, variant, kind))
+    }
+
     pub fn ticket(&self, id: &str) -> Option<AccessTicket> {
         self.access.ticket(id)
+    }
+
+    pub(crate) fn is_valid(&self, ticket: &AccessTicket) -> bool {
+        self.access.is_valid(ticket)
     }
 
     pub fn is_suspended(&self, id: &str) -> bool {
@@ -247,24 +255,33 @@ impl MediaFolder {
         content: CachedContent,
     ) -> io::Result<PathBuf> {
         let path = self.cached(ticket.id(), variant, kind);
-        self.write(ticket, &[&path], || match (content, self.encryption.write_cipher()) {
-            (CachedContent::Bytes(bytes), _) => self.encryption.write(bytes, &path),
+        self.write(ticket, &[&path], || self.write_cached(&path, content))?;
+        Ok(path)
+    }
+
+    pub(crate) fn write_cached(&self, path: &Path, content: CachedContent) -> io::Result<()> {
+        match (content, self.encryption.write_cipher()) {
+            (CachedContent::Bytes(bytes), _) => self.encryption.write(bytes, path),
             (CachedContent::File(source), Some(cipher)) => {
-                cipher.write(&mut File::open(source)?, &path)?;
+                cipher.write(&mut File::open(source)?, path)?;
                 fs::remove_file(source)
             }
             (CachedContent::File(source), None) => {
-                let _ = fs::remove_file(&path);
-                move_file(source, &path)
+                let _ = fs::remove_file(path);
+                move_file(source, path)
             }
-        })?;
-        Ok(path)
+        }
     }
 
     pub fn link(&self, ticket: &AccessTicket, extension: &str) -> io::Result<PathBuf> {
         let complete = self.files(ticket.id()).complete;
-        let path = with_suffix(&complete, &format!(".{extension}"));
-        self.write(ticket, &[&path], || match fs::hard_link(&complete, &path) {
+        mark_used(&complete);
+        self.link_file(ticket, &complete, extension)
+    }
+
+    pub(crate) fn link_file(&self, ticket: &AccessTicket, complete: &Path, extension: &str) -> io::Result<PathBuf> {
+        let path = with_suffix(complete, &format!(".{extension}"));
+        self.write(ticket, &[&path], || match fs::hard_link(complete, &path) {
             Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
             _ => Ok(()),
         })?;
@@ -278,6 +295,7 @@ impl MediaFolder {
         }
         match self.encryption.open(&files.complete) {
             Ok(reader) => {
+                mark_used(&files.complete);
                 let clamp = |position: i64| (position.max(0) as u64).min(reader.size());
                 let (start, end) = (clamp(range.start), clamp(range.end));
                 (start < end).then(|| reader.read(start, end - start)).flatten()

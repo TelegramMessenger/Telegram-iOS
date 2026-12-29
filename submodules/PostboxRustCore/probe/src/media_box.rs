@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use postbox_core::cached_media::{CachedEvent, CachedPart, MakeId};
 use postbox_core::media_access::AccessTicket;
 use postbox_core::media_box::MediaBox;
 use postbox_core::media_cipher::{MediaEncryption, MediaKey};
@@ -17,6 +18,7 @@ use postbox_core::purge_journal::PurgeJournal;
 use postbox_core::storage_box::MediaReference;
 use serde_json::{json, Value};
 
+use crate::cached::{self, query};
 use crate::content::{new_folder, put, read};
 use crate::files::set_time;
 use crate::media::{encode, pairs};
@@ -29,7 +31,7 @@ pub struct MediaProbe {
     pub media: MediaBox,
 }
 
-fn kind(is_short_lived: &Value) -> CacheKind {
+pub fn kind(is_short_lived: &Value) -> CacheKind {
     if *is_short_lived == true {
         CacheKind::ShortLived
     } else {
@@ -358,8 +360,13 @@ impl MediaProbe {
     }
 
     pub fn fetch(&mut self, actions: &[Value]) -> Vec<Value> {
-        let mut session =
-            Session { probe: self, channels: BTreeMap::new(), streams: Vec::new(), logs: BTreeMap::new() };
+        let mut session = Session {
+            probe: self,
+            channels: BTreeMap::new(),
+            streams: Vec::new(),
+            makes: Vec::new(),
+            logs: BTreeMap::new(),
+        };
         let mut reads = Vec::new();
         for action in actions {
             session.act(list(action), &mut reads);
@@ -367,7 +374,9 @@ impl MediaProbe {
         let requests: Vec<_> = session.channels.into_keys().collect();
         for request in requests {
             self.media.file(FETCHED).expect("file").cancel(request);
+            self.media.cancel_cached(request);
         }
+        self.media.take_cached_events();
         self.media.take_events().expect("events");
         reads
     }
@@ -379,6 +388,7 @@ struct Session<'a> {
     probe: &'a mut MediaProbe,
     channels: BTreeMap<RequestId, String>,
     streams: Vec<FetchId>,
+    makes: Vec<MakeId>,
     logs: BTreeMap<String, Vec<Value>>,
 }
 
@@ -391,7 +401,35 @@ impl Session<'_> {
         self.logs.entry(channel.to_owned()).or_default().push(event);
     }
 
+    fn pump_cached(&mut self) {
+        for event in self.probe.media.take_cached_events() {
+            let (request, value) = match event {
+                CachedEvent::Make(make, _) => {
+                    self.makes.push(make);
+                    continue;
+                }
+                CachedEvent::StopMaking(make) => {
+                    let index = self.makes.iter().position(|known| *known == make);
+                    self.log("previewDisposed", json!(index));
+                    continue;
+                }
+                CachedEvent::Data(request, data) => (request, self.encode_data(&data)),
+                CachedEvent::Done(request) => (request, json!("done")),
+                CachedEvent::Failed(request) => (request, json!("failed")),
+            };
+            if let Some(channel) = self.channels.get(&request).cloned() {
+                self.log(&channel, value);
+            }
+        }
+    }
+
+    fn encode_data(&self, data: &FileData) -> Value {
+        let content = (data.size > 0).then(|| self.probe.read(data)).flatten().map(|bytes| hex(&bytes));
+        json!([data.is_complete, data.size, content])
+    }
+
     fn pump(&mut self) {
+        self.pump_cached();
         for (_, event) in self.probe.media.take_events().expect("events") {
             let channel = |request: &RequestId| self.channels.get(request).cloned();
             match event {
@@ -410,8 +448,8 @@ impl Session<'_> {
                 }
                 FileEvent::Data(request, data) => {
                     let Some(channel) = channel(&request) else { continue };
-                    let content = (data.size > 0).then(|| self.probe.read(&data)).flatten().map(|bytes| hex(&bytes));
-                    self.log(&channel, json!([data.is_complete, data.size, content]));
+                    let value = self.encode_data(&data);
+                    self.log(&channel, value);
                     if data.is_complete {
                         self.log(&channel, json!("done"));
                     }
@@ -475,6 +513,7 @@ impl Session<'_> {
                 let request = *request.expect("a request").0;
                 self.channels.remove(&request);
                 self.file().cancel(request);
+                self.probe.media.cancel_cached(request);
             }
             "fail" => {
                 let fetch = *self.streams.last().expect("a fetch");
@@ -499,7 +538,25 @@ impl Session<'_> {
                 deliver(self, None, &FetchResult::MoveFile(&source));
                 reads.push(json!(source.exists()));
             }
-            "counts" => reads.push(json!([self.streams.len(), 0])),
+            "preview" => {
+                let query = query("preview", action[3].as_str(), action[2] == true);
+                let ticket = self.probe.folder().ticket(FETCHED).expect("ticket");
+                channel = Some((self.probe.media.cached(&ticket, &query, true), text(&action[1]).to_owned()));
+            }
+            name @ ("previewFile" | "append" | "clear" | "finish") => {
+                let content = action.get(1).map(bytes).unwrap_or_default();
+                let source = (name == "previewFile").then(|| put(directory, &content));
+                let part = match (name, &source) {
+                    ("append", _) => CachedPart::Bytes(&content),
+                    ("clear", _) => CachedPart::Reset,
+                    (_, Some(source)) => CachedPart::File(source),
+                    _ => CachedPart::End,
+                };
+                let make = *self.makes.last().expect("something to make");
+                self.probe.media.receive_cached(make, part).expect("cached storage").expect("a part");
+                reads.extend(source.map(|source| json!(source.exists())));
+            }
+            "counts" => reads.push(json!([self.streams.len(), self.makes.len()])),
             "events" => reads.push(json!(self.logs.remove(text(&action[1])).unwrap_or_default())),
             "read" => {
                 let path = self.probe.folder().files(FETCHED).complete;
@@ -586,6 +643,7 @@ pub fn extra(directory: &str, op: &[Value]) -> Vec<Value> {
             probe.store(id, &data).expect("file");
             reads.extend([(); 2].map(|()| encode(probe.status(id, Some(8)))));
         }
+        "preview" => return cached::preview(probe, id, &data),
         "other" => {
             let names = ["fixture", "fixture_partial", "other", "cache/extra"];
             for name in names {

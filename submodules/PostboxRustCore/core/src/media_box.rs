@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use postbox_sqlite as sqlite;
 
+use crate::cached_media::{CachedEvent, CachedMedia, CachedPart, CachedQuery, MakeId};
 use crate::media_access::AccessTicket;
 use crate::media_cipher::MediaEncryption;
 use crate::media_cleanup::Removed;
@@ -20,6 +21,7 @@ pub struct MediaBox {
     pub storage: StorageBox,
     pub cached_storage: StorageBox,
     files: BTreeMap<String, MediaFile>,
+    cached: CachedMedia,
     kept: HashMap<String, usize>,
     events: Vec<(String, FileEvent)>,
 }
@@ -32,6 +34,7 @@ impl MediaBox {
             cached_storage: StorageBox::open(&format!("{path}/cache-storage"), is_main_process)?,
             folder,
             files: BTreeMap::new(),
+            cached: CachedMedia::default(),
             kept: HashMap::new(),
             events: Vec::new(),
         };
@@ -96,6 +99,7 @@ impl MediaBox {
     }
 
     pub fn close(&mut self, ids: &BTreeSet<String>) {
+        self.cached.close(ids);
         for id in ids {
             if let Some(mut file) = self.files.remove(id) {
                 file.close();
@@ -170,5 +174,33 @@ impl MediaBox {
             self.cached_storage.set_size(path.as_os_str().as_encoded_bytes(), size)?;
         }
         Ok(result)
+    }
+
+    pub fn cached(&mut self, ticket: &AccessTicket, query: &CachedQuery, is_made_if_missing: bool) -> RequestId {
+        self.cached.request(&self.folder, ticket, query, is_made_if_missing)
+    }
+
+    pub fn receive_cached(&mut self, make: MakeId, part: CachedPart) -> Result<io::Result<()>, sqlite::Error> {
+        let Some((path, size)) = self.cached.receive(&self.folder, make, part) else { return Ok(Ok(())) };
+        if let Ok(size) = size {
+            self.cached_storage.set_size(path.as_os_str().as_encoded_bytes(), size)?;
+        }
+        Ok(size.map(|_| ()))
+    }
+
+    pub fn fail_cached(&mut self, make: MakeId) {
+        self.cached.stop(make);
+    }
+
+    pub fn cancel_cached(&mut self, id: RequestId) {
+        self.cached.cancel(id);
+    }
+
+    pub fn is_making(&self, id: &str) -> bool {
+        self.cached.is_making(id)
+    }
+
+    pub fn take_cached_events(&mut self) -> Vec<CachedEvent> {
+        self.cached.take_events()
     }
 }

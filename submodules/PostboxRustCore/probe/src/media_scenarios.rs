@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use postbox_core::cached_media::{CachedEvent, CachedPart};
 use postbox_core::media_access::MediaAccess;
 use postbox_core::media_cipher::{MediaEncryption, MediaKey};
 use postbox_core::media_cleanup::{scan, FileList, ScanResult, CONFIGURED_MARKER, PURGE_JOURNAL};
@@ -17,10 +18,11 @@ use postbox_core::media_folder::{CacheKind, CachedContent};
 use postbox_core::storage_box::MediaReference;
 use serde_json::{json, Value};
 
+use crate::cached::{query, Requests};
 use crate::content::{names, new_folder, put, read};
 use crate::media::{contents, payload};
 use crate::media_box::MediaProbe;
-use crate::{hex, unsupported};
+use crate::{hex, text, unsupported};
 
 const DAY: u64 = 86_400;
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -129,16 +131,56 @@ impl Fixture {
         open(&self.root, true, MediaEncryption::default())
     }
 
-    fn seed(&mut self) {
-        self.probe.folder().track(SECRET);
-        self.store(SECRET, SECRET);
-        self.link(SECRET, "jpg").expect("link");
-        self.cache(SECRET, "thumbnail", CacheKind::General, "thumbnail");
-        self.cache(SECRET, "blur", CacheKind::ShortLived, "blur");
-        for name in ["_partial", "_partial.meta"] {
-            put(self.path(&format!("{SECRET}{name}")), SECRET.as_bytes());
+    fn seed(&mut self, id: &str, is_tracked: bool) -> Vec<PathBuf> {
+        if is_tracked {
+            self.probe.folder().track(id);
         }
+        self.store(id, id);
+        self.link(id, "jpg").expect("link");
+        self.cache(id, "thumbnail", CacheKind::General, "thumbnail");
+        self.cache(id, "blur", CacheKind::ShortLived, "blur");
+        let ticket = self.probe.folder().ticket(id).expect("ticket");
+        self.probe.media.cached(&ticket, &query("thumbnail", Some("png"), true), true);
+        let preview = self.probe.media.cached(&ticket, &query("preview", None, false), true);
+        for event in self.probe.media.take_cached_events() {
+            if let CachedEvent::Make(make, _) = event {
+                let result = self.probe.media.receive_cached(make, CachedPart::Bytes(b"preview"));
+                result.expect("cached storage").expect("a part");
+            }
+        }
+        self.probe.media.cancel_cached(preview);
+        self.probe.media.take_cached_events();
+        for name in ["_partial", "_partial.meta"] {
+            put(self.path(&format!("{id}{name}")), id.as_bytes());
+        }
+        let files = [
+            id.to_owned(),
+            format!("{id}.jpg"),
+            format!("{id}_partial"),
+            format!("{id}_partial.meta"),
+            format!("cache/{id}:thumbnail"),
+            format!("cache/{id}:thumbnail.png"),
+            format!("cache/{id}_partial:preview"),
+            format!("short-cache/{id}:blur"),
+        ];
+        let files: Vec<_> = files.iter().map(|name| self.path(name)).collect();
+        assert_eq!(remaining(&files), files.len(), "every file is there");
+        files
     }
+
+    fn rewrite_journal(&self, change: impl Fn(&mut Vec<Value>)) {
+        let text = string(&self.journal()).expect("journal");
+        let rows = text.lines().map(|line| {
+            let mut row = serde_json::from_str(line).expect("a row");
+            change(&mut row);
+            format!("{}\n", json!(row))
+        });
+        put(self.journal(), rows.collect::<String>().as_bytes());
+    }
+}
+
+fn remaining(files: &[PathBuf]) -> usize {
+    files.iter().filter(|path| path.exists()).count()
 }
 
 fn open(root: &Path, is_main_process: bool, encryption: MediaEncryption) -> MediaProbe {
@@ -328,6 +370,9 @@ fn suspension(directory: &str, name: &str) -> Vec<Value> {
         _ => {}
     }
     let mut fixture = Fixture::new(directory, name, true, MediaEncryption::default());
+    if name.contains("repr") || name == "susp_new_fetch_restart" {
+        return cached(fixture, name);
+    }
     let folder = fixture.probe.folder().clone();
     let cached = |id: &str| format!("cache/{id}:thumbnail");
     match name {
@@ -433,8 +478,50 @@ fn suspension(directory: &str, name: &str) -> Vec<Value> {
             };
             ids.into_iter().zip(&steps).map(purge).collect()
         }
+        "susp_purge_tracked_no_scan" => {
+            let (secret, ordinary) = (fixture.seed(SECRET, true), fixture.seed(ORDINARY, true));
+            fixture.probe.purge_ids(&[SECRET], false);
+            let left = [&secret, &ordinary].map(|files| json!(remaining(files)));
+            let is_stored = fixture.probe.store(SECRET, b"stale").is_ok();
+            assert_eq!(is_stored, secret[0].exists());
+            let counts = [json!(secret.len()), json!(ordinary.len())];
+            counts.into_iter().chain(left).chain([json!(is_stored)]).collect()
+        }
+        "susp_purge_scan_untracked" => {
+            let (secret, ordinary) = (fixture.seed(SECRET, false), fixture.seed(ORDINARY, false));
+            fixture.probe.purge_ids(&[SECRET], true);
+            [secret.len(), ordinary.len(), remaining(&secret), remaining(&ordinary)].map(|count| json!(count)).to_vec()
+        }
+        "susp_relaunch_interrupted_purge" => {
+            let files = fixture.seed(SECRET, false);
+            let _unfinished = folder.begin_purge(&id_set(SECRET), false);
+            let is_there = files[0].exists();
+            fixture.simulate_crash();
+            fixture.relaunch();
+            vec![json!(files.len()), json!(is_there), json!(remaining(&files))]
+        }
+        "susp_launch_leaves_live_alone" => {
+            let files = fixture.seed(SECRET, true);
+            fixture.relaunch();
+            vec![json!(files.len()), json!(remaining(&files))]
+        }
+        "susp_relaunch_reused_pid" => {
+            let files = [fixture.seed(SECRET, true), fixture.seed(ORDINARY, true)].concat();
+            let mut other = Command::new("sleep").arg("30").spawn().expect("sleep");
+            let process = other.id();
+            fixture.rewrite_journal(|row| row[1] = json!(if row[0] == SECRET { process } else { 1 }));
+            fixture.relaunch();
+            other.kill().and_then(|()| other.wait()).expect("the end of sleep");
+            vec![json!(files.len()), json!(remaining(&files))]
+        }
+        "susp_relaunch_dead_instance_same_pid" => {
+            let files = fixture.seed(SECRET, true);
+            fixture.rewrite_journal(|row| *row.last_mut().expect("instance") = json!("another-instance"));
+            fixture.relaunch();
+            vec![json!(files.len()), json!(remaining(&files))]
+        }
         "susp_second_lock_cycle_journal" => {
-            fixture.seed();
+            fixture.seed(SECRET, true);
             let mut reads = vec![fixture.journal_names()];
             fixture.probe.purge_ids(&[SECRET], false);
             reads.push(fixture.journal_names());
@@ -449,7 +536,7 @@ fn suspension(directory: &str, name: &str) -> Vec<Value> {
             reads
         }
         "susp_journal_hidden_in_root" => {
-            fixture.seed();
+            fixture.seed(SECRET, true);
             let mut visible = names(&fixture.root);
             visible.retain(|name| !name.starts_with('.'));
             visible.sort();
@@ -476,6 +563,127 @@ fn suspension(directory: &str, name: &str) -> Vec<Value> {
         }
         name => unsupported(name),
     }
+}
+
+fn cached(fixture: Fixture, name: &str) -> Vec<Value> {
+    let folder = fixture.probe.folder().clone();
+    let is_there = |id: &str| {
+        let names = [format!("cache/{id}_partial:thumbnail"), format!("cache/{id}:thumbnail")];
+        names.map(|name| json!(fixture.root.join(name).exists()))
+    };
+    let mut requests = Requests::new(fixture.probe, &|_, data| json!(data.is_complete));
+    let whole = query("thumbnail", None, true);
+    match name {
+        "susp_async_repr_no_partial" => {
+            requests.request(SECRET, &whole, true);
+            folder.suspend(&id_set(SECRET));
+            requests.close(SECRET);
+            let is_stopped = requests.stopped == requests.makes;
+            requests.receive(CachedPart::Bytes(b"late secret"));
+            requests.receive(CachedPart::End);
+            [json!(if is_stopped { "success" } else { "timedOut" })].into_iter().chain(is_there(SECRET)).collect()
+        }
+        "susp_drops_queued_repr" | "susp_custom_repr_old_gen" => {
+            requests.request(SECRET, &whole, true);
+            folder.suspend(&id_set(SECRET));
+            folder.resume(SECRET);
+            requests.receive(CachedPart::Bytes(b"late secret"));
+            requests.receive(CachedPart::End);
+            requests.close(SECRET);
+            is_there(SECRET).to_vec()
+        }
+        "susp_queued_temp_repr_discarded" => {
+            requests.request(SECRET, &whole, true);
+            let source = put(fixture.root.join("temporary-thumbnail"), b"private thumbnail");
+            folder.suspend(&id_set(SECRET));
+            requests.receive(CachedPart::File(&source));
+            requests.close(SECRET);
+            let [_, is_complete] = is_there(SECRET);
+            vec![json!(source.exists()), is_complete]
+        }
+        "susp_one_no_cancel_other_repr" => {
+            requests.request(SECRET, &whole, true);
+            requests.request(ORDINARY, &whole, true);
+            folder.suspend(&id_set(SECRET));
+            requests.close(SECRET);
+            let [secret, ordinary] = requests.makes[..] else { panic!("two things to make") };
+            requests.receive_for(secret, CachedPart::Bytes(b"private"));
+            requests.receive_for(ordinary, CachedPart::Bytes(b"ordinary"));
+            requests.receive_for(ordinary, CachedPart::End);
+            let [is_partial, _] = is_there(SECRET);
+            vec![is_partial, json!(string(&folder.cached(ORDINARY, "thumbnail", CacheKind::General)))]
+        }
+        "susp_new_fetch_restart" => {
+            let ticket = folder.ticket(SECRET).expect("ticket");
+            folder.suspend(&id_set(SECRET));
+            let refused = requests.request_with(&ticket, &whole, true);
+            let is_refused = folder.ticket(SECRET).is_none() && requests.seen(refused) == [json!("failed")];
+            let mut reads = vec![json!(is_refused), json!(requests.makes.len())];
+            folder.resume(SECRET);
+            requests.request(SECRET, &query("thumbnail", None, false), true);
+            requests.receive(CachedPart::Bytes(b"new"));
+            let partial = string(&fixture.root.join(format!("cache/{SECRET}_partial:thumbnail")));
+            reads.extend([json!(requests.makes.len()), json!(partial)]);
+            reads
+        }
+        name => unsupported(name),
+    }
+}
+
+fn signature(path: &Path) -> Value {
+    json!(fs::read(path).ok().map(|bytes| hex(&bytes[..8])))
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut encoded = String::new();
+    for chunk in bytes.chunks(3) {
+        let bits = (0..3).fold(0, |bits, index| bits << 8 | usize::from(chunk.get(index).copied().unwrap_or(0)));
+        let digits = (0..4).map(|index| char::from(ALPHABET[bits >> (18 - 6 * index) & 63]));
+        encoded.extend(digits.take(chunk.len() + 1));
+        encoded.extend(std::iter::repeat_n('=', 3 - chunk.len()));
+    }
+    encoded
+}
+
+fn encrypted_copies(fixture: Fixture) -> Vec<Value> {
+    let mut probe = fixture.probe;
+    let folder = probe.folder().clone();
+    let data = payload(50_000, 1);
+    let read = |path: &Path| {
+        let content = folder.encryption().open(path).ok().and_then(|reader| reader.read_all());
+        json!(content.map(|bytes| base64(&bytes)))
+    };
+    let stored = probe.store_cached("res", "data-repr", CacheKind::General, CachedContent::Bytes(&data));
+    let stored = stored.expect("cached file");
+    let mut reads = vec![signature(&stored), read(&stored)];
+    let source = put(fixture.root.with_file_name("repr-temp"), &data);
+    let streamed = [CachedPart::Bytes(&data[..20_000]), CachedPart::Bytes(&data[20_000..]), CachedPart::End];
+    let mut requests = Requests::new(probe, &|_, data| json!([data.path, data.size]));
+    for (variant, parts) in [("temp", &[CachedPart::File(&source)][..]), ("streamed", &streamed)] {
+        let whole = query(variant, None, true);
+        let made = requests.request("res", &whole, true);
+        for part in parts {
+            requests.receive(*part);
+        }
+        let again = requests.request("res", &whole, false);
+        let (made, again) = (&requests.seen(made)[1], &requests.seen(again)[0]);
+        let path = Path::new(text(&made[0]));
+        reads.push(json!([made[1], signature(path), read(path), again[1]]));
+    }
+    let mut probe = requests.probe;
+    probe.store("from", &data).expect("file");
+    let [from, copied, moved] = ["from", "copied", "moved"].map(|id| folder.ticket(id).expect("ticket"));
+    folder.copy_to(&from, &copied).expect("a copy");
+    folder.move_to(&from, &moved).expect("a new place");
+    reads.push(json!(folder.files("from").complete.exists()));
+    for id in ["copied", "moved"] {
+        let whole = probe.data(id, 0, i64::MAX);
+        reads.extend([json!(whole.size), read(&whole.path)]);
+    }
+    probe.purge_ids(&["moved"], false);
+    reads.push(json!(folder.files("moved").complete.exists()));
+    reads
 }
 
 fn encryption(directory: &str, name: &str) -> Vec<Value> {
@@ -513,7 +721,6 @@ fn encryption(directory: &str, name: &str) -> Vec<Value> {
             let (complete, partial) = (writer.path("complete"), writer.path("partial_partial"));
             let root = writer.root.clone();
             drop(writer);
-            let signature = |path: &Path| json!(fs::read(path).ok().map(|bytes| hex(&bytes[..8])));
             let before = contents(&partial);
             let mut probe = open(&root, false, MediaEncryption::default());
             let folder = probe.folder().clone();
@@ -533,6 +740,7 @@ fn encryption(directory: &str, name: &str) -> Vec<Value> {
             reads.extend([before, contents(&partial), json!(root.join("partial").exists()), json!(size)]);
             reads
         }
+        "enc_repr_copy_move_purge" => encrypted_copies(fixture(spread_key(true))),
         "enc_cleanup_keeps_marker_journal" => {
             let root = new_folder(Path::new(directory), name);
             new_folder(&root, PURGE_JOURNAL);
@@ -557,7 +765,11 @@ pub fn run(directory: &str, name: &str) -> Option<Vec<Value>> {
     let run = match name.split_once('_')?.0 {
         "stale" => stale,
         "susp" => suspension,
-        "enc" if ["flag_off", "key_plain", "no_provider", "marker_journal"].iter().any(|end| name.ends_with(end)) => {
+        "enc"
+            if ["flag_off", "key_plain", "no_provider", "marker_journal", "move_purge"]
+                .iter()
+                .any(|end| name.ends_with(end)) =>
+        {
             encryption
         }
         _ => return None,

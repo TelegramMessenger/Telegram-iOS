@@ -6,6 +6,7 @@ use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use crate::byte_ranges::ByteRanges;
 use crate::media_cipher::{
@@ -17,14 +18,20 @@ const HEADER: u64 = HEADER_SIZE as u64;
 const CHUNK: i64 = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct RequestId(u64);
+pub struct RequestId(pub(crate) u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FetchId(u64);
 
-fn next_id() -> u64 {
+pub(crate) fn next_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+pub(crate) fn mark_used(path: &Path) {
+    if let Ok(file) = File::open(path) {
+        let _ = file.set_modified(SystemTime::now());
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -176,6 +183,7 @@ impl MediaFile {
     pub fn data(&mut self, range: Range<i64>, is_incremental: bool, waits_for_fetch: bool) -> RequestId {
         let (id, range) = (RequestId(next_id()), range.start.max(0)..range.end.max(0));
         if let Some(size) = self.encryption.content_size(&self.paths.complete) {
+            mark_used(&self.paths.complete);
             self.events.push(FileEvent::Data(id, clamped(&range, &self.paths.complete, size)));
             return id;
         }
@@ -216,6 +224,7 @@ impl MediaFile {
     pub fn status(&mut self, size: Option<i64>) -> RequestId {
         let id = RequestId(next_id());
         if self.paths.complete.exists() {
+            mark_used(&self.paths.complete);
             self.events.extend([FileEvent::Status(id, FileStatus::Local), FileEvent::Done(id)]);
             return id;
         }

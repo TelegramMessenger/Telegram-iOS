@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod cached;
 mod content;
 mod files;
 mod keys;
@@ -238,6 +239,8 @@ impl Probe {
             "mediagaps" if op[1] == "cursor" => Ok(content::cursor(&self.directory, op)),
             "mediaaudit" if op[1] == "copy" => Ok(content::temporary_copy(&self.directory, op)),
             "media" => Ok(self.media().run(op)),
+            "cache" => Ok(cached::cache(&self.directory, op)),
+            "mediagaps" => Ok(cached::gaps(&self.directory, op)),
             "mediaextra" => Ok(media_box::extra(&self.directory, op)),
             "mediaedge" => Ok(media_box::edge(&self.directory, op)),
             "files" if op[1] == "media" => Ok(media_box::holds(&self.directory, &op[2..])),
