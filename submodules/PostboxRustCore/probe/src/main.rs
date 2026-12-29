@@ -35,6 +35,7 @@ mod media_files;
 mod media_index;
 mod media_leases;
 mod media_leftovers;
+mod media_usage;
 mod messages;
 mod migration;
 mod migration_checks;
@@ -564,6 +565,7 @@ impl Probe {
                     "suffix" => media_box::suffixes,
                     "migration" => migration::scheduled,
                     "append" | "protected-append" => representations::appended,
+                    "index" => media_usage::updated,
                     name => unsupported(name),
                 };
                 Ok(media_files::in_folder(&self.directory, "media-audit", |root| run(root, op)))
@@ -638,6 +640,9 @@ impl Probe {
                 }
                 if let Some(run) = migration_checks::checks(name) {
                     return Ok(media_files::in_folder(&self.directory, name, run));
+                }
+                if name == "mediabox_lifecycle" {
+                    return Ok(media_files::in_folder(&self.directory, name, media_usage::cancelled));
                 }
                 let access = media_access::checks(name).map(|run| run(&self.directory));
                 let checked = access.or_else(|| media_box::checks(&self.directory, name));

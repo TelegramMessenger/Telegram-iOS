@@ -51,6 +51,7 @@ pub mod media_leftovers;
 pub mod media_map;
 pub mod media_migration;
 pub mod media_purge;
+pub mod media_usage;
 pub mod media_volume;
 pub mod message;
 pub mod message_ids;

@@ -87,15 +87,15 @@ fn unix_time() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64)
 }
 
-fn update(worker: &IndexWorker, change: impl FnOnce(&mut MediaIndex) + Send + 'static) {
+pub(crate) fn update(worker: &IndexWorker, change: impl FnOnce(&mut MediaIndex) + Send + 'static) {
     worker.later(|index| {
         if let Some(index) = index {
-            change(index);
+            index.when_allowed(change);
         }
     });
 }
 
-fn remove_all(worker: &IndexWorker, ids: Vec<ResourceId>) {
+pub(crate) fn remove_all(worker: &IndexWorker, ids: Vec<ResourceId>) {
     if !ids.is_empty() {
         update(worker, move |index| drop(index.remove(&ids)));
     }
