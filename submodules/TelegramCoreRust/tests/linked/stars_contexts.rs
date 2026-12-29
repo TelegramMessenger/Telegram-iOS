@@ -41,7 +41,7 @@ fn status(balance: Bytes, history: &[Bytes], next: Option<&str>) -> Bytes {
 }
 fn transaction(id: &str, amount: i64, flags: u32, peer: Bytes, extra: &[u32]) -> Bytes {
     [
-        words(&[0x13659eb0, flags]),
+        words(&[0x412c50f7, flags]),
         text(id),
         stars(amount, 0),
         words(&[7200]),

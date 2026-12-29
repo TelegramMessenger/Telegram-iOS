@@ -93,7 +93,7 @@ fn song(id: i64) -> Vec<u8> {
 
 fn views(seen: u32, reacted: u32, forwarded: u32, viewers: &[i64]) -> Vec<u8> {
     [
-        words(&[0x8d595cd6, 1 | 2 | 4 | 16, seen, forwarded, reacted]),
+        words(&[0x1f68f201, 1 | 2 | 4 | 16, seen, forwarded, reacted]),
         vector(&viewers.iter().map(|id| long(*id)).collect::<Vec<_>>()),
     ]
     .concat()
@@ -147,7 +147,7 @@ impl Story {
             .as_ref()
             .map(|ids| vector(&ids.iter().map(|id| words(&[*id])).collect::<Vec<_>>()));
         [
-            words(&[0x16a4b93c, flags, self.id, 100 + self.id]),
+            words(&[0x53a1f8f1, flags, self.id, 100 + self.id]),
             self.from.clone().unwrap_or_default(),
             self.forward.clone().unwrap_or_default(),
             words(&[EXPIRES]),

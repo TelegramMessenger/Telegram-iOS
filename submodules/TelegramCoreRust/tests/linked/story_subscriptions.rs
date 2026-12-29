@@ -33,7 +33,7 @@ fn story(id: u32, text: &str) -> Vec<u8> {
     ]
     .concat();
     [
-        words(&[0x16a4b93c, 1, id, 100 + id, EXPIRES]),
+        words(&[0x53a1f8f1, 1, id, 100 + id, EXPIRES]),
         tl_string(text),
         words(&[0xe216eb63, 1, 0xfb197a65, 0]),
         long(i64::from(id)),

@@ -51,11 +51,11 @@ private func viewerForward(_ peer: Int64, _ id: UInt32, _ date: UInt32, group: B
 
 private func viewerRepost(_ peer: Int64, _ id: UInt32, _ date: UInt32, group: Bool = false) -> Data {
     let header = group ? wireWords(0xcfcd0f13) : wireWords(0xbd74cf49, 0)
-    var story = wireWords(0x16a4b93c, 0x40089, id, date) + viewerPeer(41)
+    var story = wireWords(0x53a1f8f1, 0x40089, id, date) + viewerPeer(41)
     story += wireWords(2100000000) + viewerText("Repost")
     story += wireWords(0xe216eb63, 1, 0xfb197a65, 0) + wireLong(Int64(id)) + wireLong(412)
     story += wireWords(0, date) + wireVector([wireWords(0x75c78e60) + viewerText("x") + wireWords(640, 480, 7000)])
-    story += wireWords(2, 0x8d595cd6, 3, 7) + wireVector([wireLong(42), wireLong(99)])
+    story += wireWords(2, 0x1f68f201, 3, 7) + wireVector([wireLong(42), wireLong(99)])
     return header + (group ? viewerChannel(peer) : viewerPeer(peer)) + story
 }
 

@@ -197,7 +197,7 @@ fn story(id: i32, caption: &str) -> Vec<u8> {
         ],
     );
     tl(
-        0x16a4b93c,
+        0x53a1f8f1,
         &[
             int(1),
             int(id),

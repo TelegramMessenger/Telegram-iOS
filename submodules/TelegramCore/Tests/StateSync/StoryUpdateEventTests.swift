@@ -8,7 +8,7 @@ import TelegramApi
 /// The story events a replayed `updateStory` delivers to `AccountStateManager.storyUpdates`; the profile
 /// and search story lists replace their item with the event's (StoryListContext).
 final class StoryUpdateEventTests: StateSyncTestCase {
-    /// `storyItem#16a4b93c` with `.messageMediaUnsupported` (parsed as `TelegramMediaUnsupported`). `min`
+    /// `storyItem#53a1f8f1` with `.messageMediaUnsupported` (parsed as `TelegramMediaUnsupported`). `min`
     /// is flags.9, `views` flags.3, `out` flags.16 (read as `isMy`).
     private func storyItem(id: Int32, isMin: Bool, viewsCount: Int32?, isOut: Bool) -> Api.StoryItem {
         var flags: Int32 = 0
@@ -22,9 +22,9 @@ final class StoryUpdateEventTests: StateSyncTestCase {
             flags |= 1 << 16
         }
         let views: Api.StoryViews? = viewsCount.map { count -> Api.StoryViews in
-            return .storyViews(.init(flags: 0, viewsCount: count, forwardsCount: nil, reactions: nil, reactionsCount: nil, recentViewers: nil))
+            return .storyViews(.init(flags: 0, viewsCount: count, forwardsCount: nil, reactions: nil, reactionsCount: nil, topReactors: nil, recentViewers: nil))
         }
-        return .storyItem(.init(flags: flags, id: id, date: self.baseDate, fromId: nil, fwdFrom: nil, expireDate: self.baseDate + 86400, caption: nil, entities: nil, media: .messageMediaUnsupported, mediaAreas: nil, privacy: nil, views: views, sentReaction: nil, albums: nil, music: nil))
+        return .storyItem(.init(flags: flags, id: id, date: self.baseDate, fromId: nil, fwdFrom: nil, expireDate: self.baseDate + 86400, caption: nil, entities: nil, media: .messageMediaUnsupported, mediaAreas: nil, privacy: nil, views: views, sentReaction: nil, albums: nil, music: nil, sentPaidReactionCount: nil))
     }
 
     /// A date group (no pts), as the server pushes `updateStory`.

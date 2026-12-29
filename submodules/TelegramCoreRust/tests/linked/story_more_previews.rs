@@ -87,7 +87,7 @@ fn reorder_request(bot: i64, language: &str, ids: &[i64]) -> Bytes {
 }
 
 fn story(id: u32) -> Bytes {
-    [words(&[0x16a4b93c, 0, id, 7000, 2_100_000_000]), photo(900)].concat()
+    [words(&[0x53a1f8f1, 0, id, 7000, 2_100_000_000]), photo(900)].concat()
 }
 
 fn skipped(id: u32) -> Bytes {

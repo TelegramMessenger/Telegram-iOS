@@ -58,7 +58,7 @@ private func storyStatsForwardMessage(_ id: UInt32, peer: Int64, author: Int64, 
 private func storyStatsRichStory(_ id: UInt32, caption: String) -> Data {
     let flags: UInt32 = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 5) | (1 << 7) | (1 << 10) | (1 << 11) | (1 << 14) | (1 << 15) | (1 << 16) | (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20)
     let from = wireWords(0xb826e150, 14) + storyStatsString("Source") + wireWords(66)
-    let header = wireWords(0x16a4b93c, flags, id, 7200) + storyStatsUserPeer(42) + from + wireWords(2_100_000_000)
+    let header = wireWords(0x53a1f8f1, flags, id, 7200) + storyStatsUserPeer(42) + from + wireWords(2_100_000_000)
     let text = storyStatsString(caption) + wireVector([wireWords(0xbd610bc9, 0, 3)])
     let position = wireWords(0xb2a2f663, 0) + wireLong(Int64(bitPattern: Double(10.25).bitPattern))
         + wireLong(Int64(bitPattern: Double(-20.5).bitPattern)) + wireLong(0)
@@ -67,7 +67,7 @@ private func storyStatsRichStory(_ id: UInt32, caption: String) -> Data {
     let area = wireWords(0x37381085) + coordinates + storyStatsString("https://example.test/story")
     let reaction = wireWords(0x1b2286b8) + storyStatsString("👍")
     let reactionCount = wireWords(0xa3d1cb80, 1, 0) + reaction + wireWords(5)
-    let views = wireWords(0x8d595cd6, 31, 31, 4) + wireVector([reactionCount]) + wireWords(7) + wireVector([wireLong(42), wireLong(99)])
+    let views = wireWords(0x1f68f201, 31, 31, 4) + wireVector([reactionCount]) + wireWords(7) + wireVector([wireLong(42), wireLong(99)])
     let document = wireWords(0x8fd4c4d8, 0) + wireLong(95) + wireLong(-95) + storyStatsString("") + wireWords(7200)
     let music = document + storyStatsString("audio/mpeg") + wireLong(128) + wireWords(2) + wireVector([])
     let privacy = wireVector([wireWords(0x65427b82)])

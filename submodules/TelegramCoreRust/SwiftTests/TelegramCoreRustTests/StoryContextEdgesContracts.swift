@@ -25,8 +25,8 @@ private func edgePhoto(_ id: Int64) -> Data {
 }
 
 private func edgeStory(_ id: UInt32, _ text: String) -> Data {
-    let header = wireWords(0x16a4b93c, 0x80129, id, 100 + id, 2100000000) + edgeText(text)
-    let views = wireWords(0x8d595cd6, 3, 7) + wireVector([wireLong(41)]) + wireVector([])
+    let header = wireWords(0x53a1f8f1, 0x80129, id, 100 + id, 2100000000) + edgeText(text)
+    let views = wireWords(0x1f68f201, 3, 7) + wireVector([wireLong(41)]) + wireVector([])
     return header + edgePhoto(Int64(id)) + views
 }
 

@@ -603,7 +603,7 @@ fn a_notification_sound_is_refetched_from_the_saved_list() {
 
 fn story(flags: u32, id: u32, media: Vec<u8>, music: Option<Vec<u8>>) -> Vec<u8> {
     let mut data = [
-        words(&[0x16a4b93c, flags, id, 100]),
+        words(&[0x53a1f8f1, flags, id, 100]),
         words(&[2_000_000_000]),
         media,
     ]
@@ -709,13 +709,13 @@ fn stars(history: &[Vec<u8>]) -> Vec<u8> {
 
 fn stars_row(media: Vec<u8>) -> Vec<u8> {
     [
-        words(&[0x13659eb0, 1 << 9]),
+        words(&[0x412c50f7, 1 << 9]),
         text("tx"),
         words(&[0xbbb6b4a3]),
         long(10),
         words(&[0, 100, 0xd80da15d, 0x59511722]),
         long(55),
-        vector(&[media]),
+        vector(&[[words(&[0xee479c64]), media].concat()]),
     ]
     .concat()
 }

@@ -67,12 +67,12 @@ fn full_story() -> Vec<u8> {
     let flags =
         1 | 4 | 8 | 1 << 5 | 1 << 7 | 1 << 11 | 1 << 15 | 1 << 16 | 1 << 17 | 1 << 18 | 1 << 19;
     let views = [
-        words(&[0x8d59_5cd6, 1 | 2 | 4 | 16, 9, 3, 2]),
+        words(&[0x1f68_f201, 1 | 2 | 4 | 16, 9, 3, 2]),
         vector(&[long(8), long(99)]),
     ]
     .concat();
     [
-        words(&[0x16a4_b93c, flags, 42, 100]),
+        words(&[0x53a1_f8f1, flags, 42, 100]),
         user_peer(8),
         [words(&[0xb826_e150, 1 | 4]), user_peer(8), words(&[9])].concat(),
         words(&[2_100_000_000]),
@@ -91,7 +91,7 @@ fn full_story() -> Vec<u8> {
 
 fn empty_media_story() -> Vec<u8> {
     [words(&[
-        0x16a4_b93c,
+        0x53a1_f8f1,
         0,
         43,
         100,

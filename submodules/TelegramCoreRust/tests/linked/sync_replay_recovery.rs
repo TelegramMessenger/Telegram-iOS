@@ -110,7 +110,7 @@ fn story_media(user: i64, id: i32, inline: Option<i64>) -> Vec<u8> {
 
 fn story(id: i32, photo: i64) -> Vec<u8> {
     tl(
-        0x16a4b93c,
+        0x53a1f8f1,
         &[
             int(0),
             int(id),

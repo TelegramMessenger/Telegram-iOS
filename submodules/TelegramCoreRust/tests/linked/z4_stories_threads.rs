@@ -39,7 +39,7 @@ fn found_story(id: u32) -> Bytes {
     [
         words(&[0xe87acbc0, 0x59511722]),
         long(41),
-        words(&[0x16a4b93c, 0, id, 100, 2_100_000_000]),
+        words(&[0x53a1f8f1, 0, id, 100, 2_100_000_000]),
         photo(900 + i64::from(id)),
     ]
     .concat()

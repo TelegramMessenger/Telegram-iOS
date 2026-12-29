@@ -111,7 +111,7 @@ fn saved_page(count: i32, next: Option<&str>) -> Vec<u8> {
 
 fn saved_request(offset: &str) -> Vec<u8> {
     tl(
-        0xa319e569,
+        0xd3f89908,
         &[
             int(0),
             tl(0xdde8a54c, &[long(1000), long(2000)]),

@@ -68,7 +68,7 @@ private func mutationSavedPage(_ gifts: [Data], count: UInt32? = nil, notificati
 }
 
 private func mutationSavedRequest(flags: UInt32 = 0) -> Data {
-    wireWords(0xa319e569, flags) + mutationInputPeer(41) + mutationText("") + wireWords(36)
+    wireWords(0xd3f89908, flags) + mutationInputPeer(41) + mutationText("") + wireWords(36)
 }
 
 private func mutationUpdates() -> Data {
@@ -368,7 +368,7 @@ final class GiftMutationContracts: OfflineAccountCase {
             XCTAssertEqual(cache.count, 2)
             XCTAssertEqual(mutationUnique(cache.gifts.first?.gift)?.resellAmounts, [])
             let expectedPrice: [Data] = Array(repeating: wireWords(0xedbe6ccb) + mutationSlug("listed") + mutationAmount(9_007_199_254_740_993, ton: true), count: 2)
-            let expectedLists: [Data] = [mutationSavedRequest(), mutationSavedRequest(), mutationSavedRequest(flags: 4484)]
+            let expectedLists: [Data] = [mutationSavedRequest(), mutationSavedRequest(), mutationSavedRequest(flags: 388)]
             XCTAssertEqual(transport.payloads(priceRPC), expectedPrice)
             XCTAssertEqual(transport.payloads(list), expectedLists)
         }

@@ -690,7 +690,7 @@ fn a_phone_number_is_confirmed_and_then_saved() {
     );
     assert_eq!(
         requests(&output, SEND_PHONE)[0],
-        [words(&[0xa5a356f9]), text("+5"), words(&[0xad253d78, 0])].concat()
+        [words(&[0xa5a356f9]), text("+5"), words(&[0xf1313709, 0])].concat()
     );
     assert_eq!(
         requests(&output, VERIFY_PHONE)[0],

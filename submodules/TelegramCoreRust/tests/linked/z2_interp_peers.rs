@@ -101,7 +101,7 @@ fn photo_media() -> Vec<u8> {
 
 fn story_media(owner: i64, story_id: i32) -> Vec<u8> {
     let story = tl(
-        0x16a4b93c,
+        0x53a1f8f1,
         &[
             int(0),
             int(story_id),

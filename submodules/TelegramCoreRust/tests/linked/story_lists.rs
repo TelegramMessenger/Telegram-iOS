@@ -63,14 +63,14 @@ fn photo(id: u32, date: u32, text: &str) -> Vec<u8> {
     ]
     .concat();
     [
-        words(&[0x16a4b93c, 0x800a9, id, date, 2_100_000_000]),
+        words(&[0x53a1f8f1, 0x800a9, id, date, 2_100_000_000]),
         tl_string(text),
         words(&[0xe216eb63, 1, 0xfb197a65, 0]),
         long(i64::from(id)),
         long(412),
         words(&[0, date]),
         vector(&[size]),
-        words(&[2, 0x8d595cd6, 3, 7]),
+        words(&[2, 0x1f68f201, 3, 7]),
         vector(&[long(i64::from(PEER))]),
         vector(&[]),
     ]

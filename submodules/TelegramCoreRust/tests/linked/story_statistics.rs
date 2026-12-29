@@ -380,7 +380,7 @@ fn statistics_equality_checks_every_field_and_graph_replacement_keeps_the_rest()
 }
 
 fn story_wire(id: u32, flags: u32, extra: &[Bytes], media: bool) -> Bytes {
-    let mut data = words(&[0x16a4b93c, flags, id, 100 + id]);
+    let mut data = words(&[0x53a1f8f1, flags, id, 100 + id]);
     if flags & (1 << 18) != 0 {
         data.extend(words(&[0x59511722, 7, 0]));
     }
@@ -410,7 +410,7 @@ fn story_wire(id: u32, flags: u32, extra: &[Bytes], media: bool) -> Bytes {
         ]));
     }
     if flags & (1 << 3) != 0 {
-        data.extend(words(&[0x8d595cd6, 1 | 2 | 4 | 8 | 16, 40, 3]));
+        data.extend(words(&[0x1f68f201, 1 | 2 | 4 | 8 | 16, 40, 3]));
         data.extend(vector(&[[
             words(&[0xa3d1cb80, 0, 0x1b2286b8]),
             text("👍"),

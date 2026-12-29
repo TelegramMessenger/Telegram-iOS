@@ -122,7 +122,7 @@ fn repost_row(owner: i64, id: u32, date: u32, group: bool) -> Vec<u8> {
         } else {
             peer(owner)
         },
-        words(&[0x16a4b93c, 0x40089, id, date]),
+        words(&[0x53a1f8f1, 0x40089, id, date]),
         peer(41),
         words(&[EXPIRES]),
         text("Repost"),
@@ -131,7 +131,7 @@ fn repost_row(owner: i64, id: u32, date: u32, group: bool) -> Vec<u8> {
         long(412),
         words(&[0, date]),
         vector(&[size]),
-        words(&[2, 0x8d595cd6, 3, 7]),
+        words(&[2, 0x1f68f201, 3, 7]),
         vector(&[long(42), long(99)]),
     ]
     .concat()

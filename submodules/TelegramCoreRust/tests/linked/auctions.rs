@@ -166,7 +166,7 @@ fn saved_page(entries: &[Vec<u8>]) -> Vec<u8> {
 
 fn saved_request(id: u32) -> Vec<u8> {
     wire([
-        words(&[0xa319e569, 64]),
+        words(&[0xd3f89908, 64]),
         input_peer(OWNER as i64),
         words(&[id]),
         text(""),

@@ -123,7 +123,7 @@ fn offer(
 
 fn transaction(id: &str, amount: Vec<u8>, peer: Vec<u8>, flags: u32) -> Vec<u8> {
     wire([
-        words(&[0x13659eb0, flags]),
+        words(&[0x412c50f7, flags]),
         text(id),
         amount,
         words(&[7200]),

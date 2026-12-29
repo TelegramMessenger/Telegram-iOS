@@ -216,7 +216,7 @@ fn pushed_stories_and_custom_emoji_are_fetched_after_the_message() {
         vector(&[w(&[0xc8cf05f8, 0, 1, 77, 0])]),
     ]);
     let story = join(&[
-        w(&[0x16a4b93c, 0, 3, T, T + 86400, 0x70322949]),
+        w(&[0x53a1f8f1, 0, 3, T, T + 86400, 0x70322949]),
         text("1"),
         text("a"),
         text(""),
@@ -545,7 +545,7 @@ fn edit_message_at(message: Vec<u8>, pts: u32) -> Vec<u8> {
 }
 fn contact_story(id: u32) -> Vec<u8> {
     join(&[
-        w(&[0x16a4b93c, 0, id, T, T + 86400, 0x70322949]),
+        w(&[0x53a1f8f1, 0, id, T, T + 86400, 0x70322949]),
         text("1"),
         text("a"),
         text(""),

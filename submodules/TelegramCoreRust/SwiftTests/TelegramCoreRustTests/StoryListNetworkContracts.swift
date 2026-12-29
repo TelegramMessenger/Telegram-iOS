@@ -11,10 +11,10 @@ private func storyString(_ text: String) -> Data {
 }
 
 private func storyPhoto(_ id: UInt32, _ date: UInt32, _ text: String) -> Data {
-    var data = wireWords(0x16a4b93c, 0x800a9, id, date, 2100000000) + storyString(text)
+    var data = wireWords(0x53a1f8f1, 0x800a9, id, date, 2100000000) + storyString(text)
     data += wireWords(0xe216eb63, 1, 0xfb197a65, 0) + wireLong(Int64(id)) + wireLong(412)
     data += wireWords(0, date) + wireVector([wireWords(0x75c78e60) + storyString("x") + wireWords(640, 480, 7000)])
-    data += wireWords(2, 0x8d595cd6, 3, 7) + wireVector([wireLong(41)]) + wireVector([])
+    data += wireWords(2, 0x1f68f201, 3, 7) + wireVector([wireLong(41)]) + wireVector([])
     return data
 }
 

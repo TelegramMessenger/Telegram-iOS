@@ -228,8 +228,8 @@ final class MessageFacadeEdgesContracts: OfflineAccountCase {
             let messages = TelegramEngine(account: account).messages
             try installFeed(account, rows: [account.peerId: [try facadeStory(4, 104, 404, mine: true), try facadeStory(7, 107, 407, mine: true)]], read: [:], additional: [41])
             let method = "stories.getStoriesViews"
-            let a = wireWords(0x8d595cd6, 0, 33)
-            let b = wireWords(0x8d595cd6, 0, 44)
+            let a = wireWords(0x1f68f201, 0, 33)
+            let b = wireWords(0x1f68f201, 0, 44)
             network.enqueue(method, [.value(wireWords(0xde9eed1d) + wireVector([a, b]) + wireVector([])), .error("DENIED")])
             XCTAssertTrue(try terminal(messages.refreshStoryViews(peerId: PeerId(41), ids: [7])))
             XCTAssertTrue(try terminal(messages.refreshStoryViews(peerId: account.peerId, ids: [0, -2])))

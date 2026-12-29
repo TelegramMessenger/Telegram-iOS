@@ -127,7 +127,7 @@ fn page(count: i32, gifts: &[Saved], next: Option<&str>, notifications: Option<b
 }
 fn get(flags: u32, collection: Option<i32>, offset: &str, limit: i32) -> Bytes {
     let mut out = [
-        words(&[0xa319e569, flags, 0xdde8a54c]),
+        words(&[0xd3f89908, flags, 0xdde8a54c]),
         long(1000),
         long(2000),
     ]

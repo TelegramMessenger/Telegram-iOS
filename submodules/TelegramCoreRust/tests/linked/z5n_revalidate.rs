@@ -39,7 +39,7 @@ fn stories(items: &[Vec<u8>], users: &[Vec<u8>]) -> Vec<u8> {
 
 fn story(id: u32, media: Vec<u8>) -> Vec<u8> {
     [
-        words(&[0x16a4b93c, 0, id, 100]),
+        words(&[0x53a1f8f1, 0, id, 100]),
         words(&[2_000_000_000]),
         media,
     ]

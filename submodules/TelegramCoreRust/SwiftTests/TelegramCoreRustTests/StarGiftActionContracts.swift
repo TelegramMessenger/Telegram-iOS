@@ -58,7 +58,7 @@ private func actionSavedPage(_ gifts: [Data], count: UInt32, offset: String? = n
 }
 
 private func actionProfileRequest(flags: UInt32, offset: String, collection: UInt32? = nil, limit: UInt32 = 3) -> Data {
-    var data = wireWords(0xa319e569, flags) + actionGiftPeer(41)
+    var data = wireWords(0xd3f89908, flags) + actionGiftPeer(41)
     if let collection { data += wireWords(collection) }
     return data + actionGiftString(offset) + wireWords(limit)
 }

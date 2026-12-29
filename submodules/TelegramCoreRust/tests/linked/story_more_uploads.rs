@@ -93,7 +93,7 @@ fn skipped(id: u32) -> Bytes {
 
 fn story_photo(id: u32, media: i64) -> Bytes {
     [
-        words(&[0x16a4b93c, 0, id, 7000, 2_100_000_000]),
+        words(&[0x53a1f8f1, 0, id, 7000, 2_100_000_000]),
         photo(media),
     ]
     .concat()

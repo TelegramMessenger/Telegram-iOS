@@ -42,7 +42,7 @@ fn channel(id: i64) -> Bytes {
 }
 
 fn repost(id: i64) -> Bytes {
-    let story = [words(&[0x16a4b93c, 0, 7, 7000, 2_100_000_000]), photo(900)].concat();
+    let story = [words(&[0x53a1f8f1, 0, 7, 7000, 2_100_000_000]), photo(900)].concat();
     [words(&[0xcfcd0f13]), channel(id), story].concat()
 }
 
