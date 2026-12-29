@@ -1,8 +1,7 @@
 use postbox_core::entry_table::{ChatStateView, NoticeView};
 use postbox_core::ids::PeerId;
 use postbox_core::key::Key;
-use postbox_core::postbox::{Error, Tables, Transaction, ViewId};
-use postbox_core::view::View;
+use postbox_core::postbox::{Error, Transaction, ViewId};
 use serde_json::{json, Value};
 
 use crate::fixtures::{object, value};
@@ -44,16 +43,6 @@ fn transact(tx: &mut Transaction, actions: &[Value]) -> Vec<Value> {
 }
 
 impl Probe {
-    fn sample<V: View>(
-        &mut self,
-        view: impl FnOnce(&Tables) -> V,
-        snapshot: impl Fn(&V) -> Value + 'static,
-    ) -> Result<(ViewId, Samples), Error> {
-        let samples = Samples::default();
-        let taken = samples.clone();
-        Ok((self.postbox.watch(view, move |view| taken.push(snapshot(view)))?, samples))
-    }
-
     fn sample_state(&mut self, selector: &[Value]) -> Result<(ViewId, Samples), Error> {
         match text(&selector[0]) {
             "chat" => self

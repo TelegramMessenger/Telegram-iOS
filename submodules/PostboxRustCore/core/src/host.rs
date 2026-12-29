@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
 
-use crate::ids::{MediaId, PeerId};
+use crate::ids::{MediaId, MessageId, PeerId};
 use crate::key::Key;
+use crate::stories::StoryId;
 
 pub type Object = Vec<u8>;
 
@@ -88,8 +89,19 @@ pub struct CachedPeerData {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AttributeInfo {
+    pub peers: Vec<PeerId>,
+    pub messages: Vec<MessageId>,
+    pub media: Vec<MediaId>,
+    pub stories: Vec<StoryId>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MediaInfo {
     pub id: Option<MediaId>,
+    pub peers: Vec<PeerId>,
+    pub stories: Vec<StoryId>,
+    pub media: Vec<MediaId>,
     pub indexable_text: Option<String>,
     pub is_likely_to_be_updated: bool,
 }
@@ -106,6 +118,7 @@ pub trait Host {
     fn peer(&self, peer: &[u8]) -> Peer;
     fn cached_peer_data(&self, data: &[u8]) -> CachedPeerData;
     fn notification_reset_timestamp(&self, settings: &[u8]) -> Option<i32>;
+    fn attribute(&self, attribute: &[u8]) -> AttributeInfo;
     fn media(&self, media: &[u8]) -> MediaInfo;
 
     fn is_same_media(&self, first: &[u8], second: &[u8]) -> bool {

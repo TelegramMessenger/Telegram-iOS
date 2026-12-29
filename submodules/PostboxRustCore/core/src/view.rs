@@ -2,10 +2,11 @@ use std::collections::BTreeSet;
 
 use crate::collections::{CollectionId, CollectionIdsView, CollectionInfoView, CollectionInfosView, CollectionsView};
 use crate::entry_table::{ChatStateView, NoticeView};
-use crate::ids::PeerId;
+use crate::ids::{MessageId, PeerId};
 use crate::item_cache::{CacheEntryId, CachedItemView};
 use crate::key::Key;
 use crate::message_ids::{FailedView, UnsentView};
+use crate::message_views::{MessageGroupView, MessageView, MessagesView};
 use crate::operation_log::MergedLogView;
 use crate::ordered_list::OrderedListView;
 use crate::peer_views::{
@@ -62,6 +63,9 @@ views! {
     PendingActionsView: |_tables, changes| (&changes.messages.pending_actions.operations);
     PendingActionsSummaryView: |_tables, changes| (&changes.messages.pending_actions.summaries);
     FailedView: |tables, _changes| (&tables.history.failed);
+    MessageView: |tables, changes| (tables, changes);
+    MessagesView: |tables, changes| (tables, changes);
+    MessageGroupView: |tables, changes| (tables, changes);
     ChatStateView: |tables, changes| (tables, changes);
     NoticeView: |tables, changes| (tables, changes);
 }
@@ -114,6 +118,8 @@ combined_views! {
         |tables| CollectionInfosView::new(&tables.collections, namespaces);
     CollectionIds(namespaces: Vec<i32>) => CollectionIdsView
         |tables| CollectionIdsView::new(&tables.collections, &namespaces);
+    Messages(ids: BTreeSet<MessageId>) => MessagesView |tables| MessagesView::new(tables, ids);
+    MessageGroup(id: MessageId) => MessageGroupView |tables| MessageGroupView::new(tables, id);
     PendingActions(kind: u32) => PendingActionsView |tables| PendingActionsView::new(&tables.history.pending_actions, kind);
     PendingActionsSummary(key: SummaryKey) => PendingActionsSummaryView
         |tables| PendingActionsSummaryView::new(&tables.history.pending_actions, key);

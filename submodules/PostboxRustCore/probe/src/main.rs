@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod fixtures;
+mod groups;
 mod keys;
 mod lists;
 mod messages;
@@ -17,11 +18,12 @@ use std::cell::RefCell;
 use std::io::{self, BufRead, Write};
 use std::rc::Rc;
 
-use postbox_core::host::{CachedPeerData, Host, MediaInfo, Peer, Transliteration};
+use postbox_core::host::{AttributeInfo, CachedPeerData, Host, MediaInfo, Peer, Transliteration};
 use postbox_core::key::Key;
 use postbox_core::postbox::{Error, Postbox, Tables, ViewId};
 use postbox_core::preferences::{PreferencesSelection, PreferencesView};
 use postbox_core::value_box::{CipherKey, Encryption, Options};
+use postbox_core::view::View;
 use serde_json::{json, Value};
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -60,6 +62,10 @@ impl Host for Fixtures {
 
     fn notification_reset_timestamp(&self, settings: &[u8]) -> Option<i32> {
         fixtures::reset_timestamp(settings)
+    }
+
+    fn attribute(&self, attribute: &[u8]) -> AttributeInfo {
+        groups::attribute(attribute)
     }
 
     fn media(&self, media: &[u8]) -> MediaInfo {
@@ -141,6 +147,16 @@ impl Probe {
             peers: Watch::default(),
             stories: Watch::default(),
         }
+    }
+
+    fn sample<V: View>(
+        &mut self,
+        view: impl FnOnce(&Tables) -> V,
+        snapshot: impl Fn(&V) -> Value + 'static,
+    ) -> Result<(ViewId, Samples), Error> {
+        let samples = Samples::default();
+        let taken = samples.clone();
+        Ok((self.postbox.watch(view, move |view| taken.push(snapshot(view)))?, samples))
     }
 
     fn unwatch(&mut self) {
@@ -232,6 +248,7 @@ impl Probe {
             "tx" => self.preferences(&op[1..]),
             "interrupt" => self.interrupt(op),
             "callbacks" => self.callbacks(),
+            "groups" => self.groups(op),
             "lists" => self.lists(op),
             "messages" => self.messages(op),
             "ops" => self.ops(op),
