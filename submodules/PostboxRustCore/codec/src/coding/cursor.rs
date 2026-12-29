@@ -38,6 +38,14 @@ impl<'a> Cursor<'a> {
         self.array().map(i32::from_le_bytes)
     }
 
+    pub fn u32(&mut self) -> Read<u32> {
+        self.array().map(u32::from_le_bytes)
+    }
+
+    pub fn i64(&mut self) -> Read<i64> {
+        self.array().map(i64::from_le_bytes)
+    }
+
     pub fn length(&mut self) -> Read<usize> {
         usize::try_from(self.i32()?).map_err(|_| Damage::NegativeLength)
     }

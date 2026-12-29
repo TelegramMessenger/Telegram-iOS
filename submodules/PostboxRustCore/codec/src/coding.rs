@@ -3,6 +3,7 @@ mod raw;
 mod reader;
 mod writer;
 
+pub(crate) use cursor::Cursor;
 pub use raw::{Object, Objects, Raw};
 pub use reader::Reader;
 pub use writer::{Entries, Items, Writer};

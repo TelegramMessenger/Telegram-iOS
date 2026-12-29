@@ -2,6 +2,7 @@ mod codable;
 mod codec;
 mod format;
 mod plain;
+mod values;
 
 use std::io::Write;
 
@@ -39,6 +40,8 @@ fn answer(operation: &[Json]) -> Vec<Json> {
         "array-record" => codable::array_record(rest),
         "codec" => codec::answer(rest),
         "codegaps" => codable::answer(rest),
+        "values" => values::answer(rest),
+        "singlechecks" => values::coding_path(rest),
         "p3fmt" => format::answer(rest),
         other => panic!("unknown operation {other}"),
     }
