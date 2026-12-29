@@ -3,7 +3,7 @@ use std::rc::Rc;
 use postbox_codec::coding::{Reader, Writer};
 use postbox_codec::type_hash;
 
-use crate::buffer::encode_object;
+use crate::buffer::encode_codable;
 use crate::ids::{MessageId, MessageIndex, PeerId};
 use crate::key::Key;
 use crate::peers::peer_key;
@@ -32,7 +32,7 @@ fn read_id(mut reader: Reader) -> Option<MessageId> {
 
 impl InterfaceState {
     fn encode(&self) -> Vec<u8> {
-        encode_object(|writer| {
+        encode_codable(|writer| {
             if let Some(timestamp) = self.override_timestamp {
                 writer.i32("overrideChatTimestamp", timestamp);
             }

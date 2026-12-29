@@ -26,6 +26,7 @@ mod keys;
 mod last_chats;
 mod lists;
 mod messages;
+mod opening;
 mod ops;
 mod pages;
 mod peer_checks;
@@ -46,6 +47,7 @@ mod tags;
 mod threads;
 mod timing;
 mod unread;
+mod upgrades;
 mod viewgaps;
 mod watchers;
 mod window_checks;
@@ -177,7 +179,7 @@ impl Host for Fixtures {
     }
 
     fn media(&self, media: &[u8]) -> MediaInfo {
-        fixtures::media(media)
+        upgrades::old_media(media).unwrap_or_else(|| fixtures::media(media))
     }
 }
 
@@ -484,6 +486,8 @@ impl Probe {
             "identity" => self.identity(op),
             "timing" => self.timing(op),
             "unread" => self.unread(op),
+            "upgrades" => Ok(self.upgrades(op)),
+            "p3mig" => self.migrations(op),
             "viewgaps" => self.viewgaps(op),
             "watchers" => self.watchers(op),
             "windows" => self.windows(op),

@@ -1,4 +1,7 @@
 use std::collections::BTreeSet;
+use std::fs;
+use std::io;
+use std::path::Path;
 use std::rc::Rc;
 
 use crate::additional_chats::AdditionalChatTable;
@@ -17,6 +20,8 @@ use crate::operation_log::{LogEntry, LogEntryUpdate, LogOperation, OperationLogT
 use crate::ordered_list::{OrderedEntry, OrderedListTable, OrderedOperations};
 use crate::peers::{PeerChanges, PeerTableIds, PeerTables};
 use crate::preferences::{PreferencesOperation, PreferencesTable};
+use crate::reencryption::OpenObserver;
+use crate::schema_upgrades::{self, OLDEST_VERSION};
 use crate::seed::Seed;
 use crate::stories::{
     PeerStoryState, StoryChanges, StoryGroup, StoryId, StoryItem, StoryStateKey, StoryTableIds, StoryTables,
@@ -234,20 +239,63 @@ pub struct Transaction<'a> {
     external_commits: i64,
 }
 
+fn database_folder(base_path: &str) -> String {
+    format!("{base_path}/db")
+}
+
+pub fn copy_database(base_path: &str, target_path: &str) -> io::Result<()> {
+    let target = database_folder(target_path);
+    fs::create_dir_all(&target)?;
+    for file in fs::read_dir(database_folder(base_path))? {
+        let file = file?;
+        fs::copy(file.path(), Path::new(&target).join(file.file_name()))?;
+    }
+    Ok(())
+}
+
+fn bring_up_to_date(
+    value_box: &Rc<ValueBox>,
+    metadata: &MetadataTable,
+    host: &dyn Host,
+    observer: &mut dyn OpenObserver,
+) -> Result<(), Error> {
+    let Options { is_temporary, is_read_only, .. } = *value_box.options();
+    loop {
+        let version = metadata.user_version();
+        match version {
+            Some(SCHEMA_VERSION) => return Ok(()),
+            None if !is_read_only => {
+                metadata.set_user_version(SCHEMA_VERSION);
+                return Ok(());
+            }
+            _ if is_temporary || is_read_only => return Err(Error::UnsupportedSchema(version.unwrap_or_default())),
+            Some(version) if (OLDEST_VERSION..SCHEMA_VERSION).contains(&version) => {
+                value_box.begin().map_err(|error| Error::Begin(error.code))?;
+                if metadata.user_version() == Some(version) {
+                    schema_upgrades::upgrade(value_box, host, version, &mut |progress| observer.progress(progress));
+                }
+                value_box.commit().map_err(|error| Error::Commit(error.code))?;
+            }
+            _ => value_box.drop_database()?,
+        }
+    }
+}
+
 impl Postbox {
     pub fn open(base_path: &str, options: Options, host: Rc<dyn Host>, seed: Seed) -> Result<Self, Error> {
-        let is_temporary = options.is_temporary;
-        let value_box = Rc::new(ValueBox::open(&format!("{base_path}/db"), options)?);
-        let tables = Tables::new(&value_box, host, seed);
-        match tables.metadata.user_version() {
-            Some(SCHEMA_VERSION) => {}
-            None => tables.metadata.set_user_version(SCHEMA_VERSION),
-            Some(version) if version > SCHEMA_VERSION && !is_temporary => {
-                value_box.drop_database()?;
-                tables.metadata.set_user_version(SCHEMA_VERSION);
-            }
-            Some(version) => return Err(Error::UnsupportedSchema(version)),
-        }
+        Self::open_observed(base_path, options, host, seed, &mut ())
+    }
+
+    pub fn open_observed(
+        base_path: &str,
+        options: Options,
+        host: Rc<dyn Host>,
+        seed: Seed,
+        observer: &mut dyn OpenObserver,
+    ) -> Result<Self, Error> {
+        let value_box = Rc::new(ValueBox::open_observed(&database_folder(base_path), options, observer)?);
+        let tables = Tables::new(&value_box, host.clone(), seed);
+        bring_up_to_date(&value_box, &tables.metadata, &*host, observer)?;
         let transaction_state_version = tables.metadata.transaction_state_version();
         Ok(Self {
             value_box,

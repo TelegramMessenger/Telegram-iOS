@@ -5,6 +5,7 @@ use crate::value_box::{TableSpec, ValueBox};
 
 const USER_VERSION: i64 = 1;
 const TRANSACTION_STATE_VERSION: i64 = 3;
+const MASTER_CLIENT_ID: i64 = 4;
 const REMOTE_CONTACT_COUNT: i64 = 6;
 const MESSAGE_COUNTERS_CONVERTED: i64 = 7;
 
@@ -43,6 +44,14 @@ impl MetadataTable {
         let version = self.transaction_state_version() + 1;
         self.write(TRANSACTION_STATE_VERSION, &version.to_le_bytes());
         version
+    }
+
+    pub fn master_client_id(&self) -> i64 {
+        self.read(MASTER_CLIENT_ID).map_or(0, i64::from_le_bytes)
+    }
+
+    pub fn set_master_client_id(&self, id: i64) {
+        self.write(MASTER_CLIENT_ID, &id.to_le_bytes());
     }
 
     pub fn remote_contact_count(&self) -> i32 {

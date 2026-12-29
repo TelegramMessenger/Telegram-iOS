@@ -78,7 +78,7 @@ const TOTALS_TYPES: [&str; 2] = ["PeerSummaryCounterTags", "ChatListTotalUnreadC
 const SUMMARY_TYPES: [&str; 2] = ["Int32", "PeerGroupUnreadCountersSummary"];
 
 impl UnreadTotals {
-    fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         encode_object(|writer| {
             writer.object("_", type_hash("ChatListTotalUnreadState"), |writer| {
                 write_counts(writer, "ad", TOTALS_TYPES, &self.all, |writer, count| count.write(writer));

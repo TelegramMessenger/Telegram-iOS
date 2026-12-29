@@ -30,6 +30,7 @@ dependencies = [
 name = "postbox-probe"
 version = "0.1.0"
 dependencies = [
+ "postbox-codec",
  "postbox-core",
  "postbox-sqlite",
  "serde_json",

@@ -2,8 +2,12 @@ use postbox_codec::coding;
 
 pub fn encode_object(write: impl FnOnce(&mut coding::Writer)) -> Vec<u8> {
     let mut writer = coding::Writer::new();
-    writer.codable(write);
+    write(&mut writer);
     writer.finish().expect("a stored object is shorter than 2 GB")
+}
+
+pub fn encode_codable(write: impl FnOnce(&mut coding::Writer)) -> Vec<u8> {
+    encode_object(|writer| writer.codable(write))
 }
 
 pub struct Reader<'a> {
@@ -80,6 +84,10 @@ impl Writer {
 
     pub fn count(&mut self, value: usize) -> &mut Self {
         self.i32(i32::try_from(value).expect("a length has 32 bits"))
+    }
+
+    pub fn block(&mut self, value: &[u8]) -> &mut Self {
+        self.count(value.len()).raw(value)
     }
 
     pub fn take(&mut self) -> Vec<u8> {

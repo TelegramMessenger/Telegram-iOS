@@ -5,7 +5,7 @@ use std::rc::Rc;
 use postbox_codec::coding::{self, Object};
 use postbox_codec::type_hash;
 
-use crate::buffer::{encode_object, Reader, Writer};
+use crate::buffer::{encode_codable, Reader, Writer};
 use crate::holes::{HolePlace, ALL_IDS};
 use crate::host::Host;
 use crate::ids::{MessageId, MessageIndex, PeerId};
@@ -29,7 +29,7 @@ pub struct ThreadInfo {
 
 impl ThreadInfo {
     fn encode(&self) -> Vec<u8> {
-        encode_object(|writer| {
+        encode_codable(|writer| {
             writer.bytes("d", &self.data);
             writer.object("s", type_hash("Summary"), |writer| {
                 writer.i32("u", self.unread);
@@ -79,7 +79,7 @@ pub struct ThreadListState {
 
 impl ThreadListState {
     fn encode(&self) -> Vec<u8> {
-        encode_object(|writer| {
+        encode_codable(|writer| {
             writer.bytes("d", &self.data);
             if let Some(boundary) = self.valid_boundary {
                 writer.object("r", type_hash("Index"), |writer| {
@@ -109,7 +109,7 @@ pub struct ThreadsSummary {
 
 impl ThreadsSummary {
     fn encode(self) -> Vec<u8> {
-        encode_object(|writer| {
+        encode_codable(|writer| {
             writer.i32("u", self.unread);
             writer.bool("h", self.has_unmuted_unread);
             writer.objects("ts", |_| {});

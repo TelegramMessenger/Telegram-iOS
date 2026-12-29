@@ -242,7 +242,7 @@ pub struct ChatListTables {
 }
 
 const COUNT_LIMIT: i64 = 10_000;
-const CHAT: i8 = 1;
+pub(crate) const CHAT: i8 = 1;
 const HOLE: i8 = 2;
 
 fn key(group: GroupId, bound: &ChatBound) -> Key {
