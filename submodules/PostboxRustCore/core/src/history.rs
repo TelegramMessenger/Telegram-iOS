@@ -20,6 +20,7 @@ use crate::read_states::{PeerReadStates, ReadStateTable, ReadSyncChanges, ReadSy
 use crate::seed::Seed;
 use crate::tag_summaries::{TagSummaryChanges, TagSummaryTables};
 use crate::text_index::TextIndex;
+use crate::time_attributes::{TimeAttributeOperation, TimeAttributeTables};
 use crate::value_box::{TableSpec, ValueBox};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +55,7 @@ pub struct MessageChanges {
     pub summaries: TagSummaryChanges,
     pub read_sync: ReadSyncChanges,
     pub counters: CounterChanges,
+    pub time_attributes: Vec<TimeAttributeOperation>,
 }
 
 impl MessageChanges {
@@ -68,6 +70,7 @@ impl MessageChanges {
             && self.summaries.is_empty()
             && self.read_sync.is_empty()
             && self.counters.stats.is_empty()
+            && self.time_attributes.is_empty()
     }
 
     pub fn add_operation(&mut self, peer: PeerId, operation: MessageOperation) {
@@ -100,6 +103,7 @@ pub struct HistoryTables {
     pub read_states: ReadStateTable,
     pub read_sync: ReadSyncTable,
     pub counters: CounterTables,
+    pub time_attributes: TimeAttributeTables,
     pub text_index: TextIndex,
     pub pending_actions: PendingActionTables,
     pub(crate) deleted: RefCell<DeletedMessages>,
@@ -153,6 +157,7 @@ impl HistoryTables {
             read_states: ReadStateTable::new(store(), 14, seed.clone()),
             read_sync: ReadSyncTable::new(store(), 15),
             counters: CounterTables::new(store(), 86, 87, 88),
+            time_attributes: TimeAttributeTables::new(store(), 33, 34),
             text_index: TextIndex::new(store(), 41),
             pending_actions: PendingActionTables::new(store(), 45, 46),
             deleted: RefCell::default(),

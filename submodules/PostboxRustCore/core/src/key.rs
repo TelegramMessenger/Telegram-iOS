@@ -38,6 +38,11 @@ impl Key {
         self.with_u8(value as u8)
     }
 
+    pub fn with_native_u16(mut self, value: u16) -> Self {
+        self.0.extend_from_slice(&value.to_ne_bytes());
+        self
+    }
+
     pub fn with_bytes(mut self, value: &[u8]) -> Self {
         self.0.extend_from_slice(value);
         self

@@ -41,6 +41,7 @@ pub fn peer(object: &[u8]) -> Peer {
         additional_associated: peer_id(&fields[5]),
         associated_overrides_identity: fields[4] == true,
         container: peer_id(&fields[3]),
+        timeout: fields[7].as_u64().map(|timeout| timeout as u32),
     }
 }
 

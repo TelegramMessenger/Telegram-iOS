@@ -13,6 +13,7 @@ use crate::message_lists::{MessageList, Start};
 use crate::message_tags::{GlobalTagEntry, GlobalTagOperation, LocalTagOperation};
 use crate::read_states::{PeerReadStates, ReadOutcome, ReadSync};
 use crate::tag_summaries::{TagSummaryChanges, TagSummaryKey};
+use crate::time_attributes::TimeAttribute;
 
 type Groups = BTreeMap<MessageId, u32>;
 
@@ -333,6 +334,10 @@ impl HistoryTables {
         self.seed.text_index_namespaces.contains(&peer.namespace)
     }
 
+    fn time_attributes(&self, attributes: &[Object]) -> Vec<(u16, i32)> {
+        attributes.iter().filter_map(|attribute| self.host.attribute(attribute).timestamp).collect()
+    }
+
     fn insert_row(
         &self,
         message: NewMessage,
@@ -395,6 +400,9 @@ impl HistoryTables {
             }
         }
         self.local_tags.set(id, message.local_tags, 0, &mut changes.local_tags);
+        for (tag, timestamp) in self.time_attributes(&message.attributes) {
+            self.time_attributes.set(TimeAttribute { tag, timestamp, id }, &mut changes.time_attributes);
+        }
         message
     }
 
@@ -428,6 +436,9 @@ impl HistoryTables {
         }
         single_tags(message.global_tags).for_each(|tag| self.global_tags.remove(tag, index));
         self.local_tags.set(id, 0, message.local_tags, &mut changes.local_tags);
+        for (tag, _) in self.time_attributes(&message.attributes) {
+            self.time_attributes.remove(tag, id, &mut changes.time_attributes);
+        }
         for media in &message.referenced_media {
             self.release_media(*media);
         }
@@ -474,6 +485,35 @@ impl HistoryTables {
                     self.add_to(message.index, &space, true, changes);
                 }
             }
+        }
+    }
+
+    fn update_time_attributes(
+        &self,
+        previous: &StoredMessage,
+        id: MessageId,
+        attributes: &[Object],
+        changes: &mut MessageChanges,
+    ) {
+        let old_id = previous.index.id;
+        let old: BTreeMap<u16, i32> = self.time_attributes(&previous.attributes).into_iter().collect();
+        let new = self.time_attributes(attributes);
+        let operations = &mut changes.time_attributes;
+        if old_id != id {
+            old.keys().for_each(|tag| self.time_attributes.remove(*tag, old_id, operations));
+        }
+        for (tag, timestamp) in &new {
+            let is_changed = old_id != id || old.get(tag) != Some(timestamp);
+            if is_changed && old_id == id {
+                self.time_attributes.remove(*tag, id, operations);
+            }
+            if is_changed {
+                self.time_attributes.set(TimeAttribute { tag: *tag, timestamp: *timestamp, id }, operations);
+            }
+        }
+        if old_id == id {
+            let dropped = old.keys().filter(|tag| new.iter().all(|(other, _)| other != *tag));
+            dropped.for_each(|tag| self.time_attributes.remove(*tag, id, operations));
         }
     }
 
@@ -551,6 +591,7 @@ impl HistoryTables {
             data.local_tags = previous.local_tags;
         }
         self.update_local_tags(&previous, new_index.id, data.local_tags, changes);
+        self.update_time_attributes(&previous, new_index.id, &data.attributes, changes);
         if previous.global_tags != 0 {
             single_tags(previous.global_tags).for_each(|tag| self.global_tags.remove(tag, index));
             changes.global_tags.push(GlobalTagOperation::Remove(vec![(previous.global_tags, index)]));

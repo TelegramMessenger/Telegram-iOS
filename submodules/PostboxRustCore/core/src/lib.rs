@@ -48,6 +48,7 @@ pub mod stories;
 pub mod tag_summaries;
 pub mod tag_views;
 pub mod text_index;
+pub mod time_attributes;
 pub mod unordered_list;
 pub mod value_box;
 pub mod view;

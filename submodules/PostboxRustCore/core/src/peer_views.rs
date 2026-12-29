@@ -454,3 +454,23 @@ impl View for NotificationTimestampView {
         is_changed && assign(&mut self.earliest, tables.peers.notifications.earliest_timestamp())
     }
 }
+
+pub struct PeerTimeoutView {
+    earliest: Option<(PeerId, u32)>,
+}
+
+impl PeerTimeoutView {
+    pub fn new(tables: &Tables) -> Self {
+        Self { earliest: tables.peers.earliest_timeout() }
+    }
+
+    pub fn earliest(&self) -> Option<(PeerId, u32)> {
+        self.earliest
+    }
+}
+
+impl View for PeerTimeoutView {
+    fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
+        changes.peers.timeouts && assign(&mut self.earliest, tables.peers.earliest_timeout())
+    }
+}

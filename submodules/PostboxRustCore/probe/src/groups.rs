@@ -30,6 +30,9 @@ fn index_fields(index: MessageIndex) -> Value {
 
 pub fn attribute(object: &[u8]) -> AttributeInfo {
     let fields = value(object);
+    if let Some(time) = fields["time"].as_array() {
+        return AttributeInfo { timestamp: Some((long(&time[0]) as u16, int(&time[1]))), ..AttributeInfo::default() };
+    }
     if !fields.is_array() {
         return AttributeInfo::default();
     }

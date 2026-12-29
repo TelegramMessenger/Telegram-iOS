@@ -13,7 +13,7 @@ use crate::operation_log::MergedLogView;
 use crate::ordered_list::OrderedListView;
 use crate::peer_views::{
     AssociatedPeersView, BasicPeerView, CachedPeerDataView, ContactsView, IsContactView, NotificationSettingsView,
-    NotificationTimestampView, PeerView, PendingNotificationSettingsView, PresencesView,
+    NotificationTimestampView, PeerTimeoutView, PeerView, PendingNotificationSettingsView, PresencesView,
 };
 use crate::pending_actions::{PendingActionsSummaryView, PendingActionsView, SummaryKey};
 use crate::postbox::{Changes, Tables};
@@ -25,6 +25,7 @@ use crate::stories::{
 };
 use crate::tag_summaries::TagSummaryKey;
 use crate::tag_views::{CustomTagCountsView, InvalidTagSummaries, InvalidTagSummariesView, TagSummaryView};
+use crate::time_attributes::TimeAttributesView;
 
 pub trait View: 'static {
     fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool;
@@ -79,6 +80,7 @@ views! {
     CustomTagCountsView: |tables, changes| (tables, changes);
     UnreadStateView: |tables, _changes| (&tables.history.read_states);
     CounterStatsView: |tables, changes| (tables, changes);
+    TimeAttributesView: |tables, changes| (&tables.history.time_attributes, &changes.messages.time_attributes);
     ChatStateView: |tables, changes| (tables, changes);
     NoticeView: |tables, changes| (tables, changes);
 }
@@ -175,6 +177,7 @@ combined_views! {
     PendingNotificationSettings => PendingNotificationSettingsView
         |tables| PendingNotificationSettingsView::new(tables);
     NotificationTimestamp => NotificationTimestampView |tables| NotificationTimestampView::new(tables);
+    PeerTimeout => PeerTimeoutView |tables| PeerTimeoutView::new(tables);
     ChatState(peer: PeerId) => ChatStateView |tables| ChatStateView::new(tables, peer);
     Notice(key: Key) => NoticeView |tables| NoticeView::new(tables, key);
 }

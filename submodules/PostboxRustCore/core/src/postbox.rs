@@ -80,6 +80,7 @@ impl Tables {
                     name_tokens: 26,
                     names: 27,
                     associations: 40,
+                    timeouts: 64,
                     notifications: NotificationTableIds { settings: 19, pending: 48, timestamps: 60, schedule: 61 },
                 },
             ),
@@ -201,6 +202,18 @@ impl Postbox {
         Ok(Self { value_box, tables, views: Vec::new(), next_view: 0, transaction_state_version, external_commits: 0 })
     }
 
+    pub fn prepare(&mut self, is_main_process: bool, now: i32) -> Result<(), Error> {
+        let is_temporary = self.value_box.options().is_temporary;
+        self.transaction(|transaction| {
+            if is_main_process {
+                transaction.convert_tagged_counters();
+            }
+            if !is_temporary {
+                transaction.fail_unsent_messages(now);
+            }
+        })
+    }
+
     pub fn clear_memory_caches(&self) {
         self.tables.clear_memory_caches();
     }
@@ -221,6 +234,7 @@ impl Postbox {
         let result = body(&mut transaction);
         let Transaction { mut changes, after_commit, .. } = transaction;
         self.tables.history.counters.commit(&mut changes.messages.counters);
+        self.tables.peers.update_timeouts(&mut changes.peers);
         let updated = self.before_commit(&changes);
         self.value_box.commit().map_err(|error| Error::Commit(error.code))?;
         if let Some(updated) = updated {
@@ -425,6 +439,10 @@ impl Transaction<'_> {
 
     pub fn replace_contacts(&mut self, peers: BTreeSet<PeerId>) {
         self.tables.peers.replace_contacts(peers, &mut self.changes.peers);
+    }
+
+    pub fn remove_peer_timeout(&mut self, peer: PeerId, timestamp: u32) {
+        self.tables.peers.remove_timeout(peer, timestamp, &mut self.changes.peers);
     }
 
     pub fn set_remote_contact_count(&mut self, count: i32) {

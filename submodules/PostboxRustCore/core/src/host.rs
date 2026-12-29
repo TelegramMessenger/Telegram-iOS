@@ -72,6 +72,7 @@ pub struct Peer {
     pub additional_associated: Option<PeerId>,
     pub associated_overrides_identity: bool,
     pub container: Option<PeerId>,
+    pub timeout: Option<u32>,
 }
 
 impl Peer {
@@ -95,6 +96,7 @@ pub struct AttributeInfo {
     pub messages: Vec<MessageId>,
     pub media: Vec<MediaId>,
     pub stories: Vec<StoryId>,
+    pub timestamp: Option<(u16, i32)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -105,6 +107,7 @@ pub struct MediaInfo {
     pub media: Vec<MediaId>,
     pub indexable_text: Option<String>,
     pub is_likely_to_be_updated: bool,
+    pub keeps_message_sending: bool,
 }
 
 pub struct AttributeMerge<'a> {

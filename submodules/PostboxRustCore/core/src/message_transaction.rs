@@ -6,11 +6,13 @@ use crate::holes::{HolePlace, HoleSpace, ALL_IDS};
 use crate::host::Object;
 use crate::id_ranges::IdRanges;
 use crate::ids::{IdRange, MediaId, MessageId, MessageIndex, PeerId};
-use crate::message::{single_tags, StoreMessage, StoredMessage};
+use crate::message::{flags, single_tags, StoreMessage, StoredMessage};
 use crate::message_tags::{GlobalTagEntry, GlobalTagOperation};
 use crate::postbox::Transaction;
 use crate::read_states::{PeerReadStates, ReadSync};
 use crate::tag_summaries::{InvalidatedSummary, TagSummary, TagSummaryKey};
+
+const UNSENT_LIFETIME: i64 = 60 * 10;
 
 impl Transaction<'_> {
     pub fn add_messages(&mut self, messages: Vec<StoreMessage>) -> BTreeMap<i64, MessageId> {
@@ -69,6 +71,30 @@ impl Transaction<'_> {
 
     pub fn move_unsent_messages(&mut self, after: MessageId, except: &BTreeSet<MessageId>, timestamp: i32) {
         self.tables.history.move_unsent(after, except, timestamp, &mut self.changes.messages);
+    }
+
+    pub(crate) fn fail_unsent_messages(&mut self, now: i32) {
+        let history = &self.tables.history;
+        for id in history.unsent.all() {
+            self.update_message(id, |message| {
+                let mut message = history.copy(message);
+                let is_failed = message.data.flags & flags::FAILED != 0;
+                let is_recent = i64::from(message.timestamp) + UNSENT_LIFETIME > i64::from(now);
+                if is_failed
+                    || is_recent
+                    || message.media.iter().any(|media| history.host.media(media).keeps_message_sending)
+                {
+                    return None;
+                }
+                message.data.flags &= !(flags::UNSENT | flags::SENDING);
+                message.data.flags |= flags::FAILED;
+                Some(message)
+            });
+        }
+    }
+
+    pub fn clear_time_attribute(&mut self, id: MessageId, tag: u16) {
+        self.tables.history.time_attributes.remove(tag, id, &mut self.changes.messages.time_attributes);
     }
 
     pub fn set_grouping_key(&mut self, ids: &[MessageId], key: i64) {

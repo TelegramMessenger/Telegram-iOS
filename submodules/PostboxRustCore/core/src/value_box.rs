@@ -545,6 +545,10 @@ impl ValueBox {
         while self.step(statement) {}
     }
 
+    pub fn options(&self) -> &Options {
+        &self.options
+    }
+
     pub fn begin(&self) -> Result<(), sqlite::Error> {
         self.with_connection(|connection| connection.execute(self.begin_sql()))
     }

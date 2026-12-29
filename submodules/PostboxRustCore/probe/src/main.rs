@@ -19,9 +19,11 @@ mod states;
 mod storage;
 mod stories;
 mod tags;
+mod timing;
 mod unread;
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 use std::rc::Rc;
 
@@ -148,6 +150,7 @@ pub struct Probe {
     ops: ops::Watches,
     peers: Watch,
     stories: Watch,
+    timing: BTreeMap<String, Watch>,
 }
 
 fn main_options(create: bool) -> Options {
@@ -166,8 +169,9 @@ fn main_options(create: bool) -> Options {
 
 impl Probe {
     fn open(directory: &str, create: bool) -> Self {
-        let postbox =
+        let mut postbox =
             Postbox::open(directory, main_options(create), Rc::new(Fixtures), fixtures::seed()).expect("open failed");
+        postbox.prepare(true, 0).expect("prepare failed");
         Self {
             directory: directory.to_owned(),
             postbox,
@@ -179,6 +183,7 @@ impl Probe {
             ops: ops::Watches::default(),
             peers: Watch::default(),
             stories: Watch::default(),
+            timing: BTreeMap::new(),
         }
     }
 
@@ -299,6 +304,7 @@ impl Probe {
             "tagextra" => self.tag_pages(op),
             "convert" => self.convert(op),
             "counters" => self.counters(op),
+            "timing" => self.timing(op),
             "unread" => self.unread(op),
             "storage" => Ok(storage::run(&self.directory, op)),
             "durability" => Ok(keys::durability(&self.directory, op)),
