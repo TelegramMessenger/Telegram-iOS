@@ -147,7 +147,7 @@ fn perform(action: &[Value], store: &ValueBox, source: &str, export: &str) -> Op
             return Some(json!(value.map(|value| value.len()).filter(|length| *length > 0)));
         }
         "index" => store.text_set(TEXTS, text(&action[1]), text(&action[2]), text(&action[3]), text(&action[4])),
-        "removeIndex" => store.text_remove(TEXTS, text(&action[1]), action[2] == true),
+        "removeIndex" => store.text_remove(TEXTS, &[text(&action[1]).into()], action[2] == true),
         name @ ("search" | "searchStop") => {
             let matches = search(store, TEXTS, &action[1], &action[2], &action[3], long(&action[4]));
             return Some(if name == "search" { json!(matches) } else { json!(matches.len()) });

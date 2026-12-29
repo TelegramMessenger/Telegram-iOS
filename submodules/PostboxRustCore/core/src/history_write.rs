@@ -451,9 +451,6 @@ impl HistoryTables {
         for media in &message.referenced_media {
             self.release_media(*media);
         }
-        if self.has_text_index(id.peer) {
-            self.text_index.remove(id);
-        }
         self.value_box.remove(self.spec, &self.key(index), true);
         Some(message)
     }
@@ -562,7 +559,7 @@ impl HistoryTables {
         }
         let is_text_changed = old_id != id || old.text != new.text || old.tags != new.tags;
         if is_text_changed && self.has_text_index(id.peer) {
-            self.text_index.remove(old_id);
+            self.text_index.remove([old_id]);
             self.index_text(message);
         }
     }
@@ -694,6 +691,9 @@ impl HistoryTables {
         let chat_messages: Vec<_> = removed.iter().filter(in_chat).copied().collect();
         if !chat_messages.is_empty() {
             work.note(self.read_states.delete(peer, &chat_messages, |indices| self.incoming_among(indices)));
+        }
+        if self.has_text_index(peer) {
+            self.text_index.remove(removed.iter().map(|index| index.id));
         }
         for run in self.removal_runs(removed) {
             let (mut rows, mut global_tags) = (Vec::new(), Vec::new());

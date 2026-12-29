@@ -85,8 +85,9 @@ impl TextIndex {
         self.value_box.text_set(self.id, &collection(id.peer), &item(id), text, &tag_list(tags));
     }
 
-    pub fn remove(&self, id: MessageId) {
-        self.value_box.text_remove(self.id, &item(id), true);
+    pub fn remove(&self, ids: impl IntoIterator<Item = MessageId>) {
+        let items: Vec<_> = ids.into_iter().map(item).collect();
+        self.value_box.text_remove(self.id, &items, true);
     }
 
     pub fn search(&self, peer: Option<PeerId>, text: &str, tags: Option<u32>) -> Vec<MessageId> {

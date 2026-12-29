@@ -119,6 +119,7 @@ enum Query {
     Delete,
     Copy,
     TextInsert,
+    TextFind,
     TextDelete,
     TextMatch { collection: bool, tags: bool },
 }
@@ -941,15 +942,30 @@ impl ValueBox {
         });
     }
 
-    pub fn text_remove(&self, id: i32, item: &str, secure: bool) {
+    pub fn text_remove(&self, id: i32, items: &[String], secure: bool) {
         if !self.text_tables.borrow().contains(&id) {
             return;
         }
+        let sql = || format!("SELECT rowid FROM ft{id} WHERE ft{id} MATCH 'itemId:\"' || ?1 || '\"' AND itemId=?1");
+        let rows = self.run(Query::TextFind, id, 0, sql, |statement| {
+            let mut rows = Vec::with_capacity(items.len());
+            for item in items {
+                statement.bind_text(1, item);
+                while self.step(statement) {
+                    rows.push(statement.column_i64(0));
+                }
+                statement.reset();
+            }
+            rows
+        });
         self.select_secure_delete(secure);
-        let sql = || format!("DELETE FROM ft{id} WHERE ft{id} MATCH 'itemId:\"' || ?1 || '\"' AND itemId=?1");
+        let sql = || format!("DELETE FROM ft{id} WHERE rowid=?");
         self.run(Query::TextDelete, id, 0, sql, |statement| {
-            statement.bind_text(1, item);
-            self.finish(statement);
+            for row in rows {
+                statement.bind_i64(1, row);
+                self.finish(statement);
+                statement.reset();
+            }
         });
     }
 
