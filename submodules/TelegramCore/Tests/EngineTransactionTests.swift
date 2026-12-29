@@ -48,6 +48,25 @@ final class EngineTransactionTests: XCTestCase {
         return try XCTUnwrap(result.with { $0 }, file: file, line: line)
     }
 
+    func testScopedStoredReadsKeepMissingSettingsAndIndexBounds() throws {
+        let peerId = SparseFixtures.groupId
+        let namespace = Namespaces.Message.Cloud
+        let ids = (1 ... 4).map { SparseFixtures.messageId(peerId, $0) }
+        let messages = ids.map { id in
+            StoreMessage(id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: id.id, flags: [], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: nil, text: "", attributes: [], media: [])
+        }
+        try value(postbox.transaction { _ = $0.addMessages(messages, location: .Random) })
+        let from = MessageIndex(id: ids[2], timestamp: 3)
+        let to = MessageIndex.lowerBound(peerId: peerId, namespace: namespace)
+        try value(postbox.transaction { transaction in
+            let data = EngineStoredData(transaction: transaction, decodeDisplayPeerAsRegularChat: { _ in false })
+            XCTAssertNil(data.preference(EngineDataBuffer("never-set")))
+            XCTAssertNil(data.notificationSettings(peerId))
+            XCTAssertEqual(data.messages(peerId: peerId, namespace: namespace, from: from, includeFrom: true, to: to, limit: 2).map(\.id), [ids[2], ids[1]])
+            XCTAssertEqual(data.messages(peerId: peerId, namespace: namespace, from: from, includeFrom: false, to: to, limit: 2).map(\.id), [ids[1], ids[0]])
+        })
+    }
+
     func testOrderedItemCacheBatch() throws {
         let blob = EngineItemCacheEntryId(collectionId: -76, key: EngineDataBuffer("blob"))
         let registry = EngineItemCacheEntryId(collectionId: -76, key: EngineDataBuffer("registry"))
