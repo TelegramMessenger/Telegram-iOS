@@ -5,6 +5,7 @@ use std::rc::Rc;
 use crate::buffer::{Reader, Writer};
 use crate::ids::{MessageId, MessageIndex, PeerId};
 use crate::key::{Key, KeyBytes};
+use crate::postbox::{Changes, Tables};
 use crate::seed::Seed;
 use crate::value_box::{TableSpec, ValueBox};
 use crate::view::assign;
@@ -437,21 +438,51 @@ impl ReadSyncView {
     }
 }
 
+impl Tables {
+    pub fn counts_threads(&self, peer: PeerId) -> bool {
+        let Some(object) = self.peers.peers.get(peer) else { return false };
+        let host = self.peers.host();
+        let associated = host.peer(&object).associated.and_then(|peer| self.peers.peers.get(peer));
+        host.counts_threads(&object, associated.as_deref())
+    }
+
+    pub fn unread_states(&self, peer: PeerId, handles_threads: bool) -> Option<PeerReadStates> {
+        if !handles_threads || !self.counts_threads(peer) {
+            return self.history.read_states.get(peer);
+        }
+        let position = ReadPosition::Ids { incoming: 1, outgoing: 1, known: 1 };
+        let count = self.threads.summary(peer).map_or(0, |summary| summary.unread);
+        Some(PeerReadStates::from([(0, ReadState { position, count, is_marked_unread: false })]))
+    }
+
+    fn may_have_unread_change(&self, peer: PeerId, handles_threads: bool, changes: &Changes) -> bool {
+        let updated = &changes.peers.peers;
+        let associated = || self.peers.peer(peer).and_then(|peer| peer.associated);
+        self.history.read_states.is_altered(peer)
+            || handles_threads
+                && (changes.threads.previous_summaries.contains_key(&peer)
+                    || updated.contains_key(&peer)
+                    || associated().is_some_and(|peer| updated.contains_key(&peer)))
+    }
+}
+
 pub struct UnreadStateView {
     peer: PeerId,
+    handles_threads: bool,
     states: Option<PeerReadStates>,
 }
 
 impl UnreadStateView {
-    pub fn new(tables: &ReadStateTable, peer: PeerId) -> Self {
-        Self { peer, states: tables.get(peer) }
+    pub fn new(tables: &Tables, peer: PeerId, handles_threads: bool) -> Self {
+        Self { peer, handles_threads, states: tables.unread_states(peer, handles_threads) }
     }
 
     pub fn states(&self) -> Option<&PeerReadStates> {
         self.states.as_ref()
     }
 
-    pub fn replay(&mut self, tables: &ReadStateTable) -> bool {
-        tables.is_altered(self.peer) && assign(&mut self.states, tables.get(self.peer))
+    pub fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
+        tables.may_have_unread_change(self.peer, self.handles_threads, changes)
+            && assign(&mut self.states, tables.unread_states(self.peer, self.handles_threads))
     }
 }

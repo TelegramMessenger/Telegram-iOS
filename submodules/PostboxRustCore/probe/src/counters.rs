@@ -74,7 +74,7 @@ fn change(tx: &mut Transaction, op: &[Value], peer: PeerId, namespace: i32) -> V
         "delete" => tx.delete_messages(&list(&op[4]).iter().map(id).collect::<Vec<_>>(), |_| {}),
         "read" => {
             let states = &tx.tables().history.read_states;
-            let view = UnreadStateView::new(states, peer);
+            let view = UnreadStateView::new(tx.tables(), peer, false);
             let count = view.states().map_or(0, unread_count);
             return vec![snapshot(states.get(peer).as_ref()), snapshot(view.states()), json!(count)];
         }
@@ -135,8 +135,7 @@ impl Probe {
                 let count = |view: &UnreadStateView| {
                     json!(view.states().map_or((0, false), |states| (unread_count(states), is_marked_unread(states))))
                 };
-                let (id, samples) =
-                    self.sample(|tables| UnreadStateView::new(&tables.history.read_states, peer), count)?;
+                let (id, samples) = self.sample(|tables| UnreadStateView::new(tables, peer, false), count)?;
                 let output = samples.take();
                 self.counters = Watch { id: Some(id), samples };
                 Ok(output)

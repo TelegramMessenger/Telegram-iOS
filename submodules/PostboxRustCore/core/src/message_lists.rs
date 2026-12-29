@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use crate::ids::{IdRange, MessageId, MessageIndex, PeerId};
@@ -136,6 +138,23 @@ impl MessageList {
         indices
     }
 
+    pub fn count(&self, lower: Option<MessageIndex>, upper: Option<MessageIndex>) -> i64 {
+        for index in [lower, upper].into_iter().flatten() {
+            assert_eq!(index.id.namespace, self.namespace, "a counted range stays in its namespace");
+        }
+        let low = match lower {
+            Some(index) if index.timestamp > 1 => self.key(index).predecessor(),
+            Some(index) => self.key(index),
+            None => self.prefix.clone(),
+        };
+        let high = match upper {
+            Some(index) if index.timestamp < i32::MAX - 1 => self.key(index).successor(),
+            Some(index) => self.key(index),
+            None => self.prefix.successor(),
+        };
+        self.value_box.count_range(self.spec, &low, &high)
+    }
+
     pub fn latest(&self) -> Option<MessageIndex> {
         self.earlier(Start::EDGE, None, 1).pop()
     }
@@ -159,6 +178,7 @@ pub struct MessageLists {
     thread_tags: TableSpec,
     custom_tags: TableSpec,
     custom_tags_with_tags: TableSpec,
+    changed_threads: RefCell<BTreeSet<(PeerId, i64)>>,
 }
 
 impl MessageLists {
@@ -171,6 +191,7 @@ impl MessageLists {
             thread_tags: TableSpec::compact(ids.thread_tags),
             custom_tags: TableSpec::compact(ids.custom_tags),
             custom_tags_with_tags: TableSpec::compact(ids.custom_tags_with_tags),
+            changed_threads: RefCell::default(),
         }
     }
 
@@ -207,6 +228,14 @@ impl MessageLists {
             Some(tag) => self.list(self.custom_tags_with_tags, space.with_u32(tag), peer, namespace),
             None => self.list(self.custom_tags, space, peer, namespace),
         }
+    }
+
+    pub fn note_thread_change(&self, peer: PeerId, thread: i64) {
+        self.changed_threads.borrow_mut().insert((peer, thread));
+    }
+
+    pub fn take_changed_threads(&self) -> BTreeSet<(PeerId, i64)> {
+        self.changed_threads.take()
     }
 
     pub fn thread_ids(&self, peer: PeerId, namespace: i32) -> Vec<i64> {

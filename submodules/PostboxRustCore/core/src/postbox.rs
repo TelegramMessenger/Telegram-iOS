@@ -6,6 +6,7 @@ use crate::entry_table::EntryTable;
 use crate::history::{HistoryTables, MessageChanges};
 use crate::host::{Host, Object};
 use crate::ids::PeerId;
+use crate::interface_states::InterfaceStateTables;
 use crate::item_cache::{CacheEntryId, ItemCacheTable};
 use crate::key::Key;
 use crate::metadata::MetadataTable;
@@ -18,6 +19,7 @@ use crate::seed::Seed;
 use crate::stories::{
     PeerStoryState, StoryChanges, StoryGroup, StoryId, StoryItem, StoryStateKey, StoryTableIds, StoryTables,
 };
+use crate::threads::{ThreadChanges, ThreadTableIds, ThreadTables};
 use crate::unordered_list::UnorderedListTable;
 use crate::value_box::{OpenFailure, Options, TableSpec, ValueBox};
 use crate::view::View;
@@ -52,10 +54,13 @@ pub struct Tables {
     pub notices: PreferencesTable,
     pub keychain: EntryTable,
     pub history: HistoryTables,
+    pub threads: ThreadTables,
+    pub interface_states: InterfaceStateTables,
 }
 
 impl Tables {
     fn new(value_box: &Rc<ValueBox>, host: Rc<dyn Host>, seed: Seed) -> Self {
+        let seed = Rc::new(seed);
         let store = || value_box.clone();
         Self {
             metadata: MetadataTable::new(store(), 0),
@@ -87,7 +92,14 @@ impl Tables {
             chat_states: EntryTable::new(store(), TableSpec::int64(13)),
             notices: PreferencesTable::new(store(), TableSpec::compact(43)),
             keychain: EntryTable::new(store(), TableSpec::binary(1)),
-            history: HistoryTables::new(value_box, host, Rc::new(seed)),
+            history: HistoryTables::new(value_box, host.clone(), seed.clone()),
+            threads: ThreadTables::new(
+                store(),
+                host,
+                seed,
+                ThreadTableIds { indices: 72, items: 73, summaries: 75, pinned: 76, list_states: 77 },
+            ),
+            interface_states: InterfaceStateTables::new(store(), 67, 68),
         }
     }
 
@@ -105,6 +117,7 @@ impl Tables {
         self.notices.before_commit();
         self.peers.before_commit();
         self.history.before_commit();
+        self.threads.before_commit();
     }
 }
 
@@ -120,6 +133,8 @@ pub struct Changes {
     pub chat_states: BTreeSet<PeerId>,
     pub notices: Vec<PreferencesOperation>,
     pub messages: MessageChanges,
+    pub threads: ThreadChanges,
+    pub interface_states: BTreeSet<PeerId>,
 }
 
 impl Changes {
@@ -135,6 +150,8 @@ impl Changes {
             && self.chat_states.is_empty()
             && self.notices.is_empty()
             && self.messages.is_empty()
+            && self.threads.is_empty()
+            && self.interface_states.is_empty()
     }
 }
 
@@ -234,6 +251,7 @@ impl Postbox {
         let result = body(&mut transaction);
         let Transaction { mut changes, after_commit, .. } = transaction;
         self.tables.history.counters.commit(&mut changes.messages.counters);
+        self.tables.threads.commit(&self.tables.history.lists, &mut changes.threads);
         self.tables.peers.update_timeouts(&mut changes.peers);
         let updated = self.before_commit(&changes);
         self.value_box.commit().map_err(|error| Error::Commit(error.code))?;

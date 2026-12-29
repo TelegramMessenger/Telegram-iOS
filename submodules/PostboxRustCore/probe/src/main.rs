@@ -19,6 +19,7 @@ mod states;
 mod storage;
 mod stories;
 mod tags;
+mod threads;
 mod timing;
 mod unread;
 
@@ -97,6 +98,10 @@ impl Host for Fixtures {
         } else {
             0
         }
+    }
+
+    fn counts_threads(&self, peer: &[u8], associated: Option<&[u8]>) -> bool {
+        fixtures::is_forum(peer) || associated.is_some_and(fixtures::is_forum)
     }
 
     fn media(&self, media: &[u8]) -> MediaInfo {
@@ -304,6 +309,9 @@ impl Probe {
             "tagextra" => self.tag_pages(op),
             "convert" => self.convert(op),
             "counters" => self.counters(op),
+            "threads" => self.threads(op),
+            "threadgaps" => self.thread_gaps(op),
+            "identity" => self.identity(op),
             "timing" => self.timing(op),
             "unread" => self.unread(op),
             "storage" => Ok(storage::run(&self.directory, op)),

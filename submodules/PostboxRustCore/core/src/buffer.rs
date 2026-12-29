@@ -1,3 +1,11 @@
+use postbox_codec::coding;
+
+pub fn encode_object(write: impl FnOnce(&mut coding::Writer)) -> Vec<u8> {
+    let mut writer = coding::Writer::new();
+    writer.codable(write);
+    writer.finish().expect("a stored object is shorter than 2 GB")
+}
+
 pub struct Reader<'a> {
     bytes: &'a [u8],
 }

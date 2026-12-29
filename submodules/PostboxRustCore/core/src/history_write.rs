@@ -132,6 +132,7 @@ impl HistoryTables {
         if let Some(list) = self.space_list(index.id, space) {
             list.add(index);
         }
+        self.note_thread_change(index.id.peer, space);
         if self.is_counted(space) {
             self.summaries.add(&space.summary_key(index.id), index.id.id, is_new, changes);
         }
@@ -141,8 +142,15 @@ impl HistoryTables {
         if let Some(list) = self.space_list(index.id, space) {
             list.remove(index);
         }
+        self.note_thread_change(index.id.peer, space);
         if self.is_counted(space) {
             self.summaries.remove(&space.summary_key(index.id), changes);
+        }
+    }
+
+    fn note_thread_change(&self, peer: PeerId, space: &Space) {
+        if let Space { thread: Some(thread), tag: None, custom_tag: None } = *space {
+            self.lists.note_thread_change(peer, thread);
         }
     }
 

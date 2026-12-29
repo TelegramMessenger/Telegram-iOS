@@ -4,6 +4,7 @@ use crate::counters::KINDS;
 use crate::ids::{MediaId, MessageId, PeerId};
 use crate::key::Key;
 use crate::stories::StoryId;
+use crate::threads::ThreadInfo;
 
 pub type Object = Vec<u8>;
 
@@ -143,5 +144,13 @@ pub trait Host {
 
     fn kept_counter_kinds(&self, _id: PeerId, _peer: Option<&[u8]>, _thread: Option<i64>) -> i32 {
         KINDS.iter().sum()
+    }
+
+    fn counts_threads(&self, _peer: &[u8], _associated: Option<&[u8]>) -> bool {
+        false
+    }
+
+    fn automatic_thread_info(&self, _peer: PeerId, _thread: i64) -> Option<ThreadInfo> {
+        None
     }
 }

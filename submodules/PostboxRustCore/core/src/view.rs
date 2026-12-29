@@ -5,6 +5,7 @@ use crate::counters::{CounterKey, CounterStatsView};
 use crate::entry_table::{ChatStateView, NoticeView};
 use crate::global_tag_view::{GlobalTagKey, GlobalTagView};
 use crate::ids::{MessageId, PeerId};
+use crate::interface_states::InterfaceStateView;
 use crate::item_cache::{CacheEntryId, CachedItemView};
 use crate::key::Key;
 use crate::message_ids::{FailedView, UnsentView};
@@ -25,6 +26,7 @@ use crate::stories::{
 };
 use crate::tag_summaries::TagSummaryKey;
 use crate::tag_views::{CustomTagCountsView, InvalidTagSummaries, InvalidTagSummariesView, TagSummaryView};
+use crate::thread_views::{SavedChatCountView, ThreadHolesView, ThreadInfoView, ThreadListKind, ThreadListView};
 use crate::time_attributes::TimeAttributesView;
 
 pub trait View: 'static {
@@ -78,7 +80,12 @@ views! {
     TagSummaryView: |_tables, changes| (changes);
     InvalidTagSummariesView: |tables, changes| (tables, changes);
     CustomTagCountsView: |tables, changes| (tables, changes);
-    UnreadStateView: |tables, _changes| (&tables.history.read_states);
+    UnreadStateView: |tables, changes| (tables, changes);
+    ThreadListView: |tables, changes| (tables, changes);
+    ThreadInfoView: |tables, changes| (tables, changes);
+    ThreadHolesView: |tables, changes| (tables, changes);
+    SavedChatCountView: |tables, changes| (tables, changes);
+    InterfaceStateView: |tables, changes| (tables, changes);
     CounterStatsView: |tables, changes| (tables, changes);
     TimeAttributesView: |tables, changes| (&tables.history.time_attributes, &changes.messages.time_attributes);
     ChatStateView: |tables, changes| (tables, changes);
@@ -153,7 +160,14 @@ combined_views! {
         |tables| InvalidTagSummariesView::new(tables, source);
     CustomTagCounts(source: (PeerId, Option<i64>, i32)) => CustomTagCountsView
         |tables| CustomTagCountsView::new(tables, source.0, source.1, source.2);
-    UnreadState(peer: PeerId) => UnreadStateView |tables| UnreadStateView::new(&tables.history.read_states, peer);
+    UnreadState(source: (PeerId, bool)) => UnreadStateView |tables| UnreadStateView::new(tables, source.0, source.1);
+    ThreadList(source: (PeerId, ThreadListKind)) => ThreadListView
+        |tables| ThreadListView::new(tables, source.0, source.1);
+    ThreadInfo(source: (PeerId, i64)) => ThreadInfoView |tables| ThreadInfoView::new(tables, source.0, source.1);
+    ThreadHoles(source: (PeerId, i64, i32)) => ThreadHolesView
+        |tables| ThreadHolesView::new(tables, source.0, source.1, source.2);
+    SavedChatCount(peer: PeerId) => SavedChatCountView |tables| SavedChatCountView::new(tables, peer);
+    InterfaceState(peer: PeerId) => InterfaceStateView |tables| InterfaceStateView::new(tables, peer);
     CounterStats(keys: BTreeSet<CounterKey>) => CounterStatsView |tables| CounterStatsView::new(tables, keys);
     PendingActions(kind: u32) => PendingActionsView |tables| PendingActionsView::new(&tables.history.pending_actions, kind);
     PendingActionsSummary(key: SummaryKey) => PendingActionsSummaryView

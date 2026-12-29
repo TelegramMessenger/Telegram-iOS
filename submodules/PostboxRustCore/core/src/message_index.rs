@@ -204,6 +204,14 @@ impl MessageIndexTable {
         self.namespaces.borrow_mut().clear();
     }
 
+    pub fn closest(&self, id: MessageId) -> Option<MessageIndex> {
+        let bound = namespace_key(id.peer, id.namespace);
+        let near = |start: Key, end: &Key| self.indices(id.peer, id.namespace, &start, end, 1).pop();
+        self.get(id)
+            .or_else(|| near(key(id).successor(), &bound))
+            .or_else(|| near(key(id).predecessor(), &bound.successor()))
+    }
+
     pub fn incoming_in_range(&self, peer: PeerId, namespace: i32, range: &IdRange) -> i32 {
         let bound = |id: i32| key(MessageId { peer, namespace, id });
         let (low, high) = (bound(*range.start()).predecessor(), bound(*range.end()).successor());

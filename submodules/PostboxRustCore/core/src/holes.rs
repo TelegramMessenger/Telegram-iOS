@@ -352,6 +352,12 @@ impl HoleTables {
         list.rows(&list.prefix, &list.prefix.successor(), 0)
     }
 
+    pub fn latest(&self, place: &HolePlace) -> Option<IdRange> {
+        self.prepare(place);
+        let list = self.list(place);
+        list.rows(&list.prefix.successor(), &list.prefix, 1).pop()
+    }
+
     pub fn containing(
         &self,
         peer: PeerId,
