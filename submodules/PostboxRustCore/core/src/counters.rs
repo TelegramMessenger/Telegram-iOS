@@ -131,6 +131,11 @@ impl CounterTables {
         self.row(key).map(|(stats, _)| stats)
     }
 
+    pub fn stats_of_kinds(&self, peer: PeerId, thread: Option<i64>, kinds: i32) -> BTreeMap<i32, CounterStats> {
+        let kinds = KINDS.into_iter().filter(|kind| kinds & kind != 0);
+        kinds.filter_map(|kind| Some((kind, self.stats(&CounterKey { peer, thread, kind })?))).collect()
+    }
+
     pub fn version(&self, key: &CounterKey) -> Option<i32> {
         self.row(key).map(|(_, version)| version)
     }

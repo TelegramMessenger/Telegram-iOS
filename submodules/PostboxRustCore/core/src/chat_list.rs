@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::buffer::{Reader, Writer};
@@ -10,7 +11,7 @@ use crate::key::{Key, KeyBytes};
 use crate::peers::peer_key;
 use crate::postbox::Transaction;
 use crate::seed::Seed;
-use crate::value_box::{TableSpec, ValueBox};
+use crate::value_box::{Filter, TableSpec, ValueBox};
 
 pub type GroupId = i32;
 
@@ -169,6 +170,13 @@ pub enum ChatEntry {
 }
 
 impl ChatEntry {
+    pub(crate) fn with_pin(self, pin: Option<u16>) -> Self {
+        match self {
+            Self::Chat { index, top } => Self::Chat { index: ChatIndex { pin, ..index }, top },
+            Self::Hole(_) => self,
+        }
+    }
+
     pub fn index(&self) -> ChatIndex {
         match self {
             Self::Chat { index, .. } => *index,
@@ -204,11 +212,18 @@ pub struct ChatChanges {
     pub operations: BTreeMap<GroupId, Vec<ChatOperation>>,
     pub inclusions: BTreeMap<PeerId, ChatInclusion>,
     pub additional: Option<Vec<Object>>,
+    pub(crate) hidden: BTreeSet<PeerId>,
 }
 
 impl ChatChanges {
+    fn toggle_hidden(&mut self, peer: PeerId) {
+        if !self.hidden.remove(&peer) {
+            self.hidden.insert(peer);
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.operations.is_empty() && self.inclusions.is_empty() && self.additional.is_none()
+        self.operations.is_empty() && self.inclusions.is_empty() && self.additional.is_none() && self.hidden.is_empty()
     }
 
     fn add(&mut self, group: GroupId, operation: ChatOperation) {
@@ -222,6 +237,7 @@ pub struct ChatListTables {
     seed: Rc<Seed>,
     places: TableSpec,
     entries: TableSpec,
+    hidden: RefCell<BTreeMap<PeerId, usize>>,
     pub marks: ChatMarks,
 }
 
@@ -268,11 +284,38 @@ impl ChatListTables {
         entries: i32,
     ) -> Self {
         let (places, entries) = (TableSpec::compact_int64(places), TableSpec::compact(entries));
-        Self { value_box, metadata, seed, places, entries, marks: ChatMarks::default() }
+        Self { value_box, metadata, seed, places, entries, hidden: RefCell::default(), marks: ChatMarks::default() }
     }
 
     pub(crate) fn validates_summaries(&self, namespace: i32) -> bool {
         self.seed.validated_summary_namespaces.contains(&namespace)
+    }
+
+    pub fn is_hidden(&self, peer: PeerId) -> bool {
+        self.hidden.borrow().contains_key(&peer)
+    }
+
+    pub fn hide(&self, peers: &[PeerId], changes: &mut ChatChanges) {
+        for peer in peers {
+            let mut hidden = self.hidden.borrow_mut();
+            let count = hidden.entry(*peer).or_insert(0);
+            *count += 1;
+            if *count == 1 {
+                changes.toggle_hidden(*peer);
+            }
+        }
+    }
+
+    pub fn show(&self, peers: &[PeerId], changes: &mut ChatChanges) {
+        let mut hidden = self.hidden.borrow_mut();
+        for peer in peers {
+            let Some(count) = hidden.get_mut(peer) else { continue };
+            *count -= 1;
+            if *count == 0 {
+                hidden.remove(peer);
+                changes.toggle_hidden(*peer);
+            }
+        }
     }
 
     pub fn place(&self, peer: PeerId) -> ChatPlace {
@@ -372,6 +415,33 @@ impl ChatListTables {
             true
         });
         entries
+    }
+
+    pub fn between(
+        &self,
+        group: GroupId,
+        from: &ChatBound,
+        to: &ChatBound,
+        limit: usize,
+        includes: impl Fn(&ChatEntry) -> bool,
+    ) -> Vec<ChatEntry> {
+        self.prepare(group);
+        let mut entries = Vec::new();
+        self.value_box.filtered_range(self.entries, &key(group, from), &key(group, to), limit as i64, |key, value| {
+            let entry = read_entry(key, value);
+            if !includes(&entry) {
+                return Filter::Skip;
+            }
+            entries.push(entry);
+            Filter::Accept
+        });
+        entries
+    }
+
+    pub fn entry(&self, peer: PeerId) -> Option<(GroupId, ChatEntry)> {
+        let (group, index) = self.listed(peer)?;
+        let key = key(group, &ChatBound::chat(index));
+        Some((group, read_entry(&key, &self.value_box.get(self.entries, &key)?)))
     }
 
     pub fn holes(&self, group: GroupId) -> Vec<MessageIndex> {
@@ -485,6 +555,14 @@ impl Transaction<'_> {
 
     pub fn remove_chats(&mut self, group: GroupId, except_namespace: i32) {
         self.tables.chat_list.remove_all(group, except_namespace, &mut self.changes.chats);
+    }
+
+    pub fn hide_chats(&mut self, peers: &[PeerId]) {
+        self.tables.chat_list.hide(peers, &mut self.changes.chats);
+    }
+
+    pub fn show_chats(&mut self, peers: &[PeerId]) {
+        self.tables.chat_list.show(peers, &mut self.changes.chats);
     }
 
     pub fn top_chats(&self, group: GroupId, count: usize) -> Vec<ChatEntry> {

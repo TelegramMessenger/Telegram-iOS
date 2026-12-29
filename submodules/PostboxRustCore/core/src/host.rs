@@ -74,12 +74,17 @@ pub struct Peer {
     pub additional_associated: Option<PeerId>,
     pub associated_overrides_identity: bool,
     pub container: Option<PeerId>,
+    pub notification_settings: Option<PeerId>,
     pub timeout: Option<u32>,
 }
 
 impl Peer {
     pub fn identity(&self) -> PeerId {
         self.associated.filter(|_| self.associated_overrides_identity).unwrap_or(self.id)
+    }
+
+    pub fn settings_peer(&self) -> PeerId {
+        self.notification_settings.unwrap_or(self.id)
     }
 
     pub fn related(&self) -> impl Iterator<Item = PeerId> {
@@ -148,6 +153,10 @@ pub trait Host {
     }
 
     fn counts_threads(&self, _peer: &[u8], _associated: Option<&[u8]>) -> bool {
+        false
+    }
+
+    fn threads_are_peers(&self, _peer: &[u8], _associated: Option<&[u8]>) -> bool {
         false
     }
 

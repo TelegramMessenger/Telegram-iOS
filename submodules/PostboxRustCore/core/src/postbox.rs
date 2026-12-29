@@ -115,6 +115,10 @@ impl Tables {
         }
     }
 
+    pub fn topics_preference(&self) -> Option<Vec<u8>> {
+        self.preferences.get(&self.history.seed.topics_preference)
+    }
+
     fn clear_memory_caches(&self) {
         self.collections.clear_memory_cache();
         self.preferences.clear_memory_cache();

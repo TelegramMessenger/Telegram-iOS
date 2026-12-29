@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use crate::additional_chats::AdditionalChatsView;
 use crate::chat_list::GroupId;
+use crate::chat_list_view::ChatListView;
 use crate::chat_views::{ChatPlaceView, LatestChatHoleView, ListedChatView};
 use crate::collections::{CollectionId, CollectionIdsView, CollectionInfoView, CollectionInfosView, CollectionsView};
 use crate::counters::{CounterKey, CounterStatsView};
@@ -100,6 +101,17 @@ views! {
     TimeAttributesView: |tables, changes| (&tables.history.time_attributes, &changes.messages.time_attributes);
     ChatStateView: |tables, changes| (tables, changes);
     NoticeView: |tables, changes| (tables, changes);
+}
+
+impl View for ChatListView {
+    fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
+        self.replay(tables, changes)
+    }
+
+    fn refresh(&mut self, tables: &Tables) -> bool {
+        self.refresh(tables);
+        true
+    }
 }
 
 impl View for UnsentView {

@@ -126,6 +126,20 @@ impl FailedTable {
         ids
     }
 
+    pub fn contains(&self, peer: PeerId) -> bool {
+        let start = Key::from_i64(peer.to_i64());
+        let mut is_found = false;
+        self.value_box.range_keys(self.spec, &start, &start.successor(), 1, |_| {
+            is_found = true;
+            false
+        });
+        is_found
+    }
+
+    pub fn updated_peers(&self) -> BTreeSet<PeerId> {
+        self.peers.borrow().clone()
+    }
+
     pub fn before_commit(&self) {
         self.peers.borrow_mut().clear();
     }

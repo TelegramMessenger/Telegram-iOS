@@ -3,9 +3,12 @@
 pub mod additional_chats;
 mod buffer;
 mod chat_commit;
+pub mod chat_filter;
 pub mod chat_list;
+pub mod chat_list_view;
 pub mod chat_marks;
 pub mod chat_queries;
+pub mod chat_rows;
 pub mod chat_views;
 pub mod collections;
 mod counter_conversion;
