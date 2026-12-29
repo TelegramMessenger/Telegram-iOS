@@ -296,6 +296,42 @@ public extension TelegramEngine.EngineData.Item {
             }
         }
 
+        public struct StoredNotificationSettings: TelegramEngineDataItem, TelegramEngineMapKeyDataItem, PostboxViewDataItem {
+            public typealias Result = EnginePeer.NotificationSettings?
+            public let mapKey: EnginePeer.Id
+
+            public init(id: EnginePeer.Id) {
+                self.mapKey = id
+            }
+
+            var key: PostboxViewKey {
+                return .peerNotificationSettings(peerIds: [self.mapKey])
+            }
+
+            func extract(view: PostboxView) -> Result {
+                guard let view = view as? PeerNotificationSettingsView else { preconditionFailure() }
+                return (view.notificationSettings[self.mapKey] as? TelegramPeerNotificationSettings).map(EnginePeer.NotificationSettings.init)
+            }
+        }
+
+        public struct ChatInterfaceState: TelegramEngineDataItem, TelegramEngineMapKeyDataItem, PostboxViewDataItem {
+            public typealias Result = OpaqueChatInterfaceState?
+            public let mapKey: EnginePeer.Id
+
+            public init(id: EnginePeer.Id) {
+                self.mapKey = id
+            }
+
+            var key: PostboxViewKey {
+                return .chatInterfaceState(peerId: self.mapKey)
+            }
+
+            func extract(view: PostboxView) -> Result {
+                guard let view = view as? ChatInterfaceStateView else { preconditionFailure() }
+                return view.value.flatMap { _internal_decodeStoredChatInterfaceState(state: $0) }
+            }
+        }
+
         public struct NotificationSettings: TelegramEngineDataItem, TelegramEngineMapKeyDataItem, PostboxViewDataItem {
             public typealias Result = EnginePeer.NotificationSettings
 

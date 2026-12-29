@@ -45,6 +45,14 @@ public struct EnginePeerReadCounters: Equatable {
         return state.count
     }
 
+    public var maxIncomingReadId: EngineMessage.Id.Id? {
+        guard let state = self.state else { return nil }
+        for (namespace, value) in state.states where namespace == Namespaces.Message.Cloud {
+            if case let .idBased(id, _, _, _, _) = value { return id }
+        }
+        return nil
+    }
+
     public var markedUnread: Bool {
         guard let state = self.state else {
             return false
@@ -185,12 +193,15 @@ public extension TelegramEngine.EngineData.Item {
                 return self.id
             }
 
+            private let handleThreads: Bool
+
             var key: PostboxViewKey {
-                return .combinedReadState(peerId: self.id, handleThreads: true)
+                return .combinedReadState(peerId: self.id, handleThreads: self.handleThreads)
             }
 
-            public init(id: EnginePeer.Id) {
+            public init(id: EnginePeer.Id, handleThreads: Bool = true) {
                 self.id = id
+                self.handleThreads = handleThreads
             }
 
             func extract(view: PostboxView) -> Result {

@@ -74,6 +74,10 @@ private func _internal_setAccountEmojiStatus(account: Account, apiEmojiStatus: A
 
 public extension TelegramEngine {
     final class AccountData {
+        public func updateSensitiveContentEnabled(_ enabled: Bool) -> Signal<Never, NoError> {
+            return updateRemoteContentSettingsConfiguration(postbox: self.account.postbox, network: self.account.network, sensitiveContentEnabled: enabled)
+        }
+
         private let account: Account
 
         init(account: Account) {

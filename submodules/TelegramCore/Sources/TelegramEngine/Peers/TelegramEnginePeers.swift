@@ -1461,6 +1461,38 @@ public extension TelegramEngine {
             |> ignoreValues
         }
         
+        public func resetAllPeerNotificationSettings(to settings: EnginePeer.NotificationSettings) -> Signal<Never, NoError> {
+            let value = settings._asNotificationSettings()
+            return self.account.postbox.transaction { transaction in
+                transaction.updateCurrentPeerNotificationSettings((transaction.getAllPeerNotificationSettings() ?? [:]).mapValues { _ in value })
+                transaction.resetAllPeerNotificationSettings(value)
+            }
+            |> then(resetPeerNotificationSettings(network: self.account.network))
+            |> ignoreValues
+        }
+
+        public func returnFromArchive(peerId: EnginePeer.Id, threadId: Int64? = nil) -> Signal<Never, NoError> {
+            let status = self.account.postbox.transaction { transaction in
+                transaction.updatePeerCachedData(peerIds: [peerId]) { _, data in
+                    switch data {
+                    case let user as CachedUserData:
+                        return user.withUpdatedPeerStatusSettings(unarchivedStatus(user.peerStatusSettings, keepDetails: true))
+                    case let channel as CachedChannelData:
+                        return channel.withUpdatedPeerStatusSettings(unarchivedStatus(channel.peerStatusSettings, keepDetails: false))
+                    case let group as CachedGroupData:
+                        return group.withUpdatedPeerStatusSettings(unarchivedStatus(group.peerStatusSettings, keepDetails: false))
+                    default:
+                        return data
+                    }
+                }
+            }
+            return combineLatest([
+                self.updatePeersGroupIdInteractively(peerIds: [peerId], groupId: .root),
+                self.updatePeerMuteSetting(peerId: peerId, threadId: threadId, muteInterval: nil) |> ignoreValues,
+                status |> ignoreValues
+            ]) |> ignoreValues
+        }
+
         public func resetAllPeerNotificationSettings() -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
                 transaction.resetAllPeerNotificationSettings(TelegramPeerNotificationSettings.defaultSettings)
@@ -1995,6 +2027,12 @@ public extension TelegramEngine {
             return _internal_getPossibleStarRefBotTargets(account: self.account)
         }
     }
+}
+
+func unarchivedStatus(_ status: PeerStatusSettings?, keepDetails: Bool) -> PeerStatusSettings {
+    var result = keepDetails ? status ?? PeerStatusSettings() : PeerStatusSettings(flags: status?.flags ?? [], managingBot: nil)
+    result.flags.subtract([.autoArchived, .canBlock, .canReport])
+    return result
 }
 
 public func _internal_decodeStoredChatInterfaceState(state: StoredPeerChatInterfaceState) -> OpaqueChatInterfaceState? {
