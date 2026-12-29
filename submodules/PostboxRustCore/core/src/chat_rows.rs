@@ -157,7 +157,8 @@ impl Tables {
         let cached_data = cached_data.as_deref();
         let cached_history = cached_data.and_then(|data| host.cached_peer_data(data).associated_history);
         let messages = top.and_then(|top| self.history.group(top.id, GROUP_LIMIT)).unwrap_or_default();
-        let top_thread = messages.first().and_then(|message| {
+        let top_message = messages.first().filter(|_| lists_threads);
+        let top_thread = top_message.and_then(|message| {
             Some(self.chat_thread(message.thread?, self.threads.info(id, message.thread?)?, threads_are_peers))
         });
         let threads = if lists_threads { self.threads.items(id, LISTED_THREADS) } else { Vec::new() };

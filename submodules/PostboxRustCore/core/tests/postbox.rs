@@ -3,6 +3,8 @@ use std::rc::Rc;
 use std::{env, fs, process};
 
 use postbox_core::additional_chats::AdditionalChat;
+use postbox_core::chat_list::{ChatInclusion, ROOT_GROUP};
+use postbox_core::chat_list_view::{ChatListItem, ChatListRequest, ChatListView};
 use postbox_core::host::{AttributeInfo, CachedPeerData, Host, MediaInfo, Peer, Transliteration};
 use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::key::Key;
@@ -11,6 +13,7 @@ use postbox_core::message_actions::MessageEvents;
 use postbox_core::postbox::Postbox;
 use postbox_core::read_states::ReadState;
 use postbox_core::seed::Seed;
+use postbox_core::threads::ThreadInfo;
 use postbox_core::value_box::Options;
 
 struct TextOnly;
@@ -60,8 +63,8 @@ fn with_postbox(name: &str, check: impl FnOnce(&mut Postbox)) {
     let folder = env::temp_dir().join(format!("postbox-{name}-{}", process::id()));
     let options =
         Options { is_temporary: true, is_read_only: false, use_caches: true, remove_on_error: false, encryption: None };
-    let mut postbox =
-        Postbox::open(folder.to_str().unwrap(), options, Rc::new(TextOnly), Seed::default()).ok().unwrap();
+    let seed = Seed { chat_namespaces: [0].into(), ..Seed::default() };
+    let mut postbox = Postbox::open(folder.to_str().unwrap(), options, Rc::new(TextOnly), seed).ok().unwrap();
     check(&mut postbox);
     drop(postbox);
     fs::remove_dir_all(folder).unwrap();
@@ -125,5 +128,25 @@ fn reading_a_chat_reads_the_earlier_messages_of_its_other_namespaces() {
         assert_eq!(unread(postbox), [1, 2]);
         postbox.transaction(|tx| tx.read_interactively(read)).unwrap();
         assert_eq!(unread(postbox), [0, 1]);
+    });
+}
+
+#[test]
+fn a_regular_chat_does_not_show_the_topic_of_its_last_message() {
+    with_postbox("topics", |postbox| {
+        let peer = message(1, "").peer;
+        postbox
+            .transaction(|tx| {
+                let mut message = message(1, "in a topic");
+                message.data.thread = Some(5);
+                tx.set_thread_info(peer, 5, Some(ThreadInfo::default()));
+                tx.add_messages(vec![message]);
+                tx.set_chat_inclusion(peer, ChatInclusion::Included { group: ROOT_GROUP, pin: None, minimum: None });
+            })
+            .unwrap();
+        let view = postbox.read(|tables| ChatListView::new(tables, ChatListRequest::top(ROOT_GROUP, 5))).unwrap();
+        let [ChatListItem::Chat(row)] = view.items()[..] else { panic!("one chat") };
+        assert_eq!(row.messages[0].stored.text, "in a topic");
+        assert_eq!(row.top_thread, None);
     });
 }
