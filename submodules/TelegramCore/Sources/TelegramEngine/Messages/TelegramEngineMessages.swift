@@ -1261,6 +1261,14 @@ public extension TelegramEngine {
             }
         }
         
+        public func storedTailChatListView(groupId: EnginePeerGroupId, filterPredicate: EngineChatListFilterPredicate? = nil, count: Int, summaryComponents: EngineChatListEntrySummaryComponents) -> Signal<(EngineRawChatListView, EngineViewUpdateType), NoError> {
+            return self.account.postbox.tailChatListView(groupId: groupId, filterPredicate: filterPredicate, count: count, summaryComponents: summaryComponents)
+        }
+
+        public func communityChatListItemSummaries(communityIds: [EnginePeer.Id]) -> Signal<[EnginePeer.Id: CommunityChatListItemSummary], NoError> {
+            return TelegramCore.communityChatListItemSummaries(postbox: self.account.postbox, communityIds: communityIds)
+        }
+
         public func tailChatListView(groupId: EnginePeerGroupId, filterPredicate: EngineChatListFilterPredicate? = nil, count: Int, shouldLoadCanMessagePeer: Bool = false) -> Signal<(EngineRawChatListView, EngineViewUpdateType), NoError> {
             return self.account.viewTracker.tailChatListView(groupId: groupId, filterPredicate: filterPredicate, count: count, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer)
         }
