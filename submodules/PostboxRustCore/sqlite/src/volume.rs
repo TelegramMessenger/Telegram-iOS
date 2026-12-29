@@ -22,3 +22,20 @@ pub fn is_local(path: &str) -> bool {
 pub fn is_local(path: &str) -> bool {
     std::fs::metadata(path).is_ok()
 }
+
+#[cfg(target_vendor = "apple")]
+pub fn run_in_background() {
+    use std::ffi::{c_int, c_uint};
+
+    const BACKGROUND: c_uint = 0x09;
+
+    extern "C" {
+        fn pthread_set_qos_class_self_np(class: c_uint, relative_priority: c_int) -> c_int;
+    }
+
+    // SAFETY: the call changes the priority of its own thread, `BACKGROUND` is `QOS_CLASS_BACKGROUND`.
+    let _ = unsafe { pthread_set_qos_class_self_np(BACKGROUND, 0) };
+}
+
+#[cfg(not(target_vendor = "apple"))]
+pub fn run_in_background() {}

@@ -10,7 +10,6 @@ use crate::media_files::{is_scratch_name, write_marker, MediaEncryption, CONFIGU
 use crate::media_volume::Volume;
 
 pub const SCANNED_MARKER_NAME: &str = ".unreadable-scanned";
-pub(crate) const WATERMARK_SLACK: i64 = 2;
 const LARGEST_CLOCK_DRIFT: Duration = Duration::from_secs(1);
 
 pub(crate) struct ScanClock {
@@ -126,7 +125,7 @@ impl MediaContents {
         let marker = fs::read(&marker_path).ok().filter(|_| !volume.wants_full_scan());
         let scanned = marker.and_then(|marker| cipher.watermark(Marker::UnreadableScanned, &marker));
         let changed_since = scanned.filter(|watermark| *watermark <= clock.seconds());
-        let mut sweep = Sweep { changed_since, watermark: clock.seconds() - WATERMARK_SLACK, removed: 0 };
+        let mut sweep = Sweep { changed_since, watermark: clock.seconds() - volume.watermark_slack(), removed: 0 };
         let is_complete = sweep.run(entries, &encryption, volume);
         let is_same_key = || encryption.cipher().is_some_and(|current| Arc::ptr_eq(&current, &cipher));
         if uses_watermark && is_complete && clock.is_steady(volume) && is_same_key() {

@@ -61,6 +61,7 @@ pub struct KeptMedia {
 
 pub struct MediaBox {
     pub(crate) folder: String,
+    pub(crate) is_owner: bool,
     encryption: Arc<MediaEncryption>,
     pub(crate) access: MediaAccess,
     pub(crate) purge_journal: PurgeJournal,
@@ -175,6 +176,7 @@ impl MediaBox {
         let cleaner = IndexCleaner { index: index.clone(), cache_index: cache_index.clone() };
         let media = Arc::new(Self {
             folder: folder.to_owned(),
+            is_owner,
             encryption,
             access: MediaAccess::default(),
             purge_journal: PurgeJournal::new(path(PURGE_JOURNAL_NAME)),
@@ -228,6 +230,13 @@ impl MediaBox {
     pub(crate) fn with_active(self: &Arc<Self>, work: impl FnOnce(&Arc<Self>, &mut Active) + Send + 'static) {
         let media = self.clone();
         self.files.later(move |active| work(&media, active));
+    }
+
+    pub(crate) fn wait_active<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Active) -> T + Send + 'static,
+    ) -> Option<T> {
+        self.files.wait(work)
     }
 
     pub fn finish_writes(&self) {
@@ -432,7 +441,7 @@ impl MediaBox {
         KeptMedia { _holder: holder }
     }
 
-    fn is_kept(&self, active: &Active, id: &str) -> bool {
+    pub(crate) fn is_kept(&self, active: &Active, id: &str) -> bool {
         active.downloads.get(id).is_some_and(Download::is_open)
             || self.kept().get(id).is_some_and(|holder| holder.strong_count() > 0)
     }

@@ -11,6 +11,7 @@ use crate::media_contents::random_name;
 use crate::media_files::read_full;
 
 const FULL_SCAN_EVERY: u8 = 16;
+const WATERMARK_SLACK: i64 = 2;
 const AFTER_THE_SECOND: Duration = Duration::from_millis(10);
 const LONGEST_WAIT: Duration = Duration::from_millis(1100);
 
@@ -19,9 +20,23 @@ pub trait Volume {
         SystemTime::now()
     }
 
-    fn records_changes(&self, folder: &str) -> bool {
-        volume::is_local(folder) && renaming_updates_change_time(folder).unwrap_or(false)
+    fn is_local(&self, folder: &str) -> bool {
+        volume::is_local(folder)
     }
+
+    fn renaming_changes_time(&self, folder: &str) -> bool {
+        renaming_updates_change_time(folder).unwrap_or(false)
+    }
+
+    fn records_changes(&self, folder: &str) -> bool {
+        self.is_local(folder) && self.renaming_changes_time(folder)
+    }
+
+    fn watermark_slack(&self) -> i64 {
+        WATERMARK_SLACK
+    }
+
+    fn will_replace(&self, _path: &str) {}
 
     fn wants_full_scan(&self) -> bool {
         let mut random = [0];

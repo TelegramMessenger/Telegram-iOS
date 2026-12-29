@@ -290,6 +290,17 @@ pub fn write_migration_watermark(folder: &str, cipher: &MediaCipher, watermark: 
 }
 
 impl MediaReader {
+    pub(crate) fn plain(file: File) -> io::Result<Self> {
+        let content_size = file.metadata()?.len();
+        Ok(Self { file, content_size, keystream: None })
+    }
+
+    pub(crate) fn encrypting(mut file: File, cipher: &MediaCipher) -> io::Result<Self> {
+        let (header, keystream) = cipher.new_header();
+        file.write_all(&header)?;
+        Ok(Self { file, content_size: 0, keystream: Some(keystream) })
+    }
+
     pub fn content_size(&self) -> u64 {
         self.content_size
     }

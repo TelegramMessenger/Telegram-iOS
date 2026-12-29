@@ -36,6 +36,8 @@ mod media_index;
 mod media_leases;
 mod media_leftovers;
 mod messages;
+mod migration;
+mod migration_checks;
 mod objects;
 mod opening;
 mod ops;
@@ -521,6 +523,7 @@ impl Probe {
             "fileaudit" => {
                 let run = match text(&op[1]) {
                     "access" => media_access::access,
+                    "lifetime" => migration::lifetime,
                     "journal" => media_access::leftovers,
                     "recursion" => media_cleanup::cancelled_scan,
                     "stats" => media_index::message_sizes,
@@ -559,6 +562,7 @@ impl Probe {
             "mediaaudit" => {
                 let run = match text(&op[1]) {
                     "suffix" => media_box::suffixes,
+                    "migration" => migration::scheduled,
                     "append" | "protected-append" => representations::appended,
                     name => unsupported(name),
                 };
@@ -567,6 +571,8 @@ impl Probe {
             "mediachecks" => {
                 let run = match text(&op[1]) {
                     "blocked-partial" => representations::blocked_partial,
+                    "vanished-migration-file" => migration::vanished,
+                    "lookup-vanish" | "lookup-block" => migration::lookup,
                     name => unsupported(name),
                 };
                 Ok(media_files::in_folder(&self.directory, "media-checks", |root| run(root, op)))
@@ -607,6 +613,8 @@ impl Probe {
                 let run = match text(&op[1]) {
                     "leases" => media_leases::recovery,
                     "content-recovery" => media_leftovers::recovery,
+                    "migration-recovery" => migration::recovery,
+                    "migration-groups" => migration::groups,
                     name => unsupported(name),
                 };
                 Ok(media_files::in_folder(&self.directory, "protected", run))
@@ -624,6 +632,13 @@ impl Probe {
             "media" => Ok(self.media().run(op)),
             "p1media" | "p2mediaa" => {
                 let name = text(&op[1]);
+                if name == "migration_edge_cases" {
+                    let run = |root: &str| migration_checks::edge_cases(root, op);
+                    return Ok(media_files::in_folder(&self.directory, name, run));
+                }
+                if let Some(run) = migration_checks::checks(name) {
+                    return Ok(media_files::in_folder(&self.directory, name, run));
+                }
                 let access = media_access::checks(name).map(|run| run(&self.directory));
                 let checked = access.or_else(|| media_box::checks(&self.directory, name));
                 Ok(checked.unwrap_or_else(|| media_files::cipher(&self.directory, op)))

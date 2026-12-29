@@ -5,14 +5,38 @@ use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::sync::Arc;
 
 use crate::media_box::MediaPaths;
-use crate::media_cipher::HEADER_LENGTH;
-use crate::media_files::{encrypted, stage_file, MediaEncryption, MediaReader, Opened, CHUNK};
+use crate::media_cipher::{MediaCipher, HEADER_LENGTH};
+use crate::media_files::{encrypted, replace_file, stage_file, MediaEncryption, MediaReader, Opened, CHUNK};
 use crate::media_map::MediaMap;
 
 pub(crate) struct PartialFile {
     encryption: Arc<MediaEncryption>,
     pub(crate) paths: MediaPaths,
     pub(crate) map: MediaMap,
+}
+
+fn copy_parts(old: &MediaReader, new: &MediaReader, parts: impl Iterator<Item = Range<i64>>) -> io::Result<()> {
+    for part in parts {
+        for start in part.clone().step_by(CHUNK) {
+            let count = (part.end - start).min(CHUNK as i64);
+            let mut chunk = old.read_part(start, count).filter(|chunk| chunk.len() as i64 == count);
+            new.write(chunk.as_mut().ok_or(ErrorKind::UnexpectedEof)?, start)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn encrypt_partial_file(source: &str, meta: &str, destination: &str, cipher: &MediaCipher) -> io::Result<()> {
+    let map = MediaMap::read(meta)?;
+    let old = MediaReader::plain(File::open(source)?)?;
+    let size = old.content_size();
+    replace_file(destination, |file| {
+        let new = MediaReader::encrypting(file.try_clone()?, cipher)?;
+        let end = i64::try_from(size).map_err(|_| ErrorKind::InvalidData)?;
+        copy_parts(&old, &new, map.ranges().iter().map(|range| range.start..range.end.min(end)))?;
+        file.set_len(HEADER_LENGTH as u64 + size)?;
+        file.sync_all()
+    })
 }
 
 impl MediaReader {
@@ -96,17 +120,10 @@ impl PartialFile {
         let cipher = self.encryption.cipher().ok_or(ErrorKind::PermissionDenied)?;
         let temporary = format!("{}.mbrotate", self.paths.partial);
         stage_file(temporary.as_ref(), self.paths.partial.as_ref(), |file| {
-            file.write_all(&cipher.new_header().0)?;
-            let new = self.reader(OpenOptions::new().read(true).write(true).open(&temporary)?)?;
-            for kept in self.map.ranges() {
-                for part in [kept.start..kept.end.min(range.start), kept.start.max(range.end)..kept.end] {
-                    for start in part.clone().step_by(CHUNK) {
-                        let count = (part.end - start).min(CHUNK as i64);
-                        let mut chunk = old.read_part(start, count).filter(|chunk| chunk.len() as i64 == count);
-                        new.write(chunk.as_mut().ok_or(ErrorKind::UnexpectedEof)?, start)?;
-                    }
-                }
-            }
+            let new = MediaReader::encrypting(file.try_clone()?, &cipher)?;
+            let around =
+                |kept: &Range<i64>| [kept.start..kept.end.min(range.start), kept.start.max(range.end)..kept.end];
+            copy_parts(old, &new, self.map.ranges().iter().flat_map(around))?;
             new.write(data, range.start)?;
             file.sync_all()
         })

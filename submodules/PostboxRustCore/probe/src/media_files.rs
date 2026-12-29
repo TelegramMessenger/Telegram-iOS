@@ -14,7 +14,7 @@ use postbox_core::metadata::MediaEncryptionKey;
 use serde_json::{json, Value};
 
 use crate::{bytes, hex, list, long, text, unsupported};
-use crate::{media_cleanup, media_index};
+use crate::{media_cleanup, media_index, migration};
 
 fn count(value: &Value) -> usize {
     value.as_u64().expect("count") as usize
@@ -54,7 +54,7 @@ fn all(reader: &MediaReader) -> Value {
     json!(reader.read_all().map(|data| hex(&data)))
 }
 
-fn observe(storage: &MediaEncryption, path: &str, ranges: Option<&Value>) -> Vec<Value> {
+pub fn observe(storage: &MediaEncryption, path: &str, ranges: Option<&Value>) -> Vec<Value> {
     let reader = match storage.open(path) {
         Opened::Missing => return vec![json!("missing")],
         Opened::Unavailable => return vec![json!("unavailable")],
@@ -70,7 +70,7 @@ fn observe(storage: &MediaEncryption, path: &str, ranges: Option<&Value>) -> Vec
 pub fn encryption(directory: &str, op: &[Value]) -> Vec<Value> {
     let action = text(&op[1]);
     if action == "migration" {
-        unsupported(action);
+        return migration::stages(directory, op);
     }
     let folder = format!("{directory}/encryption-probe/files");
     fs::create_dir_all(&folder).expect("folder");
@@ -259,6 +259,11 @@ pub fn gaps(directory: &str, op: &[Value]) -> Vec<Value> {
         "copy-errors" => copy_errors,
         "read-edges" => read_edges,
         "markers" => markers,
+        "scan" => migration::scans,
+        "busy" => migration::busy,
+        "staging" => migration::staging,
+        "partial-failures" => migration::partial_failures,
+        "batches" => migration::batches,
         name => unsupported(name),
     };
     in_folder(directory, "file-gaps", run)
