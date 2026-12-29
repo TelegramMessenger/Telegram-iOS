@@ -1,12 +1,23 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use postbox_core::host::{CachedPeerData, MediaInfo, Object, Peer, PeerName, Transliteration};
-use postbox_core::ids::{MediaId, PeerId};
+use postbox_core::ids::{MediaId, MessageId, PeerId};
 use postbox_core::key::Key;
+use postbox_core::message::StoreMessage;
 use postbox_core::seed::Seed;
 use serde_json::Value;
 
-use crate::{list, long, text};
+use crate::{int, list, long, text};
+
+pub fn topics_preference() -> Key {
+    Key::from(b"topics".to_vec())
+}
+
+pub fn text_message(id: MessageId, timestamp: i32, text: &str) -> StoreMessage {
+    let mut message = StoreMessage::new(id, timestamp);
+    message.data.text = text.to_owned();
+    message
+}
 
 pub fn seed() -> Seed {
     Seed {
@@ -14,6 +25,7 @@ pub fn seed() -> Seed {
         text_index_namespaces: BTreeSet::from([0]),
         summary_tags: 8,
         chat_namespaces: BTreeSet::from([0]),
+        topics_preference: topics_preference(),
         holes: BTreeMap::from([(3, BTreeMap::from([(0, BTreeSet::new())]))]),
         thread_holes: Box::new(|peer, thread| if peer == 3 && thread.is_some() { vec![0] } else { Vec::new() }),
         ..Seed::default()
@@ -32,8 +44,35 @@ fn peer_id(value: &Value) -> Option<PeerId> {
     value.as_i64().map(PeerId::from_i64)
 }
 
+fn named_peer(fields: &Value) -> Peer {
+    let title = text(&fields["title"]).to_owned();
+    let address_names = fields["aliases"].as_array().into_iter().flatten().map(|name| text(name).to_owned()).collect();
+    let name = match fields["last"].as_str() {
+        Some(last) => PeerName::Person {
+            first: title,
+            last: last.to_owned(),
+            address_names,
+            phone_number: fields["phone"].as_str().map(str::to_owned),
+        },
+        None => PeerName::Title { title, address_names },
+    };
+    Peer {
+        id: PeerId::from_i64(long(&fields["id"])),
+        name,
+        associated: peer_id(&fields["associated"]),
+        additional_associated: peer_id(&fields["additional"]),
+        associated_overrides_identity: fields["overrides"] == true,
+        container: peer_id(&fields["container"]),
+        notification_settings: peer_id(&fields["notificationPeer"]),
+        timeout: None,
+    }
+}
+
 pub fn peer(object: &[u8]) -> Peer {
     let fields = value(object);
+    if fields.is_object() {
+        return named_peer(&fields);
+    }
     Peer {
         id: PeerId::from_i64(long(&fields[0])),
         name: PeerName::Title { title: text(&fields[1]).to_owned(), address_names: Vec::new() },
@@ -46,12 +85,21 @@ pub fn peer(object: &[u8]) -> Peer {
     }
 }
 
+pub fn title(peer: Option<&Object>) -> Option<String> {
+    peer.map(|peer| text(&value(peer)[1]).to_owned())
+}
+
 pub fn is_forum(peer: &[u8]) -> bool {
     value(peer)[6] == true
 }
 
 pub fn cached_peer_data(object: &[u8]) -> CachedPeerData {
-    CachedPeerData { peers: list(&value(object)[0]).iter().filter_map(peer_id).collect() }
+    let fields = value(object);
+    let id = |id: &Value| MessageId { peer: PeerId::from_i64(long(&id[0])), namespace: 0, id: int(&id[1]) };
+    CachedPeerData {
+        peers: list(&fields[0]).iter().filter_map(peer_id).collect(),
+        associated_history: fields[1].is_array().then(|| id(&fields[1])),
+    }
 }
 
 pub fn media_id(id: i64) -> MediaId {

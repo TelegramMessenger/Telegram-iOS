@@ -1,10 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use crate::chat_list::{ChatIndex, ChatOperation};
 use crate::counters::CounterStats;
 use crate::host::{Object, Peer};
-use crate::ids::{MessageIndex, PeerId};
+use crate::ids::{MessageId, MessageIndex, PeerId};
 use crate::interface_states::InterfaceState;
+use crate::message::StoredMessage;
+use crate::message_lists::Start;
 use crate::postbox::{Changes, Tables};
 use crate::read_states::{PeerReadStates, ReadPosition, ReadState};
 use crate::rendered_message::Message;
@@ -13,6 +16,15 @@ use crate::threads::ThreadInfo;
 
 const GROUP_LIMIT: usize = 10;
 const LISTED_THREADS: usize = 5;
+const MESSAGES_BEFORE_UPGRADE: usize = 2;
+
+pub type CachedDataExtract = Rc<dyn Fn(&[u8]) -> Option<Object>>;
+
+#[derive(Clone, Default)]
+pub struct ChatRowParts {
+    pub counter_kinds: i32,
+    pub cached_data: Option<CachedDataExtract>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatThread {
@@ -44,7 +56,9 @@ pub struct ChatRow {
     pub first_threads: Vec<ChatThread>,
     pub has_failed_messages: bool,
     pub is_contact: bool,
+    pub message_timeout: Option<i32>,
     pub stories: Option<StoryStats>,
+    pub cached_data: Option<Object>,
 }
 
 impl ChatRow {
@@ -90,6 +104,22 @@ impl Tables {
         ChatThread { thread, info, peer }
     }
 
+    fn message_before_upgrade(&self, associated: MessageId) -> Option<StoredMessage> {
+        let list = self.history.lists.history(associated.peer, associated.namespace);
+        let indices = list.earlier(Start::EDGE, None, MESSAGES_BEFORE_UPGRADE);
+        let mut messages = indices.into_iter().filter_map(|index| self.history.get(index));
+        messages.find(|message| !self.history.host.is_upgrade_message(message))
+    }
+
+    fn chat_messages(&self, mut messages: Vec<StoredMessage>, associated: Option<MessageId>) -> Vec<Message> {
+        if let ([message], Some(associated)) = (messages.as_slice(), associated) {
+            if self.history.host.is_upgrade_message(message) {
+                messages = self.message_before_upgrade(associated).map_or(messages, |message| vec![message]);
+            }
+        }
+        messages.into_iter().map(|message| self.render(message)).collect()
+    }
+
     fn chat_read_state(&self, chat: PeerId, lists_threads: bool) -> Option<ChatReadState> {
         if !lists_threads {
             return Some(ChatReadState { states: self.history.read_states.get(chat)?, is_muted: false });
@@ -111,7 +141,7 @@ impl Tables {
         associated.into_iter().chain([(peer.id, object.clone())]).collect()
     }
 
-    pub(crate) fn render_chat(&self, index: ChatIndex, top: Option<MessageIndex>, counter_kinds: i32) -> ChatRow {
+    pub(crate) fn render_chat(&self, index: ChatIndex, top: Option<MessageIndex>, parts: &ChatRowParts) -> ChatRow {
         let id = index.peer();
         let host = self.peers.host();
         let peer = self.peer_object(id);
@@ -123,6 +153,9 @@ impl Tables {
         let settings_peer = peer.as_ref().map_or(id, |(_, peer)| peer.settings_peer());
         let settings = self.peers.notifications.effective(settings_peer);
         let lists_threads = self.lists_threads(id);
+        let cached_data = self.peers.cached_data.get(id);
+        let cached_data = cached_data.as_deref();
+        let cached_history = cached_data.and_then(|data| host.cached_peer_data(data).associated_history);
         let messages = top.and_then(|top| self.history.group(top.id, GROUP_LIMIT)).unwrap_or_default();
         let top_thread = messages.first().and_then(|message| {
             Some(self.chat_thread(message.thread?, self.threads.info(id, message.thread?)?, threads_are_peers))
@@ -131,13 +164,13 @@ impl Tables {
         ChatRow {
             index,
             top,
-            messages: messages.into_iter().map(|message| self.render(message)).collect(),
+            messages: self.chat_messages(messages, cached_history),
             read_state: self.chat_read_state(id, lists_threads),
             is_silenced: peers.get(&settings_peer).is_some_and(|peer| self.is_silenced(peer, settings.as_ref())),
             notification_settings: settings,
             interface_state: self.interface_states.get(id, None),
             presence: self.peers.presences.get(peer.as_ref().map_or(id, |(_, peer)| peer.identity())),
-            counters: self.history.counters.stats_of_kinds(id, None, counter_kinds),
+            counters: self.history.counters.stats_of_kinds(id, None, parts.counter_kinds),
             top_thread,
             first_threads: threads
                 .into_iter()
@@ -145,7 +178,9 @@ impl Tables {
                 .collect(),
             has_failed_messages: self.history.failed.contains(id),
             is_contact: self.peers.is_contact(id),
+            message_timeout: cached_data.and_then(|data| host.message_timeout(data)),
             stories: self.stories.stats(id),
+            cached_data: parts.cached_data.as_ref().and_then(|extract| extract(cached_data?)),
             associated,
             peers,
         }
@@ -154,11 +189,11 @@ impl Tables {
     pub(crate) fn refresh_chat(
         &self,
         row: &mut ChatRow,
-        counter_kinds: i32,
+        parts: &ChatRowParts,
         chats: &BTreeSet<PeerId>,
         changes: &Changes,
     ) -> bool {
         let is_touched = chats.contains(&row.id()) || row.shown_peers().any(|peer| is_updated_peer(changes, peer));
-        is_touched && crate::view::assign(row, self.render_chat(row.index, row.top, counter_kinds))
+        is_touched && crate::view::assign(row, self.render_chat(row.index, row.top, parts))
     }
 }

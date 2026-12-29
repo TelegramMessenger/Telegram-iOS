@@ -4,6 +4,7 @@ pub mod additional_chats;
 mod buffer;
 mod chat_commit;
 pub mod chat_filter;
+pub mod chat_groups;
 pub mod chat_list;
 pub mod chat_list_view;
 pub mod chat_marks;

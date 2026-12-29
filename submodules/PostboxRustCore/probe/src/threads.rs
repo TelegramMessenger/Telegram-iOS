@@ -1,5 +1,4 @@
 use postbox_core::holes::{HolePlace, HoleSpace, ALL_IDS};
-use postbox_core::host::PeerName;
 use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::message::StoreMessage;
 use postbox_core::postbox::{Error, Transaction};
@@ -155,34 +154,6 @@ impl Probe {
     }
 }
 
-fn change_topics(tx: &mut Transaction, a: &[Value]) -> Option<Value> {
-    match text(&a[0]) {
-        "peer" => store_peer(tx, peer_id(&a[1]["id"]), text(&a[1]["title"]), false),
-        "topic" => tx.set_thread_info(peer_id(&a[1]), long(&a[2]), Some(ThreadInfo::default())),
-        "message" => {
-            let id = MessageId { peer: peer_id(&a[1]), namespace: 0, id: int(&a[2]) };
-            let mut message = StoreMessage::new(id, 100 + id.id);
-            message.data.text = text(&a[3]).to_owned();
-            message.data.thread = a.get(4).map(long);
-            tx.add_messages(vec![message]);
-        }
-        "searchSub" => {
-            let name = |title: &Value| PeerName::Title { title: text(title).to_owned(), address_names: Vec::new() };
-            let names = a[3].as_object().expect("names").iter().map(|(id, titles)| {
-                (PeerId::from_i64(id.parse().expect("peer")), list(titles).iter().map(name).collect())
-            });
-            let found = tx.tables().search_thread_peers(peer_id(&a[1]), text(&a[2]), &names.collect());
-            return Some(found.into_iter().map(PeerId::to_i64).collect());
-        }
-        name => unsupported(&format!("identity {name}")),
-    }
-    None
-}
-
-fn peer_id(value: &Value) -> PeerId {
-    PeerId::from_i64(long(value))
-}
-
 impl Probe {
     pub fn thread_gaps(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
         match op[1].as_str() {
@@ -192,13 +163,6 @@ impl Probe {
                 self.threads(&request)
             }
             _ => unsupported("threadgaps"),
-        }
-    }
-
-    pub fn identity(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
-        match text(&op[1]) {
-            "tx" => self.postbox.transaction(|tx| op[2..].iter().filter_map(|a| change_topics(tx, list(a))).collect()),
-            name => unsupported(&format!("identity {name}")),
         }
     }
 }

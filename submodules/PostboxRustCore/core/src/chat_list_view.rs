@@ -1,8 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::additional_chats::{AdditionalChatRow, AdditionalChats};
 use crate::chat_filter::{ChatFilter, ThreadUnread};
-use crate::chat_list::{ChatBound, ChatEntry, ChatIndex, ChatOperation, GroupId};
-use crate::chat_rows::{updated_chats, ChatRow};
+use crate::chat_groups::{replay_groups, ChatGroupRow};
+use crate::chat_list::{ChatBound, ChatEntry, ChatIndex, ChatOperation, GroupId, ROOT_GROUP};
+use crate::chat_rows::{updated_chats, ChatRow, ChatRowParts};
 use crate::host::Object;
 use crate::ids::{MessageIndex, PeerId};
 use crate::postbox::{Changes, Tables};
@@ -17,13 +19,13 @@ pub struct ChatListRequest {
     pub filter: Option<ChatFilter>,
     pub around: ChatIndex,
     pub count: usize,
-    pub counter_kinds: i32,
+    pub parts: ChatRowParts,
     pub account: Option<PeerId>,
 }
 
 impl ChatListRequest {
     pub fn top(group: GroupId, count: usize) -> Self {
-        Self { group, filter: None, around: ChatIndex::MAX, count, counter_kinds: 0, account: None }
+        Self { group, filter: None, around: ChatIndex::MAX, count, parts: ChatRowParts::default(), account: None }
     }
 
     fn groups(&self) -> BTreeSet<GroupId> {
@@ -163,16 +165,29 @@ pub struct ChatListView {
     request: ChatListRequest,
     window: Window,
     rows: BTreeMap<PeerId, ChatRow>,
+    groups: Vec<ChatGroupRow>,
+    additional: AdditionalChats,
     topics_preference: Option<Vec<u8>>,
     account: Option<Object>,
 }
 
 impl ChatListView {
     pub fn new(tables: &Tables, request: ChatListRequest) -> Self {
-        let mut view =
-            Self { window: Window::default(), rows: BTreeMap::new(), topics_preference: None, account: None, request };
+        let mut view = Self {
+            window: Window::default(),
+            rows: BTreeMap::new(),
+            groups: Vec::new(),
+            additional: AdditionalChats::default(),
+            topics_preference: None,
+            account: None,
+            request,
+        };
         view.refresh(tables);
         view
+    }
+
+    fn lists_groups(&self) -> bool {
+        self.request.group == ROOT_GROUP && self.request.filter.is_none()
     }
 
     fn account(&self, tables: &Tables) -> Option<Object> {
@@ -183,6 +198,10 @@ impl ChatListView {
         self.rows.clear();
         self.window = Window::new(tables, &self.request);
         self.render(tables);
+        if self.lists_groups() {
+            self.groups = tables.chat_group_rows();
+            self.additional = AdditionalChats::new(tables, &self.request.parts);
+        }
         self.topics_preference = tables.topics_preference();
         self.account = self.account(tables);
     }
@@ -192,7 +211,7 @@ impl ChatListView {
         for entry in &self.window.entries {
             let ChatEntry::Chat { index, top } = *entry else { continue };
             let row = rows.remove(&index.peer()).filter(|row| (row.index, row.top) == (index, top));
-            let row = row.unwrap_or_else(|| tables.render_chat(index, top, self.request.counter_kinds));
+            let row = row.unwrap_or_else(|| tables.render_chat(index, top, &self.request.parts));
             self.rows.insert(index.peer(), row);
         }
     }
@@ -209,7 +228,7 @@ impl ChatListView {
         }
         let chats = updated_chats(tables, changes);
         for row in self.rows.values_mut() {
-            is_updated |= tables.refresh_chat(row, self.request.counter_kinds, &chats, changes);
+            is_updated |= tables.refresh_chat(row, &self.request.parts, &chats, changes);
         }
         self.render(tables);
         is_updated
@@ -223,6 +242,13 @@ impl ChatListView {
         if self.request.account.is_some_and(|account| changes.peers.peers.contains_key(&account)) {
             let account = self.account(tables);
             is_updated |= assign(&mut self.account, account);
+        }
+        if self.lists_groups() {
+            is_updated |= replay_groups(&mut self.groups, tables, changes);
+            if self.additional.is_affected_by(changes) {
+                self.additional = AdditionalChats::new(tables, &self.request.parts);
+                is_updated = true;
+            }
         }
         is_updated
     }
@@ -250,6 +276,14 @@ impl ChatListView {
 
     pub fn later(&self) -> Option<ChatIndex> {
         self.window.later.map(|entry| entry.index())
+    }
+
+    pub fn groups(&self) -> &[ChatGroupRow] {
+        &self.groups
+    }
+
+    pub fn additional(&self) -> &[AdditionalChatRow] {
+        &self.additional.rows
     }
 
     pub fn topics_preference(&self) -> Option<&[u8]> {

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use postbox_core::chat_filter::ChatFilter;
+use postbox_core::chat_groups::ChatGroupRow;
 use postbox_core::chat_list::{ChatInclusion, ChatIndex};
 use postbox_core::chat_list_view::{ChatListItem, ChatListRequest, ChatListView};
 use postbox_core::chat_queries::NamespaceEntry;
@@ -9,12 +10,11 @@ use postbox_core::chat_views::{ChatPlaceView, ListedChatView};
 use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::interface_states::InterfaceState;
 use postbox_core::message::StoreMessage;
-use postbox_core::postbox::{Error, Postbox, Transaction};
-use postbox_core::seed::Seed;
+use postbox_core::postbox::{Error, Transaction};
 use serde_json::{json, Value};
 
 use crate::fixtures::object;
-use crate::{int, list, long, main_options, text, unsupported, Fixtures, Probe, Watch};
+use crate::{int, list, long, text, unsupported, Probe, Watch};
 
 fn peer(value: &Value) -> PeerId {
     PeerId::from_i64(long(value))
@@ -25,7 +25,12 @@ fn index_fields(index: ChatIndex) -> Value {
     json!([id.peer.to_i64(), id.id, timestamp, index.pin.map_or(-1, i64::from)])
 }
 
-fn inclusion_fields(inclusion: ChatInclusion) -> Value {
+fn group_fields(row: &ChatGroupRow) -> Value {
+    let chats: Vec<_> = row.chats.iter().map(|chat| json!([chat.id.to_i64(), chat.is_unread])).collect();
+    json!([row.group, row.message.as_ref().map(|message| &message.stored.text), chats])
+}
+
+pub fn inclusion_fields(inclusion: ChatInclusion) -> Value {
     match inclusion {
         ChatInclusion::Excluded => Value::Null,
         ChatInclusion::Included { group, pin, minimum } => json!([group, pin, minimum]),
@@ -111,22 +116,16 @@ fn step(tx: &mut Transaction, a: &Value, hidden: &mut HiddenChats, reads: &mut V
             };
             reads.push(chats.iter().map(row).collect());
         }
-        name => unsupported(&format!("pages {name}")),
-    }
-}
-
-fn chat_step(tx: &mut Transaction, a: &Value, reads: &mut Vec<Value>) {
-    let hole = |id: &Value| {
-        let id = MessageId { peer: PeerId::from_i64(80), namespace: 0, id: int(id) };
-        MessageIndex { id, timestamp: id.id }
-    };
-    match text(&a[0]) {
-        "init" => {
-            let entries = tx.top_chats(int(&a[1]), 0);
-            reads.push(entries.iter().map(|entry| entry.index().message.timestamp).collect());
+        "unread" => {
+            let tables = tx.tables();
+            let from = a[2].as_i64().and_then(|_| tables.chat_list.listed(peer(&a[2]))).map(|(_, index)| index);
+            let next = |is_upward| {
+                let next = tables.next_unread_chat(int(&a[1]), from, is_upward, a[3] == true);
+                next.map(|index| index.peer().to_i64())
+            };
+            reads.push(json!([next(true), next(false)]));
         }
-        "remove" => tx.replace_chat_list_hole(int(&a[1]), hole(&a[2]), None),
-        name => unsupported(&format!("chatlast {name}")),
+        name => unsupported(&format!("pages {name}")),
     }
 }
 
@@ -140,14 +139,23 @@ impl Probe {
                 |tables| ChatPlaceView::new(tables, peer(&op[2])),
                 |view| json!([inclusion_fields(view.inclusion()), view.index().map(index_fields)]),
             )?,
-            "groups" => unsupported("pages groups"),
-            _ => {
+            mode => {
+                let lists_groups = mode == "groups";
                 let request = ChatListRequest {
                     around: anchor(&op[3]),
                     filter: op.get(5..).filter(|options| !options.is_empty()).map(filter),
                     ..ChatListRequest::top(int(&op[2]), long(&op[4]) as usize)
                 };
-                self.sample(|tables| ChatListView::new(tables, request), page)?
+                self.sample(
+                    |tables| ChatListView::new(tables, request),
+                    move |view| {
+                        if lists_groups {
+                            view.groups().iter().map(group_fields).collect()
+                        } else {
+                            page(view)
+                        }
+                    },
+                )?
             }
         };
         Ok(Watch { id: Some(id), samples })
@@ -164,48 +172,11 @@ impl Probe {
             });
         }
         if action != "drain" {
-            if let Some(id) = self.pages.watch.id.take() {
-                self.postbox.unwatch(id);
-            }
+            self.pages.watch.stop(&mut self.postbox);
         }
         if !matches!(action, "drain" | "stop") {
             self.pages.watch = self.watch_page(op)?;
         }
         Ok(self.pages.watch.samples.take())
-    }
-
-    pub fn chat_gaps(&mut self, op: &[Value]) -> Vec<Value> {
-        let a = &op[1];
-        if text(&a[0]) != "move" {
-            unsupported(&format!("chatgaps {}", a[0]));
-        }
-        let (group, pin, minimum) = (int(&a[1]), int(&a[2]) as u16, Some(int(&a[3])));
-        let (excluded, included) =
-            (ChatInclusion::Excluded, ChatInclusion::Included { group: 0, pin: Some(pin), minimum });
-        let results = [
-            excluded.unpinned(),
-            excluded.moved(group),
-            excluded.pinned(group, pin),
-            included.moved(group),
-            included.unpinned(),
-        ];
-        results.map(inclusion_fields).to_vec()
-    }
-
-    pub fn last_chats(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
-        if text(&op[1]) != "tx" {
-            unsupported(&format!("chatlast {}", op[1]));
-        }
-        if self.last_chats.is_none() {
-            let id = MessageId { peer: PeerId::from_i64(80), namespace: 0, id: 5 };
-            let seed = Seed { chat_group_hole: Some(MessageIndex { id, timestamp: 5 }), ..Seed::default() };
-            let path = format!("{}/chatlast", self.directory);
-            self.last_chats = Some(Postbox::open(&path, main_options(true), Rc::<Fixtures>::default(), seed)?);
-        }
-        self.last_chats.as_mut().expect("the database is open").transaction(|tx| {
-            let mut reads = Vec::new();
-            op[2..].iter().for_each(|a| chat_step(tx, a, &mut reads));
-            reads
-        })
     }
 }

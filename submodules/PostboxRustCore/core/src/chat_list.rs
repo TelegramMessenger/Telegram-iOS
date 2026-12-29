@@ -241,6 +241,7 @@ pub struct ChatListTables {
     pub marks: ChatMarks,
 }
 
+const COUNT_LIMIT: i64 = 10_000;
 const CHAT: i8 = 1;
 const HOLE: i8 = 2;
 
@@ -444,6 +445,16 @@ impl ChatListTables {
         Some((group, read_entry(&key, &self.value_box.get(self.entries, &key)?)))
     }
 
+    pub fn standalone(&self, peer: PeerId, includes_empty: bool) -> Option<(ChatIndex, Option<MessageIndex>)> {
+        let place = self.place(peer);
+        if place.inclusion != ChatInclusion::Excluded {
+            return None;
+        }
+        let empty = MessageIndex { id: MessageId { peer, namespace: 0, id: 1 }, timestamp: 1 };
+        let index = place.top.or(includes_empty.then_some(empty))?;
+        Some((ChatIndex::unpinned(index), place.top))
+    }
+
     pub fn holes(&self, group: GroupId) -> Vec<MessageIndex> {
         let mut holes = Vec::new();
         self.each(group, |entry| {
@@ -464,6 +475,25 @@ impl ChatListTables {
             true
         });
         peers
+    }
+
+    pub fn count(&self, group: GroupId, mut includes: impl FnMut(PeerId) -> bool) -> usize {
+        let mut count = 0;
+        self.value_box.filtered_range_keys(
+            self.entries,
+            &lower_bound(group),
+            &upper_bound(group),
+            COUNT_LIMIT,
+            |key| {
+                let ChatBound { index, is_hole } = read_bound(key);
+                if is_hole || !includes(index.peer()) {
+                    return Filter::Skip;
+                }
+                count += 1;
+                Filter::Accept
+            },
+        );
+        count
     }
 
     pub fn groups(&self) -> Vec<GroupId> {

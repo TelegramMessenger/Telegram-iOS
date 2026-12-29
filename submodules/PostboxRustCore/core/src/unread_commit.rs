@@ -152,7 +152,7 @@ impl Tables {
         commit.run(changes);
     }
 
-    pub(crate) fn reindex_unread_counters(&self, changes: &mut Changes) {
+    pub fn counted_unread(&self) -> (BTreeMap<GroupId, UnreadTotals>, BTreeMap<GroupId, UnreadCounts>) {
         let mut totals: BTreeMap<GroupId, UnreadTotals> = BTreeMap::new();
         let mut summaries: BTreeMap<GroupId, UnreadCounts> = BTreeMap::new();
         for group in self.chat_list.groups().into_iter().chain([ROOT_GROUP]) {
@@ -179,6 +179,11 @@ impl Tables {
                 add_states(summaries.entry(group).or_default(), &states);
             }
         }
+        (totals, summaries)
+    }
+
+    pub(crate) fn reindex_unread_counters(&self, changes: &mut Changes) {
+        let (mut totals, mut summaries) = self.counted_unread();
         for group in self.unread.groups_with_totals().into_iter().chain(totals.keys().copied()).collect::<BTreeSet<_>>()
         {
             self.unread.set_totals(group, totals.remove(&group).unwrap_or_default(), &mut changes.unread);
@@ -190,14 +195,19 @@ impl Tables {
         }
     }
 
-    pub(crate) fn recalculate_group_summary(&self, group: GroupId, changes: &mut Changes) {
+    pub fn counted_group_summary(&self, group: GroupId) -> UnreadCounts {
         let mut summary = UnreadCounts::new();
-        for id in self.chat_list.peers(group) {
+        for id in self.chat_list.peers(group).into_iter().filter(|id| id.namespace != PeerId::MAX.namespace) {
             let is_listed = self.chat_list.listed(id).is_some_and(|(other, _)| other == group);
             if let Some(states) = self.counted_states(id).filter(|_| is_listed && self.peers.peers.get(id).is_some()) {
                 add_states(&mut summary, &states);
             }
         }
+        summary
+    }
+
+    pub(crate) fn recalculate_group_summary(&self, group: GroupId, changes: &mut Changes) {
+        let summary = self.counted_group_summary(group);
         self.unread.set_summary(group, summary.clone(), &mut changes.unread);
         changes.unread.summaries.insert(group, summary);
     }

@@ -1,8 +1,10 @@
 use std::collections::BTreeSet;
 
+use crate::additional_chats::AdditionalChat;
 use crate::counters::KINDS;
 use crate::ids::{MediaId, MessageId, PeerId};
 use crate::key::Key;
+use crate::message::StoredMessage;
 use crate::preferences::PreferencesTable;
 use crate::stories::StoryId;
 use crate::threads::ThreadInfo;
@@ -95,6 +97,7 @@ impl Peer {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CachedPeerData {
     pub peers: BTreeSet<PeerId>,
+    pub associated_history: Option<MessageId>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -131,6 +134,7 @@ pub trait Host {
     fn notification_reset_timestamp(&self, settings: &[u8]) -> Option<i32>;
     fn attribute(&self, attribute: &[u8]) -> AttributeInfo;
     fn media(&self, media: &[u8]) -> MediaInfo;
+    fn additional_chat(&self, item: &[u8]) -> AdditionalChat;
 
     fn is_same_media(&self, first: &[u8], second: &[u8]) -> bool {
         first == second
@@ -161,6 +165,14 @@ pub trait Host {
     }
 
     fn shows_as_regular_chat(&self, _cached_data: &[u8]) -> bool {
+        false
+    }
+
+    fn message_timeout(&self, _cached_data: &[u8]) -> Option<i32> {
+        None
+    }
+
+    fn is_upgrade_message(&self, _message: &StoredMessage) -> bool {
         false
     }
 

@@ -1,18 +1,18 @@
 use std::rc::Rc;
 
-use postbox_core::chat_list::{ChatInclusion, GroupId};
+use postbox_core::chat_filter::ChatFilter;
+use postbox_core::chat_list::{ChatInclusion, GroupId, ROOT_GROUP};
 use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::message::StoreMessage;
-use postbox_core::postbox::{Error, Postbox, Tables, Transaction};
+use postbox_core::postbox::{Error, Tables, Transaction};
 use postbox_core::read_states::{ReadPosition, ReadState};
 use postbox_core::seed::Seed;
 use postbox_core::unread_counters::{unread_sum, UnreadCount};
-use postbox_core::value_box::Options;
 use serde_json::{json, Value};
 
 use crate::fixtures::object;
 use crate::unread::flag;
-use crate::{int, list, long, main_options, text, unsupported, Fixtures, Probe};
+use crate::{int, list, long, open_own, text, unsupported, Fixtures, Probe};
 
 fn included(group: GroupId) -> ChatInclusion {
     ChatInclusion::Included { group, pin: None, minimum: None }
@@ -59,6 +59,19 @@ fn step(tx: &mut Transaction, a: &Value, reads: &mut Vec<Value>) {
         }
         "rebuild" => tx.reindex_unread_counters(),
         "recalculate" => tx.recalculate_group_summary(int(&a[1])),
+        "matching" => {
+            let group = int(&a[1]);
+            let peers = |peers: &Value| list(peers).iter().map(|peer| PeerId::from_i64(long(peer))).collect();
+            let filter = ChatFilter {
+                included: peers(&a[2]),
+                excluded: peers(&a[3]),
+                pinned: Vec::new(),
+                groups: [group].into_iter().filter(|group| *group != ROOT_GROUP).collect(),
+                counter_kind: None,
+                includes: Rc::new(|facts| facts.is_unread || facts.is_contact),
+            };
+            reads.push(json!(tx.tables().matching_chat_count(&filter)));
+        }
         "stats" => reads.push(stats(tx.tables(), int(&a[1]))),
         name => unsupported(&format!("reindex {name}")),
     }
@@ -73,9 +86,7 @@ impl Probe {
             let seed = Seed { chat_namespaces: [0].into(), ..Seed::default() };
             let uncounted = Some(PeerId::from_i64(2));
             let host = Fixtures { counter_tags: 1, contact_tags: Some(2), uncounted, ..Fixtures::default() };
-            let options = Options { encryption: None, is_temporary: true, ..main_options(true) };
-            let path = format!("{}/reindex", self.directory);
-            self.reindex = Some(Postbox::open(&path, options, Rc::new(host), seed)?);
+            self.reindex = Some(open_own(&self.directory, "reindex", host, seed)?);
         }
         self.reindex.as_mut().expect("the database is open").transaction(|tx| {
             let mut reads = Vec::new();

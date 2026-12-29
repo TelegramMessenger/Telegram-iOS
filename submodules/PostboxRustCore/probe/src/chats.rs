@@ -145,9 +145,7 @@ impl Probe {
             return self.postbox.transaction(|tx| op[2..].iter().filter_map(|a| step(tx, a, &hidden)).collect());
         }
         if matches!(action, "watch" | "stop") {
-            if let Some(id) = self.chats.watch.id.take() {
-                self.postbox.unwatch(id);
-            }
+            self.chats.watch.stop(&mut self.postbox);
         }
         if action == "watch" {
             self.watch_chats(op)?;

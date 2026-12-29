@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use postbox_core::additional_chats::AdditionalChatsView;
+use postbox_core::additional_chats::{AdditionalChat, AdditionalChatRow, AdditionalChatsView};
 use postbox_core::chat_filter::{ChatFacts, ChatFilter};
 use postbox_core::chat_list_view::{ChatListItem, ChatListRequest, ChatListView};
 use postbox_core::chat_rows::{ChatRow, ChatThread};
@@ -21,10 +21,15 @@ fn item(value: &Value) -> Object {
     object(&json!({"peer": value[0], "includesEmpty": flag(&value[1])}))
 }
 
+pub fn additional_chat(item: &[u8]) -> AdditionalChat {
+    let item = value(item);
+    AdditionalChat { peer: PeerId::from_i64(long(&item["peer"])), includes_empty: item["includesEmpty"] == true }
+}
+
 fn items(items: &[Object]) -> Value {
     let row = |item: &Object| {
-        let item = value(item);
-        json!([item["peer"], item["includesEmpty"]])
+        let AdditionalChat { peer, includes_empty } = additional_chat(item);
+        json!([peer.to_i64(), includes_empty])
     };
     items.iter().map(row).collect()
 }
@@ -70,6 +75,13 @@ fn row(row: &ChatRow, mode: &str) -> Value {
 }
 
 fn rows(view: &ChatListView, mode: &str) -> Value {
+    if mode == "extras" {
+        let extra = |extra: &AdditionalChatRow| {
+            let AdditionalChat { peer, includes_empty } = additional_chat(&extra.item);
+            json!([peer.to_i64(), includes_empty, extra.row.messages.first().map(|message| message.id().id)])
+        };
+        return view.additional().iter().map(extra).collect();
+    }
     let items = view.items().into_iter();
     items.filter_map(|item| if let ChatListItem::Chat(chat) = item { Some(row(chat, mode)) } else { None }).collect()
 }
@@ -105,6 +117,16 @@ fn step(tx: &mut Transaction, a: &Value, reads: &mut Vec<Value>) {
         }
         "counter" => tx.reset_counter(&key(), 3, (int(&a[3]), true), &[]),
         "member" => tx.set_unstored_counter_member(&key(), int(&a[3]), flag(&a[4])),
+        "query" => {
+            let (filter, skipped, tables) = (filter(&a[2], &a[3]), peers(&a[4]), tx.tables());
+            let query = |limit, only_unread: bool| {
+                let found = tables.matching_chats(int(&a[1]), filter.as_ref(), limit, |id, _| {
+                    !skipped.contains(&id) && (!only_unread || tables.is_unread(id))
+                });
+                found.into_iter().map(PeerId::to_i64).collect()
+            };
+            reads.extend([query(0, false), query(0, true), query(1, true)]);
+        }
         name => unsupported(&format!("folders {name}")),
     }
 }
@@ -125,7 +147,7 @@ impl Probe {
             _ => {
                 let mut request = ChatListRequest::top(group, 20);
                 request.filter = filter(&op[4], &op[5]);
-                request.counter_kinds = if mode == "counters" { MENTION | REACTION } else { 0 };
+                request.parts.counter_kinds = if mode == "counters" { MENTION | REACTION } else { 0 };
                 postbox
                     .watch(|tables| ChatListView::new(tables, request), move |view| samples.push(rows(view, &mode)))?
             }
@@ -143,9 +165,7 @@ impl Probe {
             });
         }
         if matches!(action, "watch" | "stop") {
-            if let Some(id) = self.folders.id.take() {
-                self.postbox.unwatch(id);
-            }
+            self.folders.stop(&mut self.postbox);
         }
         if action == "watch" {
             self.folders.samples.take();

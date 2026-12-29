@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod chat_checks;
 mod chats;
 mod convert;
 mod counters;
@@ -8,7 +9,9 @@ mod folders;
 mod global;
 mod groups;
 mod holes;
+mod identity;
 mod keys;
+mod last_chats;
 mod lists;
 mod messages;
 mod ops;
@@ -19,6 +22,7 @@ mod queries;
 mod ranges;
 mod references;
 mod reindex;
+mod replay_chats;
 mod states;
 mod storage;
 mod stories;
@@ -32,12 +36,15 @@ use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 use std::rc::Rc;
 
+use postbox_core::additional_chats::{AdditionalChat, AdditionalChatRow};
 use postbox_core::counters::KINDS;
 use postbox_core::host::{AttributeInfo, CachedPeerData, Host, MediaInfo, Object, Peer, Transliteration};
 use postbox_core::ids::{MessageId, PeerId};
 use postbox_core::key::Key;
+use postbox_core::message::StoredMessage;
 use postbox_core::postbox::{Error, Postbox, Tables, ViewId};
 use postbox_core::preferences::{PreferencesSelection, PreferencesTable, PreferencesView};
+use postbox_core::seed::Seed;
 use postbox_core::value_box::{CipherKey, Encryption, Options};
 use postbox_core::view::View;
 use serde_json::{json, Value};
@@ -63,6 +70,8 @@ struct Fixtures {
     counts_associated_threads: bool,
     contact_tags: Option<i32>,
     uncounted: Option<PeerId>,
+    regular_marker: Option<PeerId>,
+    has_upgrades: bool,
 }
 
 impl Host for Fixtures {
@@ -112,6 +121,23 @@ impl Host for Fixtures {
 
     fn counts_threads(&self, peer: &[u8], associated: Option<&[u8]>) -> bool {
         fixtures::is_forum(peer) || self.counts_associated_threads && associated.is_some_and(fixtures::is_forum)
+    }
+
+    fn shows_as_regular_chat(&self, cached_data: &[u8]) -> bool {
+        self.regular_marker.is_some_and(|marker| fixtures::cached_peer_data(cached_data).peers.contains(&marker))
+    }
+
+    fn message_timeout(&self, cached_data: &[u8]) -> Option<i32> {
+        let peers = fixtures::cached_peer_data(cached_data).peers;
+        peers.first().filter(|_| self.has_upgrades).map(|peer| peer.id as i32)
+    }
+
+    fn is_upgrade_message(&self, message: &StoredMessage) -> bool {
+        self.has_upgrades && message.text == "upgrade"
+    }
+
+    fn additional_chat(&self, item: &[u8]) -> AdditionalChat {
+        folders::additional_chat(item)
     }
 
     fn counter_tags(&self, _: &[u8], is_contact: bool) -> i32 {
@@ -166,6 +192,14 @@ pub struct Watch {
     pub samples: Samples,
 }
 
+impl Watch {
+    pub fn stop(&mut self, postbox: &mut Postbox) {
+        if let Some(id) = self.id.take() {
+            postbox.unwatch(id);
+        }
+    }
+}
+
 pub struct Probe {
     directory: String,
     postbox: Postbox,
@@ -175,7 +209,10 @@ pub struct Probe {
     own_databases: u32,
     counters: Watch,
     folders: Watch,
-    last_chats: Option<Postbox>,
+    last_chats: last_chats::LastChats,
+    chat_checks: BTreeMap<String, chat_checks::ChatChecks>,
+    replayed: Watch,
+    additional_chats: Option<Vec<AdditionalChatRow>>,
     pages: pages::Pages,
     reindex: Option<Postbox>,
     lists: Watch,
@@ -200,6 +237,11 @@ fn main_options(create: bool) -> Options {
     }
 }
 
+fn open_own(directory: &str, name: &str, host: Fixtures, seed: Seed) -> Result<Postbox, Error> {
+    let options = Options { encryption: None, is_temporary: true, ..main_options(true) };
+    Postbox::open(&format!("{directory}/{name}"), options, Rc::new(host), seed)
+}
+
 impl Probe {
     fn open(directory: &str, create: bool) -> Self {
         let mut postbox = Postbox::open(directory, main_options(create), Rc::<Fixtures>::default(), fixtures::seed())
@@ -214,7 +256,10 @@ impl Probe {
             own_databases: 0,
             counters: Watch::default(),
             folders: Watch::default(),
-            last_chats: None,
+            last_chats: last_chats::LastChats::default(),
+            chat_checks: BTreeMap::new(),
+            replayed: Watch::default(),
+            additional_chats: None,
             pages: pages::Pages::default(),
             reindex: None,
             lists: Watch::default(),
@@ -327,7 +372,8 @@ impl Probe {
             "callbacks" => self.callbacks(),
             "chats" => self.chats(op),
             "badgegaps" => self.group_summaries(op),
-            "chatgaps" => Ok(self.chat_gaps(op)),
+            "chatgaps" | "chataudit" => self.check_chats(op),
+            "replaychats" => self.replay_chats(op),
             "chatlast" => self.last_chats(op),
             "pages" => self.pages(op),
             "folders" => self.folders(op),
