@@ -33,6 +33,7 @@ const OPEN_FULLMUTEX: c_int = 0x10000;
 const PREPARE_PERSISTENT: c_uint = 1;
 const FCNTL_HAS_MOVED: c_int = 20;
 const DBSTATUS_CACHE_USED: c_int = 1;
+const DBCONFIG_ENABLE_QPSG: c_int = 1007;
 
 #[repr(C)]
 struct RawDatabase {
@@ -50,6 +51,7 @@ type ExecCallback = Option<unsafe extern "C" fn(*mut c_void, c_int, *mut *mut c_
 extern "C" {
     fn sqlite3_open_v2(path: *const c_char, db: *mut *mut RawDatabase, flags: c_int, vfs: *const c_char) -> c_int;
     fn sqlite3_close(db: *mut RawDatabase) -> c_int;
+    fn sqlite3_db_config(db: *mut RawDatabase, op: c_int, ...) -> c_int;
     fn sqlite3_busy_timeout(db: *mut RawDatabase, milliseconds: c_int) -> c_int;
     fn sqlite3_system_errno(db: *mut RawDatabase) -> c_int;
     fn sqlite3_extended_errcode(db: *mut RawDatabase) -> c_int;
@@ -169,6 +171,8 @@ impl Connection {
             unsafe { sqlite3_close(raw) };
             return Err(OpenError { code, system_errno });
         }
+        // SAFETY: the handle is open, and this option takes an int and a pointer to an int, which may be null.
+        unsafe { sqlite3_db_config(raw, DBCONFIG_ENABLE_QPSG, 1 as c_int, ptr::null_mut::<c_int>()) };
         Ok(Self { handle: Rc::new(Handle(raw)) })
     }
 
