@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter;
 
 use crate::history::{HistoryTables, MessageChanges, MessageOperation, RemovedMessage};
 use crate::host::{AttributeMerge, Object};
@@ -6,8 +7,9 @@ use crate::ids::{IdRange, MediaId, MessageId, MessageIndex, PeerId};
 use crate::media::MediaRow;
 use crate::message::{flags, message_record, single_tags, NewMessage, StoreMessage, StoredMessage};
 use crate::message_index::IndexOperation;
-use crate::message_lists::MessageList;
+use crate::message_lists::{MessageList, Start};
 use crate::message_tags::{GlobalTagEntry, GlobalTagOperation, LocalTagOperation};
+use crate::tag_summaries::{TagSummaryChanges, TagSummaryKey};
 
 type Groups = BTreeMap<MessageId, u32>;
 
@@ -16,7 +18,8 @@ enum MediaPlace {
     Shared,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+const REINDEXED_MESSAGES: usize = 1000;
+
 struct Membership<'a> {
     index: MessageIndex,
     tags: u32,
@@ -35,6 +38,37 @@ impl<'a> From<&'a NewMessage> for Membership<'a> {
     fn from(message: &'a NewMessage) -> Self {
         let NewMessage { index, data, custom_tags, .. } = message;
         Self { index: *index, tags: data.tags, thread: data.thread, custom_tags }
+    }
+}
+
+impl<'a> Membership<'a> {
+    fn spaces(&self) -> Vec<Space<'a>> {
+        let mut spaces = Vec::new();
+        for custom_tag in iter::once(None).chain(self.custom_tags.iter().map(|tag| Some(tag.as_slice()))) {
+            for thread in iter::once(None).chain(self.thread.map(Some)) {
+                spaces.push(Space { thread, tag: None, custom_tag });
+                spaces.extend(single_tags(self.tags).map(|tag| Space { thread, tag: Some(tag), custom_tag }));
+            }
+        }
+        spaces
+    }
+}
+
+struct Space<'a> {
+    thread: Option<i64>,
+    tag: Option<u32>,
+    custom_tag: Option<&'a [u8]>,
+}
+
+impl Space<'_> {
+    fn summary_key(&self, id: MessageId) -> TagSummaryKey {
+        TagSummaryKey {
+            peer: id.peer,
+            namespace: id.namespace,
+            tag: self.tag.unwrap_or(0),
+            thread: self.thread,
+            custom_tag: self.custom_tag.map(<[u8]>::to_vec),
+        }
     }
 }
 
@@ -73,22 +107,35 @@ impl HistoryTables {
         self.value_box.set(self.spec, &self.key(message.index), &message_record::encode(message));
     }
 
-    fn lists_with(&self, membership: &Membership) -> Vec<MessageList> {
-        let Membership { index, tags, thread, custom_tags } = *membership;
-        let MessageId { peer, namespace, .. } = index.id;
-        let mut lists: Vec<_> = single_tags(tags).map(|tag| self.lists.tag(peer, namespace, tag)).collect();
-        if let Some(thread) = thread {
-            lists.push(self.lists.thread(peer, namespace, thread));
-            lists.extend(single_tags(tags).map(|tag| self.lists.thread_tag(peer, namespace, thread, tag)));
+    fn add_to(&self, index: MessageIndex, space: &Space, is_new: bool, changes: &mut TagSummaryChanges) {
+        if let Some(list) = self.space_list(index.id, space) {
+            list.add(index);
         }
-        for custom_tag in custom_tags {
-            for thread in std::iter::once(None).chain(thread.map(Some)) {
-                let list = |tag| self.custom_list(peer, namespace, thread, custom_tag, tag);
-                lists.push(list(None));
-                lists.extend(single_tags(tags).map(|tag| list(Some(tag))));
-            }
+        if self.is_counted(space) {
+            self.summaries.add(&space.summary_key(index.id), index.id.id, is_new, changes);
         }
-        lists
+    }
+
+    fn remove_from(&self, index: MessageIndex, space: &Space, changes: &mut TagSummaryChanges) {
+        if let Some(list) = self.space_list(index.id, space) {
+            list.remove(index);
+        }
+        if self.is_counted(space) {
+            self.summaries.remove(&space.summary_key(index.id), changes);
+        }
+    }
+
+    fn is_counted(&self, space: &Space) -> bool {
+        space.tag.is_none_or(|tag| self.seed.summary_tags & tag == tag)
+    }
+
+    fn space_list(&self, id: MessageId, space: &Space) -> Option<MessageList> {
+        let Space { thread, tag, custom_tag } = *space;
+        match custom_tag {
+            Some(custom_tag) => Some(self.custom_list(id.peer, id.namespace, thread, custom_tag, tag)),
+            None if (thread, tag) == (None, None) => None,
+            None => Some(self.list(id.peer, id.namespace, thread, tag)),
+        }
     }
 
     fn regroup_after(&self, index: MessageIndex, from: u32, to: u32, groups: &mut Groups) {
@@ -320,7 +367,9 @@ impl HistoryTables {
         if flags::is_failed(message.flags) {
             self.failed.add(id);
         }
-        self.lists_with(&Membership::from(&message)).iter().for_each(|list| list.add(message.index));
+        for space in Membership::from(&message).spaces() {
+            self.add_to(message.index, &space, true, &mut changes.summaries);
+        }
         for tag in single_tags(message.global_tags) {
             if self.global_tags.add_message(tag, message.index) {
                 changes.global_tags.push(GlobalTagOperation::InsertMessage(tag, message.clone().into()));
@@ -355,7 +404,9 @@ impl HistoryTables {
         if !kept_actions.contains(&id) {
             self.pending_actions.remove_message(id, &mut changes.pending_actions);
         }
-        self.lists_with(&Membership::from(&message)).iter().for_each(|list| list.remove(index));
+        for space in Membership::from(&message).spaces() {
+            self.remove_from(index, &space, &mut changes.summaries);
+        }
         single_tags(message.global_tags).for_each(|tag| self.global_tags.remove(tag, index));
         self.local_tags.set(id, 0, message.local_tags, &mut changes.local_tags);
         for media in &message.referenced_media {
@@ -368,11 +419,42 @@ impl HistoryTables {
         Some(message)
     }
 
-    fn update_lists(&self, previous: &StoredMessage, message: &NewMessage) {
+    fn update_lists(&self, previous: &StoredMessage, message: &NewMessage, changes: &mut TagSummaryChanges) {
         let (old, new) = (Membership::from(previous), Membership::from(message));
-        if old != new {
-            self.lists_with(&old).iter().for_each(|list| list.remove(old.index));
-            self.lists_with(&new).iter().for_each(|list| list.add(new.index));
+        let is_moved = (old.index, old.thread) != (new.index, new.thread);
+        let has_other_tags = is_moved || old.tags != new.tags;
+        let has_other_custom_tags = has_other_tags || old.custom_tags != new.custom_tags;
+        let is_affected = |space: &Space| match (space.tag, space.custom_tag) {
+            (_, Some(_)) => has_other_custom_tags,
+            (Some(_), None) => has_other_tags,
+            (None, None) => is_moved,
+        };
+        old.spaces().iter().filter(|space| is_affected(space)).for_each(|space| {
+            self.remove_from(old.index, space, changes);
+        });
+        new.spaces().iter().filter(|space| is_affected(space)).for_each(|space| {
+            self.add_to(new.index, space, false, changes);
+        });
+    }
+
+    pub fn index_custom_tag(
+        &self,
+        peer: PeerId,
+        thread: Option<i64>,
+        custom_tag: &[u8],
+        changes: &mut TagSummaryChanges,
+    ) {
+        if !self.metadata.mark_custom_tag_reindexed(peer, thread, self.holes.custom_tag_id(custom_tag)) {
+            return;
+        }
+        let indices = self.custom_list(peer, 0, thread, custom_tag, None).later(Start::EDGE, REINDEXED_MESSAGES);
+        for message in indices.into_iter().filter_map(|index| self.get(index)) {
+            for tag in single_tags(message.tags) {
+                if !self.custom_list(peer, 0, thread, custom_tag, Some(tag)).contains(message.index) {
+                    let space = Space { thread, tag: Some(tag), custom_tag: Some(custom_tag) };
+                    self.add_to(message.index, &space, true, changes);
+                }
+            }
         }
     }
 
@@ -437,7 +519,7 @@ impl HistoryTables {
             }
         }
         self.value_box.remove(self.spec, &self.key(index), true);
-        self.update_lists(&previous, &message);
+        self.update_lists(&previous, &message, &mut changes.summaries);
         self.update_state_lists(&previous, &message, changes);
         let NewMessage { index: new_index, mut data, custom_tags, media, .. } = message;
         let merge = AttributeMerge {

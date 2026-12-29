@@ -7,6 +7,7 @@ use crate::ids::{IdRange, MediaId, MessageId, MessageIndex, PeerId};
 use crate::message::{single_tags, StoreMessage, StoredMessage};
 use crate::message_tags::{GlobalTagEntry, GlobalTagOperation};
 use crate::postbox::Transaction;
+use crate::tag_summaries::{InvalidatedSummary, TagSummary, TagSummaryKey};
 
 impl Transaction<'_> {
     pub fn add_messages(&mut self, messages: Vec<StoreMessage>) -> BTreeMap<i64, MessageId> {
@@ -190,5 +191,37 @@ impl Transaction<'_> {
 
     pub fn delete_messages_with_global_tags(&mut self) {
         self.tables.history.delete_with_global_tags(&mut |_| {}, &mut self.changes.messages);
+    }
+
+    pub fn tag_summary(&self, key: &TagSummaryKey) -> Option<TagSummary> {
+        self.tables.history.summaries.get(key)
+    }
+
+    pub fn replace_tag_summary(&mut self, key: &TagSummaryKey, count: i32, max_id: i32) {
+        self.tables.history.summaries.replace(key, count, max_id, &mut self.changes.messages.summaries);
+    }
+
+    pub fn invalidate_tag_summary(&mut self, key: &TagSummaryKey) {
+        self.tables.history.summaries.invalidate(key, &mut self.changes.messages.summaries);
+    }
+
+    pub fn confirm_tag_summary(&mut self, entry: &InvalidatedSummary) {
+        self.tables.history.summaries.confirm(entry, &mut self.changes.messages.summaries);
+    }
+
+    pub fn confirm_custom_tag_summaries(&mut self, key: &TagSummaryKey) {
+        let summaries = &self.tables.history.summaries;
+        for entry in summaries.invalidated_with_custom_tags(key) {
+            summaries.confirm(&entry, &mut self.changes.messages.summaries);
+        }
+    }
+
+    pub fn custom_tag_is_reindexed(&self, peer: PeerId, thread: Option<i64>, tag: &[u8]) -> bool {
+        let history = &self.tables.history;
+        history.metadata.is_custom_tag_reindexed(peer, thread, history.holes.custom_tag_id(tag))
+    }
+
+    pub fn index_custom_tag(&mut self, peer: PeerId, thread: Option<i64>, tag: &[u8]) {
+        self.tables.history.index_custom_tag(peer, thread, tag, &mut self.changes.messages.summaries);
     }
 }

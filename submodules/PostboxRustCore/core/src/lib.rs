@@ -39,6 +39,8 @@ pub mod rendered_message;
 pub mod reverse_index;
 pub mod seed;
 pub mod stories;
+pub mod tag_summaries;
+pub mod tag_views;
 pub mod text_index;
 pub mod unordered_list;
 pub mod value_box;

@@ -3,8 +3,11 @@ use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::message::{flags, StoreMessage};
 use postbox_core::message_lists::Start;
 use postbox_core::message_views::LocalTagView;
-use postbox_core::postbox::{Error, Transaction};
+use postbox_core::postbox::{Changes, Error, Tables, Transaction};
 use postbox_core::rendered_message::Message;
+use postbox_core::tag_summaries::TagSummaryKey;
+use postbox_core::tag_views::{CustomTagCountsView, TagSummaryView};
+use postbox_core::view::View;
 use serde_json::{json, Value};
 
 use crate::fixtures::{object, value};
@@ -14,6 +17,8 @@ pub fn custom_tag(attribute: &[u8]) -> Option<Vec<u8>> {
     let tag = value(attribute);
     tag.is_string().then(|| bytes(&tag))
 }
+
+const SUMMARY_PEER: i64 = 713;
 
 fn row(index: MessageIndex) -> [i64; 3] {
     [index.id.peer.to_i64(), index.id.id.into(), index.timestamp.into()]
@@ -28,6 +33,11 @@ fn fields(message: &Message) -> Value {
 
 fn ids(indices: Vec<MessageIndex>) -> Value {
     indices.iter().map(|index| index.id.id).collect()
+}
+
+fn summary(tx: &Transaction, key: &TagSummaryKey) -> Value {
+    let summary = tx.tables().history.summaries.get(key);
+    summary.map_or(Value::Null, |summary| json!([summary.version, summary.count, summary.max_id]))
 }
 
 fn step(tx: &mut Transaction, peer: PeerId, a: &[Value]) -> Option<Value> {
@@ -48,9 +58,30 @@ fn step(tx: &mut Transaction, peer: PeerId, a: &[Value]) -> Option<Value> {
                 tx.update_message(id(8), |_| Some(message));
             }
         }
+        name @ ("legacy-custom" | "repair-custom" | "inspect-custom") => {
+            let (index, tag, thread) = (MessageIndex { id: id(1), timestamp: int(&a[2]) }, bytes(&a[3]), a[4].as_i64());
+            if name == "legacy-custom" {
+                tx.tables().history.custom_list(peer, 0, thread, &tag, None).add(index);
+            } else if name == "repair-custom" {
+                tx.index_custom_tag(peer, thread, &tag);
+            }
+            let history = &tx.tables().history;
+            let is_listed = |regular| history.custom_list(peer, 0, thread, &tag, Some(regular)).contains(index);
+            let is_reindexed = tx.custom_tag_is_reindexed(peer, thread, &tag);
+            return Some(json!([is_reindexed, is_listed(1), is_listed(2), is_listed(4)]));
+        }
         "delete" => tx.delete_messages(&[id(1)], |_| {}),
         "fill" => tx.replace_global_tag_hole(mask(1), MessageIndex::HIGHEST, None, Vec::new()),
         "purge" => tx.delete_messages_with_global_tags(),
+        "replace" => {
+            let key = TagSummaryKey { peer, namespace: 0, tag: mask(1), thread: None, custom_tag: None };
+            tx.replace_tag_summary(&key, int(&a[2]), int(&a[3]));
+        }
+        "summary" => {
+            let custom_tag = a[2].as_str().map(|_| bytes(&a[2]));
+            let key = TagSummaryKey { peer, namespace: 0, tag: mask(1), thread: a[3].as_i64(), custom_tag };
+            return Some(summary(tx, &key));
+        }
         name => return Some(read(tx, peer, name, a)),
     }
     None
@@ -87,6 +118,10 @@ fn read(tx: &Transaction, peer: PeerId, name: &str, a: &[Value]) -> Value {
         }
         name => unsupported(&format!("tags {name}")),
     }
+}
+
+fn counts(view: &CustomTagCountsView) -> Value {
+    Value::Object(view.counts().iter().map(|(tag, count)| (hex(tag), json!(count))).collect())
 }
 
 fn page_row(row: &GlobalTagRow) -> Value {
@@ -142,6 +177,10 @@ impl Probe {
                 };
                 Ok(view.rows().iter().map(entry).collect())
             }
+            "counts" => {
+                let view = |tables: &_| CustomTagCountsView::new(tables, peer, op[3].as_i64(), 0);
+                Ok(vec![counts(&self.postbox.read(view)?)])
+            }
             "watchLocal" => {
                 let (id, samples) = self.sample(
                     |tables| LocalTagView::new(tables, long(&op[3]) as u32),
@@ -183,5 +222,63 @@ impl Probe {
         }
         self.postbox.unwatch(id);
         Ok(output)
+    }
+
+    pub fn tag_counts(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
+        if text(&op[1]) != "summaries" {
+            unsupported("taglast reverse");
+        }
+        let peer = PeerId::from_i64(SUMMARY_PEER);
+        let single = TagSummaryKey { peer, namespace: 0, tag: 0, thread: None, custom_tag: Some(vec![0xaa]) };
+        let (id, samples) = self.sample(
+            |tables| {
+                let counts = |thread| CustomTagCountsView::new(tables, peer, thread, 0);
+                TagCounts { chat: counts(None), thread: counts(Some(7)), single: TagSummaryView::new(tables, single) }
+            },
+            |view| json!([counts(&view.chat), counts(&view.thread), view.single.count()]),
+        )?;
+        let mut output = vec![Value::from(samples.take())];
+        for actions in list(&op[2]) {
+            let reads: Vec<_> =
+                self.postbox.transaction(|tx| list(actions).iter().filter_map(|a| count_step(tx, a)).collect())?;
+            output.push(json!([reads, samples.take()]));
+        }
+        self.postbox.unwatch(id);
+        Ok(output)
+    }
+}
+
+struct TagCounts {
+    chat: CustomTagCountsView,
+    thread: CustomTagCountsView,
+    single: TagSummaryView,
+}
+
+impl View for TagCounts {
+    fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
+        self.chat.replay(tables, changes) | self.thread.replay(tables, changes) | self.single.replay(changes)
+    }
+}
+
+fn count_step(tx: &mut Transaction, a: &Value) -> Option<Value> {
+    let key = TagSummaryKey {
+        peer: PeerId::from_i64(long(&a[1])),
+        namespace: int(&a[2]),
+        thread: a[3].as_i64(),
+        tag: long(&a[4]) as u32,
+        custom_tag: a[5].as_str().map(|_| bytes(&a[5])),
+    };
+    match text(&a[0]) {
+        "set" => {
+            tx.replace_tag_summary(&key, int(&a[6]), int(&a[7]));
+            None
+        }
+        "custom" => {
+            let mut tags: Vec<_> = tx.tables().history.summaries.custom_tags(&key).iter().map(|tag| hex(tag)).collect();
+            tags.sort();
+            Some(json!(tags))
+        }
+        "summary" => Some(summary(tx, &key)),
+        name => unsupported(&format!("tag counts {name}")),
     }
 }

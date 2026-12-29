@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::history::MessageOperation;
-use crate::ids::{MessageId, PeerId};
+use crate::ids::{MessageId, MessageIndex, PeerId};
 use crate::message_tags::LocalTagOperation;
 use crate::postbox::{Changes, Tables};
 use crate::rendered_message::Message;
@@ -172,6 +172,51 @@ impl LocalTagView {
                 _ => false,
             };
             is_updated |= is_message_updated;
+        }
+        is_updated
+    }
+}
+
+pub struct TagPresenceView {
+    peer: PeerId,
+    tag: u32,
+    index: Option<MessageIndex>,
+}
+
+fn tagged_message(tables: &Tables, peer: PeerId, tag: u32) -> Option<MessageIndex> {
+    let namespaces = tables.history.index.namespaces(peer).into_iter();
+    namespaces.filter_map(|namespace| tables.history.lists.tag(peer, namespace, tag).latest()).next()
+}
+
+impl TagPresenceView {
+    pub fn new(tables: &Tables, peer: PeerId, tag: u32) -> Self {
+        Self { peer, tag, index: tagged_message(tables, peer, tag) }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.index.is_none()
+    }
+
+    pub fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
+        let (tag, before) = (self.tag, self.index);
+        let mut is_removed = false;
+        for operation in operations(changes, self.peer) {
+            match operation {
+                MessageOperation::Insert(message) if self.index.is_none() && message.tags & tag != 0 => {
+                    self.index = Some(message.index);
+                }
+                MessageOperation::Remove(messages)
+                    if messages.iter().any(|message| message.tags & tag != 0 && Some(message.index) == self.index) =>
+                {
+                    self.index = None;
+                    is_removed = true;
+                }
+                _ => {}
+            }
+        }
+        let is_updated = is_removed || self.index != before;
+        if is_removed {
+            self.index = tagged_message(tables, self.peer, tag).or(self.index);
         }
         is_updated
     }

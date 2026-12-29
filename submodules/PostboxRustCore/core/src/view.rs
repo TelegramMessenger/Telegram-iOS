@@ -7,7 +7,7 @@ use crate::ids::{MessageId, PeerId};
 use crate::item_cache::{CacheEntryId, CachedItemView};
 use crate::key::Key;
 use crate::message_ids::{FailedView, UnsentView};
-use crate::message_views::{LocalTagView, MessageGroupView, MessageView, MessagesView};
+use crate::message_views::{LocalTagView, MessageGroupView, MessageView, MessagesView, TagPresenceView};
 use crate::operation_log::MergedLogView;
 use crate::ordered_list::OrderedListView;
 use crate::peer_views::{
@@ -21,6 +21,8 @@ use crate::stories::{
     StoryExpirationView, StoryGroup, StoryGroupView, StoryId, StoryItemsView, StoryStateSource, StoryStateView,
     StoryStatsView, StoryView,
 };
+use crate::tag_summaries::TagSummaryKey;
+use crate::tag_views::{CustomTagCountsView, InvalidTagSummaries, InvalidTagSummariesView, TagSummaryView};
 
 pub trait View: 'static {
     fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool;
@@ -69,6 +71,10 @@ views! {
     MessageGroupView: |tables, changes| (tables, changes);
     GlobalTagView: |tables, changes| (tables, changes);
     LocalTagView: |tables, changes| (tables, changes);
+    TagPresenceView: |tables, changes| (tables, changes);
+    TagSummaryView: |_tables, changes| (changes);
+    InvalidTagSummariesView: |tables, changes| (tables, changes);
+    CustomTagCountsView: |tables, changes| (tables, changes);
     ChatStateView: |tables, changes| (tables, changes);
     NoticeView: |tables, changes| (tables, changes);
 }
@@ -125,6 +131,12 @@ combined_views! {
     MessageGroup(id: MessageId) => MessageGroupView |tables| MessageGroupView::new(tables, id);
     GlobalTag(key: GlobalTagKey) => GlobalTagView |tables| GlobalTagView::new(tables, key);
     LocalTag(tag: u32) => LocalTagView |tables| LocalTagView::new(tables, tag);
+    TagPresence(source: (PeerId, u32)) => TagPresenceView |tables| TagPresenceView::new(tables, source.0, source.1);
+    TagSummary(key: TagSummaryKey) => TagSummaryView |tables| TagSummaryView::new(tables, key);
+    InvalidTagSummaries(source: InvalidTagSummaries) => InvalidTagSummariesView
+        |tables| InvalidTagSummariesView::new(tables, source);
+    CustomTagCounts(source: (PeerId, Option<i64>, i32)) => CustomTagCountsView
+        |tables| CustomTagCountsView::new(tables, source.0, source.1, source.2);
     PendingActions(kind: u32) => PendingActionsView |tables| PendingActionsView::new(&tables.history.pending_actions, kind);
     PendingActionsSummary(key: SummaryKey) => PendingActionsSummaryView
         |tables| PendingActionsSummaryView::new(&tables.history.pending_actions, key);

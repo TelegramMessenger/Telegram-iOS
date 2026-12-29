@@ -14,6 +14,7 @@ const THREAD_HOLES_INITIALIZED: i8 = 13;
 const NEXT_CUSTOM_TAG_ID: i8 = 14;
 const CUSTOM_TAG_INITIALIZED: i8 = 15;
 const CUSTOM_TAG_WITH_TAG_INITIALIZED: i8 = 16;
+const CUSTOM_TAG_REINDEXED: i8 = 17;
 const THREAD_FILL_MARK: i8 = 18;
 const THREAD_TAGS_SEEDED: i8 = 19;
 
@@ -151,6 +152,18 @@ impl HistoryMetadata {
             }
         });
         spaces
+    }
+
+    fn reindexed_key(peer: PeerId, thread: Option<i64>, tag: i32) -> Key {
+        peer_key(peer, CUSTOM_TAG_REINDEXED).with_i64(thread.unwrap_or(0)).with_i32(tag)
+    }
+
+    pub fn is_custom_tag_reindexed(&self, peer: PeerId, thread: Option<i64>, tag: i32) -> bool {
+        self.is_marked(Self::reindexed_key(peer, thread, tag))
+    }
+
+    pub fn mark_custom_tag_reindexed(&self, peer: PeerId, thread: Option<i64>, tag: i32) -> bool {
+        self.mark_once(Self::reindexed_key(peer, thread, tag))
     }
 
     pub fn fill_mark(&self, peer: PeerId, thread: i64, namespace: i32) -> Option<i32> {

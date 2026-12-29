@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod fixtures;
+mod global;
 mod groups;
 mod holes;
 mod keys;
@@ -254,6 +255,7 @@ impl Probe {
             "tx" => self.preferences(&op[1..]),
             "interrupt" => self.interrupt(op),
             "callbacks" => self.callbacks(),
+            "global" => self.global(op),
             "groups" => self.groups(op),
             "holes" => self.holes(op),
             "lists" => self.lists(op),
@@ -266,6 +268,7 @@ impl Probe {
             "states" => self.states(op),
             "stories" => self.stories(op),
             "tags" => self.tags(op),
+            "taglast" => self.tag_counts(op),
             "tagextra" => self.tag_pages(op),
             "storage" => Ok(storage::run(&self.directory, op)),
             "durability" => Ok(keys::durability(&self.directory, op)),

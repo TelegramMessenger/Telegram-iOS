@@ -16,6 +16,7 @@ use crate::message_lists::{CustomTagIds, MessageList, MessageListIds, MessageLis
 use crate::message_tags::{GlobalTagOperation, GlobalTagTable, LocalTagOperation, LocalTagTable};
 use crate::pending_actions::{PendingActionChanges, PendingActionTables};
 use crate::seed::Seed;
+use crate::tag_summaries::{TagSummaryChanges, TagSummaryTables};
 use crate::text_index::TextIndex;
 use crate::value_box::{TableSpec, ValueBox};
 
@@ -47,6 +48,7 @@ pub struct MessageChanges {
     pub holes: HoleChanges,
     pub global_tags: Vec<GlobalTagOperation>,
     pub local_tags: Vec<LocalTagOperation>,
+    pub summaries: TagSummaryChanges,
 }
 
 impl MessageChanges {
@@ -58,6 +60,7 @@ impl MessageChanges {
             && self.holes.is_empty()
             && self.global_tags.is_empty()
             && self.local_tags.is_empty()
+            && self.summaries.is_empty()
     }
 
     pub fn add_operation(&mut self, peer: PeerId, operation: MessageOperation) {
@@ -86,6 +89,7 @@ pub struct HistoryTables {
     pub failed: FailedTable,
     pub global_tags: GlobalTagTable,
     pub local_tags: LocalTagTable,
+    pub summaries: TagSummaryTables,
     pub text_index: TextIndex,
     pub pending_actions: PendingActionTables,
     pub(crate) deleted: RefCell<DeletedMessages>,
@@ -135,6 +139,7 @@ impl HistoryTables {
             failed: FailedTable::new(store(), 49),
             global_tags: GlobalTagTable::new(store(), 39),
             local_tags: LocalTagTable::new(store(), 52),
+            summaries: TagSummaryTables::new(store(), 44, 47),
             text_index: TextIndex::new(store(), 41),
             pending_actions: PendingActionTables::new(store(), 45, 46),
             deleted: RefCell::default(),
@@ -145,6 +150,7 @@ impl HistoryTables {
         self.metadata.clear_memory_cache();
         self.index.clear_memory_cache();
         self.global_tags.clear_memory_cache();
+        self.summaries.clear_memory_cache();
         self.pending_actions.clear_memory_cache();
     }
 

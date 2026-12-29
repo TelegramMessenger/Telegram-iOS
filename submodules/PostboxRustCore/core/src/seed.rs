@@ -8,6 +8,7 @@ type ThreadHoles = Box<dyn Fn(i32, Option<i64>) -> Vec<i32>>;
 pub struct Seed {
     pub global_id_namespaces: BTreeSet<(i32, i32)>,
     pub text_index_namespaces: BTreeSet<i32>,
+    pub summary_tags: u32,
     pub holes: HoleTags,
     pub upgraded_holes: HoleTags,
     pub thread_holes: ThreadHoles,
