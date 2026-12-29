@@ -31,6 +31,10 @@ public final class TelegramEngine {
         MediaBoxPlaintextLeaseStore.shared.purgeAll()
     }
 
+    public func combinedView(keys: [EngineRawPostboxViewKey]) -> Signal<EngineRawCombinedView, NoError> {
+        return self.account.postbox.combinedView(keys: keys)
+    }
+
     public let account: Account
 
     public init(account: Account) {
