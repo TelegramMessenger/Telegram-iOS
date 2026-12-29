@@ -72,12 +72,61 @@ public struct SearchMessagesResult: Equatable {
     }
 }
 
+public struct EngineSearchMessagesResult {
+    public let messages: [EngineMessage]
+    public let threadInfo: [EngineMessage.Id: EngineMessageHistoryThreadData]
+    public let readStates: [EnginePeer.Id: EnginePeerReadCounters]
+    public let totalCount: Int32
+    public let completed: Bool
+
+    init(_ result: SearchMessagesResult, previous: [EngineMessage]) {
+        var prefix = 0
+        while prefix < min(previous.count, result.messages.count), previous[prefix]._asMessage() === result.messages[prefix] {
+            prefix += 1
+        }
+        var messages = previous
+        if prefix < previous.count {
+            messages.removeSubrange(prefix...)
+        }
+        var reused: [ObjectIdentifier: EngineMessage] = [:]
+        for message in previous.dropFirst(prefix) {
+            reused[ObjectIdentifier(message._asMessage())] = message
+        }
+        for message in result.messages.dropFirst(prefix) {
+            messages.append(reused[ObjectIdentifier(message)] ?? EngineMessage(message))
+        }
+        self.messages = messages
+        self.threadInfo = result.threadInfo
+        self.readStates = result.readStates.mapValues { EnginePeerReadCounters(state: $0, isMuted: false) }
+        self.totalCount = result.totalCount
+        self.completed = result.completed
+    }
+}
+
+extension TelegramEngine.Messages {
+    public func searchEngineMessages(location: SearchMessagesLocation, query: String, state: SearchMessagesState?, centerId: EngineMessage.Id? = nil, limit: Int32 = 100) -> Signal<(EngineSearchMessagesResult, SearchMessagesState), NoError> {
+        return self.searchMessages(location: location, query: query, state: state, centerId: centerId, limit: limit)
+        |> map { result, next in
+            let page = EngineSearchMessagesResult(result, previous: state?.engineMessages ?? [])
+            var next = next
+            next.engineMessages = page.messages
+            return (page, next)
+        }
+    }
+}
+
 public struct SearchMessagesState: Equatable {
     fileprivate let main: SearchMessagesPeerState
     fileprivate let additional: SearchMessagesPeerState?
     /// The chat's voice messages found by their transcription (`_internal_searchTranscribedVoiceMessages`): found with the
     /// first page, and joined to each page once the server's results reach them.
     fileprivate let transcriptions: SearchMessagesPeerState?
+
+    fileprivate var engineMessages: [EngineMessage] = []
+
+    public static func ==(lhs: SearchMessagesState, rhs: SearchMessagesState) -> Bool {
+        return lhs.main == rhs.main && lhs.additional == rhs.additional && lhs.transcriptions == rhs.transcriptions
+    }
 
     fileprivate init(main: SearchMessagesPeerState, additional: SearchMessagesPeerState?, transcriptions: SearchMessagesPeerState? = nil) {
         self.main = main

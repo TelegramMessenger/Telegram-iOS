@@ -249,6 +249,38 @@ public extension TelegramEngine {
             }
         }
         
+        public func removeSavedGif(id: EngineMedia.Id) -> Signal<Void, NoError> {
+            return TelegramCore.removeSavedGif(postbox: self.account.postbox, mediaId: id)
+        }
+
+        public func searchInstalledEmojiItems(query: String) -> Signal<[StickerPackItem], NoError> {
+            guard !query.isEmpty else { return .single([]) }
+            return self.searchInstalledEmojiItems(.exact(ValueBoxKey(query)))
+        }
+
+        public func searchInstalledEmojiItems(tokens: [String]) -> Signal<[StickerPackItem], NoError> {
+            guard !tokens.isEmpty else { return .single([]) }
+            return self.searchInstalledEmojiItems(.any(tokens.map { ValueBoxKey($0) }))
+        }
+
+        private func searchInstalledEmojiItems(_ query: ItemCollectionSearchQuery) -> Signal<[StickerPackItem], NoError> {
+            return self.account.postbox.transaction { transaction in
+                transaction.searchItemCollection(namespace: Namespaces.ItemCollection.CloudEmojiPacks, query: query).compactMap { $0 as? StickerPackItem }
+            }
+        }
+
+        public func localStickerPackSlice(reference: StickerPackReference, keys: Set<String>) -> Signal<(keys: Set<String>, hash: Int32, items: [String: StickerPackItem])?, NoError> {
+            return self.account.postbox.transaction { transaction in
+                localStickerSlice(transaction: transaction, reference: reference, keys: keys)
+            }
+        }
+
+        public func localStickerPackHash(reference: StickerPackReference) -> Signal<Int32?, NoError> {
+            return self.account.postbox.transaction { transaction in
+                localStickerHash(transaction: transaction, reference: reference)
+            }
+        }
+
         public func isGifSaved(id: EngineMedia.Id) -> Signal<Bool, NoError> {
             return self.account.postbox.transaction { transaction -> Bool in
                 return getIsGifSaved(transaction: transaction, mediaId: id)

@@ -634,6 +634,22 @@ public extension TelegramEngine {
             self.account.postbox.mediaBox.moveResourceData(from: MediaResourceId(from.stringRepresentation), to: MediaResourceId(to.stringRepresentation), synchronous: synchronous)
         }
 
+        public func standaloneUploadedImage(peerId: EnginePeer.Id, text: String, source: MultipartUploadSource, thumbnailData: Data? = nil, dimensions: PixelDimensions) -> Signal<StandaloneUploadMediaEvent, StandaloneUploadMediaError> {
+            return TelegramCore.standaloneUploadedImage(postbox: self.account.postbox, network: self.account.network, peerId: peerId, text: text, source: source, thumbnailData: thumbnailData, dimensions: dimensions)
+        }
+
+        public func standaloneUploadedFile(peerId: EnginePeer.Id, text: String, source: MultipartUploadSource, thumbnailData: Data? = nil, mimeType: String, attributes: [TelegramMediaFileAttribute], hintFileIsLarge: Bool) -> Signal<StandaloneUploadMediaEvent, StandaloneUploadMediaError> {
+            return TelegramCore.standaloneUploadedFile(postbox: self.account.postbox, network: self.account.network, peerId: peerId, text: text, source: source, thumbnailData: thumbnailData, mimeType: mimeType, attributes: attributes, hintFileIsLarge: hintFileIsLarge)
+        }
+
+        public func updateAccountSpecificCacheStorageSettingsInteractively(_ f: @escaping (AccountSpecificCacheStorageSettings) -> AccountSpecificCacheStorageSettings) -> Signal<Void, NoError> {
+            return TelegramCore.updateAccountSpecificCacheStorageSettingsInteractively(postbox: self.account.postbox, f)
+        }
+
+        public func removeExpiredMedia() -> Signal<Never, NoError> {
+            return removeExpiredMediaPage(postbox: self.account.postbox, after: nil)
+        }
+
         public var didRemoveResources: Signal<Void, NoError> {
             return self.account.postbox.mediaBox.didRemoveResources
         }
