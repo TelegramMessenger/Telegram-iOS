@@ -9,30 +9,30 @@ use postbox_core::metadata::MediaEncryptionKey;
 use serde_json::{json, Value};
 
 use crate::media_files::{payload, storage};
-use crate::{bytes, hex, list, long, text, unsupported};
+use crate::{bytes, hex, list, long, media_leases, text, unsupported};
 
-struct Media {
-    contents: MediaContents,
-    _encryption: Arc<MediaEncryption>,
+pub struct Media {
+    pub contents: MediaContents,
+    pub encryption: Arc<MediaEncryption>,
 }
 
 impl Media {
-    fn new(folder: &str, key: MediaEncryptionKey, encrypts: bool) -> Self {
+    pub fn new(folder: &str, key: MediaEncryptionKey, encrypts: bool) -> Self {
         fs::create_dir_all(folder).expect("folder");
         let encryption = Arc::new(storage(Some(key)));
         encryption.set_encrypts_writes(encrypts);
         let contents = MediaContents::default();
         contents.protect(folder, &encryption);
-        Self { contents, _encryption: encryption }
+        Self { contents, encryption }
     }
 
-    fn info(&self, path: &str) -> Value {
+    pub fn info(&self, path: &str) -> Value {
         let reader = self.contents.reader(path);
         let is_encrypted = reader.as_ref().is_some_and(|reader| reader.is_encrypted());
         json!([reader.map(|reader| reader.content_size()), is_encrypted, self.contents.is_protected(path)])
     }
 
-    fn copy(&self, source: &str, destination: &str) -> Option<i32> {
+    pub fn copy(&self, source: &str, destination: &str) -> Option<i32> {
         self.contents.copy(source, destination).err().map(|error| match error {
             CopyError::SourceUnreadable => 260,
             CopyError::Failed(_) => 512,
@@ -45,15 +45,15 @@ impl Media {
     }
 }
 
-fn optional(data: Option<Vec<u8>>) -> Value {
+pub fn optional(data: Option<Vec<u8>>) -> Value {
     json!(data.map(|data| hex(&data)))
 }
 
-fn raw(path: &str) -> Value {
+pub fn raw(path: &str) -> Value {
     optional(fs::read(path).ok())
 }
 
-fn names(folder: &str) -> Vec<String> {
+pub fn names(folder: &str) -> Vec<String> {
     let entries = fs::read_dir(folder).expect("folder").map(|entry| entry.expect("entry").file_name());
     let mut names: Vec<_> = entries.map(|name| name.into_string().expect("name")).collect();
     names.sort();
@@ -69,25 +69,32 @@ pub fn content(directory: &str, op: &[Value]) -> Vec<Value> {
     let folder = format!("{directory}/probe-content");
     let media = Media::new(&folder, MediaEncryptionKey { id: 42, key: [9; 32] }, encrypts);
     let (path, destination) = (format!("{folder}/payload"), format!("{directory}/probe-export"));
-    let run = |action: &Value| match text(&action[0]) {
-        "write" => json!(media.contents.write(bytes(&action[1]), &path).is_ok()),
-        "migrate" => json!(media.contents.encrypt_plain_files(&folder)),
-        "info" => media.info(&path),
-        "read" => optional(media.contents.read(&path)),
-        "slice" => {
-            let part = media.part(&path, long(&action[1]), long(&action[2]));
-            json!([part, part, media.info(&path)[1]])
+    let mut output = Vec::new();
+    for action in &op[2..] {
+        if text(&action[0]) == "lease" {
+            output.extend(media_leases::named(directory, &media, &path, text(&action[1])));
+            continue;
         }
-        "append" => {
-            let mut appender = media.contents.appender(&path).expect("appender");
-            json!(list(&action[1]).iter().map(|data| appender.append(bytes(data)).ok()).collect::<Vec<_>>())
-        }
-        "copy" => media.copy(&path, &destination).map_or_else(|| json!("copied"), |code| json!(code)),
-        "export" => json!(media.contents.export(&path, &destination).is_ok()),
-        "destination" => raw(&destination),
-        name => unsupported(name),
-    };
-    op[2..].iter().map(run).collect()
+        output.push(match text(&action[0]) {
+            "write" => json!(media.contents.write(bytes(&action[1]), &path).is_ok()),
+            "migrate" => json!(media.contents.encrypt_plain_files(&folder)),
+            "info" => media.info(&path),
+            "read" => optional(media.contents.read(&path)),
+            "slice" => {
+                let part = media.part(&path, long(&action[1]), long(&action[2]));
+                json!([part, part, media.info(&path)[1]])
+            }
+            "append" => {
+                let mut appender = media.contents.appender(&path).expect("appender");
+                json!(list(&action[1]).iter().map(|data| appender.append(bytes(data)).ok()).collect::<Vec<_>>())
+            }
+            "copy" => media.copy(&path, &destination).map_or_else(|| json!("copied"), |code| json!(code)),
+            "export" => json!(media.contents.export(&path, &destination).is_ok()),
+            "destination" => raw(&destination),
+            name => unsupported(name),
+        });
+    }
+    output
 }
 
 pub fn cursor(directory: &str, op: &[Value]) -> Vec<Value> {
@@ -143,7 +150,7 @@ fn numbered_key(id: u32, seed: usize) -> MediaEncryptionKey {
     MediaEncryptionKey { id, key: std::array::from_fn(|index| (index * 11 + seed) as u8) }
 }
 
-fn stored(root: &str, data: Vec<u8>) -> (Media, String) {
+pub fn stored(root: &str, data: Vec<u8>) -> (Media, String) {
     let folder = format!("{root}/box");
     let key = numbered_key(1, 1);
     let media = Media::new(&folder, key, true);
@@ -255,6 +262,6 @@ pub fn checks(name: &str) -> Option<fn(&str) -> Vec<Value>> {
         "content_copy_semantics" => Some(copies),
         "content_export_atomic" => Some(exports),
         "content_append_writer" => Some(appended),
-        _ => None,
+        name => media_leases::checks(name),
     }
 }

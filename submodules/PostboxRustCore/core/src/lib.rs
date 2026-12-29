@@ -43,6 +43,7 @@ pub mod media_cleanup;
 pub mod media_contents;
 pub mod media_files;
 pub mod media_index;
+pub mod media_leases;
 pub mod media_map;
 pub mod message;
 pub mod message_ids;

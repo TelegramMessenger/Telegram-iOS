@@ -1,4 +1,3 @@
-use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{symlink, OpenOptionsExt};
@@ -39,6 +38,14 @@ pub struct MediaAppender(MediaReader);
 
 fn as_folder(path: &str) -> String {
     format!("{}/", path.strip_suffix('/').unwrap_or(path))
+}
+
+pub(crate) fn random_name() -> io::Result<String> {
+    let mut random = [0; 16];
+    let is_random = fill_random(&mut random);
+    is_random
+        .then(|| format!("{:032x}", u128::from_ne_bytes(random)))
+        .ok_or_else(|| io::Error::other("no random bytes"))
 }
 
 fn copy_tree(source: &Path, destination: &Path) -> io::Result<()> {
@@ -176,13 +183,7 @@ impl MediaContents {
 
 impl MediaReader {
     pub fn export(&self, destination: &str) -> io::Result<()> {
-        let mut random = [0; 16];
-        if !fill_random(&mut random) {
-            return Err(io::Error::other("no random bytes"));
-        }
-        let mut name = String::from(".");
-        random.iter().try_for_each(|byte| write!(name, "{byte:02x}")).map_err(io::Error::other)?;
-        let temporary = Path::new(destination).with_file_name(name + ".tgexport");
+        let temporary = Path::new(destination).with_file_name(format!(".{}.tgexport", random_name()?));
         stage_file(&temporary, destination.as_ref(), |file| self.copy_content(file))
     }
 }
