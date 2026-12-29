@@ -4,6 +4,10 @@ import SwiftSignalKit
 public typealias EngineStoredMessageHistoryThreadInfo = StoredMessageHistoryThreadInfo
 
 extension TelegramEngine {
+    public func unreadCounts(items: [EngineRawUnreadMessageCountsItem]) -> Signal<EngineRawUnreadMessageCountsView, NoError> {
+        return self.account.postbox.unreadMessageCountsView(items: items)
+    }
+
     public func withStoredData<Result>(_ body: @escaping (borrowing EngineStoredData) -> Result) -> Signal<Result, NoError> {
         let decode = self.account.postbox.seedConfiguration.decodeDisplayPeerAsRegularChat
         return self.account.postbox.transaction { transaction in
@@ -46,6 +50,10 @@ public struct EngineStoredData: ~Copyable {
 
     public func notificationSettings(_ id: EnginePeer.Id) -> EngineRawPeerNotificationSettings? {
         return self.transaction.getPeerNotificationSettings(id: id)
+    }
+
+    public func chatListPeerIds(groupId: EnginePeerGroupId) -> [EnginePeer.Id] {
+        return self.transaction.chatListGetAllPeerIds(groupId: groupId)
     }
 
     public func chatListIndex(_ id: EnginePeer.Id) -> (EnginePeerGroupId, EngineChatListIndex)? {
