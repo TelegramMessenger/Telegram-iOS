@@ -1245,6 +1245,10 @@ public extension TelegramEngine {
             }
         }
         
+        public func chatListPeerIds(groupId: EngineChatList.Group) -> Signal<[EnginePeer.Id], NoError> {
+            return self.account.postbox.transaction { $0.chatListGetAllPeerIds(groupId: groupId._asGroup()) }
+        }
+
         public func unreadChatListPeerIds(groupId: EngineChatList.Group, filterPredicate: ChatListFilterPredicate?) -> Signal<[EnginePeer.Id], NoError> {
             return self.account.postbox.transaction { transaction -> [EnginePeer.Id] in
                 return transaction.getUnreadChatListPeerIds(groupId: groupId._asGroup(), filterPredicate: filterPredicate, additionalFilter: nil, stopOnFirstMatch: false)
