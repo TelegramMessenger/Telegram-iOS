@@ -29,36 +29,89 @@ impl Message {
     pub fn id(&self) -> MessageId {
         self.stored.index.id
     }
+
+    pub(crate) fn replace_peers(&mut self, updated: &BTreeMap<PeerId, Object>) -> bool {
+        let mut is_updated = false;
+        for (id, peer) in &mut self.peers {
+            if let Some(value) = updated.get(id) {
+                peer.clone_from(value);
+                is_updated = true;
+            }
+        }
+        let author = self.author.as_mut().zip(self.stored.author.and_then(|author| updated.get(&author)));
+        if let Some((author, value)) = author {
+            author.clone_from(value);
+            is_updated = true;
+        }
+        self.associated_messages
+            .values_mut()
+            .fold(is_updated, |is_updated, message| message.replace_peers(updated) | is_updated)
+    }
 }
 
 impl Tables {
+    pub fn is_contact_author(&self, message: &Message) -> bool {
+        message.author.is_some() && message.stored.author.is_some_and(|author| self.peers.is_contact(author))
+    }
+
+    fn message_peers(&self, message: &StoredMessage, media: &[Object]) -> BTreeMap<PeerId, Object> {
+        let host = &self.history.host;
+        let mut ids = vec![message.index.id.peer];
+        ids.extend(self.peers.peer(message.index.id.peer).and_then(|peer| peer.associated));
+        ids.extend(message.thread.map(PeerId::from_i64));
+        ids.extend(media.iter().flat_map(|media| host.media(media).peers));
+        ids.extend(message.attributes.iter().flat_map(|attribute| host.attribute(attribute).peers));
+        ids.into_iter().filter_map(|id| Some((id, self.peers.peers.get(id)?))).collect()
+    }
+
+    pub(crate) fn reload_message_peers(&self, message: &mut Message) {
+        message.peers = self.message_peers(&message.stored, &message.media);
+        if let Some(author) = message.stored.author {
+            message.peers.extend(self.peers.peers.get(author).map(|peer| (author, peer)));
+        }
+    }
+
+    pub(crate) fn refers_to_stories(&self, message: &Message, stories: &[StoryId]) -> bool {
+        let host = &self.history.host;
+        let has_story = |ids: Vec<StoryId>| ids.iter().any(|id| stories.contains(id));
+        message.media.iter().any(|media| has_story(host.media(media).stories))
+            || message.stored.attributes.iter().any(|attribute| has_story(host.attribute(attribute).stories))
+    }
+
+    fn stories_of(&self, message: &StoredMessage, media: &[Object]) -> BTreeMap<StoryId, Vec<u8>> {
+        let host = &self.history.host;
+        let from_media = media.iter().flat_map(|media| host.media(media).stories);
+        let attributes = message.attributes.iter();
+        let ids = from_media.chain(attributes.flat_map(|attribute| host.attribute(attribute).stories));
+        ids.filter_map(|id| Some((id, self.stories.story(id)?))).collect()
+    }
+
+    pub(crate) fn reload_message_stories(&self, message: &mut Message) {
+        message.associated_stories = self.stories_of(&message.stored, &message.media);
+    }
+
+    pub(crate) fn associated_messages(&self, ids: &[MessageId]) -> BTreeMap<MessageId, Message> {
+        let found = ids.iter().filter_map(|id| Some((*id, self.history.message(*id)?)));
+        found.map(|(id, message)| (id, self.render_alone(message))).collect()
+    }
+
     fn render_alone(&self, stored: StoredMessage) -> Message {
         let history = &self.history;
-        let peer = |id: Option<PeerId>| self.peers.peers.get(id?);
+        let host = &history.host;
         let media = history.message_media(&stored);
-        let media_info: Vec<_> = media.iter().map(|media| history.host.media(media)).collect();
-        let attributes: Vec<_> = stored.attributes.iter().map(|attribute| history.host.attribute(attribute)).collect();
-
-        let mut peers = vec![stored.index.id.peer];
-        peers.extend(self.peers.peer(stored.index.id.peer).and_then(|peer| peer.associated));
-        peers.extend(stored.thread.map(PeerId::from_i64));
-        peers.extend(media_info.iter().flat_map(|media| &media.peers));
-        peers.extend(attributes.iter().flat_map(|attribute| &attribute.peers));
-
-        let mentioned_media = attributes.iter().flat_map(|attribute| &attribute.media);
-        let mentioned_media = mentioned_media.chain(media_info.iter().flat_map(|media| &media.media));
-        let stories = media_info.iter().flat_map(|media| &media.stories);
-        let stories = stories.chain(attributes.iter().flat_map(|attribute| &attribute.stories));
-
+        let peer = |id: Option<PeerId>| self.peers.peers.get(id?);
+        let attributes: Vec<_> = stored.attributes.iter().map(|attribute| host.attribute(attribute)).collect();
+        let media_ids = attributes.iter().flat_map(|attribute| attribute.media.iter().copied());
+        let media_ids = media_ids.chain(media.iter().flat_map(|media| host.media(media).media));
         Message {
             author: peer(stored.author),
             forward_author: peer(stored.forward.as_ref().and_then(|forward| forward.author)),
             forward_source: peer(stored.forward.as_ref().and_then(|forward| forward.source)),
-            peers: peers.into_iter().filter_map(|id| Some((id, peer(Some(id))?))).collect(),
+            peers: self.message_peers(&stored, &media),
             associated_ids: attributes.iter().flat_map(|attribute| attribute.messages.iter().copied()).collect(),
             associated_messages: BTreeMap::new(),
-            associated_media: mentioned_media.filter_map(|id| Some((*id, history.media(*id)?))).collect(),
-            associated_stories: stories.filter_map(|id| Some((*id, self.stories.story(*id)?))).collect(),
+            associated_media: media_ids.filter_map(|id| Some((id, history.media(id)?))).collect(),
+            associated_stories: self.stories_of(&stored, &media),
             media,
             stored,
         }
@@ -66,9 +119,7 @@ impl Tables {
 
     pub fn render(&self, stored: StoredMessage) -> Message {
         let mut message = self.render_alone(stored);
-        let associated = message.associated_ids.iter();
-        let associated = associated.filter_map(|id| Some((*id, self.render_alone(self.history.message(*id)?))));
-        message.associated_messages = associated.collect();
+        message.associated_messages = self.associated_messages(&message.associated_ids);
         message
     }
 
@@ -90,6 +141,31 @@ impl Tables {
 
     pub fn failed_group(&self, id: MessageId) -> Option<Vec<Message>> {
         self.history.failed_group(id, FAILED_GROUP_LIMIT).map(|group| self.render_all(group))
+    }
+
+    pub(crate) fn update_message_media(&self, message: &mut Message, updated: &UpdatedMedia) -> Option<bool> {
+        let host = &self.history.host;
+        let mut is_found = false;
+        let mut has_other_peers = false;
+        let mut media = Vec::with_capacity(message.media.len());
+        for item in &message.media {
+            let info = host.media(item);
+            match info.id.and_then(|id| updated.get(&id)) {
+                Some(value) => {
+                    is_found = true;
+                    if let Some(value) = value {
+                        has_other_peers |= host.media(value).peers != info.peers;
+                        media.push(value.clone());
+                    }
+                }
+                None => media.push(item.clone()),
+            }
+        }
+        if !is_found {
+            return None;
+        }
+        message.media = media;
+        Some(has_other_peers)
     }
 
     pub(crate) fn has_updated_media(&self, message: &Message, updated: &UpdatedMedia) -> bool {

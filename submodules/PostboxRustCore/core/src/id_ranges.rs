@@ -11,6 +11,27 @@ impl IdRanges {
         self.0.range(..=id).next_back().is_some_and(|(_, high)| *high >= id)
     }
 
+    pub fn contains_all(&self, range: &IdRange) -> bool {
+        let (low, high) = (i64::from(*range.start()), i64::from(*range.end()));
+        range.is_empty() || self.0.range(..=low).next_back().is_some_and(|(_, end)| *end >= high)
+    }
+
+    pub fn at_or_below(&self, id: i32) -> Option<i32> {
+        let id = i64::from(id);
+        self.0.range(..=id).next_back().map(|(_, high)| (*high).min(id) as i32)
+    }
+
+    pub fn at_or_above(&self, id: i32) -> Option<i32> {
+        match self.contains(id) {
+            true => Some(id),
+            false => self.0.range(i64::from(id)..).next().map(|(low, _)| *low as i32),
+        }
+    }
+
+    pub fn extend(&mut self, other: &Self) {
+        other.iter().for_each(|range| self.insert(&range));
+    }
+
     fn touching(&self, low: i64, high: i64) -> Vec<(i64, i64)> {
         self.0.range(..=high).rev().take_while(|(_, end)| **end >= low).map(|(start, end)| (*start, *end)).collect()
     }
@@ -20,8 +41,7 @@ impl IdRanges {
     }
 
     pub fn intersects(&self, range: &IdRange) -> bool {
-        let last = self.0.range(..=i64::from(*range.end())).next_back();
-        !range.is_empty() && last.is_some_and(|(_, last)| *last >= i64::from(*range.start()))
+        !range.is_empty() && self.at_or_below(*range.end()).is_some_and(|id| id >= *range.start())
     }
 
     pub fn insert(&mut self, range: &IdRange) {
@@ -93,5 +113,8 @@ mod tests {
         let mut ranges = IdRanges::from(1..=100);
         ranges.remove(&(10..=20));
         assert_eq!(list(&ranges), [1..=9, 21..=100]);
+        assert_eq!((ranges.at_or_below(15), ranges.at_or_above(15)), (Some(9), Some(21)));
+        assert!(ranges.intersects(&(9..=12)) && !ranges.intersects(&(10..=20)));
+        assert!(ranges.contains_all(&(21..=30)) && !ranges.contains_all(&(9..=21)));
     }
 }

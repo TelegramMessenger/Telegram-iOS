@@ -11,6 +11,8 @@ mod fixtures;
 mod folders;
 mod global;
 mod groups;
+mod history;
+mod holdback;
 mod holes;
 mod identity;
 mod keys;
@@ -25,6 +27,7 @@ mod queries;
 mod ranges;
 mod references;
 mod reindex;
+mod replay;
 mod replay_chats;
 mod states;
 mod storage;
@@ -35,6 +38,7 @@ mod timing;
 mod unread;
 mod viewgaps;
 mod watchers;
+mod windows;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -126,6 +130,10 @@ impl Host for Fixtures {
 
     fn counts_threads(&self, peer: &[u8], associated: Option<&[u8]>) -> bool {
         fixtures::is_forum(peer) || self.counts_associated_threads && associated.is_some_and(fixtures::is_forum)
+    }
+
+    fn threads_are_peers(&self, peer: &[u8], _: Option<&[u8]>) -> bool {
+        fixtures::peer(peer).id.to_i64() == fixtures::PEER_THREADS
     }
 
     fn shows_as_regular_chat(&self, cached_data: &[u8]) -> bool {
@@ -410,12 +418,15 @@ impl Probe {
             "chats" => self.chats(op),
             "badgegaps" => self.group_summaries(op),
             "chatgaps" | "chataudit" => self.check_chats(op),
+            "replay" => self.replay(op),
             "replaychats" => self.replay_chats(op),
             "chatlast" => self.last_chats(op),
             "pages" => self.pages(op),
             "folders" => self.folders(op),
             "global" => self.global(op),
             "groups" => self.groups(op),
+            "history" => self.history(op),
+            "holdback" => self.holdback(op),
             "holes" => self.holes(op),
             "lists" => self.lists(op),
             "messages" => self.messages(op),
@@ -444,6 +455,7 @@ impl Probe {
             "unread" => self.unread(op),
             "viewgaps" => self.viewgaps(op),
             "watchers" => self.watchers(op),
+            "windows" => self.windows(op),
             "storage" => Ok(storage::run(&self.directory, op)),
             "durability" => Ok(keys::durability(&self.directory, op)),
             "recovery" => Ok(keys::recovery(&self.directory, op)),

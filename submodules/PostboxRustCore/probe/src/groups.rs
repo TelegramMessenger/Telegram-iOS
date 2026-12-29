@@ -6,7 +6,7 @@ use postbox_core::rendered_message::Message;
 use serde_json::{json, Value};
 
 use crate::fixtures::{object, value};
-use crate::{int, list, long, text, Probe};
+use crate::{int, list, long, replay, text, Probe};
 
 fn peer_id(value: &Value) -> Option<PeerId> {
     value.as_i64().map(PeerId::from_i64)
@@ -32,6 +32,9 @@ pub fn attribute(object: &[u8]) -> AttributeInfo {
     let fields = value(object);
     if let Some(time) = fields["time"].as_array() {
         return AttributeInfo { timestamp: Some((long(&time[0]) as u16, int(&time[1]))), ..AttributeInfo::default() };
+    }
+    if fields["links"].is_array() {
+        return replay::linked(&fields["links"]);
     }
     if !fields.is_array() {
         return AttributeInfo::default();

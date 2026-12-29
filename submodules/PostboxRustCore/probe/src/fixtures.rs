@@ -7,7 +7,9 @@ use postbox_core::message::StoreMessage;
 use postbox_core::seed::Seed;
 use serde_json::Value;
 
-use crate::{int, list, long, text};
+use crate::{int, list, long, replay, text};
+
+pub const PEER_THREADS: i64 = 9930;
 
 pub fn topics_preference() -> Key {
     Key::from(b"topics".to_vec())
@@ -108,7 +110,11 @@ pub fn media_id(id: i64) -> MediaId {
 }
 
 pub fn media(object: &[u8]) -> MediaInfo {
-    MediaInfo { id: value(object)[0].as_i64().map(media_id), ..MediaInfo::default() }
+    let fields = value(object);
+    if fields.is_object() {
+        return replay::attached(&fields["attachment"]);
+    }
+    MediaInfo { id: fields[0].as_i64().map(media_id), ..MediaInfo::default() }
 }
 
 pub fn reset_timestamp(settings: &[u8]) -> Option<i32> {

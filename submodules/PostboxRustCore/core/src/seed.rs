@@ -56,6 +56,10 @@ impl Seed {
         self.holes.get(&peer.namespace).and_then(|tags| tags.get(&namespace)).into_iter().flatten().copied()
     }
 
+    pub fn has_holes(&self, peer: PeerId, namespace: i32) -> bool {
+        self.holes.get(&peer.namespace).is_some_and(|tags| tags.contains_key(&namespace))
+    }
+
     pub fn thread_hole_namespaces(&self, peer: PeerId, thread: Option<i64>) -> Vec<i32> {
         (self.thread_holes)(peer.namespace, thread)
     }

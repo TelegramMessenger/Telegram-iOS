@@ -125,6 +125,7 @@ impl ThreadsSummary {
 #[derive(Default)]
 pub struct ThreadChanges {
     pub peers: BTreeSet<PeerId>,
+    pub infos: BTreeSet<(PeerId, i64)>,
     pub list_states: BTreeSet<PeerId>,
     pub pinned: BTreeSet<PeerId>,
     pub previous_summaries: BTreeMap<PeerId, ThreadsSummary>,
@@ -133,6 +134,7 @@ pub struct ThreadChanges {
 impl ThreadChanges {
     pub fn is_empty(&self) -> bool {
         self.peers.is_empty()
+            && self.infos.is_empty()
             && self.list_states.is_empty()
             && self.pinned.is_empty()
             && self.previous_summaries.is_empty()
@@ -265,6 +267,7 @@ impl ThreadTables {
     pub fn commit(&self, lists: &MessageLists, changes: &mut ThreadChanges) {
         let updated = self.updated.borrow();
         let changed_threads = lists.take_changed_threads();
+        changes.infos.extend(updated.keys());
         for (peer, thread) in changed_threads.into_iter().chain(updated.keys().copied()).collect::<BTreeSet<_>>() {
             let update = updated.get(&(peer, thread));
             let namespaces = self.seed.chat_namespaces.iter();

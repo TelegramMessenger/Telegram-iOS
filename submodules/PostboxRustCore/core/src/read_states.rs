@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::buffer::{Reader, Writer};
+use crate::host::Host;
 use crate::ids::{MessageId, MessageIndex, PeerId};
 use crate::key::{Key, KeyBytes};
 use crate::postbox::{Changes, Tables};
@@ -439,11 +440,19 @@ impl ReadSyncView {
 }
 
 impl Tables {
-    pub fn counts_threads(&self, peer: PeerId) -> bool {
+    fn asks_host(&self, peer: PeerId, question: impl FnOnce(&dyn Host, &[u8], Option<&[u8]>) -> bool) -> bool {
         let Some(object) = self.peers.peers.get(peer) else { return false };
         let host = self.peers.host();
         let associated = host.peer(&object).associated.and_then(|peer| self.peers.peers.get(peer));
-        host.counts_threads(&object, associated.as_deref())
+        question(host.as_ref(), &object, associated.as_deref())
+    }
+
+    pub fn counts_threads(&self, peer: PeerId) -> bool {
+        self.asks_host(peer, |host, object, associated| host.counts_threads(object, associated))
+    }
+
+    pub(crate) fn threads_are_peers(&self, peer: PeerId) -> bool {
+        self.asks_host(peer, |host, object, associated| host.threads_are_peers(object, associated))
     }
 
     pub fn unread_states(&self, peer: PeerId, handles_threads: bool) -> Option<PeerReadStates> {

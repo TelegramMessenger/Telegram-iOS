@@ -6,6 +6,12 @@ use crate::ids::{IdRange, MessageId, MessageIndex, PeerId};
 use crate::key::{Key, KeyBytes};
 use crate::value_box::{TableSpec, ValueBox};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EntryLocation {
+    pub index: i64,
+    pub count: i64,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Start {
     pub index: Option<MessageIndex>,

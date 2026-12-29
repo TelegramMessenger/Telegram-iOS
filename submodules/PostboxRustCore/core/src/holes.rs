@@ -385,6 +385,37 @@ impl HoleTables {
         }
     }
 
+    pub fn namespaces(&self, peer: PeerId, thread: Option<i64>, space: &HoleSpace) -> BTreeSet<i32> {
+        self.prepare(&HolePlace::new(peer, 0, thread, space.clone()));
+        let (spec, prefix, tag) = match space {
+            HoleSpace::Custom(custom_tag, tag) => {
+                let prefix =
+                    Key::from_i64(peer.to_i64()).with_i64(thread.unwrap_or(0)).with_i32(self.custom_tag_id(custom_tag));
+                match tag {
+                    Some(tag) => (TableSpec::compact(self.ids.custom_tags_with_tags), prefix.with_u32(*tag), None),
+                    None => (TableSpec::compact(self.ids.custom_tags), prefix, None),
+                }
+            }
+            HoleSpace::Tag(tag) => {
+                let (spec, prefix) = self.chat_prefix(peer, thread);
+                (spec, prefix, Some(*tag))
+            }
+            HoleSpace::Everywhere => {
+                let (spec, prefix) = self.chat_prefix(peer, thread);
+                (spec, prefix, Some(0))
+            }
+        };
+        let (end, length) = (prefix.successor(), prefix.len());
+        let mut namespaces = BTreeSet::new();
+        self.value_box.range_keys(spec, &prefix, &end, 0, |key| {
+            if tag.is_none_or(|tag| key.u32_at(length + 4) == tag) {
+                namespaces.insert(key.i32_at(length));
+            }
+            true
+        });
+        namespaces
+    }
+
     pub fn places_of_tag(&self, tag: u32) -> BTreeSet<(PeerId, Option<i64>, i32)> {
         let mut places = BTreeSet::new();
         for (table, start) in [(self.ids.main, 8), (self.ids.threads, 16)] {
