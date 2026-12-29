@@ -26,6 +26,7 @@ mod keys;
 mod last_chats;
 mod lists;
 mod media_cleanup;
+mod media_contents;
 mod media_files;
 mod media_index;
 mod messages;
@@ -521,7 +522,25 @@ impl Probe {
                 "legacy" => media_index::forget_peer_sizes(&self.directory),
                 _ => media_cleanup::retention(&self.directory, op),
             }),
-            "p2mediab" => Ok(media_cleanup::checks(&self.directory, text(&op[1]))),
+            "p2mediab" => {
+                let name = text(&op[1]);
+                Ok(match media_contents::checks(name) {
+                    Some(run) => media_files::in_folder(&self.directory, name, run),
+                    None => media_cleanup::checks(&self.directory, name),
+                })
+            }
+            "content" => Ok(media_contents::content(&self.directory, op)),
+            "mediagaps" => match text(&op[1]) {
+                "cursor" => Ok(media_contents::cursor(&self.directory, op)),
+                name => unsupported(name),
+            },
+            "medialast" => {
+                let run = match text(&op[1]) {
+                    "truncate" => media_contents::truncated,
+                    name => unsupported(name),
+                };
+                Ok(media_files::in_folder(&self.directory, "media-last", |root| run(root, op)))
+            }
             "media" => Ok(media_files::media(&self.directory, op)),
             "p1media" | "p2mediaa" => Ok(media_files::cipher(&self.directory, op)),
             "p3fmt" => Ok(media_files::formats(&self.directory, op)),

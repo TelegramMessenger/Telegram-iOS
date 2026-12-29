@@ -24,7 +24,7 @@ fn number(value: &Value) -> u32 {
     value.as_u64().and_then(|value| u32::try_from(value).ok()).expect("32-bit number")
 }
 
-fn payload(count: usize, seed: u32) -> Vec<u8> {
+pub fn payload(count: usize, seed: u32) -> Vec<u8> {
     let step = |state: &mut u32| {
         *state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         Some((*state >> 24) as u8)
@@ -32,7 +32,7 @@ fn payload(count: usize, seed: u32) -> Vec<u8> {
     std::iter::repeat_n((), count).scan(seed, |state, ()| step(state)).collect()
 }
 
-fn storage(key: Option<MediaEncryptionKey>) -> MediaEncryption {
+pub fn storage(key: Option<MediaEncryptionKey>) -> MediaEncryption {
     let storage = MediaEncryption::default();
     storage.set_key_provider(Some(Arc::new(move || key.clone())));
     storage.set_encrypts_writes(true);

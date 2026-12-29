@@ -1,13 +1,14 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Seek, Write};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::media_cipher::{has_signature, Keystream, Marker, MediaCipher, HEADER_LENGTH};
 use crate::metadata::MediaEncryptionKey;
 
 pub const MIGRATED_MARKER_NAME: &str = ".encryption-migrated";
+const SCRATCH_SUFFIXES: [&str; 3] = [".mbtmp", ".mbcopy", ".mbrotate"];
 const CHUNK: usize = 1 << 20;
 const INVALID_ARGUMENT: i32 = 22;
 
@@ -35,9 +36,9 @@ pub enum Opened {
 }
 
 pub struct MediaReader {
-    file: File,
+    pub(crate) file: File,
     content_size: u64,
-    keystream: Option<Keystream>,
+    pub(crate) keystream: Option<Keystream>,
 }
 
 fn read_full(file: &File, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
@@ -60,22 +61,34 @@ fn read_header(file: &File) -> Option<[u8; HEADER_LENGTH]> {
     has_signature(&header).then_some(header)
 }
 
-fn new_file(path: &str) -> io::Result<File> {
+pub fn is_scratch_name(name: &str) -> bool {
+    SCRATCH_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+}
+
+fn new_file(path: &Path) -> io::Result<File> {
     OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)
 }
 
-fn replace_file(path: &str, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
-    let temporary = format!("{path}.mbtmp");
-    let _ = fs::remove_file(&temporary);
-    let mut file = new_file(&temporary)?;
-    let written = write(&mut file).and_then(|()| fs::rename(&temporary, path));
+pub(crate) fn stage_file(
+    temporary: &Path,
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut file = new_file(temporary)?;
+    let written = write(&mut file).and_then(|()| fs::rename(temporary, path));
     if written.is_err() {
-        let _ = fs::remove_file(&temporary);
+        let _ = fs::remove_file(temporary);
     }
     written
 }
 
-fn encrypted(keystream: &Keystream, data: &mut [u8], offset: u64) -> io::Result<()> {
+pub(crate) fn replace_file(path: &str, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    let temporary = format!("{path}.mbtmp");
+    let _ = fs::remove_file(&temporary);
+    stage_file(temporary.as_ref(), path.as_ref(), write)
+}
+
+pub(crate) fn encrypted(keystream: &Keystream, data: &mut [u8], offset: u64) -> io::Result<()> {
     let applied = i64::try_from(offset).is_ok_and(|offset| keystream.apply(data, offset));
     applied.then_some(()).ok_or_else(|| io::Error::other("the cipher failed"))
 }
@@ -151,7 +164,10 @@ impl MediaEncryption {
     }
 
     pub fn open(&self, path: &str) -> Opened {
-        let Ok(file) = File::open(path) else { return Opened::Missing };
+        File::open(path).map_or(Opened::Missing, |file| self.open_file(file))
+    }
+
+    pub(crate) fn open_file(&self, file: File) -> Opened {
         let Ok(size) = file.metadata().map(|metadata| metadata.len()) else { return Opened::Missing };
         let Some(header) = self.is_configured().then_some(&file).and_then(read_header) else {
             return Opened::Reader(MediaReader { file, content_size: size, keystream: None });
@@ -165,7 +181,7 @@ impl MediaEncryption {
 
     pub fn decrypt_file(&self, source: &str, destination: &str) -> io::Result<()> {
         let Opened::Reader(reader) = self.open(source) else { return Err(ErrorKind::NotFound.into()) };
-        let mut file = new_file(destination)?;
+        let mut file = new_file(destination.as_ref())?;
         let written = reader.copy_content(&mut file);
         if written.is_err() {
             let _ = fs::remove_file(destination);
@@ -243,12 +259,19 @@ impl MediaReader {
     }
 
     pub fn read_all(&self) -> Option<Vec<u8>> {
-        let mut data = vec![0; usize::try_from(self.content_size).ok()?];
-        let count = self.read(&mut data, 0).ok()?;
-        (count == data.len()).then_some(data)
+        self.read_part(0, i64::MAX)
     }
 
-    fn copy_content(&self, file: &mut File) -> io::Result<()> {
+    pub fn read_part(&self, offset: i64, count: i64) -> Option<Vec<u8>> {
+        let size = i64::try_from(self.content_size).ok()?;
+        let start = offset.clamp(0, size);
+        let end = offset.saturating_add(count.max(0)).clamp(start, size);
+        let mut data = vec![0; usize::try_from(end - start).ok()?];
+        let read = self.read(&mut data, start).ok()?;
+        (read == data.len()).then_some(data)
+    }
+
+    pub(crate) fn copy_content(&self, file: &mut File) -> io::Result<()> {
         let mut buffer = vec![0; CHUNK];
         let mut offset = 0;
         while offset < self.content_size {
@@ -268,7 +291,10 @@ impl MediaReader {
         }
         let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(destination)?;
         let mut source = &self.file;
-        let copied = source.rewind().and_then(|()| io::copy(&mut source, &mut file));
+        let copied = source.metadata().and_then(|metadata| match metadata.is_file() {
+            true => source.rewind().and_then(|()| io::copy(&mut source, &mut file)),
+            false => Err(io::Error::from_raw_os_error(INVALID_ARGUMENT)),
+        });
         if copied.is_err() {
             let _ = fs::remove_file(destination);
         }

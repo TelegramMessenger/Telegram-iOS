@@ -213,8 +213,10 @@ fn seed(root: &Path, files: &Value, links: &Value) {
         let path = root.join(text(&row[0]));
         fs::create_dir_all(path.parent().expect("folder")).expect("folder");
         File::create(&path).and_then(|file| file.set_len(row[1].as_u64().expect("size"))).expect("file");
-        if let Some(time) = row[2].as_u64() {
-            set_time(&path, at(time));
+        if let Some(time) = row[2].as_i64() {
+            let distance = Duration::from_secs(time.unsigned_abs());
+            let epoch = SystemTime::UNIX_EPOCH;
+            set_time(&path, if time < 0 { epoch - distance } else { epoch + distance });
         }
     }
     for row in list(links) {

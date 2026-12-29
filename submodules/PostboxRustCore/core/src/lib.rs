@@ -40,6 +40,7 @@ pub mod key_probe;
 pub mod media;
 pub mod media_cipher;
 pub mod media_cleanup;
+pub mod media_contents;
 pub mod media_files;
 pub mod media_index;
 pub mod media_map;
