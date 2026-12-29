@@ -6,6 +6,7 @@ mod chat_checks;
 mod chats;
 mod complete_history;
 mod convert;
+mod counter_checks;
 mod counters;
 mod drafts;
 mod external;
@@ -19,6 +20,7 @@ mod history_volume;
 mod holdback;
 mod holes;
 mod identity;
+mod index_checks;
 mod interest;
 mod keys;
 mod last_chats;
@@ -30,6 +32,7 @@ mod peer_checks;
 mod peers;
 mod queries;
 mod ranges;
+mod read_checks;
 mod recent_checks;
 mod references;
 mod reindex;
@@ -454,6 +457,12 @@ impl Probe {
             "ops" => self.ops(op),
             "peers" => self.peers(op),
             "p2histd" => self.history_checks(op),
+            "p2indexc" => match text(&op[1]) {
+                name if name.starts_with("im-") || name.starts_with("tths-") => self.index_checks(name),
+                name if name.starts_with("mc") => self.counter_checks(name),
+                name if name.starts_with("rst-") || name.starts_with("nmc-") => self.read_checks(name),
+                name => unsupported(name),
+            },
             "peeraudit" => self.peer_audit(op),
             "peergaps" => self.peer_gaps(op),
             "ranges" => self.ranges(op),
