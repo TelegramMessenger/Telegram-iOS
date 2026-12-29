@@ -1,4 +1,5 @@
 import Foundation
+import NetworkPrimitives
 import Postbox
 internal import TelegramApi
 import SwiftSignalKit
@@ -154,7 +155,24 @@ func fetchAndUpdateSupplementalCachedPeerData(peerId rawPeerId: PeerId, accountP
     }
 }
 
+public enum EnginePeerDataRefreshResult: Equatable {
+    case updated
+    case inaccessible
+    case failed
+}
+
+func channelDataRefreshFailure(_ error: MTRpcError, preserveOnFailure: Bool) -> EnginePeerDataRefreshResult {
+    if !preserveOnFailure { return .inaccessible }
+    if case .unavailable = syncCoreChannelFailure(error) { return .inaccessible }
+    return .failed
+}
+
 func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPeerId: PeerId, sourceMessageId: EngineMessage.Id? = nil, network: Network, postbox: Postbox) -> Signal<Bool, NoError> {
+    return _internal_fetchAndUpdateCachedPeerDataWithResult(accountPeerId: accountPeerId, peerId: rawPeerId, sourceMessageId: sourceMessageId, network: network, postbox: postbox, preserveChannelOnFailure: false)
+    |> map { $0 != .failed }
+}
+
+func _internal_fetchAndUpdateCachedPeerDataWithResult(accountPeerId: PeerId, peerId rawPeerId: PeerId, sourceMessageId: EngineMessage.Id? = nil, network: Network, postbox: Postbox, preserveChannelOnFailure: Bool) -> Signal<EnginePeerDataRefreshResult, NoError> {
     return postbox.combinedView(keys: [.basicPeer(rawPeerId)])
     |> mapToSignal { views -> Signal<Bool, NoError> in
         if accountPeerId == rawPeerId {
@@ -169,7 +187,7 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
         return .single(true)
     }
     |> take(1)
-    |> mapToSignal { _ -> Signal<Bool, NoError> in
+    |> mapToSignal { _ -> Signal<EnginePeerDataRefreshResult, NoError> in
         return postbox.transaction { transaction -> (Api.InputUser?, Peer?, PeerId) in
             guard let rawPeer = transaction.getPeer(rawPeerId) else {
                 if rawPeerId == accountPeerId {
@@ -195,7 +213,7 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                 return (apiInputUser(peer, sourceMessageId: sourceMessageId, transaction: transaction), peer, peer.id)
             }
         }
-        |> mapToSignal { inputUser, maybePeer, peerId -> Signal<Bool, NoError> in
+        |> mapToSignal { inputUser, maybePeer, peerId -> Signal<EnginePeerDataRefreshResult, NoError> in
             if let inputUser = inputUser {
                 let editableBotInfo: Signal<EditableBotInfo?, NoError>
                 if let user = maybePeer as? TelegramUser, let botInfo = user.botInfo, botInfo.flags.contains(.canEdit) {
@@ -247,8 +265,8 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                     botPreview,
                     additionalConnectedBots
                 )
-                |> mapToSignal { result, editableBotInfo, botPreview, additionalConnectedBots -> Signal<Bool, NoError> in
-                    return postbox.transaction { transaction -> Bool in
+                |> mapToSignal { result, editableBotInfo, botPreview, additionalConnectedBots -> Signal<EnginePeerDataRefreshResult, NoError> in
+                    return postbox.transaction { transaction -> EnginePeerDataRefreshResult in
                         switch result {
                         case let .userFull(userFullData):
                             let (fullUser, chats, users) = (userFullData.fullUser, userFullData.chats, userFullData.users)
@@ -527,17 +545,17 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                 }
                             })
                         }
-                        return true
+                        return .updated
                     }
                 }
             } else if peerId.namespace == Namespaces.Peer.CloudGroup {
                 return network.request(Api.functions.messages.getFullChat(chatId: peerId.id._internalGetInt64Value()))
                 |> retryRequestIfNotFrozen
-                |> mapToSignal { result -> Signal<Bool, NoError> in
+                |> mapToSignal { result -> Signal<EnginePeerDataRefreshResult, NoError> in
                     guard let result else {
-                        return .single(false)
+                        return .single(.failed)
                     }
-                    return postbox.transaction { transaction -> Bool in
+                    return postbox.transaction { transaction -> EnginePeerDataRefreshResult in
                         switch result {
                         case let .chatFull(messagesChatFullData):
                             let (fullChat, chats, users) = (messagesChatFullData.fullChat, messagesChatFullData.chats, messagesChatFullData.users)
@@ -661,20 +679,18 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                 break
                             }
                         }
-                        return true
+                        return .updated
                     }
                 }
             } else if let inputChannel = maybePeer.flatMap(apiInputChannel) {
                 let fullChannelSignal = network.request(Api.functions.channels.getFullChannel(channel: inputChannel))
-                |> map(Optional.init)
-                |> `catch` { error -> Signal<Api.messages.ChatFull?, NoError> in
-                    if error.errorDescription == "CHANNEL_PRIVATE" {
-                        return .single(nil)
-                    }
-                    return .single(nil)
+                |> map { result -> (data: Api.messages.ChatFull?, status: EnginePeerDataRefreshResult) in
+                    return (result, .updated)
                 }
-                
-                
+                |> `catch` { error -> Signal<(data: Api.messages.ChatFull?, status: EnginePeerDataRefreshResult), NoError> in
+                    return .single((nil, channelDataRefreshFailure(error, preserveOnFailure: preserveChannelOnFailure)))
+                }
+
                 let participantSignal: Signal<Api.channels.ChannelParticipant?, NoError>
                 if let channel = maybePeer as? TelegramChannel, channel.flags.contains(.isMonoforum) {
                     participantSignal = .single(nil)
@@ -689,9 +705,10 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                 }
                 
                 return combineLatest(fullChannelSignal, participantSignal)
-                |> mapToSignal { result, participantResult -> Signal<Bool, NoError> in
-                    return postbox.transaction { transaction -> Bool in
-                        if let result = result {
+                |> mapToSignal { response, participantResult -> Signal<EnginePeerDataRefreshResult, NoError> in
+                    guard response.status != .failed else { return .single(.failed) }
+                    return postbox.transaction { transaction -> EnginePeerDataRefreshResult in
+                        if let result = response.data {
                             switch result {
                                 case let .chatFull(messagesChatFullData):
                                     let (fullChat, chats, users) = (messagesChatFullData.fullChat, messagesChatFullData.chats, messagesChatFullData.users)
@@ -1044,11 +1061,11 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                 }
                             })
                         }
-                        return true
+                        return response.status
                     }
                 }
             } else {
-                return .single(false)
+                return .single(.failed)
             }
         }
     }

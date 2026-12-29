@@ -999,6 +999,10 @@ public extension TelegramEngine {
             return _internal_fetchAndUpdateCachedPeerData(accountPeerId: self.account.peerId, peerId: peerId, sourceMessageId: sourceMessageId, network: self.account.network, postbox: self.account.postbox)
         }
 
+        public func fetchAndUpdateCachedPeerDataWithResult(peerId: EnginePeer.Id, sourceMessageId: EngineMessage.Id? = nil) -> Signal<EnginePeerDataRefreshResult, NoError> {
+            return _internal_fetchAndUpdateCachedPeerDataWithResult(accountPeerId: self.account.peerId, peerId: peerId, sourceMessageId: sourceMessageId, network: self.account.network, postbox: self.account.postbox, preserveChannelOnFailure: true)
+        }
+
         public func toggleItemPinned(location: TogglePeerChatPinnedLocation, itemId: PinnedItemId) -> Signal<TogglePeerChatPinnedResult, NoError> {
             return _internal_toggleItemPinned(postbox: self.account.postbox, accountPeerId: self.account.peerId, location: location, itemId: itemId)
         }

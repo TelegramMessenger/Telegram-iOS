@@ -5,6 +5,18 @@ import SwiftSignalKit
 @testable import TelegramCore
 
 final class EngineRequestResultsTests: XCTestCase {
+    func testOnlyChannelAccessErrorsInvalidateTheCacheOnOptIn() throws {
+        for text in ["CHANNEL_PRIVATE", "CHANNEL_INVALID"] {
+            let error = try XCTUnwrap(MTRpcError(errorCode: 400, errorDescription: text))
+            XCTAssertEqual(channelDataRefreshFailure(error, preserveOnFailure: true), .inaccessible)
+        }
+        for text in ["FLOOD_WAIT_10", "INTERNAL", "TL_PARSE_ERROR", "TIMEOUT", "CHAT_ADMIN_REQUIRED"] {
+            let error = try XCTUnwrap(MTRpcError(errorCode: 500, errorDescription: text))
+            XCTAssertEqual(channelDataRefreshFailure(error, preserveOnFailure: true), .failed)
+            XCTAssertEqual(channelDataRefreshFailure(error, preserveOnFailure: false), .inaccessible)
+        }
+    }
+
     func testUsernameFailureIsNotAnInvalidName() {
         XCTAssertEqual(usernameAvailabilityForError("USERNAME_INVALID"), .invalid)
         XCTAssertEqual(usernameAvailabilityForError("USERNAME_OCCUPIED"), .taken)
