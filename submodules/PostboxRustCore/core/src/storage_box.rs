@@ -18,7 +18,7 @@ const METADATA: TableSpec = TableSpec::compact(21);
 const METADATA_KEY: [u8; 2] = [0, 0];
 const CURRENT_VERSION: &[u8] = br#"{"version":2}"#;
 
-type Hash = [u8; 16];
+pub type ItemHash = [u8; 16];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MediaReference {
@@ -89,7 +89,7 @@ fn number(key: &[u8], offset: usize) -> i64 {
     i64::from_be_bytes(std::array::from_fn(|index| key[offset + index]))
 }
 
-fn hash_at(key: &[u8], offset: usize) -> Hash {
+fn hash_at(key: &[u8], offset: usize) -> ItemHash {
     std::array::from_fn(|index| key[offset + index])
 }
 
@@ -97,7 +97,7 @@ fn size(value: &[u8]) -> i64 {
     Reader::new(value).i64().unwrap_or(0)
 }
 
-fn peer_item(peer: i64, hash: &Hash) -> Key {
+fn peer_item(peer: i64, hash: &ItemHash) -> Key {
     Key::from_i64(peer).with_bytes(hash)
 }
 
@@ -173,7 +173,7 @@ impl StorageBox {
         self.value_box.release_memory();
     }
 
-    fn info(&self, hash: &Hash) -> Option<Info> {
+    fn info(&self, hash: &ItemHash) -> Option<Info> {
         Info::read(&self.value_box.get(INFO, hash)?)
     }
 
@@ -205,7 +205,7 @@ impl StorageBox {
         keys
     }
 
-    fn peers(&self, hash: &Hash) -> BTreeSet<i64> {
+    fn peers(&self, hash: &ItemHash) -> BTreeSet<i64> {
         self.reference_keys(&Key::from(&hash[..])).iter().map(|key| number(key, 16)).collect()
     }
 
@@ -277,7 +277,7 @@ impl StorageBox {
         })
     }
 
-    fn remove_item(&mut self, hash: &Hash) {
+    fn remove_item(&mut self, hash: &ItemHash) {
         let Some(info) = self.info(hash) else { return };
         self.value_box.remove(INFO, hash, false);
         let mut peers = BTreeSet::new();
@@ -338,7 +338,11 @@ impl StorageBox {
         self.transaction(|storage| storage.peer_items(peer, matches))
     }
 
-    pub fn page(&mut self, after: Option<Hash>, limit: i64) -> Result<(Vec<Vec<u8>>, Option<Hash>), sqlite::Error> {
+    pub fn page(
+        &mut self,
+        after: Option<ItemHash>,
+        limit: i64,
+    ) -> Result<(Vec<Vec<u8>>, Option<ItemHash>), sqlite::Error> {
         self.transaction(|storage| {
             let start = after.map_or(vec![0], |hash| hash.to_vec());
             let (mut ids, mut last) = (Vec::new(), None);
@@ -353,7 +357,7 @@ impl StorageBox {
 
     pub fn all(&mut self) -> Result<Vec<ItemReferences>, sqlite::Error> {
         self.transaction(|storage| {
-            let mut groups: Vec<(Hash, Vec<MediaReference>)> = Vec::new();
+            let mut groups: Vec<(ItemHash, Vec<MediaReference>)> = Vec::new();
             storage.value_box.scan_keys(REFERENCES, |key| {
                 let hash = hash_at(key, 0);
                 match groups.last_mut().filter(|(last, _)| *last == hash) {
@@ -423,7 +427,7 @@ impl StorageBox {
         excluding: &[Vec<u8>],
     ) -> Result<Vec<Vec<u8>>, sqlite::Error> {
         self.transaction(|storage| {
-            let mut found: HashMap<Hash, Vec<u8>> = HashMap::new();
+            let mut found: HashMap<ItemHash, Vec<u8>> = HashMap::new();
             storage.value_box.scan(INFO, |key, value| {
                 if let Some(info) = Info::read(value).filter(|info| content_types.contains(&info.content_type)) {
                     found.insert(hash_at(key, 0), info.id);

@@ -15,6 +15,7 @@ use postbox_core::media_cleanup::{scan, FileList, ScanResult, CONFIGURED_MARKER,
 use postbox_core::media_file::RequestId;
 use postbox_core::media_file_map::FileMap;
 use postbox_core::media_folder::{CacheKind, CachedContent};
+use postbox_core::media_sweep::remove_scratch_files;
 use postbox_core::storage_box::MediaReference;
 use serde_json::{json, Value};
 
@@ -740,6 +741,21 @@ fn encryption(directory: &str, name: &str) -> Vec<Value> {
             reads.extend([before, contents(&partial), json!(root.join("partial").exists()), json!(size)]);
             reads
         }
+        "enc_scratch_swept_not_indexed" => {
+            let fixture = fixture(MediaEncryption::default());
+            let leftovers =
+                ["a.mbtmp", "b_partial.mbrotate", "c.mbcopy", "cache/d:repr.mbtmp", "short-cache/e:repr.mbtmp"];
+            let files = [&leftovers[..], &["f.mbtmpx", "g", "h.mbtmp.jpg"]].concat();
+            files.iter().for_each(|name| fixture.put(name, &[0; 10], 3600));
+            fixture.put("i.mbtmp", &[0; 10], 0);
+            new_folder(&fixture.root, "j.mbtmp");
+            let used = fixture.probe.folder().resource_files();
+            let used = used.iter().map(|file| json!([file.name, file.id, file.size])).collect();
+            put(fixture.path(CONFIGURED_MARKER), &[]);
+            remove_scratch_files(&fixture.root, timestamp(ago(600)));
+            let all = files.into_iter().chain(["i.mbtmp", "j.mbtmp"]);
+            vec![used, all.map(|name| fixture.exists(name)).collect()]
+        }
         "enc_repr_copy_move_purge" => encrypted_copies(fixture(spread_key(true))),
         "enc_cleanup_keeps_marker_journal" => {
             let root = new_folder(Path::new(directory), name);
@@ -766,7 +782,7 @@ pub fn run(directory: &str, name: &str) -> Option<Vec<Value>> {
         "stale" => stale,
         "susp" => suspension,
         "enc"
-            if ["flag_off", "key_plain", "no_provider", "marker_journal", "move_purge"]
+            if ["flag_off", "key_plain", "no_provider", "marker_journal", "move_purge", "not_indexed"]
                 .iter()
                 .any(|end| name.ends_with(end)) =>
         {

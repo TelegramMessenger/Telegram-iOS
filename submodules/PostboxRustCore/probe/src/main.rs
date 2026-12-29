@@ -238,6 +238,7 @@ impl Probe {
             "protected" if op[1] == "leases" => Ok(content::recreated_leases(&self.directory)),
             "mediagaps" if op[1] == "cursor" => Ok(content::cursor(&self.directory, op)),
             "mediaaudit" if op[1] == "copy" => Ok(content::temporary_copy(&self.directory, op)),
+            "mediaaudit" => Ok(cached::audit(&self.directory, op)),
             "media" => Ok(self.media().run(op)),
             "cache" => Ok(cached::cache(&self.directory, op)),
             "mediagaps" => Ok(cached::gaps(&self.directory, op)),

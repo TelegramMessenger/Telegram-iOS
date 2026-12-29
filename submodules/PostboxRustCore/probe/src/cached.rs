@@ -1,17 +1,22 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::Path;
+use std::time::{Duration, UNIX_EPOCH};
 
 use postbox_core::cached_media::{CachedEvent, CachedPart, CachedQuery, MakeId};
 use postbox_core::media_access::AccessTicket;
 use postbox_core::media_cipher::{MediaEncryption, MediaKey};
 use postbox_core::media_file::{FileData, RequestId};
 use postbox_core::media_folder::{CacheKind, CachedContent};
+use postbox_core::media_usage::IndexUpdate;
+use postbox_core::storage_box::{MediaReference, StorageBox, StoredItem};
 use postbox_core::temp_box::TempBox;
 use serde_json::{json, Value};
 
-use crate::content::{put, read};
+use crate::content::{new_folder, put, read};
+use crate::files::set_time;
 use crate::media_box::{kind, MediaProbe};
-use crate::{bytes, list, text, unsupported};
+use crate::{bytes, hex, list, text, unsupported};
 
 pub fn query<'a>(variant: &'a str, extension: Option<&'a str>, is_whole_only: bool) -> CachedQuery<'a> {
     CachedQuery { variant: Some((variant, CacheKind::General)), extension, is_whole_only }
@@ -167,13 +172,122 @@ pub fn cache(directory: &str, op: &[Value]) -> Vec<Value> {
         }
         "cache-index" => {
             let storage = &mut requests.probe.media.cached_storage;
-            let items = storage.all().expect("items");
-            let mut names: Vec<_> = items.iter().map(|(id, _)| String::from_utf8_lossy(id).into_owned()).collect();
+            let mut names = item_names(storage);
             names.sort();
             let names: Vec<_> = names.iter().map(|name| relative(Path::new(name))).collect();
             vec![json!(names), json!(storage.total_size())]
         }
+        name => usage(&mut requests.probe, name),
+    }
+}
+
+fn stats(storage: &mut StorageBox) -> Value {
+    let stats = storage.stats().expect("stats").total;
+    let sizes = stats.iter().filter(|(_, stats)| stats.size != 0).map(|(kind, stats)| (kind.to_string(), stats.size));
+    json!(sizes.collect::<BTreeMap<_, _>>())
+}
+
+fn update_index(probe: &mut MediaProbe) {
+    let folder = probe.folder().clone();
+    let mut update = IndexUpdate::new(&folder, 5);
+    while update.step(&folder, &mut probe.media.storage).expect("storage") {}
+}
+
+fn stored(size: i64, id: &[u8], content_type: u8) -> StoredItem {
+    StoredItem { reference: MediaReference::NONE, id: id.to_vec(), content_type, size }
+}
+
+fn usage(probe: &mut MediaProbe, name: &str) -> Vec<Value> {
+    let folder = probe.folder().clone();
+    let root = folder.path();
+    match name {
+        "seed-usage" => {
+            probe.store("known", &[1, 2, 3, 4]).expect("file");
+            probe.store("left", &[0xaa, 0xbb]).expect("file");
+            probe.store_range("draft", 0, &[0x10, 0x20, 0x30]);
+            let cached: [(&str, &str, _, &[u8]); 3] = [
+                ("known", "thumb", CacheKind::General, &[0, 0x11, 0x22]),
+                ("known", "wave", CacheKind::ShortLived, &[0x33, 0x44]),
+                ("left", "thumb", CacheKind::General, &[0xaa, 0xbb, 0xcc, 0xdd]),
+            ];
+            for (id, variant, kind, content) in cached {
+                probe.store_cached(id, variant, kind, CachedContent::Bytes(content)).expect("cached file");
+            }
+            for path in [folder.files("known").complete, folder.files("draft").partial] {
+                set_time(&path, UNIX_EPOCH + Duration::from_secs(1_700_000_100));
+            }
+            let animations = new_folder(root, "animation-cache/nested");
+            put(animations.join("known:frame"), &[0; 5]);
+            put(animations.join("left:frame"), &[0; 6]);
+            put(root.join("scratch.mbtmp"), &[0xbe, 0xef]);
+            let items = [stored(4, b"known", 9), stored(7, b"ghost", 9)];
+            probe.media.storage.add_all(&items).expect("storage");
+            Vec::new()
+        }
+        "resource-usage" => {
+            let size = |id| json!(folder.resource_size(id));
+            let known = json!(folder.resource_size("known").unwrap_or(0));
+            let missing = json!(folder.resource_size("missing").unwrap_or(0));
+            let mut reads = vec![known.clone(), known, missing, json!([size("draft"), size("draft"), size("draft")])];
+            reads.extend(["known", "draft", "missing"].map(|id| json!(folder.last_used(id).unwrap_or(0))));
+            reads.extend(["known", "left", "missing"].map(size));
+            reads
+        }
+        "all-usage" => {
+            let mut files = folder.resource_files();
+            files.sort_by(|first, second| first.name.cmp(&second.name));
+            files.iter().map(|file| json!([file.id, file.name, file.size])).collect()
+        }
+        "other-usage" => {
+            let known = BTreeSet::from(["known".to_owned()]);
+            let all = folder.other_files(&BTreeSet::new(), &BTreeSet::new());
+            let mut other = folder.other_files(&known, &known);
+            other.paths.sort();
+            let paths: Vec<_> = other.paths.iter().map(|path| json!([path, root.join(path).is_dir()])).collect();
+            vec![json!(all.size), json!(other.size), json!(all.cached_size), json!(other.cached_size), json!(paths)]
+        }
+        "index" => {
+            update_index(probe);
+            let mut names = item_names(&mut probe.media.storage);
+            names.sort();
+            vec![json!(names), stats(&mut probe.media.storage)]
+        }
         name => unsupported(&format!("cache {name}")),
+    }
+}
+
+fn item_names(storage: &mut StorageBox) -> Vec<String> {
+    let items = storage.all().expect("items");
+    items.iter().map(|(id, _)| String::from_utf8_lossy(id).into_owned()).collect()
+}
+
+pub fn audit(directory: &str, op: &[Value]) -> Vec<Value> {
+    let mut probe = MediaProbe::open(&format!("{directory}/media-audit"), false, MediaEncryption::default());
+    let folder = probe.folder().clone();
+    let files = folder.files("audit");
+    match text(&op[1]) {
+        "index" => {
+            let mut stale: Vec<_> = (0..1000).map(|index| stored(1, format!("gone-{index}").as_bytes(), 5)).collect();
+            stale.push(stored(1, &[0xff], 5));
+            probe.media.storage.add_all(&stale).expect("storage");
+            probe.store("audit", &bytes(&op[2])).expect("file");
+            let before = probe.media.storage.page(None, 2000).expect("storage").0.len();
+            update_index(&mut probe);
+            let after = probe.media.storage.page(None, 2000).expect("storage").0;
+            let after: Vec<_> = after.iter().map(|id| hex(id)).collect();
+            vec![json!(before), json!(after), stats(&mut probe.media.storage)["5"].clone()]
+        }
+        "links" => {
+            probe.store("audit", &bytes(&op[2])).expect("file");
+            fs::hard_link(files.complete, files.partial).expect("link");
+            let is_known = |name: &str| ["audit", "audit_partial"].contains(&name);
+            let known = folder.resource_files().into_iter().filter(|file| is_known(&file.name)).map(|file| file.size);
+            let mut other = folder.other_files(&BTreeSet::new(), &BTreeSet::new()).paths;
+            other.retain(|name| is_known(name));
+            other.sort();
+            vec![known.collect(), json!(other)]
+        }
+        name => unsupported(&format!("mediaaudit {name}")),
     }
 }
 
