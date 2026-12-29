@@ -25,6 +25,13 @@ public extension TelegramEngine {
             return _internal_setChatTheme(account: self.account, peerId: peerId, chatTheme: chatTheme)
         }
         
+        public func setChatWallpaperLocally(peerId: EnginePeer.Id, wallpaper: TelegramWallpaper?) -> Signal<Never, NoError> {
+            return self.account.postbox.transaction {
+                updateLocalChatWallpaper(transaction: $0, peerId: peerId, wallpaper: wallpaper)
+            }
+            |> ignoreValues
+        }
+
         public func setChatWallpaper(peerId: PeerId, wallpaper: TelegramWallpaper?, forBoth: Bool) -> Signal<Never, SetChatWallpaperError> {
             return _internal_setChatWallpaper(postbox: self.account.postbox, network: self.account.network, stateManager: self.account.stateManager, peerId: peerId, wallpaper: wallpaper, forBoth: forBoth)
             |> ignoreValues

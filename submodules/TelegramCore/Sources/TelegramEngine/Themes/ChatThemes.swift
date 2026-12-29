@@ -352,6 +352,15 @@ public enum SetChatWallpaperError {
     case flood
 }
 
+func updateLocalChatWallpaper(transaction: Transaction, peerId: EnginePeer.Id, wallpaper: TelegramWallpaper?) {
+    transaction.updatePeerCachedData(peerIds: [peerId]) { _, current in
+        if let user = current as? CachedUserData {
+            return user.withUpdatedWallpaper(wallpaper)
+        }
+        return (current as? CachedChannelData)?.withUpdatedWallpaper(wallpaper) ?? current
+    }
+}
+
 func _internal_setChatWallpaper(postbox: Postbox, network: Network, stateManager: AccountStateManager, peerId: PeerId, wallpaper: TelegramWallpaper?, forBoth: Bool, applyUpdates: Bool = true) -> Signal<Api.Updates, SetChatWallpaperError> {
     return postbox.loadedPeerWithId(peerId)
     |> castError(SetChatWallpaperError.self)
@@ -360,16 +369,8 @@ func _internal_setChatWallpaper(postbox: Postbox, network: Network, stateManager
             return .complete()
         }
         return postbox.transaction { transaction -> Signal<Api.Updates, SetChatWallpaperError> in
-            transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
-                if let current = current as? CachedUserData {
-                    return current.withUpdatedWallpaper(wallpaper)
-                } else if let current = current as? CachedChannelData {
-                    return current.withUpdatedWallpaper(wallpaper)
-                } else {
-                    return current
-                }
-            })
-            
+            updateLocalChatWallpaper(transaction: transaction, peerId: peerId, wallpaper: wallpaper)
+
             var flags: Int32 = 0
             var inputWallpaper: Api.InputWallPaper?
             var inputSettings: Api.WallPaperSettings?
