@@ -70,6 +70,22 @@ fn new_file(path: &Path) -> io::Result<File> {
     OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)
 }
 
+fn copy_to_new(mut source: &File, destination: &str) -> io::Result<()> {
+    let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(destination)?;
+    let copied = source.metadata().and_then(|metadata| match metadata.is_file() {
+        true => source.rewind().and_then(|()| io::copy(&mut source, &mut file)),
+        false => Err(io::Error::from_raw_os_error(INVALID_ARGUMENT)),
+    });
+    if copied.is_err() {
+        let _ = fs::remove_file(destination);
+    }
+    copied.map(|_| ())
+}
+
+pub(crate) fn copy_new(source: &str, destination: &str) -> io::Result<()> {
+    copy_to_new(&File::open(source)?, destination)
+}
+
 pub(crate) fn stage_file(
     temporary: &Path,
     path: &Path,
@@ -178,6 +194,20 @@ impl MediaEncryption {
         };
         let content_size = size.saturating_sub(HEADER_LENGTH as u64);
         Opened::Reader(MediaReader { file, content_size, keystream: Some(keystream) })
+    }
+
+    pub fn write(&self, data: Vec<u8>, path: &str) -> io::Result<()> {
+        match self.write_cipher() {
+            Some(cipher) => write_encrypted(data, path, &cipher, true),
+            None => replace_file(path, |file| file.write_all(&data)),
+        }
+    }
+
+    pub fn overwrite(&self, data: Vec<u8>, path: &str) -> io::Result<()> {
+        match self.write_cipher() {
+            Some(cipher) => write_encrypted(data, path, &cipher, false),
+            None => fs::write(path, data),
+        }
     }
 
     pub fn decrypt_file(&self, source: &str, destination: &str) -> io::Result<()> {
@@ -290,15 +320,6 @@ impl MediaReader {
         if self.is_encrypted() {
             return Err(io::Error::from_raw_os_error(INVALID_ARGUMENT));
         }
-        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(destination)?;
-        let mut source = &self.file;
-        let copied = source.metadata().and_then(|metadata| match metadata.is_file() {
-            true => source.rewind().and_then(|()| io::copy(&mut source, &mut file)),
-            false => Err(io::Error::from_raw_os_error(INVALID_ARGUMENT)),
-        });
-        if copied.is_err() {
-            let _ = fs::remove_file(destination);
-        }
-        copied.map(|_| ())
+        copy_to_new(&self.file, destination)
     }
 }

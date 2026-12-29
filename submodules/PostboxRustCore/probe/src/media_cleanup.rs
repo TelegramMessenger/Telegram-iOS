@@ -114,7 +114,7 @@ fn limits(cache_age: i32, short_lived_age: i32, gigabytes: i32) -> Limits {
     Limits { cache_age, short_lived_age, gigabytes }
 }
 
-fn set_time(path: &Path, time: SystemTime) {
+pub fn set_time(path: &Path, time: SystemTime) {
     File::open(path)
         .and_then(|file| file.set_times(FileTimes::new().set_accessed(time).set_modified(time)))
         .expect("time");
@@ -124,7 +124,7 @@ fn at(seconds: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
 }
 
-fn exists(path: &Path) -> bool {
+pub fn exists(path: &Path) -> bool {
     path.symlink_metadata().is_ok()
 }
 
@@ -132,7 +132,7 @@ fn modified(path: &Path) -> Option<i64> {
     fs::metadata(path).ok().map(|metadata| metadata.mtime())
 }
 
-fn seconds_now() -> i64 {
+pub fn seconds_now() -> i64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).expect("time").as_secs() as i64
 }
 

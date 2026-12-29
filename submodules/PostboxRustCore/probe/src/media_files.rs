@@ -264,10 +264,7 @@ pub fn gaps(directory: &str, op: &[Value]) -> Vec<Value> {
     in_folder(directory, "file-gaps", run)
 }
 
-pub fn media(directory: &str, op: &[Value]) -> Vec<Value> {
-    if text(&op[1]) != "map" {
-        unsupported(text(&op[1]));
-    }
+pub fn map(directory: &str, op: &[Value]) -> Vec<Value> {
     let path = format!("{directory}/probe.map");
     let mut map = MediaMap::default();
     let mut output = Vec::new();

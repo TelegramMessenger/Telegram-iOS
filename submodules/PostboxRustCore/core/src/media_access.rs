@@ -37,6 +37,12 @@ pub struct MediaPermit {
 
 pub type Generations = HashMap<String, u64>;
 
+impl MediaPermit {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
 impl MediaAccess {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)

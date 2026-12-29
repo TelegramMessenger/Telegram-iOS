@@ -7,10 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use postbox_sqlite::crypto::fill_random;
 
 use crate::media_cipher::HEADER_LENGTH;
-use crate::media_files::{
-    encrypt_file, encrypted, is_scratch_name, replace_file, stage_file, write_encrypted, MediaEncryption, MediaReader,
-    Opened,
-};
+use crate::media_files::{encrypt_file, encrypted, is_scratch_name, stage_file, MediaEncryption, MediaReader, Opened};
 
 struct Folder {
     prefixes: Vec<String>,
@@ -123,10 +120,7 @@ impl MediaContents {
     }
 
     pub fn write(&self, data: Vec<u8>, path: &str) -> io::Result<()> {
-        match self.encryption(path).write_cipher() {
-            Some(cipher) => write_encrypted(data, path, &cipher, true),
-            None => replace_file(path, |file| file.write_all(&data)),
-        }
+        self.encryption(path).write(data, path)
     }
 
     pub fn export(&self, path: &str, destination: &str) -> io::Result<()> {

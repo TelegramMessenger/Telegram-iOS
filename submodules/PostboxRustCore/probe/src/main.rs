@@ -26,6 +26,7 @@ mod keys;
 mod last_chats;
 mod lists;
 mod media_access;
+mod media_box;
 mod media_cleanup;
 mod media_contents;
 mod media_files;
@@ -261,6 +262,7 @@ pub struct Probe {
     pages: pages::Pages,
     reindex: Option<Postbox>,
     lists: Watch,
+    media: Option<media_box::Media>,
     media_indexes: media_index::Indexes,
     ops: ops::Watches,
     peers: Watch,
@@ -338,6 +340,7 @@ impl Probe {
             pages: pages::Pages::default(),
             reindex: None,
             lists: Watch::default(),
+            media: None,
             media_indexes: media_index::Indexes::default(),
             ops: ops::Watches::default(),
             peers: Watch::default(),
@@ -355,6 +358,10 @@ impl Probe {
         snapshot: impl Fn(&V) -> Value + 'static,
     ) -> Result<Sampled, Error> {
         sample(&mut self.postbox, view, snapshot)
+    }
+
+    fn media(&mut self) -> &media_box::Media {
+        self.media.get_or_insert_with(|| media_box::Media::open(&self.directory, "media", true))
     }
 
     fn unwatch(&mut self) {
@@ -440,6 +447,7 @@ impl Probe {
         match op[0].as_str().expect("operation name") {
             "watch" => self.watch(&op[1..]).map(|()| Vec::new()),
             "unwatch" | "restart" => {
+                self.media = None;
                 self.unwatch();
                 Ok(Vec::new())
             }
@@ -520,6 +528,7 @@ impl Probe {
                 "storage" => self.media_indexes.files(&self.directory, &op[2..]),
                 "scan" => media_cleanup::scan_cache(&self.directory, op),
                 "timestamps" => media_cleanup::times(&op[2..]),
+                "media" => media_box::requests(&self.directory, op),
                 "temp" => media_files::in_folder(&self.directory, "files", |root| media_access::temporary(root, op)),
                 name => unsupported(name),
             }),
@@ -543,6 +552,7 @@ impl Probe {
             "purge" => Ok(match text(&op[1]) {
                 "scan" => media_leftovers::unreadable(&self.directory, op),
                 "journal" => media_access::journal(&self.directory, op),
+                "queue" => self.media().queue(op),
                 "scratch" => media_leftovers::scratch(&self.directory, op),
                 name => unsupported(name),
             }),
@@ -566,11 +576,14 @@ impl Probe {
                 };
                 Ok(media_files::in_folder(&self.directory, "media-last", |root| run(root, op)))
             }
-            "media" => Ok(media_files::media(&self.directory, op)),
-            "p1media" | "p2mediaa" => Ok(match media_access::checks(text(&op[1])) {
-                Some(run) => run(&self.directory),
-                None => media_files::cipher(&self.directory, op),
-            }),
+            "media" if op[1] == "map" => Ok(media_files::map(&self.directory, op)),
+            "media" => Ok(self.media().run(op)),
+            "p1media" | "p2mediaa" => {
+                let name = text(&op[1]);
+                let access = media_access::checks(name).map(|run| run(&self.directory));
+                let checked = access.or_else(|| media_box::checks(&self.directory, name));
+                Ok(checked.unwrap_or_else(|| media_files::cipher(&self.directory, op)))
+            }
             "p3fmt" => Ok(media_files::formats(&self.directory, op)),
             "storage" => Ok(storage::run(&self.directory, op)),
             "durability" => Ok(keys::durability(&self.directory, op)),
