@@ -50,19 +50,19 @@ final class Layer234WireTests: XCTestCase {
 
     func testSavedGiftFiltersAndContinuation() {
         let (_, firstPage, _) = Api.functions.payments.getSavedStarGifts(
-            flags: 0, peer: .inputPeerSelf, collectionId: nil, offset: "", limit: 24
+            flags: 0, giftIds: nil, attributes: nil, peer: .inputPeerSelf, collectionId: nil, offset: "", limit: 24
         )
-        XCTAssertEqual(firstPage.makeData(), bytes("69 e5 19 a3 00 00 00 00 c9 7e a0 7d 00 00 00 00 18 00 00 00"))
+        XCTAssertEqual(firstPage.makeData(), bytes("08 99 f8 d3 00 00 00 00 c9 7e a0 7d 00 00 00 00 18 00 00 00"))
 
         let (_, unique, _) = Api.functions.payments.getSavedStarGifts(
-            flags: (1 << 2) | (1 << 7) | (1 << 8), peer: .inputPeerSelf, collectionId: nil, offset: "", limit: 24
+            flags: (1 << 2) | (1 << 7) | (1 << 8), giftIds: nil, attributes: nil, peer: .inputPeerSelf, collectionId: nil, offset: "", limit: 24
         )
-        XCTAssertEqual(unique.makeData(), bytes("69 e5 19 a3 84 01 00 00 c9 7e a0 7d 00 00 00 00 18 00 00 00"))
+        XCTAssertEqual(unique.makeData(), bytes("08 99 f8 d3 84 01 00 00 c9 7e a0 7d 00 00 00 00 18 00 00 00"))
 
         let (_, continuation, _) = Api.functions.payments.getSavedStarGifts(
-            flags: 0, peer: .inputPeerSelf, collectionId: nil, offset: "profile:p2", limit: 24
+            flags: 0, giftIds: nil, attributes: nil, peer: .inputPeerSelf, collectionId: nil, offset: "profile:p2", limit: 24
         )
-        XCTAssertEqual(continuation.makeData(), bytes("69 e5 19 a3 00 00 00 00 c9 7e a0 7d 0a 70 72 6f 66 69 6c 65 3a 70 32 00 18 00 00 00"))
+        XCTAssertEqual(continuation.makeData(), bytes("08 99 f8 d3 00 00 00 00 c9 7e a0 7d 0a 70 72 6f 66 69 6c 65 3a 70 32 00 18 00 00 00"))
     }
 
     func testOnchainBuyRecipientAndFixedSaleReply() throws {

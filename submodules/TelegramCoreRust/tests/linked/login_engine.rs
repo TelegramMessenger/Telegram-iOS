@@ -423,7 +423,7 @@ fn cancelling_an_account_reset_requests_resends_and_confirms_the_code() {
     );
     assert_eq!(
         requests(&output, send)[0],
-        [words(&[0x1b3faa88]), text("link"), words(&[0xad253d78, 0])].concat()
+        [words(&[0x1b3faa88]), text("link"), words(&[0xf1313709, 0])].concat()
     );
     assert_eq!(
         requests(&output, resend)[0],

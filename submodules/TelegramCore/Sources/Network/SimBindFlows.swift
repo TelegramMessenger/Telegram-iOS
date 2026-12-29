@@ -299,7 +299,7 @@ final class SimBindFlows {
         guard let network = self.liveNetwork() else {
             return
         }
-        let settings: Api.CodeSettings = .codeSettings(.init(flags: 0, logoutTokens: nil, token: nil, appSandbox: nil))
+        let settings: Api.CodeSettings = .codeSettings(.init(flags: 0, logoutTokens: nil, token: nil, appSandbox: nil, simStatus: nil))
         self.run(network.request(Api.functions.account.requestSimBind(settings: settings), automaticFloodWait: false), generation: generation, next: { [weak self] sentCode in
             guard let self else {
                 return

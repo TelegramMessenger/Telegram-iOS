@@ -26,7 +26,7 @@ private func edgeStarsAmount(_ value: Int64, nanos: UInt32 = 0, ton: Bool = fals
 }
 
 private func edgeStarsTransaction(_ id: String, amount: Data, date: UInt32 = 7200, peer: Data = wireWords(0xb457b375), flags: UInt32 = 0) -> Data {
-    wireWords(0x13659eb0, flags) + edgeStarsText(id) + amount + wireWords(date) + peer
+    wireWords(0x412c50f7, flags) + edgeStarsText(id) + amount + wireWords(date) + peer
 }
 
 private func edgeStarsStatus(balance: Data = edgeStarsAmount(0), history: [Data]? = nil, next: String? = nil, subscriptions: [Data]? = nil, missing: Int64? = nil, users: [Data] = []) -> Data {
@@ -264,7 +264,7 @@ final class StarsEdgesContracts: OfflineAccountCase {
             let richPeer = wireWords(0xd80da15d) + edgeStarsPeer(42)
             var rich = edgeStarsTransaction("rich-media", amount: edgeStarsAmount(-5, nanos: 21), date: 7211, peer: richPeer, flags: 0x4304)
             rich += edgeStarsPhoto(photoURL, size: 174) + wireWords(78)
-            rich += wireVector([wireWords(0x3ded6320), contact]) + gift
+            rich += wireVector([wireWords(0xee479c64, 0x3ded6320), wireWords(0xee479c64) + contact]) + gift
             let omitted = edgeStarsTransaction("unresolved", amount: edgeStarsAmount(1), peer: wireWords(0xd80da15d) + edgeStarsPeer(99))
             let user = wireWords(0xb1b8cc83, 3, 0) + wireLong(42) + wireLong(1042) + edgeStarsText("Receipt Owner")
             transport.enqueue(method, [.value(edgeStarsStatus(balance: edgeStarsAmount(117, nanos: 99), history: [omitted, rich], users: [user]))])

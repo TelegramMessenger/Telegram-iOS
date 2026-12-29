@@ -284,7 +284,7 @@ final class AuctionEdgesContracts: OfflineAccountCase {
                 updatePrefix(8) + wireVector([auctionEdgeSlug("incoming"), auctionEdgeSavedReference(302)]),
                 updatePrefix(1) + auctionEdgeText("Rejected")
             ]
-            let savedPayloads: [Data] = [wireWords(0xa319e569, 64) + auctionEdgeInputPeer(41) + wireWords(19) + auctionEdgeText("") + wireWords(36)]
+            let savedPayloads: [Data] = [wireWords(0xd3f89908, 64) + auctionEdgeInputPeer(41) + wireWords(19) + auctionEdgeText("") + wireWords(36)]
             XCTAssertEqual(transport.payloads(create), createPayloads)
             XCTAssertEqual(transport.payloads(update), updatePayloads)
             XCTAssertEqual(transport.payloads(saved), savedPayloads)
@@ -341,7 +341,7 @@ final class AuctionEdgesContracts: OfflineAccountCase {
             let orders: [[UInt32]] = [[2, 88, 3, 1], [3, 1, 2], [3, 2]]
             let orderPayloads: [Data] = orders.map { orderPrefix + wireVector($0.map { wireWords($0) }) }
             let deletePayloads: [Data] = [3, 2, 88].map { wireWords(0xad5648e8) + auctionEdgeInputPeer(41) + wireWords($0) }
-            let savedPayloads: [Data] = Array(repeating: wireWords(0xa319e569, 64) + auctionEdgeInputPeer(41) + wireWords(3) + auctionEdgeText("") + wireWords(36), count: 2)
+            let savedPayloads: [Data] = Array(repeating: wireWords(0xd3f89908, 64) + auctionEdgeInputPeer(41) + wireWords(3) + auctionEdgeText("") + wireWords(36), count: 2)
             let missingPayloads: [Data] = []
             XCTAssertEqual(transport.payloads(order), orderPayloads)
             XCTAssertEqual(transport.payloads(delete), deletePayloads)

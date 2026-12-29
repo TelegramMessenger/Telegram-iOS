@@ -72,7 +72,7 @@ final class NetworkRequestGateSimBindTests: StateSyncTestCase {
 
     func testAllowedFunctionIdsMatchTheSchema() {
         let payloads: [Data] = [
-            Api.functions.account.requestSimBind(settings: .codeSettings(.init(flags: 0, logoutTokens: nil, token: nil, appSandbox: nil))).1.makeData(),
+            Api.functions.account.requestSimBind(settings: .codeSettings(.init(flags: 0, logoutTokens: nil, token: nil, appSandbox: nil, simStatus: nil))).1.makeData(),
             Api.functions.account.confirmSimBind(flags: 0, phoneCodeHash: "h", phoneCode: "1", sim: nil, status: nil).1.makeData(),
             Api.functions.account.requestSimBindOutbound().1.makeData(),
             Api.functions.account.confirmSimBindOutbound(token: "t").1.makeData(),

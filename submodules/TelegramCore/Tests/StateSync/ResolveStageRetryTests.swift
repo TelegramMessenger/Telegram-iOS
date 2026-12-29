@@ -150,7 +150,7 @@ final class ResolveStageRetryTests: StateSyncTestCase {
         let peerId = self.seedUserChat(205)
         let storyId = StoryId(peerId: peerId, id: 9)
         func item(_ id: Int32) -> Api.StoryItem {
-            return .storyItem(.init(flags: 1 << 7, id: id, date: self.baseDate, fromId: nil, fwdFrom: nil, expireDate: Int32.max - 1, caption: nil, entities: nil, media: .messageMediaUnsupported, mediaAreas: nil, privacy: nil, views: nil, sentReaction: nil, albums: nil, music: nil))
+            return .storyItem(.init(flags: 1 << 7, id: id, date: self.baseDate, fromId: nil, fwdFrom: nil, expireDate: Int32.max - 1, caption: nil, entities: nil, media: .messageMediaUnsupported, mediaAreas: nil, privacy: nil, views: nil, sentReaction: nil, albums: nil, music: nil, sentPaidReactionCount: nil))
         }
         self.fixture.transaction { transaction -> Void in
             let _ = _internal_applyStoryUpdate(transaction: transaction, peerId: peerId, story: item(9), storyReactionContext: nil)
@@ -182,7 +182,7 @@ final class ResolveStageRetryTests: StateSyncTestCase {
     func testDroppingAStoryFromTheListKeepsItsSiblingsNewerEntries() {
         let peerId = self.seedUserChat(205)
         func item(_ id: Int32, _ caption: String) -> Api.StoryItem {
-            return .storyItem(.init(flags: (1 << 7) | (1 << 0), id: id, date: self.baseDate, fromId: nil, fwdFrom: nil, expireDate: Int32.max - 1, caption: caption, entities: nil, media: .messageMediaUnsupported, mediaAreas: nil, privacy: nil, views: nil, sentReaction: nil, albums: nil, music: nil))
+            return .storyItem(.init(flags: (1 << 7) | (1 << 0), id: id, date: self.baseDate, fromId: nil, fwdFrom: nil, expireDate: Int32.max - 1, caption: caption, entities: nil, media: .messageMediaUnsupported, mediaAreas: nil, privacy: nil, views: nil, sentReaction: nil, albums: nil, music: nil, sentPaidReactionCount: nil))
         }
         func caption(_ id: Int32) -> String? {
             guard let entry = self.fixture.transaction({ $0.getStory(id: StoryId(peerId: peerId, id: id)) }) ?? nil, case let .item(item)? = entry.get(Stories.StoredItem.self) else {
@@ -239,7 +239,7 @@ final class ResolveStageRetryTests: StateSyncTestCase {
         let storyId = StoryId(peerId: StateSyncFixture.userPeerId(205), id: 9)
         let message = StateSyncApi.privateMessage(id: 20, peerUserId: 205, fromUserId: 205, date: self.baseDate + 50, media: .messageMediaStory(.init(flags: 0, peer: StateSyncApi.peerUser(205), id: 9, story: nil)))
         self.launchWithDifference(newMessages: [message])
-        let live = Api.StoryItem.storyItem(.init(flags: 1 << 7, id: 9, date: self.baseDate, fromId: nil, fwdFrom: nil, expireDate: Int32.max - 1, caption: nil, entities: nil, media: .messageMediaUnsupported, mediaAreas: nil, privacy: nil, views: nil, sentReaction: nil, albums: nil, music: nil))
+        let live = Api.StoryItem.storyItem(.init(flags: 1 << 7, id: 9, date: self.baseDate, fromId: nil, fwdFrom: nil, expireDate: Int32.max - 1, caption: nil, entities: nil, media: .messageMediaUnsupported, mediaAreas: nil, privacy: nil, views: nil, sentReaction: nil, albums: nil, music: nil, sentPaidReactionCount: nil))
         // The app's first ask fails; the other resolver's is answered live; the app's retry is held.
         self.server.on(getStoriesByID, .error(code: 500, text: "INTERNAL_SERVER_ERROR"))
         self.server.on(getStoriesByID, .result(Api.stories.Stories.stories(.init(flags: 0, count: 1, stories: [live], pinnedToTop: nil, chats: [], users: []))))

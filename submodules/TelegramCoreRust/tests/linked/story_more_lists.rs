@@ -53,7 +53,7 @@ fn photo(id: i64) -> Bytes {
 
 fn story(id: u32, date: u32) -> Bytes {
     [
-        words(&[0x16a4b93c, 0, id, date, 2_100_000_000]),
+        words(&[0x53a1f8f1, 0, id, date, 2_100_000_000]),
         photo(900 + i64::from(id)),
     ]
     .concat()
@@ -61,7 +61,7 @@ fn story(id: u32, date: u32) -> Bytes {
 
 fn foldered_story(id: u32, date: u32) -> Bytes {
     [
-        words(&[0x16a4b93c, 524288, id, date, 2_100_000_000]),
+        words(&[0x53a1f8f1, 524288, id, date, 2_100_000_000]),
         photo(900 + i64::from(id)),
         ints(&[]),
     ]
@@ -83,7 +83,7 @@ fn decorated_story(id: u32, date: u32) -> Bytes {
     ]
     .concat();
     [
-        words(&[0x16a4b93c, 2 | 16384, id, date, 2_100_000_000]),
+        words(&[0x53a1f8f1, 2 | 16384, id, date, 2_100_000_000]),
         vector(&[entity]),
         photo(900 + i64::from(id)),
         vector(&[area]),

@@ -97,7 +97,7 @@ fn wire_views() -> Vec<u8> {
     .concat();
     let recent = vector(&[8_i64.to_le_bytes().to_vec(), 9_i64.to_le_bytes().to_vec()]);
     [
-        words(&[0x8d595cd6, 31, 23, 6]),
+        words(&[0x1f68f201, 31, 23, 6]),
         vector(&[reaction]),
         words(&[8]),
         recent,
@@ -109,7 +109,7 @@ fn wire_story(id: u32, minimal: bool) -> Vec<u8> {
     let media = [words(&[0x56e0d474, 0xb2a2f663, 0]), vec![0; 24]].concat();
     if minimal {
         return [
-            words(&[0x16a4b93c, 513, id, 8000, 2100000000]),
+            words(&[0x53a1f8f1, 513, id, 8000, 2100000000]),
             wire_text("new"),
             media,
         ]
@@ -121,7 +121,7 @@ fn wire_story(id: u32, minimal: bool) -> Vec<u8> {
     ]
     .concat();
     [
-        words(&[0x16a4b93c, 0xf8c0f, id, 7000]),
+        words(&[0x53a1f8f1, 0xf8c0f, id, 7000]),
         tagged_id(0x59511722, 8),
         words(&[0xb826e150, 10]),
         wire_text("Ada"),
@@ -486,7 +486,7 @@ fn story_view_counts_require_matching_cardinality_and_follow_request_order() {
         "partial rows are discarded before ids are associated with counts",
         account(
             &[7],
-            json!({(VIEWS): ["INVALID", response(vec![wire_views()]), response(vec![wire_views(), words(&[0x8d595cd6, 0, 4])])]}),
+            json!({(VIEWS): ["INVALID", response(vec![wire_views()]), response(vec![wire_views(), words(&[0x1f68f201, 0, 4])])]}),
             &[VIEWS],
             vec![fetch(99), fetch(7), fetch(7), fetch(7)],
         ),

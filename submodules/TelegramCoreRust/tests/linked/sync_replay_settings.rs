@@ -107,7 +107,7 @@ fn push(items: &[Vec<u8>]) -> Value {
 
 fn story_update(peer: Vec<u8>, id: i32) -> Vec<u8> {
     let story = tl(
-        0x16a4b93c,
+        0x53a1f8f1,
         &[
             int(1),
             int(id),

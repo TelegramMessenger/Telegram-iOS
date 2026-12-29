@@ -52,10 +52,10 @@ fn thumbs_up() -> Bytes {
 fn full_story(id: u32) -> Bytes {
     let reaction = [words(&[0xa3d1cb80, 0]), thumbs_up(), words(&[1])].concat();
     [
-        words(&[0x16a4b93c, 32812, id, 7000, 2_100_000_000]),
+        words(&[0x53a1f8f1, 32812, id, 7000, 2_100_000_000]),
         photo(900),
         vector(&[words(&[0x65427b82])]),
-        words(&[0x8d595cd6, 24, 3]),
+        words(&[0x1f68f201, 24, 3]),
         vector(&[reaction]),
         words(&[1]),
         thumbs_up(),
@@ -65,14 +65,14 @@ fn full_story(id: u32) -> Bytes {
 
 fn min_story(id: u32) -> Bytes {
     [
-        words(&[0x16a4b93c, 512, id, 7500, 2_100_000_000]),
+        words(&[0x53a1f8f1, 512, id, 7500, 2_100_000_000]),
         photo(900),
     ]
     .concat()
 }
 
 fn bare_story(id: u32) -> Bytes {
-    [words(&[0x16a4b93c, 0, id, 7600, 2_100_000_000]), photo(900)].concat()
+    [words(&[0x53a1f8f1, 0, id, 7600, 2_100_000_000]), photo(900)].concat()
 }
 
 fn stories(items: &[Bytes]) -> Bytes {

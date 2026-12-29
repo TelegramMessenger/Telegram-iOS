@@ -46,11 +46,11 @@ enum TruthApi {
         return .channel(.init(flags: flags, flags2: 1 << 17, id: id, accessHash: 1, title: "D\(id)", username: nil, photo: .chatPhotoEmpty, date: 1, restrictionReason: nil, adminRights: nil, bannedRights: nil, defaultBannedRights: nil, participantsCount: nil, usernames: nil, storiesMaxId: nil, color: nil, profileColor: nil, emojiStatus: nil, level: nil, subscriptionUntilDate: nil, botVerificationIcon: nil, sendPaidMessagesStars: nil, linkedMonoforumId: nil, linkedCommunityId: nil, pinnedMsgId: nil))
     }
 
-    /// A live story (decision 5): `storyItem#16a4b93c`, public, its media unsupported (as `StoryUpdateEventTests`'s). It
+    /// A live story (decision 5): `storyItem#53a1f8f1`, public, its media unsupported (as `StoryUpdateEventTests`'s). It
     /// expires far in the future: the world's dates are in 2023, and an expiry the app compared with the wall clock would
     /// make a seed depend on the day it runs; the world ends a story itself (`TruthStory.expired`).
     static func storyItem(_ story: TruthStory) -> Api.StoryItem {
-        return .storyItem(.init(flags: 1 << 7, id: story.id, date: story.date, fromId: nil, fwdFrom: nil, expireDate: Int32.max - 1, caption: nil, entities: nil, media: .messageMediaUnsupported, mediaAreas: nil, privacy: nil, views: nil, sentReaction: nil, albums: nil, music: nil))
+        return .storyItem(.init(flags: 1 << 7, id: story.id, date: story.date, fromId: nil, fwdFrom: nil, expireDate: Int32.max - 1, caption: nil, entities: nil, media: .messageMediaUnsupported, mediaAreas: nil, privacy: nil, views: nil, sentReaction: nil, albums: nil, music: nil, sentPaidReactionCount: nil))
     }
 
     static func chats(_ world: TruthWorld) -> [Api.Chat] {

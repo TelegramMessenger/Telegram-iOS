@@ -79,7 +79,7 @@ fn views(seen: u32, name: &str, count: u32, chosen: Option<u32>) -> Vec<u8> {
     ]
     .concat();
     [
-        words(&[0x8d59_5cd6, 8 | 16, seen]),
+        words(&[0x1f68_f201, 8 | 16, seen]),
         vector(&[entry]),
         words(&[count]),
     ]
@@ -89,7 +89,7 @@ fn views(seen: u32, name: &str, count: u32, chosen: Option<u32>) -> Vec<u8> {
 fn story(id: u32, seen: Option<Vec<u8>>, reaction: Option<&str>) -> Vec<u8> {
     let flags = u32::from(seen.is_some()) << 3 | u32::from(reaction.is_some()) << 15;
     [
-        words(&[0x16a4_b93c, flags, id, 100, 2_100_000_000]),
+        words(&[0x53a1_f8f1, flags, id, 100, 2_100_000_000]),
         photo(i64::from(id)),
         seen.unwrap_or_default(),
         reaction.map(emoji).unwrap_or_default(),

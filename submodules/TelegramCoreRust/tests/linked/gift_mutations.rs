@@ -128,7 +128,7 @@ fn profile_page(rows: &[Vec<u8>], notifications: Option<bool>) -> Vec<u8> {
 
 fn profile_request(flags: u32) -> Vec<u8> {
     [
-        words(&[0xa319e569, flags]),
+        words(&[0xd3f89908, flags]),
         input_peer(41),
         text(""),
         words(&[36]),
@@ -372,7 +372,7 @@ fn profile_mutations_propagate_confirmed_delisting_and_persist_the_reconciled_ca
             profile_state(0,TON_FILTER,None,&delisted_gifts,&[]),all_gifts(&delisted_gifts),
             {"count":2,"notifications":null,"gifts":[cache_listed,cache_ordinary]},
         ],"requests":{
-            (PROFILE):[profile_request(0),profile_request(0),profile_request(4484)],
+            (PROFILE):[profile_request(0),profile_request(0),profile_request(388)],
             (PRICE):[price_request("listed",ton(high_price)),price_request("listed",ton(high_price))],
         }})]
     );

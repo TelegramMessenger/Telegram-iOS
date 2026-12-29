@@ -200,7 +200,7 @@ fn photo_media(id: i64) -> Vec<u8> {
 
 fn story_media(peer: i64, id: i32, caption: &str) -> Vec<u8> {
     let story = tl(
-        0x16a4b93c,
+        0x53a1f8f1,
         &[
             int(1),
             int(id),

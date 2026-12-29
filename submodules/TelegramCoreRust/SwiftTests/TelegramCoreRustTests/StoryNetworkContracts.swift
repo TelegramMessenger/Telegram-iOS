@@ -31,7 +31,7 @@ private func storyPage(_ items: [Data]) -> Data {
 private var storyViewsWire: Data {
     let heart = wireWords(0x1b2286b8) + storyString("❤")
     let count = wireWords(0xa3d1cb80, 1, 2) + heart + wireWords(5)
-    var data = wireWords(0x8d595cd6, 31, 23, 6) + wireVector([count])
+    var data = wireWords(0x1f68f201, 31, 23, 6) + wireVector([count])
     data += wireWords(8) + wireVector([wireLong(8), wireLong(9)])
     return data
 }
@@ -39,9 +39,9 @@ private var storyViewsWire: Data {
 private func storyWire(_ id: UInt32, minimal: Bool = false) -> Data {
     let media = wireWords(0x56e0d474, 0xb2a2f663, 0) + Data(count: 24)
     if minimal {
-        return wireWords(0x16a4b93c, 513, id, 8000, 2100000000) + storyString("new") + media
+        return wireWords(0x53a1f8f1, 513, id, 8000, 2100000000) + storyString("new") + media
     }
-    var data = wireWords(0x16a4b93c, 0xf8c0f, id, 7000, 0x59511722) + wireLong(8)
+    var data = wireWords(0x53a1f8f1, 0xf8c0f, id, 7000, 0x59511722) + wireLong(8)
     data += wireWords(0xb826e150, 10) + storyString("Ada")
     data += wireWords(2100000000) + storyString("Hi")
     data += wireVector([wireWords(0xbd610bc9, 0, 2)]) + media
@@ -372,7 +372,7 @@ final class StoryNetworkContracts: OfflineAccountCase {
                 .value(wireWords(0xde9eed1d) + wireVector(records) + wireVector([]))
             }
             engine.enqueue("stories.getStoriesViews", [failedReply, response([storyViewsWire]),
-                response([storyViewsWire, wireWords(0x8d595cd6, 0, 4)])])
+                response([storyViewsWire, wireWords(0x1f68f201, 0, 4)])])
             func views(_ peer: PeerId) throws -> [Int32: Stories.Item.Views] {
                 try first(_internal_getStoryViews(account: account, peerId: peer, ids: [12, 11]))
             }

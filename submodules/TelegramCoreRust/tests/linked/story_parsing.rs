@@ -110,7 +110,7 @@ fn documents(main: i64, alternatives: &[i64]) -> Vec<u8> {
 
 fn views(seen: u32, reacted: u32, forwarded: u32, viewers: &[i64]) -> Vec<u8> {
     [
-        words(&[0x8d595cd6, 1 | 2 | 4 | 16, seen, forwarded, reacted]),
+        words(&[0x1f68f201, 1 | 2 | 4 | 16, seen, forwarded, reacted]),
         longs(viewers),
     ]
     .concat()
@@ -157,7 +157,7 @@ impl Story {
             .filter(|(_, present)| *present)
             .fold(self.bits | 1, |flags, (bit, _)| flags | 1 << bit);
         [
-            words(&[0x16a4b93c, flags, self.id, 100 + self.id]),
+            words(&[0x53a1f8f1, flags, self.id, 100 + self.id]),
             self.forward.clone().unwrap_or_default(),
             words(&[2_100_000_000]),
             tl_string(self.text),

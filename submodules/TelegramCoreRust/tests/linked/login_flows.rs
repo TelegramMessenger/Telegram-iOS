@@ -184,7 +184,7 @@ fn code_request(flags: u32, tail: &[u8]) -> Bytes {
         text("+100"),
         words(&[7]),
         text("hash"),
-        words(&[0xad253d78, flags, 0x1cb5c415, 0]),
+        words(&[0xf1313709, flags, 0x1cb5c415, 0]),
         tail.to_vec(),
     ]
     .concat()

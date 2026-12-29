@@ -549,7 +549,7 @@ fn refreshing_story_views_filters_ids_and_updates_both_stores_in_request_order()
     let stored = json!({"items":[44,33],"direct":[44,33]});
     let reply = wire([
         words(&[0xde9eed1d]),
-        vector(&[words(&[0x8d595cd6, 0, 33]), words(&[0x8d595cd6, 0, 44])]),
+        vector(&[words(&[0x1f68f201, 0, 33]), words(&[0x1f68f201, 0, 44])]),
         vector(&[]),
     ]);
     let request = wire([

@@ -117,7 +117,7 @@ fn messages(id: u32, sender: Vec<u8>) -> Vec<u8> {
 
 fn story(media: Vec<u8>) -> Vec<u8> {
     [
-        words(&[0x16a4b93c, 0, 3, 100]),
+        words(&[0x53a1f8f1, 0, 3, 100]),
         words(&[2_000_000_000]),
         media,
     ]

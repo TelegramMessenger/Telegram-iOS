@@ -78,11 +78,11 @@ fn send_request(phone: &str, push: Option<(&str, bool)>) -> Bytes {
     let mut data = join(&[words(&[0x82574ae5]), text(phone)]);
     match push {
         Some((token, sandbox)) => data.extend(join(&[
-            words(&[0xad253d78, 32 | 128 | 256]),
+            words(&[0xf1313709, 32 | 128 | 256]),
             text(token),
             words(&[if sandbox { YES } else { NO }]),
         ])),
-        None => data.extend(words(&[0xad253d78, 32])),
+        None => data.extend(words(&[0xf1313709, 32])),
     }
     data
 }

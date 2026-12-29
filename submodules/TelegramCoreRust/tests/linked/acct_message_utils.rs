@@ -165,7 +165,7 @@ fn web_page(photo: Option<Bytes>, document: Option<Bytes>) -> Bytes {
 }
 
 fn story_item(id: i32) -> Bytes {
-    Tl::new(0x16a4b93c)
+    Tl::new(0x53a1f8f1)
         .i(0)
         .i(id)
         .i(10)

@@ -290,7 +290,7 @@ fn service_notifications_become_local_messages_once_per_date() {
 fn new_and_edited_messages_report_delivery_and_history_clears() {
     let cached_size = tl(0x021e1ad6, &[text("m"), int(10), int(10), data(&[1, 2, 3])]);
     let story = tl(
-        0x16a4b93c,
+        0x53a1f8f1,
         &[
             int(0),
             int(5),

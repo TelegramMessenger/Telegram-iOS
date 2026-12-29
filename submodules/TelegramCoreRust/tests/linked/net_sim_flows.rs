@@ -746,7 +746,7 @@ fn a_code_is_confirmed_retried_after_a_typo_and_dropped_once_expired() {
             progress(json!(["idle"])),
         ]
     );
-    let request = words(&[0x8fc93f87, 0xad253d78, 0]);
+    let request = words(&[0x8fc93f87, 0xf1313709, 0]);
     assert_eq!(trace[15], json!(vec![request; 7]));
     let sent: Vec<Vec<u8>> = ["1", "2", "4", "5"]
         .iter()

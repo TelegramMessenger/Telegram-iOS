@@ -46,7 +46,7 @@ private func starsOptionWire(_ constructor: UInt32, _ flags: UInt32, count: Int6
 }
 
 private func starsTransactionWire(_ id: String, amount: Data, peer: Data, flags: UInt32 = 0) -> Data {
-    wireWords(0x13659eb0, flags) + starsWireString(id) + amount + wireWords(7200) + peer
+    wireWords(0x412c50f7, flags) + starsWireString(id) + amount + wireWords(7200) + peer
 }
 
 private func starsSubscriptionWire(_ id: String, peer: Int64, flags: UInt32, amount: Int64, invite: String? = nil, title: String? = nil, invoice: String? = nil) -> Data {

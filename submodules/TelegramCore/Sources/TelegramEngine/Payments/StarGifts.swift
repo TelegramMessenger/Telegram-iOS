@@ -2410,11 +2410,8 @@ private final class ProfileGiftsContextImpl {
                 if !filter.contains(.unique) {
                     flags |= (1 << 4)
                 }
-                if filter.contains(.onTonSale) {
-                    flags |= (1 << 12)
-                }
             }
-            return network.request(Api.functions.payments.getSavedStarGifts(flags: flags, peer: inputPeer, collectionId: collectionId, offset: initialNextOffset ?? "", limit: limit))
+            return network.request(Api.functions.payments.getSavedStarGifts(flags: flags, giftIds: nil, attributes: nil, peer: inputPeer, collectionId: collectionId, offset: initialNextOffset ?? "", limit: limit))
             |> map(Optional.init)
             |> `catch` { _ -> Signal<Api.payments.SavedStarGifts?, NoError> in
                 return .single(nil)
@@ -2461,9 +2458,9 @@ private final class ProfileGiftsContextImpl {
                     self.filteredGifts.append(contentsOf: gifts)
                 }
                 
-                let updatedCount = max(Int32(self.filteredGifts.count), count)
+                let updatedCount = filter.contains(.onTonSale) ? Int32(self.filteredGifts.count) : max(Int32(self.filteredGifts.count), count)
                 self.filteredCount = updatedCount
-                self.filteredDataState = .ready(canLoadMore: count != 0 && updatedCount > self.filteredGifts.count && nextOffset != nil, nextOffset: nextOffset)
+                self.filteredDataState = .ready(canLoadMore: nextOffset != nil && (filter.contains(.onTonSale) || updatedCount > self.filteredGifts.count), nextOffset: nextOffset)
             } else {
                 self.unfilteredDataStateBeforeLoad = nil
                 if initialNextOffset == nil || reload {
@@ -2961,9 +2958,10 @@ private final class ProfileGiftsContextImpl {
     }
     
     private func applyingConfirmedGiftUpdates(to gifts: [ProfileGiftsContext.State.StarGift], listedOnly: Bool = false) -> [ProfileGiftsContext.State.StarGift] {
-        guard !self.confirmedGiftUpdatesDuringLoad.isEmpty else { return gifts }
+        guard listedOnly || !self.confirmedGiftUpdatesDuringLoad.isEmpty else { return gifts }
         return gifts.compactMap { item in
-            guard case let .unique(original) = item.gift, let updated = self.confirmedGiftUpdatesDuringLoad[original.id] else { return item }
+            guard case let .unique(original) = item.gift else { return listedOnly ? nil : item }
+            let updated = self.confirmedGiftUpdatesDuringLoad[original.id] ?? original
             guard !listedOnly || updated.isListedOnchain else { return nil }
             return item.withGift(.unique(updated))
         }

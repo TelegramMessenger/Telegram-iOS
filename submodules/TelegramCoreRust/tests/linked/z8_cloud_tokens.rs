@@ -72,7 +72,7 @@ fn login_tokens_merge_cloud_values_and_resend_ignores_success_and_foreign_states
         text("+100"),
         words(&[7]),
         text("hash"),
-        words(&[0xad253d78, 96, 0x1cb5c415, 0]),
+        words(&[0xf1313709, 96, 0x1cb5c415, 0]),
     ]
     .concat();
     let resend_request = [words(&[0xcae47523, 0]), text("+100"), text("h0")].concat();

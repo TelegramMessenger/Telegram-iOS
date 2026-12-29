@@ -88,7 +88,7 @@ fn photo_media(id: i64) -> Vec<u8> {
 fn story_updates(peer: Vec<u8>, from: Option<i64>, id: u32, text: &str) -> Vec<u8> {
     let flags = 1 | if from.is_some() { 1 << 18 } else { 0 };
     let item = [
-        words(&[0x16a4b93c, flags, id, 1000]),
+        words(&[0x53a1f8f1, flags, id, 1000]),
         from.map(user_peer).unwrap_or_default(),
         words(&[EXPIRES]),
         tl_string(text),

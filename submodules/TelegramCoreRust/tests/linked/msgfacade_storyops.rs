@@ -78,7 +78,7 @@ fn updates() -> Bytes {
 }
 
 fn story_views(views: u32, reactions: u32) -> Bytes {
-    words(&[0x8d595cd6, 16, views, reactions])
+    words(&[0x1f68f201, 16, views, reactions])
 }
 
 fn story(id: u32) -> Bytes {
@@ -98,7 +98,7 @@ fn story(id: u32) -> Bytes {
     join(&[
         words(&[0x63c3dd0a, 0, 1]),
         vector(&[join(&[
-            words(&[0x16a4b93c, 8, id, 100, 2000000000, 0xe216eb63, 1]),
+            words(&[0x53a1f8f1, 8, id, 100, 2000000000, 0xe216eb63, 1]),
             photo,
             story_views(5, 2),
         ])]),
