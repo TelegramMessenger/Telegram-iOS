@@ -142,6 +142,9 @@ extension RichText {
             return .textBankCard(Api.RichText.Cons_textBankCard(text: text.apiRichText()))
         case let .textTonAddress(text):
             return .textTonAddress(Api.RichText.Cons_textTonAddress(text: text.apiRichText()))
+        case let .textCustom(text, _):
+            // The app's own mark: the server gets the text.
+            return text.apiRichText()
         case let .textBotCommand(text):
             return .textBotCommand(Api.RichText.Cons_textBotCommand(text: text.apiRichText()))
         case let .textCashtag(text):

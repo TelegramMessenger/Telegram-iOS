@@ -841,6 +841,43 @@ public extension Message {
 }
 
 public extension Message {
+    /// The caption of a voice or round video message, nil without one and for any other message. It takes the
+    /// transcription's place everywhere: the message is not transcribed, and what reads its spoken
+    /// text reads this.
+    var voiceOrRoundVideoCaption: String? {
+        guard !self.text.isEmpty else {
+            return nil
+        }
+        let isVoiceOrRoundVideo = self.media.contains(where: { media in
+            guard let file = media as? TelegramMediaFile else {
+                return false
+            }
+            return file.isVoice || file.isInstantVideo
+        })
+        return isVoiceOrRoundVideo ? self.text : nil
+    }
+
+    /// The transcription a voice or round video message shows: none beside a caption. A stored one stays stored, and shows
+    /// again should the caption be edited away.
+    var audioTranscription: AudioTranscriptionMessageAttribute? {
+        if self.voiceOrRoundVideoCaption != nil {
+            return nil
+        }
+        return self.attributes.first(where: { $0 is AudioTranscriptionMessageAttribute }) as? AudioTranscriptionMessageAttribute
+    }
+}
+
+public extension EngineMessage {
+    var voiceOrRoundVideoCaption: String? {
+        return self._asMessage().voiceOrRoundVideoCaption
+    }
+
+    var audioTranscription: AudioTranscriptionMessageAttribute? {
+        return self._asMessage().audioTranscription
+    }
+}
+
+public extension Message {
     /// The media that should drive gallery / shared-media / preview surfaces for this message.
     /// For a normal message this is exactly `self.media`. For a rich message (`text == ""`,
     /// empty `media`, carrying a `RichTextMessageAttribute`) the media lives inside the

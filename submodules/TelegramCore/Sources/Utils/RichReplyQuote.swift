@@ -49,6 +49,8 @@ extension RichText {
             return (text, { .textBankCard(text: $0) })
         case let .textTonAddress(text):
             return (text, { .textTonAddress(text: $0) })
+        case let .textCustom(text, type):
+            return (text, { .textCustom(text: $0, type: type) })
         case let .textBotCommand(text):
             return (text, { .textBotCommand(text: $0) })
         case let .textCashtag(text):

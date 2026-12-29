@@ -30,7 +30,7 @@ private func collectReferencedUserIds(_ text: RichText, _ visit: (PeerId) -> Voi
             visit(PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(userId)))
         }
         collectReferencedUserIds(text, visit)
-    case let .textDate(text, _, _):
+    case let .textDate(text, _, _), let .textCustom(text, _):
         collectReferencedUserIds(text, visit)
     case let .textButton(button):
         collectReferencedUserIds(button.action, visit)

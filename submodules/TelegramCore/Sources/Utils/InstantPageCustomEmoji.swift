@@ -24,7 +24,7 @@ private func visitText(_ text: RichText, _ visit: (String, Int64?) -> Void) {
         visitText(text, visit)
     case let .textAutoEmail(text), let .textAutoPhone(text), let .textAutoUrl(text), let .textBankCard(text), let .textTonAddress(text), let .textBotCommand(text), let .textCashtag(text), let .textHashtag(text), let .textMention(text), let .textSpoiler(text):
         visitText(text, visit)
-    case let .textMentionName(text, _), let .textDate(text, _, _):
+    case let .textMentionName(text, _), let .textDate(text, _, _), let .textCustom(text, _):
         visitText(text, visit)
     case let .textButton(button):
         visitText(button.text, visit)

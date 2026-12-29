@@ -53,6 +53,7 @@ private func quoteText(_ input: Any?) throws -> RichText {
     case "spoiler": return try .textSpoiler(text: child())
     case "date": return try .textDate(text: child(), date: Int32(quoteInt(fields[2])), format: nil)
     case "emoji": return try .textCustomEmoji(fileId: Int64(quoteInt(fields[1])), alt: quoteRead(fields[2]))
+    case "custom": return try .textCustom(text: child(), type: Int32(quoteInt(fields[2])))
     case "formula": return try .formula(latex: quoteRead(fields[1]))
     case "image": return .image(id: quoteMediaId, dimensions: PixelDimensions(width: 1, height: 1))
     case "button": return try .textButton(InstantPageButton(text: child(), action: quoteAction(fields[2]), color: nil, isLink: false))
@@ -64,6 +65,7 @@ private func quoteText(_ input: Any?) throws -> RichText {
 private func quoteTextValue(_ value: RichText) -> Any {
     func wrap(_ tag: String, _ child: RichText) -> Any { [tag, quoteTextValue(child)] }
     switch value {
+    case let .textCustom(text, type): return ["custom", quoteTextValue(text), type] as [Any]
     case let .plain(text): return text
     case .empty: return ["empty"]
     case let .bold(text): return wrap("b", text)

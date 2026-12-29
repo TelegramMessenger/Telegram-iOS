@@ -847,7 +847,7 @@ private func richTextIsOnlyCustomEmoji(_ text: RichText) -> Bool {
              let .subscript(inner), let .superscript(inner), let .marked(inner):
             return scan(inner)
         case let .url(inner, _, _), let .email(inner, _), let .phone(inner, _), let .anchor(inner, _),
-             let .textMentionName(inner, _):
+             let .textMentionName(inner, _), let .textCustom(inner, _):
             return scan(inner)
         case let .textAutoEmail(inner), let .textAutoPhone(inner), let .textAutoUrl(inner),
              let .textBankCard(inner), let .textTonAddress(inner), let .textBotCommand(inner), let .textCashtag(inner),
@@ -1292,6 +1292,8 @@ private func attributedStringForRichTextContent(_ text: RichText, styleStack: In
                 mutable.addAttribute(NSAttributedString.Key(rawValue: TelegramTextAttributes.Spoiler), value: true, range: NSRange(location: 0, length: mutable.length))
             }
             return mutable
+        case let .textCustom(text, _):
+            return attributedStringForRichText(text, styleStack: styleStack, url: url, inlineButtonMaxWidth: inlineButtonMaxWidth, formatDate: formatDate, quoteSource: quoteSource)
         case let .textDate(text, date, format):
             guard let formatDate else {
                 // The V1 reader supplies no formatter: it renders the server's literal text and is

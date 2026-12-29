@@ -301,6 +301,9 @@ private func hashStructure(richText: RichText, into hasher: inout Hasher) {
     case let .textTonAddress(text):
         hasher.combine(30)
         hashStructure(richText: text, into: &hasher)
+    case let .textCustom(text, _):
+        hasher.combine(31)
+        hashStructure(richText: text, into: &hasher)
     case let .textBankCard(text):
         hasher.combine(21)
         hashStructure(richText: text, into: &hasher)

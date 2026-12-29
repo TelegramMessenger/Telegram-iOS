@@ -34,6 +34,7 @@ private enum RichTextTypes: Int32 {
     case textDate = 28
     case textButton = 29
     case textTonAddress = 30
+    case textCustom = 31
 }
 
 public indirect enum RichText: PostboxCoding, Equatable {
@@ -70,6 +71,9 @@ public indirect enum RichText: PostboxCoding, Equatable {
     /// An inline tappable button inside a text run. Its label is itself RichText, so it can sit
     /// mid-sentence. Not yet rendered as a pill — see Stage 2.
     case textButton(InstantPageButton)
+    /// An app-made run, the counterpart of `MessageTextEntityType.Custom` (a timecode, Recent Actions' small tappable
+    /// line): only a page made from a message's text (`messageTextPage`) has one, and the server never sees it.
+    case textCustom(text: RichText, type: MessageTextEntityType.CustomEntityType)
 
     public init(decoder: PostboxDecoder) {
         switch decoder.decodeInt32ForKey("r", orElse: 0) {
@@ -141,6 +145,8 @@ public indirect enum RichText: PostboxCoding, Equatable {
                 self = .textDate(text: decoder.decodeObjectForKey("t", decoder: { RichText(decoder: $0) }) as! RichText, date: decoder.decodeInt32ForKey("dt", orElse: 0), format: decoder.decodeOptionalInt32ForKey("df").flatMap { MessageTextEntityType.DateTimeFormat(rawValue: $0) })
             case RichTextTypes.textButton.rawValue:
                 self = .textButton(decoder.decodeObjectForKey("btn", decoder: { InstantPageButton(decoder: $0) }) as! InstantPageButton)
+            case RichTextTypes.textCustom.rawValue:
+                self = .textCustom(text: decoder.decodeObjectForKey("t", decoder: { RichText(decoder: $0) }) as! RichText, type: decoder.decodeInt32ForKey("ct", orElse: 0))
             default:
                 self = .empty
         }
@@ -262,6 +268,10 @@ public indirect enum RichText: PostboxCoding, Equatable {
             case let .textButton(button):
                 encoder.encodeInt32(RichTextTypes.textButton.rawValue, forKey: "r")
                 encoder.encodeObject(button, forKey: "btn")
+            case let .textCustom(text, type):
+                encoder.encodeInt32(RichTextTypes.textCustom.rawValue, forKey: "r")
+                encoder.encodeObject(text, forKey: "t")
+                encoder.encodeInt32(type, forKey: "ct")
         }
     }
 
@@ -401,6 +411,8 @@ public indirect enum RichText: PostboxCoding, Equatable {
                 if case let .textDate(rhsText, rhsDate, rhsFormat) = rhs, lhsText == rhsText, lhsDate == rhsDate, lhsFormat == rhsFormat { return true } else { return false }
             case let .textButton(lhsButton):
                 if case let .textButton(rhsButton) = rhs, lhsButton == rhsButton { return true } else { return false }
+            case let .textCustom(lhsText, lhsType):
+                if case let .textCustom(rhsText, rhsType) = rhs, lhsText == rhsText, lhsType == rhsType { return true } else { return false }
         }
     }
 }
@@ -471,6 +483,8 @@ public extension RichText {
             case let .textSpoiler(text):
                 return text.plainText
             case let .textDate(text, _, _):
+                return text.plainText
+            case let .textCustom(text, _):
                 return text.plainText
             case let .textButton(button):
                 // The label is the button's only textual content, so previews and accessibility
@@ -598,6 +612,11 @@ extension RichText {
                 throw FlatBuffersError.missingRequiredField()
             }
             self = .textTonAddress(text: try RichText(flatBuffersObject: value.text))
+        case .richtextCustom:
+            guard let value = flatBuffersObject.value(type: TelegramCore_RichText_Custom.self) else {
+                throw FlatBuffersError.missingRequiredField()
+            }
+            self = .textCustom(text: try RichText(flatBuffersObject: value.text), type: value.type)
         case .richtextBotcommand:
             guard let value = flatBuffersObject.value(type: TelegramCore_RichText_BotCommand.self) else {
                 throw FlatBuffersError.missingRequiredField()
@@ -849,6 +868,13 @@ extension RichText {
             let start = TelegramCore_RichText_TextButton.startRichText_TextButton(&builder)
             TelegramCore_RichText_TextButton.add(button: buttonOffset, &builder)
             offset = TelegramCore_RichText_TextButton.endRichText_TextButton(&builder, start: start)
+        case let .textCustom(text, type):
+            valueType = .richtextCustom
+            let textOffset = text.encodeToFlatBuffers(builder: &builder)
+            let start = TelegramCore_RichText_Custom.startRichText_Custom(&builder)
+            TelegramCore_RichText_Custom.add(text: textOffset, &builder)
+            TelegramCore_RichText_Custom.add(type: type, &builder)
+            offset = TelegramCore_RichText_Custom.endRichText_Custom(&builder, start: start)
         }
 
         return TelegramCore_RichText.createRichText(&builder, valueType: valueType, valueOffset: offset)

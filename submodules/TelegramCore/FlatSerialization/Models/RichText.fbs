@@ -34,7 +34,8 @@ union RichText_Value {
     RichText_Spoiler,
     RichText_Date,
     RichText_TextButton,
-    RichText_TonAddress
+    RichText_TonAddress,
+    RichText_Custom
 }
 
 table RichText {
@@ -136,6 +137,11 @@ table RichText_BankCard {
 
 table RichText_TonAddress {
     text:RichText (id: 0, required);
+}
+
+table RichText_Custom {
+    text:RichText (id: 0, required);
+    type:int (id: 1);
 }
 
 table RichText_BotCommand {

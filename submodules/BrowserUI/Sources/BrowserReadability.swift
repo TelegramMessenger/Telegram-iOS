@@ -406,7 +406,7 @@ private func trimStart(_ input: RichText) -> RichText {
         break
     case .textCustomEmoji:
         break
-    case .textAutoEmail, .textAutoPhone, .textAutoUrl, .textBankCard, .textTonAddress, .textBotCommand, .textCashtag, .textHashtag, .textMention, .textMentionName, .textSpoiler, .textDate:
+    case .textAutoEmail, .textAutoPhone, .textAutoUrl, .textBankCard, .textTonAddress, .textBotCommand, .textCashtag, .textHashtag, .textMention, .textMentionName, .textSpoiler, .textDate, .textCustom:
         break
     case .textButton:
         // A button is a discrete atom, like .image or .textCustomEmoji above — its label is not
@@ -458,7 +458,7 @@ private func trimEnd(_ input: RichText) -> RichText {
         break
     case .textCustomEmoji:
         break
-    case .textAutoEmail, .textAutoPhone, .textAutoUrl, .textBankCard, .textTonAddress, .textBotCommand, .textCashtag, .textHashtag, .textMention, .textMentionName, .textSpoiler, .textDate:
+    case .textAutoEmail, .textAutoPhone, .textAutoUrl, .textBankCard, .textTonAddress, .textBotCommand, .textCashtag, .textHashtag, .textMention, .textMentionName, .textSpoiler, .textDate, .textCustom:
         break
     case .textButton:
         // A button is a discrete atom, like .image or .textCustomEmoji above — its label is not
@@ -511,7 +511,7 @@ private func trim(_ input: RichText) -> RichText {
         break
     case .textCustomEmoji:
         break
-    case .textAutoEmail, .textAutoPhone, .textAutoUrl, .textBankCard, .textTonAddress, .textBotCommand, .textCashtag, .textHashtag, .textMention, .textMentionName, .textSpoiler, .textDate:
+    case .textAutoEmail, .textAutoPhone, .textAutoUrl, .textBankCard, .textTonAddress, .textBotCommand, .textCashtag, .textHashtag, .textMention, .textMentionName, .textSpoiler, .textDate, .textCustom:
         break
     case .textButton:
         // A button is a discrete atom, like .image or .textCustomEmoji above — its label is not
@@ -563,7 +563,7 @@ private func addNewLine(_ input: RichText) -> RichText {
         text = .concat([.formula(latex: latex), .plain("\n")])
     case .textCustomEmoji:
         break
-    case .textAutoEmail, .textAutoPhone, .textAutoUrl, .textBankCard, .textTonAddress, .textBotCommand, .textCashtag, .textHashtag, .textMention, .textMentionName, .textSpoiler, .textDate:
+    case .textAutoEmail, .textAutoPhone, .textAutoUrl, .textBankCard, .textTonAddress, .textBotCommand, .textCashtag, .textHashtag, .textMention, .textMentionName, .textSpoiler, .textDate, .textCustom:
         break
     case .textButton:
         // A button is a discrete atom, like .image or .textCustomEmoji above — its label is not

@@ -131,6 +131,8 @@ private func richTextContainsAnchor(_ text: RichText, name: String) -> Bool {
         return richTextContainsAnchor(inner, name: name)
     case let .textTonAddress(inner):
         return richTextContainsAnchor(inner, name: name)
+    case let .textCustom(inner, _):
+        return richTextContainsAnchor(inner, name: name)
     case let .textBankCard(inner):
         return richTextContainsAnchor(inner, name: name)
     case let .textBotCommand(inner):
