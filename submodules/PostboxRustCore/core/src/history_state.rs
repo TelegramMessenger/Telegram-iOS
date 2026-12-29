@@ -32,6 +32,7 @@ fn remove_hole(holes: &mut HistoryHoles, space: HistorySpace, range: &IdRange) -
 pub struct Sample {
     pub anchor: Anchor,
     pub entries: Vec<RenderedEntry>,
+    pub unrendered: Vec<HistoryEntry>,
     pub has_hole_below: bool,
     pub has_hole_above: bool,
     pub hole: Option<ViewHole>,
@@ -53,6 +54,7 @@ impl HoldBack {
 pub struct Sampling<'a> {
     pub clips_holes: bool,
     pub kept_ids: &'a BTreeSet<MessageId>,
+    pub renders: bool,
 }
 
 pub struct LoadedHistory {
@@ -342,7 +344,7 @@ impl LoadedHistory {
         };
         let is_empty = sides.iter().all(Vec::is_empty);
         let mut is_clipped = [is_empty && !holes.clipped.is_empty(); 2];
-        let mut rendered = Vec::new();
+        let (mut rendered, mut unrendered) = (Vec::new(), Vec::new());
         for (side, positions) in sides.iter().enumerate() {
             let outer = if side == 0 { 0 } else { positions.len().saturating_sub(1) };
             for (step, (space, position)) in positions.iter().enumerate() {
@@ -355,18 +357,22 @@ impl LoadedHistory {
                         || hold_backs.get(space).is_some_and(|hold_back| hold_back.holds(index.id.id)));
                 if is_hidden {
                     is_clipped[side] |= step == outer;
-                } else {
+                } else if sampling.renders {
                     rendered.push(render(tables, entry));
+                } else {
+                    unrendered.push(entry.clone());
                 }
             }
         }
         self.sampled_ids = rendered.iter().map(|entry: &RenderedEntry| entry.message.id()).collect();
+        self.sampled_ids.extend(unrendered.iter().map(|entry: &HistoryEntry| entry.index().id));
         if !self.late_holes.is_empty() {
             self.shown_when_holed.extend(&self.sampled_ids);
         }
         Sample {
             anchor: self.anchor,
             entries: rendered,
+            unrendered,
             has_hole_below: is_clipped[0],
             has_hole_above: is_clipped[1],
             hole: holes.hole,

@@ -31,6 +31,7 @@ pub mod holes;
 pub mod host;
 pub mod id_ranges;
 pub mod ids;
+pub mod interest_view;
 pub mod interface_states;
 pub mod item_cache;
 pub mod key;

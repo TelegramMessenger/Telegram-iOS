@@ -15,6 +15,7 @@ mod history;
 mod holdback;
 mod holes;
 mod identity;
+mod interest;
 mod keys;
 mod last_chats;
 mod lists;
@@ -232,6 +233,7 @@ pub struct Probe {
     clients: external::Clients,
     drafts: BTreeMap<String, Watch>,
     folders: Watch,
+    holes: Watch,
     last_chats: last_chats::LastChats,
     chat_checks: BTreeMap<String, chat_checks::ChatChecks>,
     replayed: Watch,
@@ -301,6 +303,7 @@ impl Probe {
             clients: external::Clients::default(),
             drafts: BTreeMap::new(),
             folders: Watch::default(),
+            holes: Watch::default(),
             last_chats: last_chats::LastChats::default(),
             chat_checks: BTreeMap::new(),
             replayed: Watch::default(),
@@ -428,6 +431,7 @@ impl Probe {
             "history" => self.history(op),
             "holdback" => self.holdback(op),
             "holes" => self.holes(op),
+            "interestedge" => self.interest(op),
             "lists" => self.lists(op),
             "messages" => self.messages(op),
             "ops" => self.ops(op),

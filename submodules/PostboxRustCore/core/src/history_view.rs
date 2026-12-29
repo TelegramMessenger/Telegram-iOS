@@ -104,6 +104,7 @@ enum Sampled {
 
 pub struct HistoryView {
     request: Box<HistoryRequest>,
+    renders: bool,
     fixed_read_states: Option<ReadStates>,
     read_states: Option<ReadStates>,
     state: State,
@@ -215,12 +216,20 @@ fn loaded(tables: &Tables, request: &HistoryRequest, anchor: Anchor, holes: Hist
 
 impl HistoryView {
     pub fn new(tables: &Tables, request: HistoryRequest) -> Self {
+        Self::with_rendering(tables, request, true)
+    }
+
+    pub(crate) fn unrendered(tables: &Tables, request: HistoryRequest) -> Self {
+        Self::with_rendering(tables, request, false)
+    }
+
+    fn with_rendering(tables: &Tables, request: HistoryRequest, renders: bool) -> Self {
         let read_states = tables.current_read_states(&request.location);
         let mut state = load(tables, &request);
         let mut view = Self {
             fixed_read_states: request.read_states.clone().or_else(|| read_states.clone()),
             read_states,
-            sampled: sample(tables, &request, &mut state),
+            sampled: sample(tables, &request, renders, &mut state),
             state,
             story_stats: BTreeMap::new(),
             thread_reads: None,
@@ -229,6 +238,7 @@ impl HistoryView {
             companions: CombinedView::new(tables, &request.companions),
             last_update: HistoryUpdate::Initial,
             request: Box::new(request),
+            renders,
         };
         view.update_story_stats(tables);
         view.update_thread_reads(tables);
@@ -284,7 +294,7 @@ impl HistoryView {
 
     pub fn reset(&mut self, tables: &Tables) {
         self.state = load(tables, &self.request);
-        self.sampled = sample(tables, &self.request, &mut self.state);
+        self.sampled = sample(tables, &self.request, self.renders, &mut self.state);
         self.update_story_stats(tables);
         self.update_thread_reads(tables);
         self.load_typing(tables);
@@ -427,7 +437,7 @@ impl HistoryView {
             if let Some(LoadingStep::Ready(anchor, holes)) = step {
                 self.state = loaded(tables, &self.request, anchor, holes);
             }
-            self.sampled = sample(tables, &self.request, &mut self.state);
+            self.sampled = sample(tables, &self.request, self.renders, &mut self.state);
         }
         if has_changes || !changes.stories.peer_states.is_empty() {
             has_changes |= self.update_story_stats(tables);
@@ -511,17 +521,17 @@ impl HistoryView {
     }
 }
 
-fn sample(tables: &Tables, request: &HistoryRequest, state: &mut State) -> Sampled {
+fn sample(tables: &Tables, request: &HistoryRequest, renders: bool, state: &mut State) -> Sampled {
     match state {
         State::Loading(loading) => match loading.step(tables) {
             LoadingStep::Hole(hole) => Sampled::Hole(hole),
             LoadingStep::Ready(anchor, holes) => {
                 *state = loaded(tables, request, anchor, holes);
-                sample(tables, request, state)
+                sample(tables, request, renders, state)
             }
         },
         State::Loaded(history) => {
-            let sampling = Sampling { clips_holes: request.clips_holes, kept_ids: &request.kept_ids };
+            let sampling = Sampling { clips_holes: request.clips_holes, kept_ids: &request.kept_ids, renders };
             Sampled::Entries(history.sample(tables, &sampling))
         }
     }

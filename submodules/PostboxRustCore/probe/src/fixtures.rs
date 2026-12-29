@@ -7,7 +7,7 @@ use postbox_core::message::StoreMessage;
 use postbox_core::seed::Seed;
 use serde_json::Value;
 
-use crate::{int, list, long, replay, text};
+use crate::{int, interest, list, long, replay, text};
 
 pub const PEER_THREADS: i64 = 9930;
 
@@ -111,7 +111,10 @@ pub fn media_id(id: i64) -> MediaId {
 
 pub fn media(object: &[u8]) -> MediaInfo {
     let fields = value(object);
-    if fields.is_object() {
+    if fields["shared"].is_array() {
+        return interest::shared_info(&fields["shared"]);
+    }
+    if fields["attachment"].is_array() {
         return replay::attached(&fields["attachment"]);
     }
     MediaInfo { id: fields[0].as_i64().map(media_id), ..MediaInfo::default() }

@@ -10,6 +10,7 @@ use crate::entry_table::{ChatStateView, NoticeView};
 use crate::global_tag_view::{GlobalTagKey, GlobalTagView};
 use crate::history_view::{HistoryRequest, HistoryView};
 use crate::ids::{MessageId, PeerId};
+use crate::interest_view::{InterestKey, InterestView};
 use crate::interface_states::InterfaceStateView;
 use crate::item_cache::{CacheEntryId, CachedItemView};
 use crate::key::Key;
@@ -226,6 +227,7 @@ combined_views! {
     InvalidSummaries => InvalidSummariesView |tables| InvalidSummariesView::new(tables);
     CounterStats(keys: BTreeSet<CounterKey>) => CounterStatsView |tables| CounterStatsView::new(tables, keys);
     History(request: Box<HistoryRequest>) => HistoryView |tables| HistoryView::new(tables, *request);
+    Interest(key: InterestKey) => InterestView |tables| InterestView::new(tables, key);
     PendingActions(kind: u32) => PendingActionsView |tables| PendingActionsView::new(&tables.history.pending_actions, kind);
     PendingActionsSummary(key: SummaryKey) => PendingActionsSummaryView
         |tables| PendingActionsSummaryView::new(&tables.history.pending_actions, key);
