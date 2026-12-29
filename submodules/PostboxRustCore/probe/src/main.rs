@@ -25,7 +25,9 @@ mod interest;
 mod keys;
 mod last_chats;
 mod lists;
+mod media_cleanup;
 mod media_files;
+mod media_index;
 mod messages;
 mod opening;
 mod ops;
@@ -255,6 +257,7 @@ pub struct Probe {
     pages: pages::Pages,
     reindex: Option<Postbox>,
     lists: Watch,
+    media_indexes: media_index::Indexes,
     ops: ops::Watches,
     peers: Watch,
     stories: Watch,
@@ -331,6 +334,7 @@ impl Probe {
             pages: pages::Pages::default(),
             reindex: None,
             lists: Watch::default(),
+            media_indexes: media_index::Indexes::default(),
             ops: ops::Watches::default(),
             peers: Watch::default(),
             stories: Watch::default(),
@@ -497,7 +501,27 @@ impl Probe {
             "watchers" => self.watchers(op),
             "windows" => self.windows(op),
             "encryption" => Ok(media_files::encryption(&self.directory, op)),
+            "fileaudit" => {
+                let run = match text(&op[1]) {
+                    "recursion" => media_cleanup::cancelled_scan,
+                    "stats" => media_index::message_sizes,
+                    name => unsupported(name),
+                };
+                Ok(media_files::in_folder(&self.directory, "file-audit", run))
+            }
             "filegaps" => Ok(media_files::gaps(&self.directory, op)),
+            "files" => Ok(match text(&op[1]) {
+                "storage" => self.media_indexes.files(&self.directory, &op[2..]),
+                "scan" => media_cleanup::scan_cache(&self.directory, op),
+                "timestamps" => media_cleanup::times(&op[2..]),
+                name => unsupported(name),
+            }),
+            "retention" => Ok(match text(&op[1]) {
+                "store" => self.media_indexes.retention(&self.directory, &op[2..]),
+                "legacy" => media_index::forget_peer_sizes(&self.directory),
+                _ => media_cleanup::retention(&self.directory, op),
+            }),
+            "p2mediab" => Ok(media_cleanup::checks(&self.directory, text(&op[1]))),
             "media" => Ok(media_files::media(&self.directory, op)),
             "p1media" | "p2mediaa" => Ok(media_files::cipher(&self.directory, op)),
             "p3fmt" => Ok(media_files::formats(&self.directory, op)),

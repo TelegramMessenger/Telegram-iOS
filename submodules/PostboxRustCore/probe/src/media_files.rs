@@ -14,6 +14,7 @@ use postbox_core::metadata::MediaEncryptionKey;
 use serde_json::{json, Value};
 
 use crate::{bytes, hex, list, long, text, unsupported};
+use crate::{media_cleanup, media_index};
 
 fn count(value: &Value) -> usize {
     value.as_u64().expect("count") as usize
@@ -245,7 +246,7 @@ fn markers(root: &str) -> Vec<Value> {
     ]
 }
 
-fn in_folder(directory: &str, name: &str, run: impl FnOnce(&str) -> Vec<Value>) -> Vec<Value> {
+pub fn in_folder(directory: &str, name: &str, run: impl FnOnce(&str) -> Vec<Value>) -> Vec<Value> {
     let folder = format!("{directory}/{name}");
     fs::create_dir(&folder).expect("folder");
     let result = run(&folder);
@@ -367,6 +368,7 @@ pub fn cipher(directory: &str, op: &[Value]) -> Vec<Value> {
     match text(&op[1]) {
         "enc_keystream_ref" => reference_keystreams(),
         "enc_header_layout" => header_layout(),
+        "cleanup_cancel" => media_cleanup::cancelled_eviction(directory),
         "filemap_einval" => in_folder(directory, "file-map", oversized_map),
         name => unsupported(name),
     }
@@ -475,10 +477,11 @@ fn map_formats(root: &str, op: &[Value]) -> Vec<Value> {
 }
 
 pub fn formats(directory: &str, op: &[Value]) -> Vec<Value> {
-    let run = match text(&op[1]) {
+    let run: fn(&str, &[Value]) -> Vec<Value> = match text(&op[1]) {
         "mediabox_cipher_interop" => both_ways,
         "mediabox_cipher_tamper_and_markers" => tampering,
         "mediabox_filemap_formats" => map_formats,
+        "storagebox_schema_and_rows" => |root, _| media_index::tables(root),
         name => unsupported(name),
     };
     in_folder(directory, "media-formats", |root| run(root, op))

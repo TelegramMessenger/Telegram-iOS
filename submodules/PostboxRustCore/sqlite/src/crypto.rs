@@ -19,6 +19,7 @@ mod library {
             length: usize,
             output: *mut c_void,
         );
+        fn CC_MD5(data: *const c_void, length: u32, output: *mut u8) -> *mut u8;
         fn CCRandomGenerateBytes(output: *mut c_void, length: usize) -> i32;
         fn CCCryptorCreateWithMode(
             operation: u32,
@@ -51,6 +52,14 @@ mod library {
         unsafe {
             CCHmac(SHA256, key.as_ptr().cast(), key.len(), data.as_ptr().cast(), data.len(), output.as_mut_ptr().cast())
         };
+        output
+    }
+
+    pub fn md5(data: &[u8]) -> [u8; 16] {
+        let mut output = [0; 16];
+        let length = u32::try_from(data.len()).expect("data length");
+        // SAFETY: the input is passed with its length, and MD5 writes 16 bytes.
+        unsafe { CC_MD5(data.as_ptr().cast(), length, output.as_mut_ptr()) };
         output
     }
 
@@ -110,6 +119,15 @@ mod library {
 
     extern "C" {
         fn EVP_sha256() -> *const c_void;
+        fn EVP_md5() -> *const c_void;
+        fn EVP_Digest(
+            data: *const c_void,
+            length: usize,
+            output: *mut c_uchar,
+            output_length: *mut c_uint,
+            digest: *const c_void,
+            engine: *mut c_void,
+        ) -> c_int;
         fn HMAC(
             digest: *const c_void,
             key: *const c_void,
@@ -158,6 +176,23 @@ mod library {
         output
     }
 
+    pub fn md5(data: &[u8]) -> [u8; 16] {
+        let mut output = [0; 16];
+        // SAFETY: the input is passed with its length, no engine is given, and MD5 writes 16 bytes.
+        let status = unsafe {
+            EVP_Digest(
+                data.as_ptr().cast(),
+                data.len(),
+                output.as_mut_ptr(),
+                ptr::null_mut(),
+                EVP_md5(),
+                ptr::null_mut(),
+            )
+        };
+        assert!(status == 1, "MD5 failed");
+        output
+    }
+
     pub fn fill_random(output: &mut [u8]) -> bool {
         // SAFETY: each part is writable for its whole length.
         output.chunks_mut(LARGEST_UPDATE).all(|part| unsafe { RAND_bytes(part.as_mut_ptr(), part.len() as c_int) == 1 })
@@ -198,7 +233,7 @@ mod library {
     }
 }
 
-pub use library::{fill_random, hmac_sha256};
+pub use library::{fill_random, hmac_sha256, md5};
 
 pub fn aes256_ctr(key: &[u8; 32], counter: &[u8; 16], skip: usize, data: &mut [u8]) -> bool {
     assert!(skip < 16, "at most a part of the first block is skipped");
