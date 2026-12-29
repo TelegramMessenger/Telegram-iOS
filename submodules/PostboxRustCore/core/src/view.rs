@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::collections::{CollectionId, CollectionIdsView, CollectionInfoView, CollectionInfosView, CollectionsView};
+use crate::counters::{CounterKey, CounterStatsView};
 use crate::entry_table::{ChatStateView, NoticeView};
 use crate::global_tag_view::{GlobalTagKey, GlobalTagView};
 use crate::ids::{MessageId, PeerId};
@@ -77,6 +78,7 @@ views! {
     InvalidTagSummariesView: |tables, changes| (tables, changes);
     CustomTagCountsView: |tables, changes| (tables, changes);
     UnreadStateView: |tables, _changes| (&tables.history.read_states);
+    CounterStatsView: |tables, changes| (tables, changes);
     ChatStateView: |tables, changes| (tables, changes);
     NoticeView: |tables, changes| (tables, changes);
 }
@@ -150,6 +152,7 @@ combined_views! {
     CustomTagCounts(source: (PeerId, Option<i64>, i32)) => CustomTagCountsView
         |tables| CustomTagCountsView::new(tables, source.0, source.1, source.2);
     UnreadState(peer: PeerId) => UnreadStateView |tables| UnreadStateView::new(&tables.history.read_states, peer);
+    CounterStats(keys: BTreeSet<CounterKey>) => CounterStatsView |tables| CounterStatsView::new(tables, keys);
     PendingActions(kind: u32) => PendingActionsView |tables| PendingActionsView::new(&tables.history.pending_actions, kind);
     PendingActionsSummary(key: SummaryKey) => PendingActionsSummaryView
         |tables| PendingActionsSummaryView::new(&tables.history.pending_actions, key);

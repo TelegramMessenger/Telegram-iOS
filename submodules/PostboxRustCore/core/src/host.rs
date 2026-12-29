@@ -130,4 +130,10 @@ pub trait Host {
     }
 
     fn merge_attributes(&self, _attributes: &mut Vec<Object>, _merge: &AttributeMerge) {}
+
+    fn counter_kinds(&self, _id: MessageId, _attributes: &[Object], _media: &[Object]) -> i32 {
+        0
+    }
+
+    fn mark_counters_read(&self, _kinds: i32, _attributes: &mut Vec<Object>, _media: &mut Vec<Object>) {}
 }

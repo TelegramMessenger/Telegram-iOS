@@ -12,9 +12,28 @@ pub struct Seed {
     pub summary_tags: u32,
     pub chat_namespaces: BTreeSet<i32>,
     pub default_read_states: BTreeMap<i32, ReadState>,
+    pub counter_namespace: i32,
+    pub counter_pending_reads: BTreeMap<u32, i32>,
     pub holes: HoleTags,
     pub upgraded_holes: HoleTags,
     pub thread_holes: ThreadHoles,
+}
+
+impl Default for Seed {
+    fn default() -> Self {
+        Self {
+            global_id_namespaces: BTreeSet::new(),
+            text_index_namespaces: BTreeSet::new(),
+            summary_tags: 0,
+            chat_namespaces: BTreeSet::new(),
+            default_read_states: BTreeMap::new(),
+            counter_namespace: 0,
+            counter_pending_reads: BTreeMap::new(),
+            holes: HoleTags::new(),
+            upgraded_holes: HoleTags::new(),
+            thread_holes: Box::new(|_, _| Vec::new()),
+        }
+    }
 }
 
 impl Seed {

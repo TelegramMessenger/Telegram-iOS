@@ -31,7 +31,7 @@ impl HistoryTables {
     }
 
     fn has_near_holes(&self, peer: PeerId, namespace: i32, range: &IdRange) -> bool {
-        self.holes.closest(&HolePlace::everywhere(peer, namespace, None), range).iter().next().is_some()
+        !self.holes.closest(&HolePlace::everywhere(peer, namespace, None), range).is_empty()
     }
 
     fn incoming_in_ids(&self, peer: PeerId, namespace: i32, range: &IdRange) -> IncomingCount {

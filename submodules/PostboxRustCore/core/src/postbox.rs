@@ -219,7 +219,8 @@ impl Postbox {
             external_commits: self.external_commits,
         };
         let result = body(&mut transaction);
-        let Transaction { changes, after_commit, .. } = transaction;
+        let Transaction { mut changes, after_commit, .. } = transaction;
+        self.tables.history.counters.commit(&mut changes.messages.counters);
         let updated = self.before_commit(&changes);
         self.value_box.commit().map_err(|error| Error::Commit(error.code))?;
         if let Some(updated) = updated {

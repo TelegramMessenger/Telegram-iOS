@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::counters::CounterKey;
 use crate::holes::{HolePlace, HoleSpace, ALL_IDS};
 use crate::host::Object;
 use crate::id_ranges::IdRanges;
@@ -257,5 +258,37 @@ impl Transaction<'_> {
 
     pub fn set_read_sync(&mut self, peer: PeerId, sync: Option<ReadSync>) {
         self.tables.history.read_sync.set(peer, sync, &mut self.changes.messages.read_sync);
+    }
+
+    pub fn reset_counter(&mut self, key: &CounterKey, last_unknown: i32, count: (i32, bool), answer: &[i32]) {
+        self.tables.history.reset_counter(key, last_unknown, count, answer, &mut self.changes.messages.counters);
+    }
+
+    pub fn set_unstored_counter_member(&mut self, key: &CounterKey, id: i32, is_member: bool) {
+        self.tables.history.set_unstored_member(key, id, is_member, &mut self.changes.messages.counters);
+    }
+
+    pub fn fill_counter_hole(&mut self, key: &CounterKey, range: &IdRange, members: &[i32], count: Option<i32>) {
+        self.tables.history.counters.fill(key, range, members, count, &mut self.changes.messages.counters);
+    }
+
+    pub fn set_counter_confirmed(&mut self, key: &CounterKey, is_confirmed: bool) {
+        self.tables.history.counters.set_confirmed(key, is_confirmed, &mut self.changes.messages.counters);
+    }
+
+    pub fn unconfirm_counters(&mut self, except: &BTreeSet<CounterKey>) {
+        self.tables.history.counters.unconfirm_all(except, &mut self.changes.messages.counters);
+    }
+
+    pub fn touch_counter(&mut self, key: &CounterKey) {
+        self.tables.history.counters.touch(key, &mut self.changes.messages.counters);
+    }
+
+    pub fn note_counter_write_ahead(&mut self, key: CounterKey, position: i32) {
+        self.tables.history.counters.note_write_ahead(key, position, &mut self.changes.messages.counters);
+    }
+
+    pub fn drop_counter_write_ahead(&mut self, key: &CounterKey) {
+        self.tables.history.counters.drop_write_ahead(key, &mut self.changes.messages.counters);
     }
 }

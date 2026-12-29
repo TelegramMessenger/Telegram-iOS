@@ -2,10 +2,12 @@
 
 mod buffer;
 pub mod collections;
+pub mod counters;
 mod deleted_messages;
 pub mod entry_table;
 pub mod global_tag_view;
 pub mod history;
+mod history_counters;
 mod history_holes;
 pub mod history_metadata;
 mod history_read;

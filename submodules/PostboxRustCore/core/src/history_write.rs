@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter;
 
+use crate::counters::{CounterChanges, CounterKey};
 use crate::history::{HistoryTables, MessageChanges, MessageOperation, RemovedMessage};
+use crate::history_counters::CountedMessage;
 use crate::host::{AttributeMerge, Object};
 use crate::ids::{IdRange, MediaId, MessageId, MessageIndex, PeerId};
 use crate::media::MediaRow;
@@ -74,13 +76,15 @@ impl Space<'_> {
 }
 
 #[derive(Default)]
-struct UnreadWork {
+struct PeerWork {
     added: BTreeSet<MessageIndex>,
     states: Option<PeerReadStates>,
     needs_validation: bool,
+    counter_keys: Vec<CounterKey>,
+    replaced: BTreeMap<MessageId, (Option<i64>, i32)>,
 }
 
-impl UnreadWork {
+impl PeerWork {
     fn note(&mut self, outcome: ReadOutcome) {
         self.states = outcome.states.or(self.states.take());
         self.needs_validation |= outcome.needs_validation;
@@ -254,15 +258,15 @@ impl HistoryTables {
         changes: &mut MessageChanges,
         update: impl Fn(Vec<Object>) -> Vec<Object>,
     ) {
-        let Some(mut message) = self.get(index) else { return };
-        let previous = message.embedded_media.clone();
-        message.embedded_media = update(message.embedded_media);
+        let Some(previous) = self.get(index) else { return };
+        let message = StoredMessage { embedded_media: update(previous.embedded_media.clone()), ..previous.clone() };
         let is_same = |(first, second): (&Object, &Object)| self.host.is_same_media(first, second);
-        let media = &message.embedded_media;
-        if previous.len() == media.len() && previous.iter().zip(media).all(is_same) {
+        let (old, new) = (&previous.embedded_media, &message.embedded_media);
+        if old.len() == new.len() && old.iter().zip(new).all(is_same) {
             return;
         }
         self.store(&message);
+        self.recount_media(&previous, &message, &mut changes.counters);
         let operation = MessageOperation::UpdateEmbeddedMedia(index, message.embedded_media);
         changes.add_operation(index.id.peer, operation);
     }
@@ -633,13 +637,13 @@ impl HistoryTables {
         peer: PeerId,
         removed: Vec<MessageIndex>,
         kept_actions: &BTreeSet<MessageId>,
-        unread: &mut UnreadWork,
+        work: &mut PeerWork,
         changes: &mut MessageChanges,
     ) {
         let in_chat = |index: &&MessageIndex| self.seed.chat_namespaces.contains(&index.id.namespace);
         let chat_messages: Vec<_> = removed.iter().filter(in_chat).copied().collect();
         if !chat_messages.is_empty() {
-            unread.note(self.read_states.delete(peer, &chat_messages, |indices| self.incoming_among(indices)));
+            work.note(self.read_states.delete(peer, &chat_messages, |indices| self.incoming_among(indices)));
         }
         for run in self.removal_runs(removed) {
             let (mut rows, mut global_tags) = (Vec::new(), Vec::new());
@@ -660,10 +664,54 @@ impl HistoryTables {
         }
     }
 
-    fn commit_added(&self, peer: PeerId, unread: &mut UnreadWork) {
-        let added = std::mem::take(&mut unread.added);
+    fn commit_update(
+        &self,
+        work: &mut PeerWork,
+        index: MessageIndex,
+        mut message: NewMessage,
+        is_stored_again: bool,
+        changes: &mut MessageChanges,
+    ) -> Option<StoredMessage> {
+        let (id, thread) = (message.index.id, message.data.thread);
+        let kinds = self.keep_read_kinds_out(&mut message, &work.counter_keys, &mut changes.counters);
+        let previous = if kinds == 0 { None } else { self.get(index) };
+        let previous_kinds = previous.map_or(0, |previous| self.stored_counter_kinds(&previous));
+        let (message, removed) = self.update(index, message, is_stored_again, changes)?;
+        let mut counted = CountedMessage { id, kinds, thread, previous_kinds, previous_thread: removed.thread };
+        if index.id != id {
+            self.uncount_message(index.id, removed.thread, &work.counter_keys, &mut changes.counters);
+            counted = CountedMessage { previous_kinds: 0, previous_thread: None, ..counted };
+        }
+        self.count_message(&counted, &work.counter_keys, &mut changes.counters);
+        changes.add_operation(id.peer, MessageOperation::Remove(vec![removed]));
+        changes.add_operation(id.peer, MessageOperation::Insert(message.clone().into()));
+        Some(message)
+    }
+
+    fn uncount_removed(
+        &self,
+        work: &mut PeerWork,
+        index: MessageIndex,
+        is_replaced: bool,
+        changes: &mut CounterChanges,
+    ) {
+        if work.counter_keys.is_empty() {
+            return;
+        }
+        let message = self.get(index);
+        let thread = message.as_ref().and_then(|message| message.thread);
+        if is_replaced {
+            let kinds = message.map_or(0, |message| self.stored_counter_kinds(&message));
+            work.replaced.insert(index.id, (thread, kinds));
+        } else {
+            self.uncount_message(index.id, thread, &work.counter_keys, changes);
+        }
+    }
+
+    fn commit_added(&self, peer: PeerId, work: &mut PeerWork) {
+        let added = std::mem::take(&mut work.added);
         if !added.is_empty() {
-            unread.note(self.read_states.add_incoming(peer, &added));
+            work.note(self.read_states.add_incoming(peer, &added));
         }
     }
 
@@ -674,20 +722,26 @@ impl HistoryTables {
     fn apply(&self, peer: PeerId, operations: Vec<IndexOperation>, changes: &mut MessageChanges) {
         let kept_actions = replaced_ids(&operations);
         let (mut removed, mut refreshed) = (Vec::new(), BTreeMap::new());
-        let mut unread = UnreadWork::default();
+        let mut work = PeerWork { counter_keys: self.counters.keys(peer), ..PeerWork::default() };
+
         for operation in operations {
             if !matches!(operation, IndexOperation::Insert(_)) {
-                self.commit_added(peer, &mut unread);
+                self.commit_added(peer, &mut work);
             }
             if !matches!(operation, IndexOperation::Remove(_)) {
-                self.commit_removed(peer, std::mem::take(&mut removed), &kept_actions, &mut unread, changes);
+                self.commit_removed(peer, std::mem::take(&mut removed), &kept_actions, &mut work, changes);
             }
             let (index, message, is_stored_again) = match operation {
-                IndexOperation::Insert(message) => {
+                IndexOperation::Insert(mut message) => {
+                    let (id, thread) = (message.index.id, message.data.thread);
+                    let kinds = self.keep_read_kinds_out(&mut message, &work.counter_keys, &mut changes.counters);
+                    let (previous_thread, previous_kinds) = work.replaced.remove(&id).unwrap_or_default();
+                    let counted = CountedMessage { id, kinds, thread, previous_kinds, previous_thread };
+                    self.count_message(&counted, &work.counter_keys, &mut changes.counters);
                     let mut groups = Groups::new();
                     let message = self.insert(message, &mut refreshed, &mut groups, changes);
                     if self.counts_as_unread(&message) {
-                        unread.added.insert(message.index);
+                        work.added.insert(message.index);
                     }
                     changes.add_operation(peer, MessageOperation::Insert(message.into()));
                     changes.add_groups(peer, groups);
@@ -696,6 +750,8 @@ impl HistoryTables {
                 IndexOperation::InsertExisting(message) => (message.index, message, true),
                 IndexOperation::Update(index, message) => (index, message, false),
                 IndexOperation::Remove(index) => {
+                    let is_replaced = kept_actions.contains(&index.id);
+                    self.uncount_removed(&mut work, index, is_replaced, &mut changes.counters);
                     removed.push(index);
                     continue;
                 }
@@ -705,21 +761,19 @@ impl HistoryTables {
                     continue;
                 }
             };
-            if let Some((message, previous)) = self.update(index, message, is_stored_again, changes) {
+            if let Some(message) = self.commit_update(&mut work, index, message, is_stored_again, changes) {
                 if !is_stored_again && index != message.index && self.counts_as_unread(&message) {
                     removed.push(index);
-                    unread.added.insert(message.index);
+                    work.added.insert(message.index);
                 }
-                changes.add_operation(peer, MessageOperation::Remove(vec![previous]));
-                changes.add_operation(peer, MessageOperation::Insert(message.into()));
             }
         }
-        self.commit_added(peer, &mut unread);
-        self.commit_removed(peer, removed, &kept_actions, &mut unread, changes);
-        if let Some(states) = unread.states {
+        self.commit_added(peer, &mut work);
+        self.commit_removed(peer, removed, &kept_actions, &mut work, changes);
+        if let Some(states) = work.states {
             changes.add_operation(peer, MessageOperation::UpdateReadState(states));
         }
-        if unread.needs_validation {
+        if work.needs_validation {
             self.read_sync.set(peer, Some(ReadSync::Validate), &mut changes.read_sync);
         }
         changes.operations.entry(peer).or_default();
@@ -765,6 +819,7 @@ impl HistoryTables {
     pub fn delete(&self, ids: &[MessageId], each_media: &mut dyn FnMut(&Object), changes: &mut MessageChanges) {
         self.deleted.borrow_mut().add_messages(ids);
         for (peer, ids) in by_peer(ids.iter().copied(), |id| id.peer) {
+            self.uncount_unstored(peer, &ids, &mut changes.counters);
             let mut operations = Vec::new();
             ids.into_iter().for_each(|id| self.index.remove(id, &mut operations));
             self.removed_media(&operations, each_media);
@@ -784,6 +839,11 @@ impl HistoryTables {
             return;
         }
         self.deleted.borrow_mut().add_range(peer, namespace, range.clone());
+        if namespace == self.seed.counter_namespace {
+            for key in self.counters.keys(peer) {
+                self.counters.remove_range(&key, range, &mut changes.counters);
+            }
+        }
         let mut operations = Vec::new();
         for index in self.index.in_range(peer, namespace, range, false, 0) {
             self.index.remove(index.id, &mut operations);

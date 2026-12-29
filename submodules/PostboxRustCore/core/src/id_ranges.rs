@@ -15,6 +15,15 @@ impl IdRanges {
         self.0.range(..=high).rev().take_while(|(_, end)| **end >= low).map(|(start, end)| (*start, *end)).collect()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn intersects(&self, range: &IdRange) -> bool {
+        let last = self.0.range(..=i64::from(*range.end())).next_back();
+        !range.is_empty() && last.is_some_and(|(_, last)| *last >= i64::from(*range.start()))
+    }
+
     pub fn insert(&mut self, range: &IdRange) {
         if range.is_empty() {
             return;

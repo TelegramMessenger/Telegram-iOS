@@ -14,10 +14,9 @@ pub fn seed() -> Seed {
         text_index_namespaces: BTreeSet::from([0]),
         summary_tags: 8,
         chat_namespaces: BTreeSet::from([0]),
-        default_read_states: BTreeMap::new(),
         holes: BTreeMap::from([(3, BTreeMap::from([(0, BTreeSet::new())]))]),
-        upgraded_holes: BTreeMap::new(),
         thread_holes: Box::new(|peer, thread| if peer == 3 && thread.is_some() { vec![0] } else { Vec::new() }),
+        ..Seed::default()
     }
 }
 

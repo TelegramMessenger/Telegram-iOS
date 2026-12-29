@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod convert;
 mod counters;
 mod fixtures;
 mod global;
@@ -24,6 +25,7 @@ use std::io::{self, BufRead, Write};
 use std::rc::Rc;
 
 use postbox_core::host::{AttributeInfo, CachedPeerData, Host, MediaInfo, Object, Peer, Transliteration};
+use postbox_core::ids::MessageId;
 use postbox_core::key::Key;
 use postbox_core::postbox::{Error, Postbox, Tables, ViewId};
 use postbox_core::preferences::{PreferencesSelection, PreferencesView};
@@ -77,6 +79,14 @@ impl Host for Fixtures {
         attributes.iter().filter_map(|attribute| tags::custom_tag(attribute)).collect()
     }
 
+    fn counter_kinds(&self, _: MessageId, attributes: &[Object], media: &[Object]) -> i32 {
+        convert::counter_kinds(attributes, media)
+    }
+
+    fn mark_counters_read(&self, kinds: i32, attributes: &mut Vec<Object>, _: &mut Vec<Object>) {
+        convert::mark_read(kinds, attributes);
+    }
+
     fn media(&self, media: &[u8]) -> MediaInfo {
         fixtures::media(media)
     }
@@ -122,6 +132,7 @@ pub struct Probe {
     postbox: Postbox,
     watch: Option<ViewId>,
     events: Samples,
+    own_databases: u32,
     counters: Watch,
     lists: Watch,
     ops: ops::Watches,
@@ -152,6 +163,7 @@ impl Probe {
             postbox,
             watch: None,
             events: Samples::default(),
+            own_databases: 0,
             counters: Watch::default(),
             lists: Watch::default(),
             ops: ops::Watches::default(),
@@ -274,6 +286,7 @@ impl Probe {
             "tags" => self.tags(op),
             "taglast" => self.tag_counts(op),
             "tagextra" => self.tag_pages(op),
+            "convert" => self.convert(op),
             "counters" => self.counters(op),
             "unread" => self.unread(op),
             "storage" => Ok(storage::run(&self.directory, op)),

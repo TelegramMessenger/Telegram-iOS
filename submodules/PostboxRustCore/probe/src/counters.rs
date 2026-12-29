@@ -1,3 +1,6 @@
+use std::collections::BTreeSet;
+
+use postbox_core::counters::{CounterKey, CounterStatsView};
 use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::message::{flags, StoreMessage};
 use postbox_core::postbox::{Error, Transaction};
@@ -9,8 +12,9 @@ use postbox_core::tag_summaries::TagSummaryKey;
 use postbox_core::tag_views::TagSummaryView;
 use serde_json::{json, Value};
 
+use crate::convert::{ids, ranges, stats_fields};
 use crate::unread::{fields, flag};
-use crate::{bytes, hex, int, list, text, unsupported, Probe, Watch};
+use crate::{bytes, hex, int, list, long, text, unsupported, Probe, Watch};
 
 fn snapshot(states: Option<&PeerReadStates>) -> Value {
     states.map_or(Value::Null, |states| {
@@ -84,6 +88,28 @@ fn change(tx: &mut Transaction, op: &[Value], peer: PeerId, namespace: i32) -> V
     Vec::new()
 }
 
+fn count(tx: &mut Transaction, op: &[Value], key: &CounterKey) -> Vec<Value> {
+    let counters = &tx.tables().history.counters;
+    if text(&op[1]) == "stats" {
+        let members = counters.members(key, int(&op[5]), int(&op[6]) as usize);
+        let view = CounterStatsView::new(tx.tables(), BTreeSet::from([*key]));
+        let stats = [counters.stats(key), view.stats().get(key).copied()].map(stats_fields);
+        return vec![stats[0].clone(), ranges(&counters.holes(key)), json!(members), stats[1].clone()];
+    }
+    let mark = counters.mark();
+    match text(&op[1]) {
+        "reset" => tx.reset_counter(key, int(&op[5]), (int(&op[6]), flag(&op[7])), &[]),
+        "member" => tx.set_unstored_counter_member(key, int(&op[5]), flag(&op[6])),
+        "fill" => {
+            let count = op.get(8).and_then(Value::as_i64).map(|count| count as i32);
+            tx.fill_counter_hole(key, &(int(&op[5])..=int(&op[6])), &ids(&op[7]), count);
+        }
+        "confirm" => tx.set_counter_confirmed(key, flag(&op[5])),
+        _ => tx.touch_counter(key),
+    }
+    vec![json!(mark)]
+}
+
 fn tag(tx: &mut Transaction, op: &[Value], peer: PeerId, namespace: i32) -> Vec<Value> {
     let key = TagSummaryKey { peer, namespace, tag: int(&op[4]) as u32, thread: op[5].as_i64(), custom_tag: None };
     if text(&op[1]) == "custom" {
@@ -122,6 +148,15 @@ impl Probe {
                 Ok(watch.samples.take())
             }
             "tag" | "replace" | "custom" => self.postbox.transaction(|tx| tag(tx, op, peer, int(&op[3]))),
+            name @ ("stats" | "reset" | "member" | "fill" | "confirm" | "touch") => {
+                let key = CounterKey { peer, thread: op[4].as_i64(), kind: int(&op[3]) };
+                let reads = self.postbox.transaction(|tx| count(tx, op, &key))?;
+                if name == "stats" {
+                    return Ok(reads);
+                }
+                let mark = long(&reads[0]);
+                self.postbox.read(|tables| vec![json!(tables.history.counters.is_changed_since(&key, mark))])
+            }
             _ => self.postbox.transaction(|tx| change(tx, op, peer, int(&op[3]))),
         }
     }

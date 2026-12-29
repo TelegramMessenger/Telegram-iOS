@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use crate::counters::{CounterChanges, CounterTables};
 use crate::deleted_messages::DeletedMessages;
 use crate::history_metadata::HistoryMetadata;
 use crate::holes::{HoleChanges, HoleTableIds, HoleTables};
@@ -52,6 +53,7 @@ pub struct MessageChanges {
     pub local_tags: Vec<LocalTagOperation>,
     pub summaries: TagSummaryChanges,
     pub read_sync: ReadSyncChanges,
+    pub counters: CounterChanges,
 }
 
 impl MessageChanges {
@@ -65,6 +67,7 @@ impl MessageChanges {
             && self.local_tags.is_empty()
             && self.summaries.is_empty()
             && self.read_sync.is_empty()
+            && self.counters.stats.is_empty()
     }
 
     pub fn add_operation(&mut self, peer: PeerId, operation: MessageOperation) {
@@ -96,6 +99,7 @@ pub struct HistoryTables {
     pub summaries: TagSummaryTables,
     pub read_states: ReadStateTable,
     pub read_sync: ReadSyncTable,
+    pub counters: CounterTables,
     pub text_index: TextIndex,
     pub pending_actions: PendingActionTables,
     pub(crate) deleted: RefCell<DeletedMessages>,
@@ -148,6 +152,7 @@ impl HistoryTables {
             summaries: TagSummaryTables::new(store(), 44, 47),
             read_states: ReadStateTable::new(store(), 14, seed.clone()),
             read_sync: ReadSyncTable::new(store(), 15),
+            counters: CounterTables::new(store(), 86, 87, 88),
             text_index: TextIndex::new(store(), 41),
             pending_actions: PendingActionTables::new(store(), 45, 46),
             deleted: RefCell::default(),

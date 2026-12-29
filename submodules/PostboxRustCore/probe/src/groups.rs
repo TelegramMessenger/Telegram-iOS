@@ -30,7 +30,7 @@ fn index_fields(index: MessageIndex) -> Value {
 
 pub fn attribute(object: &[u8]) -> AttributeInfo {
     let fields = value(object);
-    if fields.is_string() {
+    if !fields.is_array() {
         return AttributeInfo::default();
     }
     let target = id(&fields);
