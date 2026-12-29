@@ -5,6 +5,7 @@ use crate::entry_table::{ChatStateView, NoticeView};
 use crate::ids::PeerId;
 use crate::item_cache::{CacheEntryId, CachedItemView};
 use crate::key::Key;
+use crate::message_ids::{FailedView, UnsentView};
 use crate::operation_log::MergedLogView;
 use crate::ordered_list::OrderedListView;
 use crate::peer_views::{
@@ -20,6 +21,10 @@ use crate::stories::{
 
 pub trait View: 'static {
     fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool;
+
+    fn refresh(&mut self, _tables: &Tables) -> bool {
+        false
+    }
 }
 
 pub(crate) fn assign<T: PartialEq>(slot: &mut T, value: T) -> bool {
@@ -53,8 +58,19 @@ views! {
     StoryView: |tables, changes| (&tables.stories, &changes.stories);
     StoryStatsView: |tables, changes| (&tables.stories, &changes.stories);
     StoryExpirationView: |tables, changes| (&tables.stories, &changes.stories);
+    FailedView: |tables, _changes| (&tables.history.failed);
     ChatStateView: |tables, changes| (tables, changes);
     NoticeView: |tables, changes| (tables, changes);
+}
+
+impl View for UnsentView {
+    fn replay(&mut self, _tables: &Tables, changes: &Changes) -> bool {
+        self.replay(&changes.messages.unsent)
+    }
+
+    fn refresh(&mut self, tables: &Tables) -> bool {
+        self.refresh(&tables.history.unsent)
+    }
 }
 
 macro_rules! combined_views {

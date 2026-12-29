@@ -3,10 +3,12 @@
 mod fixtures;
 mod keys;
 mod lists;
+mod messages;
 mod ops;
 mod peer_checks;
 mod peers;
 mod queries;
+mod references;
 mod states;
 mod storage;
 mod stories;
@@ -15,7 +17,7 @@ use std::cell::RefCell;
 use std::io::{self, BufRead, Write};
 use std::rc::Rc;
 
-use postbox_core::host::{CachedPeerData, Host, Peer, Transliteration};
+use postbox_core::host::{CachedPeerData, Host, MediaInfo, Peer, Transliteration};
 use postbox_core::key::Key;
 use postbox_core::postbox::{Error, Postbox, Tables, ViewId};
 use postbox_core::preferences::{PreferencesSelection, PreferencesView};
@@ -58,6 +60,10 @@ impl Host for Fixtures {
 
     fn notification_reset_timestamp(&self, settings: &[u8]) -> Option<i32> {
         fixtures::reset_timestamp(settings)
+    }
+
+    fn media(&self, media: &[u8]) -> MediaInfo {
+        fixtures::media(media)
     }
 }
 
@@ -123,7 +129,8 @@ fn main_options(create: bool) -> Options {
 
 impl Probe {
     fn open(directory: &str, create: bool) -> Self {
-        let postbox = Postbox::open(directory, main_options(create), Rc::new(Fixtures)).expect("open failed");
+        let postbox =
+            Postbox::open(directory, main_options(create), Rc::new(Fixtures), fixtures::seed()).expect("open failed");
         Self {
             directory: directory.to_owned(),
             postbox,
@@ -226,10 +233,12 @@ impl Probe {
             "interrupt" => self.interrupt(op),
             "callbacks" => self.callbacks(),
             "lists" => self.lists(op),
+            "messages" => self.messages(op),
             "ops" => self.ops(op),
             "peers" => self.peers(op),
             "peeraudit" => self.peer_audit(op),
             "peergaps" => self.peer_gaps(op),
+            "references" => self.references(op),
             "states" => self.states(op),
             "stories" => self.stories(op),
             "storage" => Ok(storage::run(&self.directory, op)),

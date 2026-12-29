@@ -1,5 +1,5 @@
 [workspace]
-members = ["sqlite", "core", "probe"]
+members = ["sqlite", "codec", "core", "probe"]
 resolver = "2"
 
 [workspace.package]

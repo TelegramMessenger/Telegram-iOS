@@ -98,10 +98,10 @@ fn shared_fields(peers: &BTreeSet<PeerId>, view: &CombinedView) -> Value {
 
 fn shared(directory: &str, op: &[Value]) -> Result<Vec<Value>, Error> {
     let path = format!("{directory}/peer-gap-shared");
-    let mut writer = Postbox::open(&path, main_options(true), Rc::new(Fixtures))?;
+    let mut writer = Postbox::open(&path, main_options(true), Rc::new(Fixtures), crate::fixtures::seed())?;
     change(&mut writer, &op[0])?;
     let options = Options { is_temporary: true, ..main_options(false) };
-    let mut reader = Postbox::open(&path, options, Rc::new(Fixtures))?;
+    let mut reader = Postbox::open(&path, options, Rc::new(Fixtures), crate::fixtures::seed())?;
     let peers: BTreeSet<_> = list(&op[1]).iter().map(peer).collect();
     let samples = Samples::default();
     let (taken, shown) = (samples.clone(), peers.clone());

@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use crate::collections::{CollectionChanges, CollectionId, CollectionTables, Item};
 use crate::entry_table::EntryTable;
+use crate::history::{HistoryTables, MessageChanges};
 use crate::host::{Host, Object};
 use crate::ids::PeerId;
 use crate::item_cache::{CacheEntryId, ItemCacheTable};
@@ -13,6 +14,7 @@ use crate::operation_log::{LogEntry, LogEntryUpdate, LogOperation, OperationLogT
 use crate::ordered_list::{OrderedEntry, OrderedListTable, OrderedOperations};
 use crate::peers::{PeerChanges, PeerTableIds, PeerTables};
 use crate::preferences::{PreferencesOperation, PreferencesTable};
+use crate::seed::Seed;
 use crate::stories::{
     PeerStoryState, StoryChanges, StoryGroup, StoryId, StoryItem, StoryStateKey, StoryTableIds, StoryTables,
 };
@@ -49,10 +51,11 @@ pub struct Tables {
     pub chat_states: EntryTable,
     pub notices: PreferencesTable,
     pub keychain: EntryTable,
+    pub history: HistoryTables,
 }
 
 impl Tables {
-    fn new(value_box: &Rc<ValueBox>, host: Rc<dyn Host>) -> Self {
+    fn new(value_box: &Rc<ValueBox>, host: Rc<dyn Host>, seed: Seed) -> Self {
         let store = || value_box.clone();
         Self {
             metadata: MetadataTable::new(store(), 0),
@@ -68,7 +71,7 @@ impl Tables {
             ),
             peers: PeerTables::new(
                 value_box,
-                host,
+                host.clone(),
                 PeerTableIds {
                     peers: 2,
                     contacts: 16,
@@ -83,6 +86,7 @@ impl Tables {
             chat_states: EntryTable::new(store(), TableSpec::int64(13)),
             notices: PreferencesTable::new(store(), TableSpec::compact(43)),
             keychain: EntryTable::new(store(), TableSpec::binary(1)),
+            history: HistoryTables::new(value_box, host, Rc::new(seed)),
         }
     }
 
@@ -91,6 +95,7 @@ impl Tables {
         self.preferences.clear_memory_cache();
         self.notices.clear_memory_cache();
         self.peers.clear_memory_cache();
+        self.history.clear_memory_cache();
     }
 
     fn before_commit(&self) {
@@ -98,6 +103,7 @@ impl Tables {
         self.preferences.before_commit();
         self.notices.before_commit();
         self.peers.before_commit();
+        self.history.before_commit();
     }
 }
 
@@ -112,6 +118,7 @@ pub struct Changes {
     pub peers: PeerChanges,
     pub chat_states: BTreeSet<PeerId>,
     pub notices: Vec<PreferencesOperation>,
+    pub messages: MessageChanges,
 }
 
 impl Changes {
@@ -126,6 +133,7 @@ impl Changes {
             && self.peers.is_empty()
             && self.chat_states.is_empty()
             && self.notices.is_empty()
+            && self.messages.is_empty()
     }
 }
 
@@ -134,6 +142,7 @@ pub struct ViewId(u64);
 
 trait Observed {
     fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool;
+    fn refresh(&mut self, tables: &Tables) -> bool;
     fn notify(&mut self);
 }
 
@@ -145,6 +154,10 @@ struct Observer<V, F> {
 impl<V: View, F: FnMut(&V)> Observed for Observer<V, F> {
     fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
         self.view.replay(tables, changes)
+    }
+
+    fn refresh(&mut self, tables: &Tables) -> bool {
+        self.view.refresh(tables)
     }
 
     fn notify(&mut self) {
@@ -171,10 +184,10 @@ pub struct Transaction<'a> {
 }
 
 impl Postbox {
-    pub fn open(base_path: &str, options: Options, host: Rc<dyn Host>) -> Result<Self, Error> {
+    pub fn open(base_path: &str, options: Options, host: Rc<dyn Host>, seed: Seed) -> Result<Self, Error> {
         let is_temporary = options.is_temporary;
         let value_box = Rc::new(ValueBox::open(&format!("{base_path}/db"), options)?);
-        let tables = Tables::new(&value_box, host);
+        let tables = Tables::new(&value_box, host, seed);
         match tables.metadata.user_version() {
             Some(SCHEMA_VERSION) => {}
             None => tables.metadata.set_user_version(SCHEMA_VERSION),
@@ -225,6 +238,11 @@ impl Postbox {
             self.tables.clear_memory_caches();
             self.transaction_state_version = version;
             self.external_commits += 1;
+            for (_, view) in &mut self.views {
+                if view.refresh(&self.tables) {
+                    view.notify();
+                }
+            }
         }
     }
 

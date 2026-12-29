@@ -1,9 +1,16 @@
-use postbox_core::host::{CachedPeerData, Object, Peer, PeerName, Transliteration};
-use postbox_core::ids::PeerId;
+use std::collections::BTreeSet;
+
+use postbox_core::host::{CachedPeerData, MediaInfo, Object, Peer, PeerName, Transliteration};
+use postbox_core::ids::{MediaId, PeerId};
 use postbox_core::key::Key;
+use postbox_core::seed::Seed;
 use serde_json::Value;
 
 use crate::{list, long, text};
+
+pub fn seed() -> Seed {
+    Seed { global_id_namespaces: BTreeSet::from([(1, 0)]), text_index_namespaces: BTreeSet::from([0]) }
+}
 
 pub fn object(value: &Value) -> Object {
     value.to_string().into_bytes()
@@ -31,6 +38,14 @@ pub fn peer(object: &[u8]) -> Peer {
 
 pub fn cached_peer_data(object: &[u8]) -> CachedPeerData {
     CachedPeerData { peers: list(&value(object)[0]).iter().filter_map(peer_id).collect() }
+}
+
+pub fn media_id(id: i64) -> MediaId {
+    MediaId { namespace: 22, id }
+}
+
+pub fn media(object: &[u8]) -> MediaInfo {
+    MediaInfo { id: value(object)[0].as_i64().map(media_id), ..MediaInfo::default() }
 }
 
 pub fn reset_timestamp(settings: &[u8]) -> Option<i32> {

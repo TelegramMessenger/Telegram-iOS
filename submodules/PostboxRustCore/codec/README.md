@@ -13,8 +13,6 @@ The bytes that Postbox keeps in its tables. Nothing in the app uses this crate y
 
 There are no outside crates and no `unsafe`.
 
-The crate is a workspace of its own, so it builds with or without the other crates of this folder. To join their workspace, add `"codec"` to `members` there and remove `[workspace]` here.
-
 ## Checking
 
 ```sh
@@ -22,7 +20,7 @@ cd submodules/PostboxRustCore/codec
 cargo test
 cargo build --release --example candidate
 cd ../../PostboxRust
-POSTBOX_BACKEND=candidate POSTBOX_CANDIDATE="$PWD/../PostboxRustCore/codec/target/release/examples/candidate" \
+POSTBOX_BACKEND=candidate POSTBOX_CANDIDATE="$PWD/../PostboxRustCore/target/release/examples/candidate" \
     cargo test --locked --test conformance -- coding:: coding_matrix:: coding_boundaries:: codec:: codegaps:: \
     adapted:: values:: single_checks:: exact_coding_bytes phase3_storage_format:: portable_errors::raw_object \
     codeaudit::old_history --skip api_values::

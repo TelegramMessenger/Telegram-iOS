@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::ids::PeerId;
+use crate::ids::{MediaId, PeerId};
 use crate::key::Key;
 
 pub type Object = Vec<u8>;
@@ -87,10 +87,30 @@ pub struct CachedPeerData {
     pub peers: BTreeSet<PeerId>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MediaInfo {
+    pub id: Option<MediaId>,
+    pub indexable_text: Option<String>,
+    pub is_likely_to_be_updated: bool,
+}
+
+pub struct AttributeMerge<'a> {
+    pub previous_attributes: &'a [Object],
+    pub previous_text: &'a str,
+    pub text: &'a str,
+}
+
 pub trait Host {
     fn collection_item_index_keys(&self, item: &[u8]) -> Vec<Vec<u8>>;
     fn tokens(&self, text: &str, transliteration: Transliteration) -> Vec<Key>;
     fn peer(&self, peer: &[u8]) -> Peer;
     fn cached_peer_data(&self, data: &[u8]) -> CachedPeerData;
     fn notification_reset_timestamp(&self, settings: &[u8]) -> Option<i32>;
+    fn media(&self, media: &[u8]) -> MediaInfo;
+
+    fn is_same_media(&self, first: &[u8], second: &[u8]) -> bool {
+        first == second
+    }
+
+    fn merge_attributes(&self, _attributes: &mut Vec<Object>, _merge: &AttributeMerge) {}
 }

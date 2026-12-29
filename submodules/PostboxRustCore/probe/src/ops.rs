@@ -1,16 +1,40 @@
 use std::collections::BTreeMap;
 
-use postbox_core::ids::PeerId;
+use postbox_core::ids::{MessageId, PeerId};
+use postbox_core::message::{flags, StoreMessage};
+use postbox_core::message_ids::{FailedView, UnsentView};
 use postbox_core::operation_log::{LogEntry, LogEntryUpdate, MergedIndexUpdate, MergedLogView};
 use postbox_core::postbox::{Error, Transaction, ViewId};
 use serde_json::{json, Value};
 
-use crate::{int, long, text, Probe, Samples};
+use crate::{int, list, long, text, Probe, Samples};
 
 pub type Watches = BTreeMap<String, (ViewId, Samples)>;
 
 fn peer(value: &Value) -> PeerId {
     PeerId::from_i64(text(value).parse().expect("peer id"))
+}
+
+fn message_id(value: &Value) -> MessageId {
+    MessageId { peer: peer(&value[0]), namespace: int(&value[1]), id: int(&value[2]) }
+}
+
+fn id_fields<'a>(ids: impl IntoIterator<Item = &'a MessageId>) -> Value {
+    ids.into_iter().map(|id| json!([id.peer.to_i64().to_string(), id.namespace, id.id])).collect()
+}
+
+fn message(id: MessageId, state: &str) -> StoreMessage {
+    let mut message = StoreMessage::new(id, 1000 + id.id);
+    message.data.text = "queue fixture".to_owned();
+    message.data.flags = match state {
+        "sent" => 0,
+        "unsent" => flags::UNSENT,
+        "sending" => flags::UNSENT | flags::SENDING,
+        "failed" => flags::FAILED,
+        "failed-unsent" => flags::FAILED | flags::UNSENT,
+        _ => panic!("unknown message state {state}"),
+    };
+    message
 }
 
 fn payload(value: &Value) -> Vec<u8> {
@@ -53,17 +77,27 @@ impl Probe {
     fn watch_ops(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
         let name = text(&op[3]);
         self.stop_ops(name);
-        if text(&op[2]) != "merged" {
-            crate::unsupported(&format!("ops watch {}", text(&op[2])));
-        }
         let samples = Samples::default();
         let record = samples.clone();
-        let filter = (!op[5].is_null()).then(|| peer(&op[5]));
-        let (tag, limit) = (long(&op[4]) as u8, long(&op[6]) as usize);
-        let id = self.postbox.watch(
-            |tables| MergedLogView::new(&tables.operation_log, tag, filter, limit),
-            move |view| record.push(view.entries().iter().map(log_fields).collect()),
-        )?;
+        let id = match text(&op[2]) {
+            "merged" => {
+                let filter = (!op[5].is_null()).then(|| peer(&op[5]));
+                let (tag, limit) = (long(&op[4]) as u8, long(&op[6]) as usize);
+                self.postbox.watch(
+                    |tables| MergedLogView::new(&tables.operation_log, tag, filter, limit),
+                    move |view| record.push(view.entries().iter().map(log_fields).collect()),
+                )?
+            }
+            "unsent" => self.postbox.watch(
+                |tables| UnsentView::new(&tables.history.unsent),
+                move |view| record.push(id_fields(view.ids())),
+            )?,
+            "failed" => self.postbox.watch(
+                |tables| FailedView::new(&tables.history.failed, peer(&op[4])),
+                move |view| record.push(id_fields(view.ids())),
+            )?,
+            name => crate::unsupported(&format!("ops watch {name}")),
+        };
         self.ops.insert(name.to_owned(), (id, samples.clone()));
         Ok(samples.take())
     }
@@ -122,6 +156,19 @@ fn perform(a: &Value, tx: &mut Transaction, reads: &mut Vec<Value>) {
             let (peer, tag) = log();
             tx.remove_log_entries_up_to(peer, tag, i32::MAX);
         }
+        "add" => {
+            tx.add_messages(vec![message(message_id(&a[1]), text(&a[2]))]);
+        }
+        "update" => {
+            let id = message_id(&a[1]);
+            tx.update_message(id, |_| Some(message(id, text(&a[2]))));
+        }
+        "delete" => {
+            let ids: Vec<_> = list(a)[1..].iter().map(message_id).collect();
+            tx.delete_messages(&ids, |_| {});
+        }
+        "failed-list" => reads.push(id_fields(&tx.tables().history.failed.first(peer(&a[1])))),
+        "outbox" => reads.push(id_fields(&tx.unsent_and_failed_messages())),
         name => crate::unsupported(&format!("ops {name}")),
     }
 }

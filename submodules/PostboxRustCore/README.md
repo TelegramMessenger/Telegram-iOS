@@ -5,10 +5,11 @@ Postbox in Rust, moved part by part. Nothing in the app uses it yet. It is check
 | Crate | Contents |
 |---|---|
 | `sqlite` | Bindings to the SQLCipher in `submodules/sqlcipher`. The only crate with `unsafe` |
-| `core` | `value_box`: tables, ranges, full text search, transactions, opening with a key. `reencryption`: changing the key of a file, the owner's lock. `key_probe`: which key opens a file, without changing it. `postbox`: transactions and watches. `preferences`, `ordered_list`, `unordered_list`, `item_cache`, `collections`, `stories` and `operation_log`: the tables with these names and their views. `peers`, `peer_names` and `notification_settings`: peers, cached data, presences, contacts, their search and settings. `peer_views`: the views on them. `entry_table`: chat states, notices and the keychain |
+| `codec` | How values, table keys and stored messages become bytes. It has its own [README](codec/README.md) |
+| `core` | `value_box`: tables, ranges, full text search, transactions, opening with a key. `reencryption`: changing the key of a file, the owner's lock. `key_probe`: which key opens a file, without changing it. `postbox`: transactions and watches. `preferences`, `ordered_list`, `unordered_list`, `item_cache`, `collections`, `stories` and `operation_log`: the tables with these names and their views. `peers`, `peer_names` and `notification_settings`: peers, cached data, presences, contacts, their search and settings. `peer_views`: the views on them. `entry_table`: chat states, notices and the keychain. `history`: messages, with `message_index`, `message_ids`, `message_lists`, `media`, `text_index` and `deleted_messages` under it |
 | `probe` | The program that the suite runs |
 
-There are no outside crates in `sqlite` and `core`. `probe` uses `serde_json`, as the suite does.
+There are no outside crates in `sqlite`, `codec` and `core`. `probe` uses `serde_json`, as the suite does.
 
 ## Checking
 
@@ -21,13 +22,15 @@ POSTBOX_BACKEND=candidate POSTBOX_CANDIDATE="$PWD/../PostboxRustCore/target/debu
     cargo test --locked --test conformance
 ```
 
-2,727 tests of the suite pass on Linux. A full run takes about five minutes, because two tests wait for a lock that long. For an operation it doesn't have the probe stops with "unsupported operation", and the test fails. In the parts that are done:
+3,340 tests of the suite pass on Linux. A full run takes about five minutes, because two tests wait for a lock that long. For an operation it doesn't have the probe stops with "unsupported operation", and the test fails. In the parts that are done:
 
-- all of `storage_matrix`, `list_matrix`, `preference_matrix`, `story_matrix`, `list_boundaries`, `lists`, `story_boundaries`, `stories`, `peer_matrix`, `peers`, `storage_review`, `queries`, `sqlnext`, `walnext`, `snapshotnext`, `durability`, `recovery`, `storegaps`, `storeaudit`, `database_checks`, `portable_wal` and the preference tests in `conformance.rs` pass;
-- in `ops` and `queue_boundaries` the tests of the operation log pass; the others are about messages;
+- all of `storage_matrix`, `list_matrix`, `preference_matrix`, `story_matrix`, `list_boundaries`, `lists`, `story_boundaries`, `stories`, `peer_matrix`, `peers`, `message_matrix`, `message_boundaries`, `messages`, `storage_review`, `queries`, `sqlnext`, `walnext`, `snapshotnext`, `durability`, `recovery`, `storegaps`, `storeaudit`, `database_checks`, `portable_wal` and the preference tests in `conformance.rs` pass;
+- in `ops`, `queue_matrix` and `queue_boundaries` the tests that need no pending actions pass;
 - in `peer_boundaries`, `peeraudit`, `peergaps` and `states` the tests that need no messages, chat list, drafts or imported contacts pass;
 - 11 in `phase1_storage` look at the text of Swift's log and at functions that only its adapter calls;
 - `storage::value_box_key_comparison_and_binary_operations` is about `ValueBoxKey`.
+
+The 555 tests of `codec` need its own program, see its README.
 
 ## Differences from Swift
 
@@ -38,3 +41,4 @@ POSTBOX_BACKEND=candidate POSTBOX_CANDIDATE="$PWD/../PostboxRustCore/target/debu
 - A failed `BEGIN` or `COMMIT` and a schema version that isn't supported yet come back as an `Error` from `transaction` and `open`. Swift stops the process.
 - Encoded values are plain bytes. The app supplies what depends on their type through `Host`.
 - Databases of older schema versions aren't upgraded yet: `open` returns `UnsupportedSchema`.
+- Messages don't change read states, counters, holes, summaries, topics or the chat list yet, and their global, local and custom tags and time attributes aren't indexed.

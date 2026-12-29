@@ -6,4 +6,5 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+postbox-codec = { path = "../codec" }
 postbox-sqlite = { path = "../sqlite" }
