@@ -19,12 +19,14 @@ cd submodules/PostboxRustCore && cargo build
 cd ../PostboxRust
 POSTBOX_BACKEND=candidate POSTBOX_CANDIDATE="$PWD/../PostboxRustCore/target/debug/postbox-probe" \
     cargo test --locked --test conformance -- storage_matrix:: storage:: storage_review:: queries:: \
-    sqlnext:: walnext:: snapshotnext:: durability:: recovery:: storegaps:: storeaudit:: database_checks:: portable_wal::
+    sqlnext:: walnext:: snapshotnext:: durability:: recovery:: storegaps:: storeaudit:: database_checks:: portable_wal:: \
+    phase2_media_storage_b::rotation_ phase2_media_storage_b::recovery_ phase2_media_storage_b::sqlite_
 ```
 
-This runs 620 tests in about five minutes, because two of them wait for a lock that long; 607 pass on Linux. For an operation it doesn't have the probe stops with "unsupported operation". That fails the other 13:
+This runs 647 tests in about five minutes, because two of them wait for a lock that long; 633 pass on Linux. For an operation it doesn't have the probe stops with "unsupported operation". That fails the other 14:
 
 - 11 in `phase1_storage`, which look at the text of Swift's log and at functions that only its adapter calls;
+- `phase2_media_storage_b::rotation_owner_open_file_replaced_under_handle`, which reads Swift's log too;
 - `storage::value_box_key_comparison_and_binary_operations`, which is about `ValueBoxKey`;
 - `storage_review::interrupted_preference_insertion_stays_absent_from_fresh_observer`, which needs the table of preferences.
 

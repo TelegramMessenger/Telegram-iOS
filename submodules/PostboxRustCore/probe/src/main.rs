@@ -2,6 +2,7 @@
 
 mod keys;
 mod queries;
+mod rotation;
 mod storage;
 
 use std::io::{self, BufRead, Write};
@@ -45,6 +46,7 @@ fn run(directory: &str, op: &[Value]) -> Result<Vec<Value>, Error> {
     Ok(match text(&op[0]) {
         "restart" => Vec::new(),
         "storage" => storage::run(directory, op),
+        "p2mediab" => rotation::run(directory, text(&op[1])),
         "queries" => queries::run(directory, op),
         "sqlnext" => queries::statements(op),
         "durability" => keys::durability(directory, op),

@@ -18,17 +18,17 @@ use serde_json::{json, Value};
 use crate::{bytes, hex, int, list, long, text};
 
 const ROWS: TableSpec = TableSpec::binary(1000);
-const NUMBERED_ROWS: TableSpec = TableSpec::int64(1000);
+pub const NUMBERED_ROWS: TableSpec = TableSpec::int64(1000);
 const COMPACT_ROWS: TableSpec = TableSpec::compact(1000);
-const TEXTS: i32 = 2000;
+pub const TEXTS: i32 = 2000;
 const PROBE_KEY: CipherKey = CipherKey { key: [1; 32], salt: [2; 16] };
 
 type StepHook<'a> = Box<dyn FnMut(Step) -> bool + 'a>;
 
 #[derive(Default)]
-struct Recorder<'a> {
+pub struct Recorder<'a> {
     progress: Vec<Value>,
-    steps: Vec<Value>,
+    pub steps: Vec<Value>,
     stop: Option<String>,
     space: Option<u64>,
     on_step: Option<StepHook<'a>>,
@@ -57,20 +57,20 @@ impl OpenObserver for Recorder<'_> {
 }
 
 impl<'a> Recorder<'a> {
-    fn new(stop: &Value, space: &Value) -> Self {
+    pub fn new(stop: &Value, space: &Value) -> Self {
         Self { stop: stop.as_str().map(str::to_owned), space: space.as_u64(), ..Self::default() }
     }
 
-    fn hooked(hook: impl FnMut(Step) -> bool + 'a) -> Self {
+    pub fn hooked(hook: impl FnMut(Step) -> bool + 'a) -> Self {
         Self { on_step: Some(Box::new(hook)), ..Self::default() }
     }
 }
 
-fn cipher(seed: u8) -> CipherKey {
+pub fn cipher(seed: u8) -> CipherKey {
     CipherKey { key: [seed; 32], salt: [seed.wrapping_add(1); 16] }
 }
 
-fn encryption(current: u8, previous: Option<u8>) -> Encryption {
+pub fn encryption(current: u8, previous: Option<u8>) -> Encryption {
     Encryption { force_if_not_set: true, current: cipher(current), previous: previous.map(cipher) }
 }
 
@@ -96,14 +96,14 @@ fn state_name(state: KeyState) -> &'static str {
     }
 }
 
-fn state(state: KeyState) -> Value {
+pub fn state(state: KeyState) -> Value {
     match state {
         KeyState::Unavailable(code) => json!(["unavailable", code]),
         state => json!([state_name(state)]),
     }
 }
 
-fn migration(result: Migration, describe: impl Fn(KeyState) -> Value) -> Value {
+pub fn migration(result: Migration, describe: impl Fn(KeyState) -> Value) -> Value {
     match result {
         Migration::Missing => json!(["missing"]),
         Migration::AlreadyCurrent => json!(["alreadyCurrent"]),
@@ -122,7 +122,7 @@ fn brief_migration(path: &str, encryption: &Encryption, observer: &mut dyn OpenO
     }
 }
 
-fn open(
+pub fn open(
     path: &str,
     mode: &str,
     encryption: Option<Encryption>,
@@ -139,7 +139,7 @@ fn open(
     ValueBox::open_observed(path, options, observer)
 }
 
-fn owner(path: &str, encryption: Option<Encryption>) -> ValueBox {
+pub fn owner(path: &str, encryption: Option<Encryption>) -> ValueBox {
     open(path, "owner", encryption, &mut ()).expect("the owner opens")
 }
 
@@ -363,7 +363,7 @@ fn recovery_action(action: &[Value], path: &str) -> Value {
             let snapshot = format!("{path}-{}", text(&action[2]));
             let parameters = required(&action[1]);
             let before = probe_key(&snapshot, &parameters).state;
-            let records = rotation_rows(&owner(&snapshot, Some(parameters.clone())), long(&action[3]));
+            let records = rotation_rows(&owner(&snapshot, Some(parameters.clone())), 1, long(&action[3]));
             let after = probe_key(&snapshot, &parameters).state;
             json!([state(before), records, state(after), exists(&export_directory(&format!("{snapshot}/db_sqlite")))])
         }
@@ -381,9 +381,9 @@ fn recovery_open(action: &[Value], path: &str) -> Value {
     json!([true, recorder.progress, recorder.steps, rows(&store)])
 }
 
-fn rotation_rows(store: &ValueBox, count: i64) -> Value {
+pub fn rotation_rows(store: &ValueBox, first: i64, count: i64) -> Value {
     let value = |number: i64| store.get(NUMBERED_ROWS, &number.to_be_bytes()).map(|value| hex(&value));
-    let values: Vec<_> = (1..=count).map(value).collect();
+    let values: Vec<_> = (first..first + count).map(value).collect();
     let mut matches = Vec::new();
     store.text_match(TEXTS, Some("c"), "rotation", None, |_, item| {
         matches.push(json!(item));
@@ -392,7 +392,7 @@ fn rotation_rows(store: &ValueBox, count: i64) -> Value {
     json!([values, matches])
 }
 
-fn copy_directory(from: &str, to: &str) {
+pub fn copy_directory(from: &str, to: &str) {
     fs::create_dir_all(to).expect("directory");
     for entry in fs::read_dir(from).expect("directory") {
         let entry = entry.expect("entry");
@@ -428,7 +428,7 @@ fn rotation_snapshots(action: &[Value], path: &str) -> Value {
         true
     });
     let migrated = open(path, "owner", parameters(&action[2]), &mut recorder).expect("the owner opens");
-    json!([wal_size, recorder.steps, rotation_rows(&migrated, values.len() as i64)])
+    json!([wal_size, recorder.steps, rotation_rows(&migrated, 1, values.len() as i64)])
 }
 
 fn gap_parameters(value: &Value) -> Option<Encryption> {
