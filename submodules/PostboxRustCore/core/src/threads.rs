@@ -10,7 +10,7 @@ use crate::holes::{HolePlace, ALL_IDS};
 use crate::host::Host;
 use crate::ids::{MessageId, MessageIndex, PeerId};
 use crate::key::{Key, KeyBytes};
-use crate::message_lists::{MessageLists, Start};
+use crate::message_lists::MessageLists;
 use crate::peers::peer_key;
 use crate::postbox::Transaction;
 use crate::seed::Seed;
@@ -342,8 +342,10 @@ impl Transaction<'_> {
         let history = &self.tables.history;
         let list = history.lists.thread(place.peer, place.namespace, place.thread.unwrap_or(0));
         let hole = history.holes.latest(place);
-        let mut newest = list.earlier(Start::EDGE, None, 0).into_iter().map(|index| index.id.id);
-        let above = newest.find(|id| hole.as_ref().is_none_or(|hole| id > hole.end()));
-        above.map_or_else(|| hole.map_or(*ALL_IDS.start(), |hole| *hole.start()), |id| id + 1)
+        let above = hole.as_ref().map_or(i32::MIN, |hole| hole.end().saturating_add(1))..=i32::MAX;
+        match list.in_id_range(&above, None, None, true, 1).first() {
+            Some(newest) => newest.id.id + 1,
+            None => hole.map_or(*ALL_IDS.start(), |hole| *hole.start()),
+        }
     }
 }
