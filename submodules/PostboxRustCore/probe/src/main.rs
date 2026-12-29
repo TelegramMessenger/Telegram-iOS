@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod counters;
 mod fixtures;
 mod global;
 mod groups;
@@ -16,6 +17,7 @@ mod states;
 mod storage;
 mod stories;
 mod tags;
+mod unread;
 
 use std::cell::RefCell;
 use std::io::{self, BufRead, Write};
@@ -120,6 +122,7 @@ pub struct Probe {
     postbox: Postbox,
     watch: Option<ViewId>,
     events: Samples,
+    counters: Watch,
     lists: Watch,
     ops: ops::Watches,
     peers: Watch,
@@ -149,6 +152,7 @@ impl Probe {
             postbox,
             watch: None,
             events: Samples::default(),
+            counters: Watch::default(),
             lists: Watch::default(),
             ops: ops::Watches::default(),
             peers: Watch::default(),
@@ -270,6 +274,8 @@ impl Probe {
             "tags" => self.tags(op),
             "taglast" => self.tag_counts(op),
             "tagextra" => self.tag_pages(op),
+            "counters" => self.counters(op),
+            "unread" => self.unread(op),
             "storage" => Ok(storage::run(&self.directory, op)),
             "durability" => Ok(keys::durability(&self.directory, op)),
             "recovery" => Ok(keys::recovery(&self.directory, op)),

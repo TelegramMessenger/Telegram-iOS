@@ -7,6 +7,7 @@ use crate::ids::{IdRange, MediaId, MessageId, MessageIndex, PeerId};
 use crate::message::{single_tags, StoreMessage, StoredMessage};
 use crate::message_tags::{GlobalTagEntry, GlobalTagOperation};
 use crate::postbox::Transaction;
+use crate::read_states::{PeerReadStates, ReadSync};
 use crate::tag_summaries::{InvalidatedSummary, TagSummary, TagSummaryKey};
 
 impl Transaction<'_> {
@@ -223,5 +224,38 @@ impl Transaction<'_> {
 
     pub fn index_custom_tag(&mut self, peer: PeerId, thread: Option<i64>, tag: &[u8]) {
         self.tables.history.index_custom_tag(peer, thread, tag, &mut self.changes.messages.summaries);
+    }
+
+    pub fn reset_read_states(&mut self, states: &BTreeMap<PeerId, PeerReadStates>) {
+        self.tables.history.reset_read_states(states, &mut self.changes.messages);
+    }
+
+    pub fn read_incoming(&mut self, id: MessageId) {
+        self.tables.history.read_incoming(id, &mut self.changes.messages);
+    }
+
+    pub fn read_outgoing(&mut self, id: MessageId) {
+        self.tables.history.read_outgoing(id, &mut self.changes.messages);
+    }
+
+    pub fn read_outgoing_index(&mut self, index: MessageIndex) -> Vec<MessageId> {
+        self.tables.history.read_outgoing_index(index, &mut self.changes.messages)
+    }
+
+    pub fn read_interactively(&mut self, index: MessageIndex) -> Vec<MessageId> {
+        self.tables.history.read_interactively(index, &mut self.changes.messages)
+    }
+
+    pub fn mark_unread(&mut self, peer: PeerId, namespace: i32, is_marked_unread: bool, is_interactive: bool) {
+        let changes = &mut self.changes.messages;
+        self.tables.history.mark_unread(peer, namespace, is_marked_unread, is_interactive, changes);
+    }
+
+    pub fn read_sync(&self, peer: PeerId) -> Option<ReadSync> {
+        self.tables.history.read_sync.get(peer, &self.tables.history.read_states)
+    }
+
+    pub fn set_read_sync(&mut self, peer: PeerId, sync: Option<ReadSync>) {
+        self.tables.history.read_sync.set(peer, sync, &mut self.changes.messages.read_sync);
     }
 }

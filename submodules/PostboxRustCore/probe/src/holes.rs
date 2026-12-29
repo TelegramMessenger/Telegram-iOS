@@ -2,6 +2,7 @@ use postbox_core::holes::{HolePlace, HoleSpace};
 use postbox_core::ids::{IdRange, MessageId, PeerId};
 use postbox_core::message::{flags, StoreMessage};
 use postbox_core::postbox::{Error, Transaction};
+use postbox_core::read_states::{ReadPosition, ReadState};
 use serde_json::{json, Value};
 
 use crate::{bytes, int, list, long, text, Probe};
@@ -72,6 +73,12 @@ fn perform(a: &Value, tx: &mut Transaction, reads: &mut Vec<Value>) {
                 tx.add_messages(messages);
             }
         }
+        "readState" => {
+            let position = ReadPosition::Ids { incoming: int(&a[3]), outgoing: int(&a[3]), known: int(&a[4]) };
+            let state = ReadState { position, count: int(&a[5]), is_marked_unread: false };
+            tx.reset_read_states(&[(peer, [(int(&a[2]), state)].into())].into());
+        }
+        "applyRead" => tx.read_incoming(id(int(&a[3]))),
         name => crate::unsupported(&format!("holes {name}")),
     }
 }

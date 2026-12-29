@@ -17,6 +17,7 @@ use crate::peer_views::{
 use crate::pending_actions::{PendingActionsSummaryView, PendingActionsView, SummaryKey};
 use crate::postbox::{Changes, Tables};
 use crate::preferences::PreferencesView;
+use crate::read_states::{ReadSyncView, UnreadStateView};
 use crate::stories::{
     StoryExpirationView, StoryGroup, StoryGroupView, StoryId, StoryItemsView, StoryStateSource, StoryStateView,
     StoryStatsView, StoryView,
@@ -75,6 +76,7 @@ views! {
     TagSummaryView: |_tables, changes| (changes);
     InvalidTagSummariesView: |tables, changes| (tables, changes);
     CustomTagCountsView: |tables, changes| (tables, changes);
+    UnreadStateView: |tables, _changes| (&tables.history.read_states);
     ChatStateView: |tables, changes| (tables, changes);
     NoticeView: |tables, changes| (tables, changes);
 }
@@ -86,6 +88,16 @@ impl View for UnsentView {
 
     fn refresh(&mut self, tables: &Tables) -> bool {
         self.refresh(&tables.history.unsent)
+    }
+}
+
+impl View for ReadSyncView {
+    fn replay(&mut self, _tables: &Tables, changes: &Changes) -> bool {
+        self.replay(&changes.messages.read_sync)
+    }
+
+    fn refresh(&mut self, tables: &Tables) -> bool {
+        self.refresh(&tables.history.read_sync, &tables.history.read_states)
     }
 }
 
@@ -137,6 +149,7 @@ combined_views! {
         |tables| InvalidTagSummariesView::new(tables, source);
     CustomTagCounts(source: (PeerId, Option<i64>, i32)) => CustomTagCountsView
         |tables| CustomTagCountsView::new(tables, source.0, source.1, source.2);
+    UnreadState(peer: PeerId) => UnreadStateView |tables| UnreadStateView::new(&tables.history.read_states, peer);
     PendingActions(kind: u32) => PendingActionsView |tables| PendingActionsView::new(&tables.history.pending_actions, kind);
     PendingActionsSummary(key: SummaryKey) => PendingActionsSummaryView
         |tables| PendingActionsSummaryView::new(&tables.history.pending_actions, key);

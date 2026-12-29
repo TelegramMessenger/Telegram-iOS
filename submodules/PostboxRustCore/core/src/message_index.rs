@@ -204,6 +204,17 @@ impl MessageIndexTable {
         self.namespaces.borrow_mut().clear();
     }
 
+    pub fn incoming_in_range(&self, peer: PeerId, namespace: i32, range: &IdRange) -> i32 {
+        let bound = |id: i32| key(MessageId { peer, namespace, id });
+        let (low, high) = (bound(*range.start()).predecessor(), bound(*range.end()).successor());
+        let mut count = 0;
+        self.value_box.range(self.spec, &low, &high, 0, |_, value| {
+            count += i32::from(value[0] & INCOMING != 0);
+            true
+        });
+        count
+    }
+
     pub fn below(&self, id: MessageId) -> Option<MessageIndex> {
         if id.id <= 0 {
             return None;

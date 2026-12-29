@@ -15,6 +15,7 @@ use crate::message_index::MessageIndexTable;
 use crate::message_lists::{CustomTagIds, MessageList, MessageListIds, MessageLists, Start};
 use crate::message_tags::{GlobalTagOperation, GlobalTagTable, LocalTagOperation, LocalTagTable};
 use crate::pending_actions::{PendingActionChanges, PendingActionTables};
+use crate::read_states::{PeerReadStates, ReadStateTable, ReadSyncChanges, ReadSyncTable};
 use crate::seed::Seed;
 use crate::tag_summaries::{TagSummaryChanges, TagSummaryTables};
 use crate::text_index::TextIndex;
@@ -34,6 +35,7 @@ pub enum MessageOperation {
     UpdateEmbeddedMedia(MessageIndex, Vec<Object>),
     UpdateTimestamp(MessageIndex, i32),
     UpdateGroups(BTreeMap<MessageId, u32>),
+    UpdateReadState(PeerReadStates),
 }
 
 pub type PeerOperations = BTreeMap<PeerId, Vec<MessageOperation>>;
@@ -49,6 +51,7 @@ pub struct MessageChanges {
     pub global_tags: Vec<GlobalTagOperation>,
     pub local_tags: Vec<LocalTagOperation>,
     pub summaries: TagSummaryChanges,
+    pub read_sync: ReadSyncChanges,
 }
 
 impl MessageChanges {
@@ -61,6 +64,7 @@ impl MessageChanges {
             && self.global_tags.is_empty()
             && self.local_tags.is_empty()
             && self.summaries.is_empty()
+            && self.read_sync.is_empty()
     }
 
     pub fn add_operation(&mut self, peer: PeerId, operation: MessageOperation) {
@@ -90,6 +94,8 @@ pub struct HistoryTables {
     pub global_tags: GlobalTagTable,
     pub local_tags: LocalTagTable,
     pub summaries: TagSummaryTables,
+    pub read_states: ReadStateTable,
+    pub read_sync: ReadSyncTable,
     pub text_index: TextIndex,
     pub pending_actions: PendingActionTables,
     pub(crate) deleted: RefCell<DeletedMessages>,
@@ -130,7 +136,7 @@ impl HistoryTables {
             seed: seed.clone(),
             spec: TableSpec::binary(list_ids.history),
             index: MessageIndexTable::new(store(), seed.clone(), 4, 3),
-            holes: HoleTables::new(store(), metadata.clone(), custom_tags, seed, hole_ids),
+            holes: HoleTables::new(store(), metadata.clone(), custom_tags, seed.clone(), hole_ids),
             metadata,
             lists: MessageLists::new(store(), list_ids),
             media: MediaTable::new(store(), 6),
@@ -140,6 +146,8 @@ impl HistoryTables {
             global_tags: GlobalTagTable::new(store(), 39),
             local_tags: LocalTagTable::new(store(), 52),
             summaries: TagSummaryTables::new(store(), 44, 47),
+            read_states: ReadStateTable::new(store(), 14, seed.clone()),
+            read_sync: ReadSyncTable::new(store(), 15),
             text_index: TextIndex::new(store(), 41),
             pending_actions: PendingActionTables::new(store(), 45, 46),
             deleted: RefCell::default(),
@@ -157,6 +165,7 @@ impl HistoryTables {
     pub fn before_commit(&self) {
         self.metadata.before_commit();
         self.failed.before_commit();
+        self.read_states.before_commit();
         self.pending_actions.before_commit();
     }
 
