@@ -1,6 +1,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader, ErrorKind, Read};
 use std::iter;
+use std::mem;
 use std::ops::Range;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 
@@ -116,6 +117,18 @@ impl MediaMap {
 
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    pub fn stored(&self, range: Range<i64>) -> impl Iterator<Item = Range<i64>> + '_ {
+        let first = self.ranges.partition_point(|other| other.end <= range.start);
+        let part = move |other: &Range<i64>| other.start.max(range.start)..other.end.min(range.end);
+        self.ranges[first..].iter().map(part).take_while(|part| !part.is_empty())
+    }
+
+    pub fn missing(&self, range: Range<i64>) -> Vec<Range<i64>> {
+        let ends = self.stored(range.clone()).chain(iter::once(range.end..range.end));
+        let gaps = ends.scan(range.start, |start, part| Some(mem::replace(start, part.end)..part.start));
+        gaps.filter(|gap| !gap.is_empty()).collect()
     }
 
     pub fn stored_part(&self, range: Range<i64>) -> Option<Range<i64>> {

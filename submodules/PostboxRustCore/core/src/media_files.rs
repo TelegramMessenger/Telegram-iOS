@@ -10,7 +10,7 @@ use crate::metadata::MediaEncryptionKey;
 pub const CONFIGURED_MARKER_NAME: &str = ".encryption-configured";
 pub const MIGRATED_MARKER_NAME: &str = ".encryption-migrated";
 const SCRATCH_SUFFIXES: [&str; 3] = [".mbtmp", ".mbcopy", ".mbrotate"];
-const CHUNK: usize = 1 << 20;
+pub(crate) const CHUNK: usize = 1 << 20;
 const INVALID_ARGUMENT: i32 = 22;
 
 pub type KeyProvider = Arc<dyn Fn() -> Option<MediaEncryptionKey> + Send + Sync>;

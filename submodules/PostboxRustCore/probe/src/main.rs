@@ -8,6 +8,8 @@ mod complete_history;
 mod convert;
 mod counter_checks;
 mod counters;
+mod download_checks;
+mod downloads;
 mod drafts;
 mod external;
 mod fixtures;
@@ -544,7 +546,10 @@ impl Probe {
                 let name = text(&op[1]);
                 Ok(match media_contents::checks(name) {
                     Some(run) => media_files::in_folder(&self.directory, name, run),
-                    None => media_cleanup::checks(&self.directory, name),
+                    None => match download_checks::checks(name) {
+                        Some(run) => run(&media_box::Media::open(&self.directory, name, false)),
+                        None => media_cleanup::checks(&self.directory, name),
+                    },
                 })
             }
             "content" if op[1] == "storage" => {
@@ -566,12 +571,21 @@ impl Probe {
                 };
                 Ok(media_files::in_folder(&self.directory, "media-checks", |root| run(root, op)))
             }
-            "mediaextra" if op[1] == "preview" => Ok(representations::protected(&self.directory, op)),
+            "mediaextra" => Ok(match text(&op[1]) {
+                "preview" => representations::protected(&self.directory, op),
+                "status" => download_checks::statuses(&self.directory, op),
+                "window" => download_checks::parts(&self.directory, op),
+                name => unsupported(name),
+            }),
             "cache" => Ok(representations::cache(&self.directory, op)),
-            "fetch" => Ok(self.media().previews(&op[1..])),
+            "fetch" if op[1][0] == "preview" => Ok(self.media().previews(&op[1..])),
+            "fetch" => Ok(downloads::fetched(self.media(), op)),
+            "partial" => Ok(downloads::partial(&self.directory, op)),
             "content" => Ok(media_contents::content(&self.directory, op)),
             "mediagaps" => match text(&op[1]) {
                 "cursor" => Ok(media_contents::cursor(&self.directory, op)),
+                "context" => Ok(download_checks::retried(&self.directory, op)),
+                "transfer" => Ok(download_checks::transferred(&self.directory, op)),
                 "cache" => Ok(representations::shared(&self.directory, op)),
                 "discard" => Ok(representations::discarded(&self.directory, op)),
                 "release" => Ok(representations::released(&self.directory, op)),

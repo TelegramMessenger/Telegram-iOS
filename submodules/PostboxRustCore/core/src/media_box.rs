@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::media_access::{MediaAccess, MediaPermit};
+use crate::downloads::{Download, Downloads};
+use crate::media_access::{Generations, MediaAccess, MediaPermit};
 use crate::media_cleanup::{Cleaned, CleanupObserver, Folders, Limits, MediaCleanup, PURGE_JOURNAL_NAME};
 use crate::media_contents::MediaContents;
 use crate::media_files::{copy_new, move_new, MediaEncryption, Opened, CONFIGURED_MARKER_NAME};
@@ -64,10 +65,16 @@ pub struct MediaBox {
     pub(crate) access: MediaAccess,
     pub(crate) purge_journal: PurgeJournal,
     kept: Mutex<HashMap<String, Weak<()>>>,
-    files: Worker<Contexts>,
+    files: Worker<Active>,
     index: Arc<IndexWorker>,
     cache_index: Arc<IndexWorker>,
     cleanup: MediaCleanup,
+}
+
+#[derive(Default)]
+pub(crate) struct Active {
+    pub(crate) previews: Contexts,
+    pub(crate) downloads: Downloads,
 }
 
 struct IndexCleaner {
@@ -98,6 +105,22 @@ impl CleanupObserver for IndexCleaner {
         let paths = cleaned.cached_paths.into_iter().map(|path| path.into_os_string().into_vec());
         remove_all(&self.index, cleaned.resource_ids);
         remove_all(&self.cache_index, paths.collect());
+    }
+}
+
+impl Active {
+    pub(crate) fn stop(&mut self, ids: &Generations) {
+        cancel(&mut self.previews, ids);
+        for id in ids.keys() {
+            self.change_download(id, Download::stop);
+        }
+    }
+
+    pub(crate) fn reopen(&mut self, media: &MediaBox, id: &str) {
+        self.change_download(id, |download| {
+            download.stop();
+            download.reopen(media);
+        });
     }
 }
 
@@ -156,7 +179,7 @@ impl MediaBox {
             access: MediaAccess::default(),
             purge_journal: PurgeJournal::new(path(PURGE_JOURNAL_NAME)),
             kept: Mutex::default(),
-            files: Worker::start(Contexts::new),
+            files: Worker::start(Active::default),
             index,
             cache_index,
             cleanup: MediaCleanup::new(folders, CLEANUP_DELAY, cleaner),
@@ -199,12 +222,12 @@ impl MediaBox {
     }
 
     pub fn later(self: &Arc<Self>, work: impl FnOnce(&Arc<Self>) + Send + 'static) {
-        self.with_contexts(|media, _| work(media));
+        self.with_active(|media, _| work(media));
     }
 
-    pub(crate) fn with_contexts(self: &Arc<Self>, work: impl FnOnce(&Arc<Self>, &mut Contexts) + Send + 'static) {
+    pub(crate) fn with_active(self: &Arc<Self>, work: impl FnOnce(&Arc<Self>, &mut Active) + Send + 'static) {
         let media = self.clone();
-        self.files.later(move |contexts| work(&media, contexts));
+        self.files.later(move |active| work(&media, active));
     }
 
     pub fn finish_writes(&self) {
@@ -284,7 +307,7 @@ impl MediaBox {
     pub fn suspend<'a>(self: &Arc<Self>, ids: impl IntoIterator<Item = &'a str>) {
         let ids = self.access.invalidate(ids);
         self.access.wait_for_writers(&ids);
-        self.with_contexts(move |_, contexts| cancel(contexts, &ids));
+        self.with_active(move |_, active| active.stop(&ids));
     }
 
     pub fn resume(&self, id: &str) {
@@ -392,6 +415,11 @@ impl MediaBox {
         update(&self.cache_index, move |index| drop(index.set_size(&id, size as i64)));
     }
 
+    pub(crate) fn set_size(&self, id: &str, size: i64) {
+        let id = id.as_bytes().to_vec();
+        update(&self.index, move |index| drop(index.set_size(&id, size)));
+    }
+
     fn kept(&self) -> MutexGuard<'_, HashMap<String, Weak<()>>> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -404,16 +432,26 @@ impl MediaBox {
         KeptMedia { _holder: holder }
     }
 
-    fn is_kept(&self, id: &str) -> bool {
-        self.kept().get(id).is_some_and(|holder| holder.strong_count() > 0)
+    fn is_kept(&self, active: &Active, id: &str) -> bool {
+        active.downloads.get(id).is_some_and(Download::is_open)
+            || self.kept().get(id).is_some_and(|holder| holder.strong_count() > 0)
     }
 
-    pub fn remove(&self, id: &str, includes_kept: bool) -> bool {
-        let is_removable = includes_kept || !self.is_kept(id);
-        if is_removable {
-            self.paths(id).remove();
-        }
-        is_removable
+    pub fn remove(self: &Arc<Self>, id: &str, includes_kept: bool) -> bool {
+        let (media, id) = (self.clone(), id.to_owned());
+        let remove = move |active: &mut Active| {
+            let is_removable = includes_kept || !media.is_kept(active, &id);
+            if is_removable {
+                media.paths(&id).remove();
+                active.reopen(&media, &id);
+            }
+            is_removable
+        };
+        self.files.wait(remove).unwrap_or(false)
+    }
+
+    pub fn open_downloads(&self) -> Vec<String> {
+        self.files.wait(|active| active.downloads.keys().cloned().collect()).unwrap_or_default()
     }
 
     pub fn remove_stale_partials(self: &Arc<Self>, older_than: i64) -> usize {
@@ -427,8 +465,10 @@ impl MediaBox {
         let ids: Vec<_> = ids.into_iter().collect();
         let remove = |batch: &[String]| {
             let (media, batch) = (self.clone(), batch.to_vec());
-            let is_removed = move |id: &&String| !media.is_kept(id) && media.paths(id).remove_if_stale(older_than);
-            self.files.wait(move |_| batch.iter().filter(is_removed).count())
+            self.files.wait(move |active| {
+                let is_unused = |id: &&String| !media.is_kept(active, id);
+                batch.iter().filter(is_unused).filter(|id| media.paths(id).remove_if_stale(older_than)).count()
+            })
         };
         ids.chunks(STALE_BATCH).filter_map(remove).sum()
     }

@@ -14,15 +14,16 @@ use postbox_core::media_map::MediaMap;
 use postbox_core::purge_journal::PurgeJournal;
 use serde_json::{json, Value};
 
+use crate::downloads::Session;
 use crate::media_cleanup::{exists, seconds_now, set_time};
 use crate::media_contents::{optional, raw};
 use crate::media_leftovers::{seed, CUTOFF};
-use crate::{bytes, hex, int, list, long, purge_checks, representations, text, unsupported};
+use crate::{bytes, download_checks, hex, int, list, long, purge_checks, representations, text, unsupported};
 
 pub const PATIENCE: Duration = Duration::from_secs(25);
 pub const SECRET: &str = "private-file";
 pub const ORDINARY: &str = "ordinary-file";
-const DAY: u64 = 86_400;
+pub const DAY: u64 = 86_400;
 
 pub struct Media {
     pub root: String,
@@ -134,8 +135,14 @@ impl Media {
         if name == "setMaxStoreTimes" {
             return self.clean_up(op);
         }
+        if name == "contextIds" {
+            return self.opened_downloads(list(&op[3]));
+        }
         let id = hex(text(&op[2]).as_bytes());
         match name {
+            "part" => Session::new(self, &id).store(long(&op[3]), bytes(&op[4])),
+            "ranges" => return self.stored_ranges(&id),
+            "fetch" => return self.fetch_whole(&id, bytes(&op[3])),
             "put" => drop(self.store(&id, bytes(&op[3]))),
             "read" => return self.observe(&self.files.file(&id)),
             "slice" => {
@@ -253,7 +260,7 @@ impl Media {
         vec![json!(!is_present(&empty)), raw(&full)]
     }
 
-    fn leave(&self, name: &str, partial: Option<&[u8]>, meta: Option<&[u8]>, seconds: u64) {
+    pub fn leave(&self, name: &str, partial: Option<&[u8]>, meta: Option<&[u8]>, seconds: u64) {
         let path = self.path(name);
         for (path, data) in [(format!("{path}_partial"), partial), (format!("{path}_partial.meta"), meta)] {
             if let Some(data) = data {
@@ -263,11 +270,11 @@ impl Media {
         }
     }
 
-    fn sweep(&self) -> usize {
+    pub fn sweep(&self) -> usize {
         self.files.remove_stale_partials(seconds_now() - DAY as i64)
     }
 
-    fn has_partial(&self, name: &str) -> [bool; 2] {
+    pub fn has_partial(&self, name: &str) -> [bool; 2] {
         ["_partial", "_partial.meta"].map(|suffix| is_present(&self.path(&format!("{name}{suffix}"))))
     }
 }
@@ -574,7 +581,9 @@ pub fn checks(directory: &str, name: &str) -> Option<Vec<Value>> {
         "susp_scan_any_ext_dot_free" => finds_links_with_any_extension,
         "susp_scan_colons" => finds_ids_with_colons,
         "susp_lock_purge_keeps_backstop" => keeps_the_entry_of_a_crashed_launch,
-        name => representations::checks(name).or_else(|| purge_checks::checks(name))?,
+        name => representations::checks(name)
+            .or_else(|| purge_checks::checks(name))
+            .or_else(|| download_checks::checks(name))?,
     };
     Some(run(&Media::open(directory, name, false)))
 }

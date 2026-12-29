@@ -6,7 +6,6 @@ use std::thread;
 
 use crate::media_access::Generations;
 use crate::media_box::MediaBox;
-use crate::representations::cancel;
 
 const LONGEST_EXTENSION: usize = 8;
 
@@ -62,10 +61,11 @@ impl MediaBox {
             return done();
         }
         self.purge_journal.add(ids.keys().map(String::as_str));
-        self.with_contexts(move |media, contexts| {
-            cancel(contexts, &ids);
+        self.with_active(move |media, active| {
+            active.stop(&ids);
             media.access.wait_for_writers(&ids);
             let purged = media.purge_now(&ids, &Leftovers::new());
+            purged.iter().for_each(|id| active.reopen(media, id));
             if !scans_folders {
                 media.finish_purge(&ids, &purged, false);
                 return done();

@@ -114,7 +114,8 @@ impl PartSink {
     pub fn send(&self, part: Part) {
         let Some(media) = self.media.upgrade() else { return part.discard() };
         let sink = self.clone();
-        media.with_contexts(move |media, contexts| {
+        media.with_active(move |media, active| {
+            let contexts = &mut active.previews;
             let context = contexts.get_mut(&sink.place).filter(|context| is_same(&context.token, &sink.context));
             let Some(context) = context else {
                 if !media.access.is_valid(&sink.permit) {
@@ -133,7 +134,8 @@ impl Drop for Watch {
     fn drop(&mut self) {
         let Some(media) = self.media.upgrade() else { return };
         let (place, observer) = (self.place.clone(), self.observer.clone());
-        media.with_contexts(move |_, contexts| {
+        media.with_active(move |_, active| {
+            let contexts = &mut active.previews;
             let Some(context) = contexts.get_mut(&place) else { return };
             context.observers.retain(|current| !is_same(&current.token, &observer));
             if context.observers.is_empty() {
@@ -181,7 +183,7 @@ impl MediaBox {
         }
         let watch =
             Watch { media: Arc::downgrade(self), observer: Arc::downgrade(&observer.token), place: place.clone() };
-        self.with_contexts(move |media, contexts| media.observe(contexts, place, observer, empty, maker));
+        self.with_active(move |media, active| media.observe(&mut active.previews, place, observer, empty, maker));
         Some(watch)
     }
 

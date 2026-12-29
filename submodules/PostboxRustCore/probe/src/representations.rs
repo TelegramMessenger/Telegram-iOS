@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use postbox_core::media_box::{Lifetime, MediaFile};
-use postbox_core::media_files::Opened;
+use postbox_core::media_files::{MediaEncryption, MediaReader, Opened};
 use postbox_core::metadata::MediaEncryptionKey;
 use postbox_core::representations::{Event, Maker, Part, PartSink, Place, Request, Watch};
 use postbox_core::temporary_files::{TemporaryFile, TemporaryFiles};
@@ -44,6 +44,13 @@ pub fn representation(id: &str, name: &str) -> Place {
     Place::Representation { id: id.to_owned(), name: name.to_owned(), lifetime: Lifetime::General }
 }
 
+pub fn reader(encryption: &MediaEncryption, path: &str) -> Option<MediaReader> {
+    match encryption.open(path) {
+        Opened::Reader(reader) => Some(reader),
+        Opened::Missing | Opened::Unavailable => None,
+    }
+}
+
 fn source() -> (Maker, Source) {
     let (started, sinks) = channel();
     let (making, ended) = channel();
@@ -63,7 +70,7 @@ fn short(seen: Seen) -> Value {
     json!([file.is_complete, file.size, optional(content.filter(|_| file.size > 0))])
 }
 
-fn temporary(directory: &str, data: &[u8]) -> TemporaryFile {
+pub fn temporary(directory: &str, data: &[u8]) -> TemporaryFile {
     let file = TemporaryFiles::new(directory, "fixture", 1).file("input.bin");
     fs::write(file.path(), data).expect("temporary file");
     file
@@ -86,12 +93,12 @@ impl Stream {
 }
 
 impl Media {
-    fn protect(&self, id: u32, byte: u8, encrypts: bool) {
+    pub fn protect(&self, id: u32, byte: u8, encrypts: bool) {
         self.set_key(Some(MediaEncryptionKey { id, key: [byte; 32] }));
         self.files.encryption().set_encrypts_writes(encrypts);
     }
 
-    fn set_key(&self, key: Option<MediaEncryptionKey>) {
+    pub fn set_key(&self, key: Option<MediaEncryptionKey>) {
         self.files.encryption().set_key_provider(key.map(|key| Arc::new(move || Some(key.clone())) as _));
     }
 
@@ -102,10 +109,7 @@ impl Media {
             let _ = sender.send(match event {
                 Event::Finished => None,
                 Event::File(file) => {
-                    let reader = match encryption.open(&file.path) {
-                        Opened::Reader(reader) => Some(reader),
-                        Opened::Missing | Opened::Unavailable => None,
-                    };
+                    let reader = reader(&encryption, &file.path);
                     let is_encrypted = reader.as_ref().is_some_and(|reader| reader.is_encrypted());
                     Some(Seen { file, content: reader.and_then(|reader| reader.read_all()), is_encrypted })
                 }
@@ -271,7 +275,7 @@ pub fn cache(directory: &str, op: &[Value]) -> Vec<Value> {
     }
 }
 
-fn gap_media(directory: &str, op: &[Value]) -> Media {
+pub fn gap_media(directory: &str, op: &[Value]) -> Media {
     let media = Media::open(directory, "gap-media", false);
     media.protect(92, 18, op[2] == true);
     media
@@ -537,7 +541,7 @@ pub fn checks(name: &str) -> Option<fn(&Media) -> Vec<Value>> {
     })
 }
 
-fn base64(data: &[u8]) -> String {
+pub fn base64(data: &[u8]) -> String {
     const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let group = |chunk: &[u8]| {
         let bits = (0..3).fold(0, |bits, index| bits << 8 | u32::from(chunk.get(index).copied().unwrap_or(0)));
