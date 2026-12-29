@@ -11,6 +11,7 @@ pub mod history;
 mod history_counters;
 pub mod history_holes;
 pub mod history_metadata;
+pub mod history_pages;
 mod history_read;
 mod history_write;
 pub mod holes;

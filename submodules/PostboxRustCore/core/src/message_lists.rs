@@ -99,6 +99,18 @@ impl MessageList {
         self.indices(&from, &self.prefix.successor(), limit)
     }
 
+    pub fn between(&self, from: Start, to: Start, limit: usize) -> Vec<MessageIndex> {
+        let is_later = from.index < to.index;
+        let edge = |bound: Start, is_upper: bool| match bound.index.map(|index| self.key(index)) {
+            Some(key) if bound.is_inclusive && is_upper => key.successor(),
+            Some(key) if bound.is_inclusive => key.predecessor(),
+            Some(key) => key,
+            None if is_upper => self.prefix.successor(),
+            None => self.prefix.clone(),
+        };
+        self.indices(&edge(from, !is_later), &edge(to, is_later), limit)
+    }
+
     pub fn in_id_range(
         &self,
         ids: &IdRange,
