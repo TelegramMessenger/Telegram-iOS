@@ -12,6 +12,7 @@ use crate::message_index::IndexOperation;
 use crate::message_lists::{MessageList, Start};
 use crate::message_tags::{GlobalTagEntry, GlobalTagOperation, LocalTagOperation};
 use crate::read_states::{PeerReadStates, ReadOutcome, ReadSync};
+use crate::recent_messages::uptime;
 use crate::tag_summaries::{TagSummaryChanges, TagSummaryKey};
 use crate::time_attributes::TimeAttribute;
 
@@ -858,7 +859,7 @@ impl HistoryTables {
     }
 
     pub fn delete(&self, ids: &[MessageId], each_media: &mut dyn FnMut(&Object), changes: &mut MessageChanges) {
-        self.deleted.borrow_mut().add_messages(ids);
+        self.deleted.borrow_mut().add_messages(ids, uptime());
         for (peer, ids) in by_peer(ids.iter().copied(), |id| id.peer) {
             self.uncount_unstored(peer, &ids, &mut changes.counters);
             let mut operations = Vec::new();
@@ -879,7 +880,7 @@ impl HistoryTables {
         if range.is_empty() {
             return;
         }
-        self.deleted.borrow_mut().add_range(peer, namespace, range.clone());
+        self.deleted.borrow_mut().add_range(peer, namespace, range.clone(), uptime());
         if namespace == self.seed.counter_namespace {
             for key in self.counters.keys(peer) {
                 self.counters.remove_range(&key, range, &mut changes.counters);

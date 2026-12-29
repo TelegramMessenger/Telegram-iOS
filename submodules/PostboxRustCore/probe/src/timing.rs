@@ -1,11 +1,17 @@
+use std::collections::BTreeSet;
+
+use postbox_core::history_holes::{HistoryPart, MessageNamespaces};
+use postbox_core::host::Object;
 use postbox_core::ids::{MessageId, PeerId};
 use postbox_core::message::{flags, StoreMessage};
 use postbox_core::peer_views::PeerTimeoutView;
 use postbox_core::postbox::{Error, Transaction};
+use postbox_core::recent_messages::{DeletedMessages, EditedMessages};
 use postbox_core::time_attributes::TimeAttributesView;
 use serde_json::{json, Value};
 
 use crate::fixtures::{object, value};
+use crate::unread::flag;
 use crate::{int, list, long, text, unsupported, Probe, Watch};
 
 fn peer(value: &Value) -> PeerId {
@@ -43,6 +49,42 @@ fn message_fields(tx: &Transaction, id: MessageId) -> Value {
     json!([message.index.timestamp, message.text, has(flags::UNSENT), has(flags::SENDING), has(flags::FAILED)])
 }
 
+fn number(value: &Value) -> f64 {
+    value.as_f64().expect("a number")
+}
+
+fn edit_text(edit: Option<&StoreMessage>) -> Value {
+    json!(edit.map(|edit| &edit.data.text))
+}
+
+fn part_text(part: Option<&Object>) -> Value {
+    json!(part.map(|part| String::from_utf8_lossy(part)))
+}
+
+fn retention(op: &[Value]) -> Vec<Value> {
+    let (lifetime, capacity) = (number(&op[2]), long(&op[3]) as usize);
+    let mut edits = EditedMessages::new(lifetime, capacity);
+    let mut deleted = DeletedMessages::new(lifetime, capacity, long(&op[4]) as usize);
+    let mut now = 0.0;
+    let mut reads = Vec::new();
+    for a in op[5..].iter().map(list) {
+        match text(&a[0]) {
+            "time" => now = number(&a[1]),
+            "record-edit" => edits.add(message(a), now),
+            "record-part" => edits.add_part(id(&a[1]), int(&a[2]), text(&a[3]).into(), now),
+            "recent-edit" => reads.push(edit_text(edits.edit(id(&a[1]), number(&a[2]), now))),
+            "recent-part" => reads.push(part_text(edits.part(id(&a[1]), int(&a[2]), number(&a[3]), now))),
+            "delete" => deleted.add_messages(&a[1..].iter().map(id).collect::<Vec<_>>(), now),
+            "delete-global" => deleted.add_global_ids(&a[1..].iter().map(int).collect::<Vec<_>>(), now),
+            "delete-range" => deleted.add_range(peer(&a[1]), int(&a[2]), int(&a[3])..=int(&a[4]), now),
+            "forget" => deleted.forget(peer(&a[1])),
+            "deleted" => reads.push(json!(deleted.contains(id(&a[1]), flag(&a[2]), now))),
+            name => unsupported(&format!("timing retention {name}")),
+        }
+    }
+    reads
+}
+
 fn perform(tx: &mut Transaction, a: &[Value]) -> Option<Value> {
     match text(&a[0]) {
         "add" => {
@@ -61,6 +103,17 @@ fn perform(tx: &mut Transaction, a: &[Value]) -> Option<Value> {
         }
         "clear-peer" => tx.remove_peer_timeout(peer(&a[1]), long(&a[2]) as u32),
         "offset-pending" => tx.move_unsent_messages(id(&a[1]), &ids(&a[2]).collect(), int(&a[3])),
+        "clear-history" => {
+            let namespaces = MessageNamespaces::Only(BTreeSet::from([int(&a[2])]));
+            let timestamps = Some((int(&a[3]), int(&a[4])));
+            tx.clear_history(&HistoryPart { peer: peer(&a[1]), thread: None, timestamps, namespaces }, |_| {});
+        }
+        "record-edit" => tx.record_message_edit(message(a)),
+        "record-part" => tx.record_message_part(id(&a[1]), int(&a[2]), text(&a[3]).into()),
+        "recent-edit" => return Some(edit_text(tx.recent_message_edit(id(&a[1]), number(&a[2])).as_ref())),
+        "recent-part" => {
+            return Some(part_text(tx.recent_message_part(id(&a[1]), int(&a[2]), number(&a[3])).as_ref()));
+        }
         "deleted" => return Some(json!(tx.was_message_deleted_recently(id(&a[1])))),
         "message" => return Some(message_fields(tx, id(&a[1]))),
         "outbox" => return Some(tx.unsent_and_failed_messages().into_iter().map(fields).collect()),
@@ -126,6 +179,7 @@ impl Probe {
                 Ok(samples)
             }
             "drain" => Ok(op[2..].iter().map(|name| Value::Array(self.timing[text(name)].samples.take())).collect()),
+            "retention" => Ok(retention(op)),
             "unwatch" => {
                 op[2..].iter().for_each(|name| self.unwatch_time(text(name)));
                 Ok(Vec::new())

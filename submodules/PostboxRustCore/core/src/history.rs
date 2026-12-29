@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::counters::{CounterChanges, CounterTables};
-use crate::deleted_messages::DeletedMessages;
 use crate::history_metadata::HistoryMetadata;
 use crate::holes::{HoleChanges, HoleTableIds, HoleTables};
 use crate::host::{Host, Object};
@@ -17,6 +16,7 @@ use crate::message_lists::{read_index, CustomTagIds, MessageList, MessageListIds
 use crate::message_tags::{GlobalTagOperation, GlobalTagTable, LocalTagOperation, LocalTagTable};
 use crate::pending_actions::{PendingActionChanges, PendingActionTables};
 use crate::read_states::{PeerReadStates, ReadStateTable, ReadSyncChanges, ReadSyncTable};
+use crate::recent_messages::{uptime, DeletedMessages, EditedMessages};
 use crate::seed::Seed;
 use crate::tag_summaries::{TagSummaryChanges, TagSummaryTables};
 use crate::text_index::TextIndex;
@@ -107,6 +107,7 @@ pub struct HistoryTables {
     pub text_index: TextIndex,
     pub pending_actions: PendingActionTables,
     pub(crate) deleted: RefCell<DeletedMessages>,
+    pub(crate) edited: RefCell<EditedMessages>,
 }
 
 pub fn single_group(key: &StoredMessage, other: &StoredMessage) -> bool {
@@ -161,6 +162,7 @@ impl HistoryTables {
             text_index: TextIndex::new(store(), 41),
             pending_actions: PendingActionTables::new(store(), 45, 46),
             deleted: RefCell::default(),
+            edited: RefCell::default(),
         }
     }
 
@@ -243,7 +245,7 @@ impl HistoryTables {
 
     pub fn was_deleted_recently(&self, id: MessageId) -> bool {
         let matches_global_id = self.seed.has_global_ids(id.peer, id.namespace);
-        self.deleted.borrow().contains(id, matches_global_id)
+        self.deleted.borrow().contains(id, matches_global_id, uptime())
     }
 
     pub(crate) fn near(&self, index: MessageIndex, is_later: bool) -> Option<StoredMessage> {

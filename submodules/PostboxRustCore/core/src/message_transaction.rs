@@ -10,6 +10,7 @@ use crate::message::{flags, single_tags, StoreMessage, StoredMessage};
 use crate::message_tags::{GlobalTagEntry, GlobalTagOperation};
 use crate::postbox::Transaction;
 use crate::read_states::{PeerReadStates, ReadSync};
+use crate::recent_messages::uptime;
 use crate::tag_summaries::{InvalidatedSummary, TagSummary, TagSummaryKey};
 
 const UNSENT_LIFETIME: i64 = 60 * 10;
@@ -106,7 +107,7 @@ impl Transaction<'_> {
     }
 
     pub fn delete_messages_with_global_ids(&mut self, ids: &[i32], each_media: impl FnMut(&Object)) {
-        self.tables.history.deleted.borrow_mut().add_global_ids(ids);
+        self.tables.history.deleted.borrow_mut().add_global_ids(ids, uptime());
         self.delete_messages(&self.global_message_ids(ids), each_media);
     }
 
@@ -154,6 +155,22 @@ impl Transaction<'_> {
 
     pub fn forget_deleted_messages(&mut self, peer: PeerId) {
         self.tables.history.deleted.borrow_mut().forget(peer);
+    }
+
+    pub fn record_message_edit(&mut self, message: StoreMessage) {
+        self.tables.history.edited.borrow_mut().add(message, uptime());
+    }
+
+    pub fn recent_message_edit(&self, id: MessageId, since: f64) -> Option<StoreMessage> {
+        self.tables.history.edited.borrow().edit(id, since, uptime()).cloned()
+    }
+
+    pub fn record_message_part(&mut self, id: MessageId, part: i32, value: Object) {
+        self.tables.history.edited.borrow_mut().add_part(id, part, value, uptime());
+    }
+
+    pub fn recent_message_part(&self, id: MessageId, part: i32, since: f64) -> Option<Object> {
+        self.tables.history.edited.borrow().part(id, part, since, uptime()).cloned()
     }
 
     pub fn search_messages(&self, peer: Option<PeerId>, query: &str, tags: Option<u32>) -> Vec<StoredMessage> {
