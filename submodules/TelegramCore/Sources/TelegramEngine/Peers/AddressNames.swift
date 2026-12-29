@@ -53,101 +53,57 @@ func _internal_checkAddressNameFormat(_ value: String, canEmpty: Bool = false) -
     return nil
 }
 
-func _internal_addressNameAvailability(account: Account, domain: AddressNameDomain, name: String) -> Signal<AddressNameAvailability, NoError> {
-    return account.postbox.transaction { transaction -> Signal<AddressNameAvailability, NoError> in
+func usernameAvailabilityForError(_ description: String?) -> AddressNameAvailability? {
+    switch description {
+    case "USERNAME_PURCHASE_AVAILABLE": return .purchaseAvailable
+    case "USERNAME_OCCUPIED": return .taken
+    case "USERNAME_INVALID": return .invalid
+    default: return nil
+    }
+}
+
+private func usernameAvailability(_ request: Signal<Api.Bool, MTRpcError>) -> Signal<AddressNameAvailability?, NoError> {
+    return request
+    |> map { result -> AddressNameAvailability? in
+        switch result {
+        case .boolTrue: return .available
+        case .boolFalse: return .taken
+        }
+    }
+    |> `catch` { error -> Signal<AddressNameAvailability?, NoError> in
+        return .single(usernameAvailabilityForError(error.errorDescription))
+    }
+}
+
+func _internal_addressNameAvailability(account: Account, domain: AddressNameDomain, name: String) -> Signal<AddressNameAvailability?, NoError> {
+    return account.postbox.transaction { transaction -> Signal<AddressNameAvailability?, NoError> in
         switch domain {
         case .account:
-            return account.network.request(Api.functions.account.checkUsername(username: name))
-            |> map { result -> AddressNameAvailability in
-                switch result {
-                    case .boolTrue:
-                        return .available
-                    case .boolFalse:
-                        return .taken
-                }
-            }
-            |> `catch` { error -> Signal<AddressNameAvailability, NoError> in
-                if error.errorDescription == "USERNAME_PURCHASE_AVAILABLE" {
-                    return .single(.purchaseAvailable)
-                } else if error.errorDescription == "USERNAME_OCCUPIED" {
-                    return .single(.taken)
-                } else {
-                    return .single(.invalid)
-                }
-            }
+            return usernameAvailability(account.network.request(Api.functions.account.checkUsername(username: name)))
         case let .peer(peerId):
+            let channel: Api.InputChannel
             if let peer = transaction.getPeer(peerId), let inputChannel = apiInputChannel(peer) {
-                return account.network.request(Api.functions.channels.checkUsername(channel: inputChannel, username: name))
-                |> map { result -> AddressNameAvailability in
-                    switch result {
-                        case .boolTrue:
-                            return .available
-                        case .boolFalse:
-                            return .taken
-                    }
-                }
-                |> `catch` { error -> Signal<AddressNameAvailability, NoError> in
-                    if error.errorDescription == "USERNAME_PURCHASE_AVAILABLE" {
-                        return .single(.purchaseAvailable)
-                    } else if error.errorDescription == "USERNAME_OCCUPIED" {
-                        return .single(.taken)
-                    } else {
-                        return .single(.invalid)
-                    }
-                }
+                channel = inputChannel
             } else if peerId.namespace == Namespaces.Peer.CloudGroup {
-                return account.network.request(Api.functions.channels.checkUsername(channel: .inputChannelEmpty, username: name))
-                |> map { result -> AddressNameAvailability in
-                    switch result {
-                        case .boolTrue:
-                            return .available
-                        case .boolFalse:
-                            return .taken
-                    }
-                }
-                |> `catch` { error -> Signal<AddressNameAvailability, NoError> in
-                    if error.errorDescription == "USERNAME_PURCHASE_AVAILABLE" {
-                        return .single(.purchaseAvailable)
-                    } else if error.errorDescription == "USERNAME_OCCUPIED" {
-                        return .single(.taken)
-                    } else {
-                        return .single(.invalid)
-                    }
-                }
+                channel = .inputChannelEmpty
             } else {
-                return .single(.invalid)
+                return .single(nil)
             }
+            return usernameAvailability(account.network.request(Api.functions.channels.checkUsername(channel: channel, username: name)))
         case .bot:
-            return account.network.request(Api.functions.bots.checkUsername(flags: 0, username: name))
-            |> map { result -> AddressNameAvailability in
-                switch result {
-                    case .boolTrue:
-                        return .available
-                    case .boolFalse:
-                        return .taken
-                }
-            }
-            |> `catch` { error -> Signal<AddressNameAvailability, NoError> in
-                if error.errorDescription == "USERNAME_PURCHASE_AVAILABLE" {
-                    return .single(.purchaseAvailable)
-                } else if error.errorDescription == "USERNAME_OCCUPIED" {
-                    return .single(.taken)
-                } else {
-                    return .single(.invalid)
-                }
-            }
+            return usernameAvailability(account.network.request(Api.functions.bots.checkUsername(flags: 0, username: name)))
         case .theme:
             return account.network.request(Api.functions.account.createTheme(flags: 0, slug: name, title: "", document: .inputDocumentEmpty, settings: nil))
-            |> map { _ -> AddressNameAvailability in
+            |> map { _ -> AddressNameAvailability? in
                 return .available
             }
-            |> `catch` { error -> Signal<AddressNameAvailability, NoError> in
+            |> `catch` { error -> Signal<AddressNameAvailability?, NoError> in
                 if error.errorDescription == "THEME_SLUG_OCCUPIED" {
                     return .single(.taken)
                 } else if error.errorDescription == "THEME_SLUG_INVALID" {
                     return .single(.invalid)
                 } else {
-                    return .single(.available)
+                    return .single(nil)
                 }
             }
         }

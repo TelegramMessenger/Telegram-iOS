@@ -96,19 +96,19 @@ func syncContactsOnce(network: Network, postbox: Postbox, accountPeerId: PeerId)
     return appliedUpdatedPeers
 }
 
-func _internal_deleteContactPeerInteractively(account: Account, peerId: PeerId) -> Signal<Never, NoError> {
-    return account.postbox.transaction { transaction -> Signal<Never, NoError> in
+func _internal_deleteContactPeerInteractively(account: Account, peerId: PeerId) -> Signal<Bool, NoError> {
+    return account.postbox.transaction { transaction -> Signal<Bool, NoError> in
         if let peer = transaction.getPeer(peerId), let inputUser = apiInputUser(peer) {
             return account.network.request(Api.functions.contacts.deleteContacts(id: [inputUser]))
             |> map(Optional.init)
             |> `catch` { _ -> Signal<Api.Updates?, NoError> in
                 return .single(nil)
             }
-            |> mapToSignal { updates -> Signal<Void, NoError> in
+            |> mapToSignal { updates -> Signal<Bool, NoError> in
                 if let updates = updates {
                     account.stateManager.addUpdates(updates)
                 }
-                return account.postbox.transaction { transaction -> Void in
+                return account.postbox.transaction { transaction -> Bool in
                     if let user = peer as? TelegramUser {
                         _internal_updatePeerIsContact(transaction: transaction, user: user, isContact: false)
                     }
@@ -118,11 +118,11 @@ func _internal_deleteContactPeerInteractively(account: Account, peerId: PeerId) 
                         peerIds.remove(peerId)
                         transaction.replaceContactPeerIds(peerIds)
                     }
+                    return updates != nil
                 }
             }
-            |> ignoreValues
         } else {
-            return .complete()
+            return .single(false)
         }
     }
     |> switchToLatest

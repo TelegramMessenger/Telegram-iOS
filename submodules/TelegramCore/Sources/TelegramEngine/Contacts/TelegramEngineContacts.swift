@@ -11,9 +11,13 @@ public extension TelegramEngine {
         }
 
         public func deleteContactPeerInteractively(peerId: PeerId) -> Signal<Never, NoError> {
+            return self.deleteContactPeerInteractivelyWithResult(peerId: peerId) |> ignoreValues
+        }
+
+        public func deleteContactPeerInteractivelyWithResult(peerId: EnginePeer.Id) -> Signal<Bool, NoError> {
             return _internal_deleteContactPeerInteractively(account: self.account, peerId: peerId)
         }
-        
+
         public func deleteContacts(peerIds: [PeerId]) -> Signal<Never, NoError> {
             return _internal_deleteContacts(account: self.account, peerIds: peerIds)
         }

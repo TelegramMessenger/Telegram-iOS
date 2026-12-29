@@ -244,7 +244,12 @@ public extension TelegramEngine {
         }
 
         public func clearCloudDraftsInteractively() -> Signal<Void, NoError> {
-        	return _internal_clearCloudDraftsInteractively(postbox: self.account.postbox, network: self.account.network, accountPeerId: self.account.peerId)
+            return _internal_clearCloudDraftsInteractively(postbox: self.account.postbox, network: self.account.network, accountPeerId: self.account.peerId, retryFetch: true)
+            |> mapToSignal { _ -> Signal<Void, NoError> in .complete() }
+        }
+
+        public func clearCloudDraftsInteractivelyWithResult() -> Signal<Bool, NoError> {
+            return _internal_clearCloudDraftsInteractively(postbox: self.account.postbox, network: self.account.network, accountPeerId: self.account.peerId, retryFetch: false)
         }
 
         public func stopIncomingTypingDraft(peerId: EnginePeer.Id, threadId: Int64?) -> Signal<Never, NoError> {

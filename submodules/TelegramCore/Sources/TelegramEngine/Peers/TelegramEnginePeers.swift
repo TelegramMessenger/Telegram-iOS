@@ -215,6 +215,15 @@ public extension TelegramEngine {
         }
 
         public func addressNameAvailability(domain: AddressNameDomain, name: String) -> Signal<AddressNameAvailability, NoError> {
+            return self.addressNameAvailabilityResult(domain: domain, name: name)
+            |> map { availability in
+                if let availability = availability { return availability }
+                if case .theme = domain { return .available }
+                return .invalid
+            }
+        }
+
+        public func addressNameAvailabilityResult(domain: AddressNameDomain, name: String) -> Signal<AddressNameAvailability?, NoError> {
             return _internal_addressNameAvailability(account: self.account, domain: domain, name: name)
         }
 
@@ -835,6 +844,13 @@ public extension TelegramEngine {
 
         public func updateRecentPeersEnabled(enabled: Bool) -> Signal<Void, NoError> {
             return _internal_updateRecentPeersEnabled(postbox: self.account.postbox, network: self.account.network, enabled: enabled)
+            |> filter { $0 != nil }
+            |> map { _ in () }
+        }
+
+        public func updateRecentPeersEnabledWithResult(enabled: Bool) -> Signal<Bool, NoError> {
+            return _internal_updateRecentPeersEnabled(postbox: self.account.postbox, network: self.account.network, enabled: enabled)
+            |> map { $0 ?? true }
         }
 
         public func addRecentlyUsedInlineBot(peerId: PeerId) -> Signal<Void, NoError> {

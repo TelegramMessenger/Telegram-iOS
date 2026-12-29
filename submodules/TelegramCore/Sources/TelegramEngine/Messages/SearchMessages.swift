@@ -41,7 +41,13 @@ private struct SearchMessagesPeerState: Equatable {
     }
 }
 
+public enum EngineSearchMessagesError: Equatable {
+    case peerUnavailable
+    case requestFailed
+}
+
 public struct SearchMessagesResult: Equatable {
+    public fileprivate(set) var requestError: EngineSearchMessagesError?
     public let messages: [Message]
     public let threadInfo: [MessageId: MessageHistoryThreadData]
     public let readStates: [PeerId: CombinedPeerReadState]
@@ -73,6 +79,7 @@ public struct SearchMessagesResult: Equatable {
 }
 
 public struct EngineSearchMessagesResult {
+    public let requestError: EngineSearchMessagesError?
     public let messages: [EngineMessage]
     public let threadInfo: [EngineMessage.Id: EngineMessageHistoryThreadData]
     public let readStates: [EnginePeer.Id: EnginePeerReadCounters]
@@ -100,6 +107,7 @@ public struct EngineSearchMessagesResult {
         self.readStates = result.readStates.mapValues { EnginePeerReadCounters(state: $0, isMuted: false) }
         self.totalCount = result.totalCount
         self.completed = result.completed
+        self.requestError = result.requestError
     }
 }
 
@@ -530,6 +538,22 @@ func _internal_getSearchMessageCount(account: Account, location: SearchMessagesL
     }
 }
 
+struct RemoteMessageSearchResult {
+    var messages: Api.messages.Messages?
+    var additional: Api.messages.Messages?
+    var error: EngineSearchMessagesError?
+
+    func including(_ other: RemoteMessageSearchResult) -> RemoteMessageSearchResult {
+        return RemoteMessageSearchResult(messages: self.messages, additional: other.messages, error: self.error ?? other.error)
+    }
+}
+
+func remoteMessageSearchResult(_ request: Signal<Api.messages.Messages, MTRpcError>) -> Signal<RemoteMessageSearchResult, NoError> {
+    return request
+    |> map { RemoteMessageSearchResult(messages: $0) }
+    |> `catch` { _ in .single(RemoteMessageSearchResult(error: .requestFailed)) }
+}
+
 func _internal_searchMessages(account: Account, location: SearchMessagesLocation, query: String, state: SearchMessagesState?, centerId: MessageId?, limit: Int32 = 100) -> Signal<(SearchMessagesResult, SearchMessagesState), NoError> {
     if case let .peer(peerId, fromId, tags, reactions, threadId, minDate, maxDate) = location, fromId == nil, tags == nil, peerId == account.peerId, let reactions, let reaction = reactions.first, (minDate == nil || minDate == 0), (maxDate == nil || maxDate == 0) {
         return account.postbox.transaction { transaction -> (SearchMessagesResult, SearchMessagesState) in
@@ -558,7 +582,7 @@ func _internal_searchMessages(account: Account, location: SearchMessagesLocation
         }
     }
     
-    let remoteSearchResult: Signal<(Api.messages.Messages?, Api.messages.Messages?), NoError>
+    let remoteSearchResult: Signal<RemoteMessageSearchResult, NoError>
     switch location {
         case let .peer(peerId, fromId, tags, reactions, threadId, minDate, maxDate):
             if peerId.namespace == Namespaces.Peer.SecretChat {
@@ -610,13 +634,13 @@ func _internal_searchMessages(account: Account, location: SearchMessagesLocation
                 
                 return (peer: peer, additionalPeer: additionalPeer, from: fromId.flatMap(transaction.getPeer), subPeer: subPeer)
             }
-            |> mapToSignal { values -> Signal<(Api.messages.Messages?, Api.messages.Messages?), NoError> in
+            |> mapToSignal { values -> Signal<RemoteMessageSearchResult, NoError> in
                 guard let values = values else {
-                    return .single((nil, nil))
+                    return .single(RemoteMessageSearchResult(error: .peerUnavailable))
                 }
                 let peer = values.peer
                 guard let inputPeer = apiInputPeer(peer) else {
-                    return .single((nil, nil))
+                    return .single(RemoteMessageSearchResult(error: .peerUnavailable))
                 }
                 var fromInputPeer: Api.InputPeer? = nil
                 var flags: Int32 = 0
@@ -640,9 +664,9 @@ func _internal_searchMessages(account: Account, location: SearchMessagesLocation
                     topMsgId = Int32(clamping: threadId)
                 }
                 
-                let peerMessages: Signal<Api.messages.Messages?, NoError>
+                let peerMessages: Signal<RemoteMessageSearchResult, NoError>
                 if let completed = state?.main.completed, completed {
-                    peerMessages = .single(nil)
+                    peerMessages = .single(RemoteMessageSearchResult())
                 } else {
                     let lowerBound = state?.main.messages.last.flatMap({ $0.index })
                     let signal: Signal<Api.messages.Messages, MTRpcError>
@@ -662,18 +686,14 @@ func _internal_searchMessages(account: Account, location: SearchMessagesLocation
                         
                         signal = account.network.request(Api.functions.messages.search(flags: flags, peer: inputPeer, q: query, fromId: fromInputPeer, savedPeerId: inputSavedPeer, savedReaction: savedReactions, topMsgId: topMsgId, filter: filter, minDate: minDate ?? 0, maxDate: maxDate ?? (Int32.max - 1), offsetId: lowerBound?.id.id ?? 0, addOffset: 0, limit: limit, maxId: Int32.max - 1, minId: 0, hash: 0))
                     }
-                    peerMessages = signal
-                    |> map(Optional.init)
-                    |> `catch` { _ -> Signal<Api.messages.Messages?, NoError> in
-                        return .single(nil)
-                    }
+                    peerMessages = remoteMessageSearchResult(signal)
                 }
-                let additionalPeerMessages: Signal<Api.messages.Messages?, NoError>
+                let additionalPeerMessages: Signal<RemoteMessageSearchResult, NoError>
                 if let inputPeer = values.additionalPeer.flatMap(apiInputPeer) {
                     let mainCompleted = state?.main.completed ?? false
                     let hasAdditional = state?.additional != nil
                     if let completed = state?.additional?.completed, completed {
-                        additionalPeerMessages = .single(nil)
+                        additionalPeerMessages = .single(RemoteMessageSearchResult())
                     } else if mainCompleted || !hasAdditional {
                         let lowerBound = state?.additional?.messages.last.flatMap({ $0.index })
                         
@@ -688,18 +708,15 @@ func _internal_searchMessages(account: Account, location: SearchMessagesLocation
                             flags |= 1 << 3
                         }
                         
-                        additionalPeerMessages = account.network.request(Api.functions.messages.search(flags: flags, peer: inputPeer, q: query, fromId: fromInputPeer, savedPeerId: inputSavedPeer, savedReaction: savedReactions, topMsgId: topMsgId, filter: filter, minDate: minDate ?? 0, maxDate: maxDate ?? (Int32.max - 1), offsetId: lowerBound?.id.id ?? 0, addOffset: 0, limit: limit, maxId: Int32.max - 1, minId: 0, hash: 0))
-                        |> map(Optional.init)
-                        |> `catch` { _ -> Signal<Api.messages.Messages?, NoError> in
-                            return .single(nil)
-                        }
+                        additionalPeerMessages = remoteMessageSearchResult(account.network.request(Api.functions.messages.search(flags: flags, peer: inputPeer, q: query, fromId: fromInputPeer, savedPeerId: inputSavedPeer, savedReaction: savedReactions, topMsgId: topMsgId, filter: filter, minDate: minDate ?? 0, maxDate: maxDate ?? (Int32.max - 1), offsetId: lowerBound?.id.id ?? 0, addOffset: 0, limit: limit, maxId: Int32.max - 1, minId: 0, hash: 0)))
                     } else {
-                        additionalPeerMessages = .single(nil)
+                        additionalPeerMessages = .single(RemoteMessageSearchResult())
                     }
                 } else {
-                    additionalPeerMessages = .single(nil)
+                    additionalPeerMessages = .single(RemoteMessageSearchResult())
                 }
                 return combineLatest(peerMessages, additionalPeerMessages)
+                |> map { $0.including($1) }
             }
         case let .general(scope, groupId, tags, minDate, maxDate, _, communityId):
             var flags: Int32 = 0
@@ -729,13 +746,7 @@ func _internal_searchMessages(account: Account, location: SearchMessagesLocation
                     if allowPaidStars != nil {
                         flags |= 1 << 2
                     }
-                    return account.network.request(Api.functions.channels.searchPosts(flags: flags, hashtag: nil, query: query, offsetRate: nextRate, offsetPeer: inputPeer, offsetId: lowerBound?.id.id ?? 0, limit: limit, allowPaidStars: allowPaidStars.flatMap(Int64.init)), automaticFloodWait: false)
-                    |> map { result -> (Api.messages.Messages?, Api.messages.Messages?) in
-                        return (result, nil)
-                    }
-                    |> `catch` { _ -> Signal<(Api.messages.Messages?, Api.messages.Messages?), NoError> in
-                        return .single((nil, nil))
-                    }
+                    return remoteMessageSearchResult(account.network.request(Api.functions.channels.searchPosts(flags: flags, hashtag: nil, query: query, offsetRate: nextRate, offsetPeer: inputPeer, offsetId: lowerBound?.id.id ?? 0, limit: limit, allowPaidStars: allowPaidStars.flatMap(Int64.init)), automaticFloodWait: false))
                 }
             } else {
                 switch scope {
@@ -774,33 +785,25 @@ func _internal_searchMessages(account: Account, location: SearchMessagesLocation
                         folderId = nil
                         flags |= (1 << 4)
                     }
-                    return account.network.request(Api.functions.messages.searchGlobal(flags: flags, folderId: folderId, community: inputCommunity, q: query, filter: filter, minDate: minDate ?? 0, maxDate: maxDate ?? (Int32.max - 1), offsetRate: nextRate, offsetPeer: inputPeer, offsetId: lowerBound?.id.id ?? 0, limit: limit), automaticFloodWait: false)
-                    |> map { result -> (Api.messages.Messages?, Api.messages.Messages?) in
-                        return (result, nil)
-                    }
-                    |> `catch` { _ -> Signal<(Api.messages.Messages?, Api.messages.Messages?), NoError> in
-                        return .single((nil, nil))
-                    }
+                    return remoteMessageSearchResult(account.network.request(Api.functions.messages.searchGlobal(flags: flags, folderId: folderId, community: inputCommunity, q: query, filter: filter, minDate: minDate ?? 0, maxDate: maxDate ?? (Int32.max - 1), offsetRate: nextRate, offsetPeer: inputPeer, offsetId: lowerBound?.id.id ?? 0, limit: limit), automaticFloodWait: false))
                 }
             }
         case let .sentMedia(tags):
             let filter: Api.MessagesFilter = tags.flatMap { messageFilterForTagMask($0) } ?? .inputMessagesFilterEmpty
         
-            let peerMessages: Signal<Api.messages.Messages?, NoError>
+            let peerMessages: Signal<RemoteMessageSearchResult, NoError>
             if let completed = state?.main.completed, completed {
-                peerMessages = .single(nil)
+                peerMessages = .single(RemoteMessageSearchResult())
             } else {
-                peerMessages = account.network.request(Api.functions.messages.searchSentMedia(q: query, filter: filter, limit: limit))
-                |> map(Optional.init)
-                |> `catch` { _ -> Signal<Api.messages.Messages?, NoError> in
-                    return .single(nil)
-                }
+                peerMessages = remoteMessageSearchResult(account.network.request(Api.functions.messages.searchSentMedia(q: query, filter: filter, limit: limit)))
             }
-            remoteSearchResult = combineLatest(peerMessages, .single(nil))
+            remoteSearchResult = peerMessages
     }
     
     return remoteSearchResult
-    |> mapToSignal { result, additionalResult -> Signal<(SearchMessagesResult, SearchMessagesState), NoError> in
+    |> mapToSignal { response -> Signal<(SearchMessagesResult, SearchMessagesState), NoError> in
+        let result = response.messages
+        let additionalResult = response.additional
         return account.postbox.transaction { transaction -> (SearchMessagesResult, SearchMessagesState) in
             var additional: SearchMessagesPeerState? = mergedState(transaction: transaction, seedConfiguration: account.postbox.seedConfiguration, accountPeerId: account.peerId, state: state?.additional, result: additionalResult)
             
@@ -882,7 +885,9 @@ func _internal_searchMessages(account: Account, location: SearchMessagesLocation
             }
 
             let updatedState = SearchMessagesState(main: mergedState(transaction: transaction, seedConfiguration: account.postbox.seedConfiguration, accountPeerId: account.peerId, state: state?.main, result: result) ?? SearchMessagesPeerState(messages: [], readStates: [:], threadInfo: [:], totalCount: 0, completed: true, nextRate: nil), additional: additional, transcriptions: transcriptions)
-            return (mergedResult(updatedState), updatedState)
+            var page = mergedResult(updatedState)
+            page.requestError = response.error
+            return (page, updatedState)
         }
     }
 }
