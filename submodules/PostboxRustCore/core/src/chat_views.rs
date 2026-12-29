@@ -1,6 +1,9 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::chat_list::{ChatInclusion, ChatIndex, GroupId};
 use crate::ids::{MessageIndex, PeerId};
 use crate::postbox::{Changes, Tables};
+use crate::rendered_message::Message;
 use crate::view::assign;
 
 pub struct LatestChatHoleView {
@@ -23,6 +26,35 @@ impl LatestChatHoleView {
 
     pub fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
         changes.chats.operations.contains_key(&self.group) && assign(&mut self.hole, latest_hole(tables, self.group))
+    }
+}
+
+pub struct LatestMessagesView {
+    messages: BTreeMap<PeerId, Option<Message>>,
+}
+
+fn latest_message(tables: &Tables, peer: PeerId) -> Option<Message> {
+    tables.message(tables.chat_list.place(peer).top?.id)
+}
+
+impl LatestMessagesView {
+    pub fn new(tables: &Tables, peers: BTreeSet<PeerId>) -> Self {
+        Self { messages: peers.into_iter().map(|peer| (peer, latest_message(tables, peer))).collect() }
+    }
+
+    pub fn messages(&self) -> impl Iterator<Item = (PeerId, &Message)> {
+        self.messages.iter().filter_map(|(peer, message)| Some((*peer, message.as_ref()?)))
+    }
+
+    pub fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
+        let mut is_updated = false;
+        for (peer, message) in &mut self.messages {
+            if changes.messages.operations.contains_key(peer) {
+                *message = latest_message(tables, *peer);
+                is_updated = true;
+            }
+        }
+        is_updated
     }
 }
 

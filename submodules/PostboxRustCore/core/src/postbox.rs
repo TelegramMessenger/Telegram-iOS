@@ -312,6 +312,7 @@ impl Postbox {
         let result = body(&mut transaction);
         let Transaction { mut changes, after_commit, .. } = transaction;
         let moved = self.tables.commit_chat_list(&mut changes);
+        self.tables.history.newest_indexed.replay(&changes.messages.operations);
         self.tables.history.counters.commit(&mut changes.messages.counters);
         self.tables.threads.commit(&self.tables.history.lists, &mut changes.threads);
         self.tables.commit_unread_counters(moved, &mut changes);

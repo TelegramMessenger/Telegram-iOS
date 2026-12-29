@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod anchor;
 mod audits;
 mod chat_checks;
 mod chats;
@@ -422,6 +423,7 @@ impl Probe {
             "tx" => self.preferences(&op[1..]),
             "interrupt" => self.interrupt(op),
             "callbacks" => self.callbacks(),
+            "anchor" => self.anchor(op),
             "chats" => self.chats(op),
             "badgegaps" => self.group_summaries(op),
             "chatgaps" | "chataudit" => self.check_chats(op),

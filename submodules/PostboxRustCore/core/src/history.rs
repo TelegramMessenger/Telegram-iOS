@@ -14,6 +14,7 @@ use crate::message_ids::{FailedTable, UniqueIdTable, UnsentOperation, UnsentTabl
 use crate::message_index::MessageIndexTable;
 use crate::message_lists::{read_index, CustomTagIds, MessageList, MessageListIds, MessageLists, Start};
 use crate::message_tags::{GlobalTagOperation, GlobalTagTable, LocalTagOperation, LocalTagTable};
+use crate::newest_indexed::NewestIndexedTable;
 use crate::pending_actions::{PendingActionChanges, PendingActionTables};
 use crate::read_states::{PeerReadStates, ReadStateTable, ReadSyncChanges, ReadSyncTable};
 use crate::recent_messages::{uptime, DeletedMessages, EditedMessages};
@@ -116,6 +117,7 @@ pub struct HistoryTables {
     pub time_attributes: TimeAttributeTables,
     pub text_index: TextIndex,
     pub pending_actions: PendingActionTables,
+    pub newest_indexed: NewestIndexedTable,
     pub(crate) deleted: RefCell<DeletedMessages>,
     pub(crate) edited: RefCell<EditedMessages>,
 }
@@ -171,6 +173,7 @@ impl HistoryTables {
             time_attributes: TimeAttributeTables::new(store(), 33, 34),
             text_index: TextIndex::new(store(), 41),
             pending_actions: PendingActionTables::new(store(), 45, 46),
+            newest_indexed: NewestIndexedTable::new(store(), 28),
             deleted: RefCell::default(),
             edited: RefCell::default(),
         }

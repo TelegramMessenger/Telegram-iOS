@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use crate::additional_chats::AdditionalChatsView;
 use crate::chat_list::GroupId;
 use crate::chat_list_view::ChatListView;
-use crate::chat_views::{ChatPlaceView, LatestChatHoleView, ListedChatView};
+use crate::chat_views::{ChatPlaceView, LatestChatHoleView, LatestMessagesView, ListedChatView};
 use crate::collections::{CollectionId, CollectionIdsView, CollectionInfoView, CollectionInfosView, CollectionsView};
 use crate::counters::{CounterKey, CounterStatsView};
 use crate::entry_table::{ChatStateView, NoticeView};
@@ -97,6 +97,7 @@ views! {
     SavedChatCountView: |tables, changes| (tables, changes);
     InterfaceStateView: |tables, changes| (tables, changes);
     LatestChatHoleView: |tables, changes| (tables, changes);
+    LatestMessagesView: |tables, changes| (tables, changes);
     ChatPlaceView: |tables, changes| (tables, changes);
     ListedChatView: |tables, changes| (tables, changes);
     AdditionalChatsView: |_tables, changes| (changes);
@@ -220,6 +221,7 @@ combined_views! {
     TypedPlaces => TypedPlacesView |tables| TypedPlacesView::new(tables);
     InterfaceState(peer: PeerId) => InterfaceStateView |tables| InterfaceStateView::new(tables, peer);
     LatestChatHole(group: GroupId) => LatestChatHoleView |tables| LatestChatHoleView::new(tables, group);
+    LatestMessages(peers: BTreeSet<PeerId>) => LatestMessagesView |tables| LatestMessagesView::new(tables, peers);
     ChatPlace(peer: PeerId) => ChatPlaceView |tables| ChatPlaceView::new(tables, peer);
     ListedChat(peer: PeerId) => ListedChatView |tables| ListedChatView::new(tables, peer);
     AdditionalChats => AdditionalChatsView |tables| AdditionalChatsView::new(&tables.additional_chats);

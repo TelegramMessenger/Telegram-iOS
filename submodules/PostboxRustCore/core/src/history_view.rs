@@ -10,6 +10,7 @@ use crate::holes::{HoleChanges, HoleOperation, HoleSpace};
 use crate::ids::{MessageId, MessageIndex, PeerId};
 use crate::message::{flags, StoredMessage};
 use crate::message_lists::EntryLocation;
+use crate::newest_indexed::NewestIndexed;
 use crate::postbox::{Changes, Tables};
 use crate::read_states::{unread_count, PeerReadStates, ReadPosition, ReadState};
 use crate::rendered_message::Message;
@@ -48,6 +49,8 @@ pub struct HistoryRequest {
     pub read_states: Option<ReadStates>,
     pub wants_holes_filled: bool,
     pub companions: Vec<ViewKey>,
+    pub newest_indexed: BTreeSet<i32>,
+    pub follows_fill: bool,
 }
 
 impl HistoryRequest {
@@ -68,6 +71,8 @@ impl HistoryRequest {
             read_states: None,
             wants_holes_filled: true,
             companions: Vec::new(),
+            newest_indexed: BTreeSet::new(),
+            follows_fill: false,
         }
     }
 
@@ -114,6 +119,7 @@ pub struct HistoryView {
     typing: Option<Rc<Message>>,
     is_in_chat_list: bool,
     companions: CombinedView,
+    newest_indexed: NewestIndexed,
     last_update: HistoryUpdate,
 }
 
@@ -214,6 +220,14 @@ fn loaded(tables: &Tables, request: &HistoryRequest, anchor: Anchor, holes: Hist
     State::Loaded(Box::new(LoadedHistory::new(tables, request.input(), anchor, request.count + 1, holes)))
 }
 
+fn load_newest_indexed(tables: &Tables, request: &HistoryRequest) -> NewestIndexed {
+    let location = &request.location;
+    match location.main_peer().filter(|_| location.is_stored() && request.space == HoleSpace::Everywhere) {
+        Some(peer) => tables.newest_indexed(peer, location.thread(), request.newest_indexed.iter().copied()),
+        None => NewestIndexed::new(),
+    }
+}
+
 impl HistoryView {
     pub fn new(tables: &Tables, request: HistoryRequest) -> Self {
         Self::with_rendering(tables, request, true)
@@ -236,7 +250,8 @@ impl HistoryView {
             typing: None,
             is_in_chat_list: tables.is_in_chat_list(&request.location),
             companions: CombinedView::new(tables, &request.companions),
-            last_update: HistoryUpdate::Initial,
+            newest_indexed: load_newest_indexed(tables, &request),
+            last_update: if request.follows_fill { HistoryUpdate::HoleFilled } else { HistoryUpdate::Initial },
             request: Box::new(request),
             renders,
         };
@@ -272,6 +287,10 @@ impl HistoryView {
 
     pub fn companions(&self) -> &[CombinedPart] {
         self.companions.parts()
+    }
+
+    pub fn newest_indexed(&self) -> impl Iterator<Item = &Message> {
+        self.newest_indexed.values().flatten()
     }
 
     pub fn last_update(&self) -> HistoryUpdate {
@@ -438,6 +457,10 @@ impl HistoryView {
                 self.state = loaded(tables, &self.request, anchor, holes);
             }
             self.sampled = sample(tables, &self.request, self.renders, &mut self.state);
+        }
+        for peer in self.request.location.peers() {
+            let operations = changes.messages.operations.get(&peer).map_or(&[][..], Vec::as_slice);
+            has_changes |= tables.replay_newest_indexed(&mut self.newest_indexed, operations);
         }
         if has_changes || !changes.stories.peer_states.is_empty() {
             has_changes |= self.update_story_stats(tables);

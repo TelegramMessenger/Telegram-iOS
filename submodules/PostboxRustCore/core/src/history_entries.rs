@@ -14,28 +14,23 @@ use crate::rendered_message::Message;
 const FIRST_ID: i32 = *ALL_IDS.start();
 const LAST_ID: i32 = *ALL_IDS.end();
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Anchor {
     Earliest,
-    Latest,
     Index(MessageIndex),
+    Latest,
 }
 
 impl Anchor {
     pub fn order_in(self, space: HistorySpace, index: MessageIndex) -> Ordering {
-        self.compare(index, |anchor| index_in(space, anchor))
+        match self {
+            Self::Index(anchor) => index_in(space, anchor).cmp(&index),
+            bound => bound.order(index),
+        }
     }
 
     pub fn order(self, index: MessageIndex) -> Ordering {
-        self.compare(index, |anchor| anchor)
-    }
-
-    fn compare(self, index: MessageIndex, place: impl Fn(MessageIndex) -> MessageIndex) -> Ordering {
-        match self {
-            Self::Earliest => Ordering::Less,
-            Self::Latest => Ordering::Greater,
-            Self::Index(anchor) => place(anchor).cmp(&index),
-        }
+        self.cmp(&Self::Index(index))
     }
 }
 

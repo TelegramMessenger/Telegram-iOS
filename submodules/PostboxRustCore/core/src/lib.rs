@@ -45,6 +45,7 @@ pub mod message_tags;
 mod message_transaction;
 pub mod message_views;
 pub mod metadata;
+pub mod newest_indexed;
 pub mod notification_settings;
 pub mod operation_log;
 pub mod ordered_list;
