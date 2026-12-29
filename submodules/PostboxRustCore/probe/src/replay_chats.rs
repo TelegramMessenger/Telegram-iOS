@@ -183,6 +183,10 @@ impl Probe {
     pub fn replay_chats(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
         match text(&op[1]) {
             "migration" => return self.migration(&op[2..]),
+            "holes" => {
+                let holes = self.postbox.wanted_holes().chats;
+                return Ok(holes.into_iter().map(|(group, hole)| json!([group, hole.timestamp])).collect());
+            }
             "compare" => {
                 let request = ChatListRequest::top(0, 24);
                 let next = self.postbox.read(|tables| ChatListView::new(tables, request).additional().to_vec())?;

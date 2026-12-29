@@ -26,6 +26,7 @@ use crate::unordered_list::UnorderedListTable;
 use crate::unread_counters::{UnreadChanges, UnreadTables};
 use crate::value_box::{OpenFailure, Options, TableSpec, ValueBox};
 use crate::view::View;
+use crate::wanted_holes::WantedHoles;
 
 pub const SCHEMA_VERSION: i32 = 25;
 
@@ -182,6 +183,7 @@ trait Observed {
     fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool;
     fn refresh(&mut self, tables: &Tables) -> bool;
     fn notify(&mut self);
+    fn add_wanted_holes(&self, holes: &mut WantedHoles);
 }
 
 struct Observer<V, F> {
@@ -201,14 +203,20 @@ impl<V: View, F: FnMut(&V)> Observed for Observer<V, F> {
     fn notify(&mut self) {
         (self.notify)(&self.view);
     }
+
+    fn add_wanted_holes(&self, holes: &mut WantedHoles) {
+        self.view.add_wanted_holes(holes);
+    }
 }
 
 type Callback = Box<dyn FnOnce()>;
+type HoleWatch = Box<dyn FnMut(&WantedHoles)>;
 
 pub struct Postbox {
     value_box: Rc<ValueBox>,
     tables: Tables,
     views: Vec<(ViewId, Box<dyn Observed>)>,
+    hole_watches: Vec<(ViewId, HoleWatch)>,
     next_view: u64,
     transaction_state_version: i64,
     external_commits: i64,
@@ -236,7 +244,15 @@ impl Postbox {
             Some(version) => return Err(Error::UnsupportedSchema(version)),
         }
         let transaction_state_version = tables.metadata.transaction_state_version();
-        Ok(Self { value_box, tables, views: Vec::new(), next_view: 0, transaction_state_version, external_commits: 0 })
+        Ok(Self {
+            value_box,
+            tables,
+            views: Vec::new(),
+            hole_watches: Vec::new(),
+            next_view: 0,
+            transaction_state_version,
+            external_commits: 0,
+        })
     }
 
     pub fn prepare(&mut self, is_main_process: bool, now: i32) -> Result<bool, Error> {
@@ -302,6 +318,7 @@ impl Postbox {
         self.value_box.commit().map_err(|error| Error::Commit(error.code))?;
         if let Some(updated) = updated {
             updated.into_iter().for_each(|index| self.views[index].1.notify());
+            self.notify_hole_watches();
         }
         for callback in after_commit {
             callback();
@@ -321,6 +338,7 @@ impl Postbox {
                     view.notify();
                 }
             }
+            self.notify_hole_watches();
         }
     }
 
@@ -350,14 +368,44 @@ impl Postbox {
     ) -> Result<ViewId, Error> {
         let view = self.read(view)?;
         notify(&view);
-        self.next_view += 1;
-        let id = ViewId(self.next_view);
+        let id = self.next_id();
         self.views.push((id, Box::new(Observer { view, notify })));
+        self.notify_hole_watches();
         Ok(id)
     }
 
+    fn next_id(&mut self) -> ViewId {
+        self.next_view += 1;
+        ViewId(self.next_view)
+    }
+
     pub fn unwatch(&mut self, id: ViewId) {
-        self.views.retain(|(other, _)| *other != id);
+        self.hole_watches.retain(|(other, _)| *other != id);
+        let Some(place) = self.views.iter().position(|(other, _)| *other == id) else { return };
+        let mut unwanted = WantedHoles::default();
+        self.views.remove(place).1.add_wanted_holes(&mut unwanted);
+        if unwanted.threads.is_empty() {
+            self.notify_hole_watches();
+        }
+    }
+
+    pub fn wanted_holes(&self) -> WantedHoles {
+        let mut holes = WantedHoles::default();
+        self.views.iter().for_each(|(_, view)| view.add_wanted_holes(&mut holes));
+        holes
+    }
+
+    pub(crate) fn add_hole_watch(&mut self, watch: impl FnMut(&WantedHoles) + 'static) -> ViewId {
+        let id = self.next_id();
+        self.hole_watches.push((id, Box::new(watch)));
+        id
+    }
+
+    fn notify_hole_watches(&mut self) {
+        if !self.hole_watches.is_empty() {
+            let holes = self.wanted_holes();
+            self.hole_watches.iter_mut().for_each(|(_, watch)| watch(&holes));
+        }
     }
 }
 

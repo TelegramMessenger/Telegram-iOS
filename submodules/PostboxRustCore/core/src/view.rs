@@ -33,6 +33,7 @@ use crate::tag_views::{CustomTagCountsView, InvalidTagSummaries, InvalidTagSumma
 use crate::thread_views::{SavedChatCountView, ThreadHolesView, ThreadInfoView, ThreadListKind, ThreadListView};
 use crate::time_attributes::TimeAttributesView;
 use crate::unread_views::{InvalidSummariesView, UnreadCountsView, UnreadItem};
+use crate::wanted_holes::WantedHoles;
 
 pub trait View: 'static {
     fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool;
@@ -40,6 +41,8 @@ pub trait View: 'static {
     fn refresh(&mut self, _tables: &Tables) -> bool {
         false
     }
+
+    fn add_wanted_holes(&self, _holes: &mut WantedHoles) {}
 }
 
 pub(crate) fn assign<T: PartialEq>(slot: &mut T, value: T) -> bool {
@@ -86,7 +89,6 @@ views! {
     InvalidTagSummariesView: |tables, changes| (tables, changes);
     CustomTagCountsView: |tables, changes| (tables, changes);
     UnreadStateView: |tables, changes| (tables, changes);
-    ThreadListView: |tables, changes| (tables, changes);
     ThreadInfoView: |tables, changes| (tables, changes);
     ThreadHolesView: |tables, changes| (tables, changes);
     SavedChatCountView: |tables, changes| (tables, changes);
@@ -111,6 +113,20 @@ impl View for ChatListView {
     fn refresh(&mut self, tables: &Tables) -> bool {
         self.refresh(tables);
         true
+    }
+
+    fn add_wanted_holes(&self, holes: &mut WantedHoles) {
+        holes.chats.extend(self.hole());
+    }
+}
+
+impl View for ThreadListView {
+    fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
+        self.replay(tables, changes)
+    }
+
+    fn add_wanted_holes(&self, holes: &mut WantedHoles) {
+        holes.threads.extend(self.hole());
     }
 }
 
@@ -158,6 +174,12 @@ macro_rules! combined_views {
             fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
                 match self {
                     $(Self::$name(view) => View::replay(view, tables, changes),)+
+                }
+            }
+
+            fn add_wanted_holes(&self, holes: &mut WantedHoles) {
+                match self {
+                    $(Self::$name(view) => View::add_wanted_holes(view, holes),)+
                 }
             }
         }
@@ -247,5 +269,9 @@ impl CombinedView {
 impl View for CombinedView {
     fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
         self.parts.iter_mut().fold(false, |updated, part| part.replay(tables, changes) | updated)
+    }
+
+    fn add_wanted_holes(&self, holes: &mut WantedHoles) {
+        self.parts.iter().for_each(|part| part.add_wanted_holes(holes));
     }
 }

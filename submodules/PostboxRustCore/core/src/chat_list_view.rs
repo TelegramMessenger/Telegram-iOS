@@ -137,6 +137,7 @@ struct Window {
     entries: Vec<ChatEntry>,
     earlier: Option<ChatEntry>,
     later: Option<ChatEntry>,
+    hole: Option<(GroupId, MessageIndex)>,
 }
 
 impl Window {
@@ -148,10 +149,14 @@ impl Window {
         entries.reverse();
         entries.extend(above);
         entries.dedup_by_key(|(_, entry)| entry.bound());
+        let hole = entries.iter().find_map(|(group, entry)| match entry {
+            ChatEntry::Hole(index) => Some((*group, *index)),
+            ChatEntry::Chat { .. } => None,
+        });
         let mut entries: Vec<_> = entries.into_iter().map(|(_, entry)| entry).collect();
         let later = if has_later { entries.pop() } else { None };
         let earlier = (has_earlier && !entries.is_empty()).then(|| entries.remove(0));
-        Self { entries, earlier, later }
+        Self { entries, earlier, later, hole }
     }
 }
 
@@ -276,6 +281,10 @@ impl ChatListView {
 
     pub fn later(&self) -> Option<ChatIndex> {
         self.window.later.map(|entry| entry.index())
+    }
+
+    pub fn hole(&self) -> Option<(GroupId, MessageIndex)> {
+        self.window.hole
     }
 
     pub fn groups(&self) -> &[ChatGroupRow] {

@@ -30,6 +30,7 @@ mod tags;
 mod threads;
 mod timing;
 mod unread;
+mod watchers;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -221,6 +222,7 @@ pub struct Probe {
     stories: Watch,
     timing: BTreeMap<String, Watch>,
     unread: Option<unread::Unread>,
+    watchers: watchers::Watchers,
 }
 
 fn main_options(create: bool) -> Options {
@@ -268,6 +270,7 @@ impl Probe {
             stories: Watch::default(),
             timing: BTreeMap::new(),
             unread: None,
+            watchers: watchers::Watchers::default(),
         }
     }
 
@@ -401,6 +404,7 @@ impl Probe {
             "identity" => self.identity(op),
             "timing" => self.timing(op),
             "unread" => self.unread(op),
+            "watchers" => self.watchers(op),
             "storage" => Ok(storage::run(&self.directory, op)),
             "durability" => Ok(keys::durability(&self.directory, op)),
             "recovery" => Ok(keys::recovery(&self.directory, op)),

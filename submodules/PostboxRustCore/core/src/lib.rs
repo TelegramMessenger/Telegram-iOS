@@ -68,3 +68,4 @@ pub mod unread_counters;
 pub mod unread_views;
 pub mod value_box;
 pub mod view;
+pub mod wanted_holes;
