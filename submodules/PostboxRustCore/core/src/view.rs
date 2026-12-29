@@ -6,7 +6,7 @@ use crate::chat_list_view::ChatListView;
 use crate::chat_views::{ChatPlaceView, LatestChatHoleView, LatestMessagesView, ListedChatView};
 use crate::collections::{CollectionId, CollectionIdsView, CollectionInfoView, CollectionInfosView, CollectionsView};
 use crate::counters::{CounterKey, CounterStatsView};
-use crate::entry_table::{ChatStateView, NoticeView};
+use crate::entry_table::{AccountStateView, ChatStateView, NoticeView};
 use crate::global_tag_view::{GlobalTagKey, GlobalTagView};
 use crate::history_view::{HistoryRequest, HistoryView};
 use crate::ids::{MessageId, PeerId};
@@ -105,6 +105,7 @@ views! {
     InvalidSummariesView: |_tables, changes| (changes);
     CounterStatsView: |tables, changes| (tables, changes);
     TimeAttributesView: |tables, changes| (&tables.history.time_attributes, &changes.messages.time_attributes);
+    AccountStateView: |_tables, changes| (changes);
     ChatStateView: |tables, changes| (tables, changes);
     NoticeView: |tables, changes| (tables, changes);
 }

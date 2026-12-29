@@ -4,6 +4,7 @@ use crate::key::Key;
 use crate::value_box::{TableSpec, ValueBox};
 
 const USER_VERSION: i64 = 1;
+const STATE: i64 = 2;
 const TRANSACTION_STATE_VERSION: i64 = 3;
 const MASTER_CLIENT_ID: i64 = 4;
 const REMOTE_CONTACT_COUNT: i64 = 6;
@@ -47,6 +48,14 @@ impl MetadataTable {
 
     pub fn set_user_version(&self, version: i32) {
         self.write(USER_VERSION, &version.to_le_bytes());
+    }
+
+    pub fn state(&self) -> Option<Vec<u8>> {
+        self.value_box.get(self.spec, &Key::from_i64(STATE))
+    }
+
+    pub fn set_state(&self, state: &[u8]) {
+        self.write(STATE, state);
     }
 
     pub fn transaction_state_version(&self) -> i64 {

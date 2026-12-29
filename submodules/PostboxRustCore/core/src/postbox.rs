@@ -7,6 +7,7 @@ use std::rc::Rc;
 use crate::additional_chats::AdditionalChatTable;
 use crate::chat_list::{ChatChanges, ChatListTables};
 use crate::collections::{CollectionChanges, CollectionId, CollectionTables, Item};
+use crate::contact_imports::ContactImportTable;
 use crate::entry_table::EntryTable;
 use crate::history::{HistoryTables, MessageChanges};
 use crate::host::{Host, Object};
@@ -65,6 +66,7 @@ pub struct Tables {
     pub chat_states: EntryTable,
     pub notices: PreferencesTable,
     pub keychain: EntryTable,
+    pub contact_imports: ContactImportTable,
     pub history: HistoryTables,
     pub threads: ThreadTables,
     pub interface_states: InterfaceStateTables,
@@ -109,6 +111,7 @@ impl Tables {
             chat_states: EntryTable::new(store(), TableSpec::int64(13)),
             notices: PreferencesTable::new(store(), TableSpec::compact(43)),
             keychain: EntryTable::new(store(), TableSpec::binary(1)),
+            contact_imports: ContactImportTable::new(store(), 54),
             threads: ThreadTables::new(
                 store(),
                 host,
@@ -155,6 +158,7 @@ pub struct Changes {
     pub operation_log: Vec<LogOperation>,
     pub stories: StoryChanges,
     pub peers: PeerChanges,
+    pub account_state: Option<Vec<u8>>,
     pub chat_states: BTreeSet<PeerId>,
     pub notices: Vec<PreferencesOperation>,
     pub messages: MessageChanges,
@@ -175,6 +179,7 @@ impl Changes {
             && self.operation_log.is_empty()
             && self.stories.is_empty()
             && self.peers.is_empty()
+            && self.account_state.is_none()
             && self.chat_states.is_empty()
             && self.notices.is_empty()
             && self.messages.is_empty()

@@ -68,10 +68,11 @@ pub const ATTACHMENT: Class = class("ReplayAttachment", &[("l", Text), ("p", Lon
 pub const PENDING_MEDIA: Class = class("OpenedgeMedia", &[("p", Flag)]);
 pub const PENDING_READ: Class = class("FixturePendingRead", &[]);
 pub const PAYLOAD: Class = class("OpsPayload", &[("v", Text)]);
+pub const RECORD: Class = class("MaintenanceRecord", &[("l", Text)]);
 pub const LIST_VALUE: Class = class("ListFixtureValue", &[("v", Text)]);
 pub const LIST_ITEM: Class = class("ListFixtureItem", &[("i", Int), ("d", Long), ("v", Text), ("k", BytesList)]);
 
-const CLASSES: [Class; 27] = [
+const CLASSES: [Class; 28] = [
     PEER,
     EXTRA_PEER,
     TIMING_PEER,
@@ -97,6 +98,7 @@ const CLASSES: [Class; 27] = [
     PENDING_MEDIA,
     PENDING_READ,
     PAYLOAD,
+    RECORD,
     LIST_VALUE,
     LIST_ITEM,
 ];

@@ -1,7 +1,9 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::history_metadata::{CustomSpace, HistoryMetadata};
+use crate::hole_additions::HoleAdditions;
 use crate::id_ranges::{overlaps, IdRanges};
 use crate::ids::{IdRange, PeerId};
 use crate::key::{Key, KeyBytes};
@@ -166,6 +168,7 @@ pub struct HoleTables {
     custom_tags: CustomTagIds,
     seed: Rc<Seed>,
     ids: HoleTableIds,
+    pub(crate) additions: RefCell<HoleAdditions>,
 }
 
 impl HoleTables {
@@ -176,7 +179,7 @@ impl HoleTables {
         seed: Rc<Seed>,
         ids: HoleTableIds,
     ) -> Self {
-        Self { value_box, metadata, custom_tags, seed, ids }
+        Self { value_box, metadata, custom_tags, seed, ids, additions: RefCell::default() }
     }
 
     fn chat_prefix(&self, peer: PeerId, thread: Option<i64>) -> (TableSpec, Key) {
@@ -322,6 +325,7 @@ impl HoleTables {
     }
 
     pub fn add(&self, place: &HolePlace, range: &IdRange, changes: &mut HoleChanges) {
+        self.additions.borrow_mut().record(Some((place.peer, place.namespace)), range.clone());
         self.add_alone(place, range, changes);
         self.joined_tags(place).iter().for_each(|place| self.add_row(place, range, changes));
     }
@@ -350,6 +354,13 @@ impl HoleTables {
         if self.is_prepared(place) {
             self.remove_row(place, range, changes);
         }
+    }
+
+    pub fn reset_custom_tags(&self) {
+        self.additions.borrow_mut().record(None, ALL_IDS);
+        self.value_box.remove_all(TableSpec::compact(self.ids.custom_tags));
+        self.value_box.remove_all(TableSpec::compact(self.ids.custom_tags_with_tags));
+        self.metadata.unmark_custom_tags();
     }
 
     pub fn first_above(&self, place: &HolePlace, id: i32) -> Option<IdRange> {

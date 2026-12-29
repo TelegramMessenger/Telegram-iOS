@@ -199,6 +199,20 @@ impl HistoryMetadata {
         self.mark_once(custom_key(peer, space))
     }
 
+    pub fn unmark_custom_tags(&self) {
+        let mut marks = Vec::new();
+        self.value_box.scan_keys(self.spec, |key| {
+            if key.len() == 21 && key[8] == CUSTOM_TAG_INITIALIZED as u8 {
+                marks.push(Key::from(key));
+            }
+            true
+        });
+        for mark in marks {
+            self.value_box.remove(self.spec, &mark, false);
+            self.known.borrow_mut().remove(&mark);
+        }
+    }
+
     pub fn custom_spaces(&self, peer: PeerId, with_regular_tag: bool) -> Vec<CustomSpace> {
         let (prefix, length) = match with_regular_tag {
             true => (CUSTOM_TAG_WITH_TAG_INITIALIZED, 25),

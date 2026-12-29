@@ -26,9 +26,27 @@ impl EntryTable {
             None => self.value_box.remove(self.spec, key, false),
         }
     }
+
+    pub fn keys(&self) -> Vec<Key> {
+        let mut keys = Vec::new();
+        self.value_box.scan_keys(self.spec, |key| {
+            keys.push(key.into());
+            true
+        });
+        keys
+    }
+
+    pub fn enumerate(&self, each: impl FnMut(&[u8], &[u8]) -> bool) {
+        self.value_box.scan(self.spec, each);
+    }
 }
 
 impl Transaction<'_> {
+    pub fn set_account_state(&mut self, state: Vec<u8>) {
+        self.tables.metadata.set_state(&state);
+        self.changes.account_state = Some(state);
+    }
+
     pub fn set_chat_state(&mut self, peer: PeerId, state: &[u8]) {
         self.tables.chat_states.set(&peer_key(peer), Some(state));
         self.changes.chat_states.insert(peer);
@@ -79,6 +97,27 @@ impl ChatStateView {
             self.state = tables.chat_state(self.peer);
         }
         is_affected
+    }
+}
+
+pub struct AccountStateView {
+    state: Option<Vec<u8>>,
+}
+
+impl AccountStateView {
+    pub fn new(tables: &Tables) -> Self {
+        Self { state: tables.metadata.state() }
+    }
+
+    pub fn state(&self) -> Option<&[u8]> {
+        self.state.as_deref()
+    }
+
+    pub fn replay(&mut self, changes: &Changes) -> bool {
+        if changes.account_state.is_some() {
+            self.state.clone_from(&changes.account_state);
+        }
+        changes.account_state.is_some()
     }
 }
 

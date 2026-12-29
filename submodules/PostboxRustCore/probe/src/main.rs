@@ -27,6 +27,7 @@ mod interest;
 mod keys;
 mod last_chats;
 mod lists;
+mod maintenance;
 mod media_access;
 mod media_box;
 mod media_cleanup;
@@ -62,6 +63,7 @@ mod table_checks;
 mod tags;
 mod threads;
 mod timing;
+mod transactions;
 mod unread;
 mod upgrades;
 mod viewgaps;
@@ -482,7 +484,9 @@ impl Probe {
             "holes" => self.holes(op),
             "interestedge" => self.interest(op),
             "lists" => self.lists(op),
+            "maintenance" => self.maintenance(op),
             "messages" => self.messages(op),
+            "misc" if op[1] == "state" => self.account_states(op),
             "open" => self.opened(op),
             "openedge" => self.open_edges(op),
             "ops" => self.ops(op),
@@ -514,6 +518,7 @@ impl Probe {
             "threadgaps" => self.thread_gaps(op),
             "identity" => self.identity(op),
             "timing" => self.timing(op),
+            "txextra" => self.transactions(op),
             "unread" => self.unread(op),
             "upgrades" => Ok(self.upgrades(op)),
             "p3mig" => self.migrations(op),

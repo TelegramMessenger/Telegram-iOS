@@ -168,6 +168,18 @@ impl Transaction<'_> {
         self.tables.history.add_hole_everywhere(peer, namespace, range, &mut self.changes.messages.holes);
     }
 
+    pub fn hole_additions(&self) -> u64 {
+        self.tables.history.holes.additions.borrow().count()
+    }
+
+    pub fn has_added_hole(&self, history: (PeerId, i32), range: &IdRange, since: u64) -> bool {
+        self.tables.history.holes.additions.borrow().has_added(history, range, since)
+    }
+
+    pub fn reset_custom_tag_holes(&mut self) {
+        self.tables.history.holes.reset_custom_tags();
+    }
+
     pub fn holes(&self, place: &HolePlace, range: &IdRange) -> IdRanges {
         let mut holes = self.tables.history.holes.closest(place, range);
         if *range.start() > i32::MIN {
