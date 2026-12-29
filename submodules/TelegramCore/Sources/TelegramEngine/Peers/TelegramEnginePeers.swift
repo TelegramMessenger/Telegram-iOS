@@ -412,6 +412,16 @@ public extension TelegramEngine {
             return self.account.viewTracker.peerView(id, updateData: updateData)
         }
 
+        public func loadedPeer(id: EnginePeer.Id) -> Signal<EnginePeer, NoError> {
+            return self.account.postbox.loadedPeerWithId(id) |> map(EnginePeer.init)
+        }
+
+        public func cachePeers(_ peers: [EngineRawPeer]) -> Signal<Void, NoError> {
+            return self.account.postbox.transaction { transaction in
+                updatePeersCustom(transaction: transaction, peers: peers, update: { _, updated in updated })
+            }
+        }
+
         public func storedPeerView(id: EnginePeer.Id) -> Signal<EngineRawPeerView, NoError> {
             return self.account.postbox.peerView(id: id)
         }
