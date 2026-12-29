@@ -374,7 +374,7 @@ final class ProfileEditSession {
                 nameSignal = .complete()
             }
             let noteSignal: Signal<Never, ContactUpdateError>
-            if let note {
+            if note != nil, let note = self.note.map({ ProfileNoteValue(convertMarkdownToAttributes($0)) }) {
                 noteSignal = context.engine.contacts.updateContactNote(peerId: peerId, text: note.text, entities: note.entities)
                 |> mapError { _ -> ContactUpdateError in
                     return .generic

@@ -165,6 +165,7 @@ public final class TextFieldComponent: Component {
     public let emptyLineHandling: EmptyLineHandling
     public let externalHandlingForMultilinePaste: Bool
     public let formatMenuAvailability: FormatMenuAvailability
+    public let convertsTypedMarkdown: Bool
     public let returnKeyType: UIReturnKeyType
     public let keyboardType: UIKeyboardType
     public let autocapitalizationType: UITextAutocapitalizationType
@@ -202,6 +203,7 @@ public final class TextFieldComponent: Component {
         emptyLineHandling: EmptyLineHandling = .allowed,
         externalHandlingForMultilinePaste: Bool = false,
         formatMenuAvailability: FormatMenuAvailability,
+        convertsTypedMarkdown: Bool = false,
         returnKeyType: UIReturnKeyType = .default,
         keyboardType: UIKeyboardType = .default,
         autocapitalizationType: UITextAutocapitalizationType = .sentences,
@@ -235,6 +237,7 @@ public final class TextFieldComponent: Component {
         self.emptyLineHandling = emptyLineHandling
         self.externalHandlingForMultilinePaste = externalHandlingForMultilinePaste
         self.formatMenuAvailability = formatMenuAvailability
+        self.convertsTypedMarkdown = convertsTypedMarkdown
         self.returnKeyType = returnKeyType
         self.keyboardType = keyboardType
         self.lockedFormatAction = lockedFormatAction
@@ -314,6 +317,9 @@ public final class TextFieldComponent: Component {
         if lhs.formatMenuAvailability != rhs.formatMenuAvailability {
             return false
         }
+        if lhs.convertsTypedMarkdown != rhs.convertsTypedMarkdown {
+            return false
+        }
         if lhs.returnKeyType != rhs.returnKeyType {
             return false
         }
@@ -355,6 +361,7 @@ public final class TextFieldComponent: Component {
         private let textView: ChatInputTextView
         private let inputMenu: TextInputMenu
         
+        private var typedCharacter = false
         private var spoilerView: InvisibleInkDustView?
         private var customEmojiContainerView: CustomEmojiContainerView?
         private var emojiViewProvider: ((ChatTextInputTextCustomEmojiAttribute) -> UIView)?
@@ -606,6 +613,23 @@ public final class TextFieldComponent: Component {
             return true
         }
         
+        private func convertTypedMarkdown() {
+            guard let component = self.component, self.textView.markedTextRange == nil else {
+                return
+            }
+            let state = self.inputState
+            guard state.selectionRange.isEmpty, let converted = convertTypedMarkdownToAttributes(state.inputText, caret: state.selectionRange.lowerBound) else {
+                return
+            }
+            self.updateInputState { _ in
+                return InputState(inputText: converted.text, selectionRange: converted.caret ..< converted.caret)
+            }
+            self.textView.typingAttributes = [
+                .font: Font.regular(component.fontSize),
+                .foregroundColor: component.textColor
+            ]
+        }
+
         public func chatInputTextNodeDidUpdateText() {
             guard let component = self.component else {
                 return
@@ -614,6 +638,10 @@ public final class TextFieldComponent: Component {
                 return ChatInputTextCollapsedQuoteAttachmentImpl(text: text, attributes: attributes)
             })
             refreshChatTextInputTypingAttributes(self.textView, textColor: component.textColor, baseFontSize: component.fontSize)
+            if self.typedCharacter {
+                self.typedCharacter = false
+                self.convertTypedMarkdown()
+            }
             self.textView.updateTextContainerInset()
             
             if self.spoilerIsDisappearing {
@@ -830,6 +858,7 @@ public final class TextFieldComponent: Component {
             guard let component = self.component else {
                 return true
             }
+            self.typedCharacter = component.convertsTypedMarkdown && range.length == 0 && text.count == 1
             
             if let characterLimit = component.characterLimit {
                 let string = self.inputState.inputText.string as NSString

@@ -739,6 +739,7 @@ final class NewContactScreenComponent: Component {
                                 strings: strings,
                                 placeholder: NSAttributedString(string: strings.AddContact_NotePlaceholder, font: Font.regular(17.0), textColor: theme.list.itemPlaceholderTextColor),
                                 characterLimit: characterLimit,
+                                convertsTypedMarkdown: true,
                                 emptyLineHandling: .allowed,
                                 returnKeyAction: nil,
                                 backspaceKeyAction: nil,
@@ -1101,14 +1102,15 @@ public class NewContactScreen: ViewControllerComponentContainer {
     }
     
     fileprivate func complete(result: NewContactScreenComponent.Result) {
-        let entities = generateChatInputTextEntities(result.note)
+        let note = convertMarkdownToAttributes(result.note)
+        let entities = generateChatInputTextEntities(note)
         if let peer = result.peer {
             let _ = (self.context.engine.contacts.addContactInteractively(
                 peerId: peer.id,
                 firstName: result.firstName,
                 lastName: result.lastName,
                 phoneNumber: result.phoneNumber,
-                noteText: result.note.string,
+                noteText: note.string,
                 noteEntities: entities,
                 addToPrivacyExceptions: result.addToPrivacyExceptions
             ) |> deliverOnMainQueue).startStandalone(completed: { [weak self] in
@@ -1121,7 +1123,7 @@ public class NewContactScreen: ViewControllerComponentContainer {
                 firstName: result.firstName,
                 lastName: result.lastName,
                 phoneNumber: result.phoneNumber,
-                noteText: result.note.string,
+                noteText: note.string,
                 noteEntities: entities
             ).startStandalone()
         }

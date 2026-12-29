@@ -1187,13 +1187,19 @@ public func convertMarkdownToAttributes(_ text: NSAttributedString) -> NSAttribu
         
         while let match = regex.firstMatch(in: string as String, range: NSMakeRange(0, string.length)) {
             let matchIndex = stringOffset + match.range.location
+            let consumedLength = text.length - string.length
+            let sourceMatch = text.attributedSubstring(from: NSMakeRange(consumedLength + match.range.location, match.range.length))
             
-            result.append(text.attributedSubstring(from: NSMakeRange(text.length - string.length, match.range.location)))
+            result.append(text.attributedSubstring(from: NSMakeRange(consumedLength, match.range.location)))
+            
+            if match.range(at: 3).location == NSNotFound && match.range(at: 8).location == NSNotFound {
+                result.append(sourceMatch)
+            }
             
             var pre = match.range(at: 3)
             if pre.location != NSNotFound {
                 var intersectsWithEntities = false
-                text.enumerateAttributes(in: pre, options: [], using: { attributes, _, _ in
+                text.enumerateAttributes(in: NSMakeRange(consumedLength + pre.location, pre.length), options: [], using: { attributes, _, _ in
                     for (key, _) in attributes {
                         if key.rawValue.hasPrefix("Attribute__") {
                             intersectsWithEntities = true
@@ -1201,7 +1207,7 @@ public func convertMarkdownToAttributes(_ text: NSAttributedString) -> NSAttribu
                     }
                 })
                 if intersectsWithEntities {
-                    result.append(text.attributedSubstring(from: match.range(at: 0)))
+                    result.append(sourceMatch)
                 } else {
                     let text = string.substring(with: pre)
                     
@@ -1229,7 +1235,7 @@ public func convertMarkdownToAttributes(_ text: NSAttributedString) -> NSAttribu
             pre = match.range(at: 8)
             if pre.location != NSNotFound {
                 var intersectsWithEntities = false
-                text.enumerateAttributes(in: pre, options: [], using: { attributes, _, _ in
+                text.enumerateAttributes(in: NSMakeRange(consumedLength + pre.location, pre.length), options: [], using: { attributes, _, _ in
                     for (key, _) in attributes {
                         if key.rawValue.hasPrefix("Attribute__") {
                             intersectsWithEntities = true
@@ -1237,7 +1243,7 @@ public func convertMarkdownToAttributes(_ text: NSAttributedString) -> NSAttribu
                     }
                 })
                 if intersectsWithEntities {
-                    result.append(text.attributedSubstring(from: match.range(at: 0)))
+                    result.append(sourceMatch)
                 } else {
                     let text = string.substring(with: pre)
                     
@@ -1268,7 +1274,11 @@ public func convertMarkdownToAttributes(_ text: NSAttributedString) -> NSAttribu
                     }
                     
                     if let textInputAttribute = textInputAttribute {
-                        result.append(NSAttributedString(string: substring, attributes: [textInputAttribute: true as NSNumber]))
+                        let styled = NSMutableAttributedString(string: substring)
+                        let leadingLength = entity == "```" ? 0 : match.range(at: 6).length
+                        let trailingLength = entity == "```" ? 0 : match.range(at: 9).length
+                        styled.addAttribute(textInputAttribute, value: true as NSNumber, range: NSRange(location: leadingLength, length: styled.length - leadingLength - trailingLength))
+                        result.append(styled)
                         offsetRanges.append((NSMakeRange(matchIndex + match.range(at: 6).length, text.count), match.range(at: 6).length * 2))
                     }
                     
@@ -1288,6 +1298,37 @@ public func convertMarkdownToAttributes(_ text: NSAttributedString) -> NSAttribu
     }
     
     return text
+}
+
+private func closesMarkdown(_ text: String) -> Bool {
+    guard let marker = text.last, "`*_~|".contains(marker) else {
+        return false
+    }
+    let markerLength = text.reversed().prefix(while: { $0 == marker }).count
+    if marker != "`" {
+        return markerLength == 2
+    }
+    if markerLength == 1 {
+        return !text.contains("``")
+    }
+    return markerLength == 3 && text.components(separatedBy: "```").count > 2
+}
+
+public func convertTypedMarkdownToAttributes(_ text: NSAttributedString, caret: Int) -> (text: NSAttributedString, caret: Int)? {
+    guard caret > 0 && caret <= text.length else {
+        return nil
+    }
+    let typed = text.attributedSubstring(from: NSRange(location: 0, length: caret))
+    guard closesMarkdown(typed.string) else {
+        return nil
+    }
+    let converted = convertMarkdownToAttributes(typed)
+    guard converted.length < typed.length else {
+        return nil
+    }
+    let result = NSMutableAttributedString(attributedString: text)
+    result.replaceCharacters(in: NSRange(location: 0, length: caret), with: converted)
+    return (result, converted.length)
 }
 
 private final class EmojiTextAttachment: NSTextAttachment {

@@ -1962,7 +1962,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                                     }
 
                                     let noteUpdateSignal: Signal<Never, ContactUpdateError>
-                                    if noteUpdated, let note {
+                                    if noteUpdated, let note = note.map(convertMarkdownToAttributes) {
                                         let entities = generateChatInputTextEntities(note)
                                         noteUpdateSignal = context.engine.contacts.updateContactNote(peerId: peer.id, text: note.string, entities: entities)
                                         |> mapError { _ -> ContactUpdateError in
