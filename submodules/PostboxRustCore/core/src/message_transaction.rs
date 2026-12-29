@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::counters::CounterKey;
+use crate::history_holes::HistoryPart;
 use crate::holes::{HolePlace, HoleSpace, ALL_IDS};
 use crate::host::Object;
 use crate::id_ranges::IdRanges;
@@ -91,6 +92,23 @@ impl Transaction<'_> {
         mut each_media: impl FnMut(&Object),
     ) {
         self.tables.history.delete_range(peer, namespace, range, &mut each_media, &mut self.changes.messages);
+    }
+
+    pub fn delete_messages_from(&mut self, place: (PeerId, i32), author: PeerId, mut each_media: impl FnMut(&Object)) {
+        self.tables.history.delete_from_author(place, author, &mut each_media, &mut self.changes.messages);
+    }
+
+    pub fn delete_messages_forwarded_from(
+        &mut self,
+        place: (PeerId, i32),
+        author: PeerId,
+        mut each_media: impl FnMut(&Object),
+    ) {
+        self.tables.history.delete_forwarded_from(place, author, &mut each_media, &mut self.changes.messages);
+    }
+
+    pub fn clear_history(&mut self, part: &HistoryPart, mut each_media: impl FnMut(&Object)) {
+        self.tables.history.clear(part, &mut each_media, &mut self.changes.messages);
     }
 
     pub fn set_pending_action(&mut self, id: MessageId, kind: u32, action: Option<Object>) {

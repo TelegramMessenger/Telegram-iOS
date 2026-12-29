@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use postbox_core::counters::{CounterKey, CounterStats, MENTION, POLL_VOTE, REACTION};
+use postbox_core::history_holes::{HistoryPart, MessageNamespaces};
 use postbox_core::host::Object;
 use postbox_core::id_ranges::IdRanges;
 use postbox_core::ids::{MessageId, PeerId};
@@ -138,6 +139,11 @@ fn step(tx: &mut Transaction, mark: &mut i64, a: &[Value]) -> Option<Value> {
             tx.delete_messages(&ids, |_| {});
         }
         "range" => tx.delete_message_range(peer, 0, &(int(&a[2])..=int(&a[3])), |_| {}),
+        "clear" | "dates" => {
+            let timestamps = (action == "dates").then(|| (int(&a[3]), int(&a[4])));
+            let part = HistoryPart { peer, thread: thread(2), timestamps, namespaces: MessageNamespaces::All };
+            tx.clear_history(&part, |_| {});
+        }
         "ahead" => tx.note_counter_write_ahead(key(), int(&a[4])),
         "drop" => tx.drop_counter_write_ahead(&key()),
         "note" => counters.note_clear(key(), long(&a[4]) as f64),

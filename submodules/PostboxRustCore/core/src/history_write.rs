@@ -852,6 +852,28 @@ impl HistoryTables {
         self.apply(peer, operations, changes);
     }
 
+    pub fn delete_from_author(
+        &self,
+        (peer, namespace): (PeerId, i32),
+        author: PeerId,
+        each_media: &mut dyn FnMut(&Object),
+        changes: &mut MessageChanges,
+    ) {
+        let ids = self.by_author(peer, namespace, |found, _| found == Some(author));
+        self.delete(&ids, each_media, changes);
+    }
+
+    pub fn delete_forwarded_from(
+        &self,
+        (peer, namespace): (PeerId, i32),
+        author: PeerId,
+        each_media: &mut dyn FnMut(&Object),
+        changes: &mut MessageChanges,
+    ) {
+        let ids = self.by_author(peer, namespace, |_, found| found == Some(author));
+        self.delete(&ids, each_media, changes);
+    }
+
     pub fn delete_with_global_tags(&self, each_media: &mut dyn FnMut(&Object), changes: &mut MessageChanges) {
         let messages = self.global_tags.all().into_iter().filter_map(|entry| match entry {
             GlobalTagEntry::Message(index) => Some(index.id),

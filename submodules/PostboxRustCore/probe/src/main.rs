@@ -13,6 +13,7 @@ mod ops;
 mod peer_checks;
 mod peers;
 mod queries;
+mod ranges;
 mod references;
 mod states;
 mod storage;
@@ -280,6 +281,7 @@ impl Probe {
             "peers" => self.peers(op),
             "peeraudit" => self.peer_audit(op),
             "peergaps" => self.peer_gaps(op),
+            "ranges" => self.ranges(op),
             "references" => self.references(op),
             "states" => self.states(op),
             "stories" => self.stories(op),

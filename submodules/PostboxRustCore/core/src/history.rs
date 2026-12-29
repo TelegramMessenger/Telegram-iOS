@@ -13,7 +13,7 @@ use crate::media::{MediaRow, MediaTable};
 use crate::message::{flags, message_record, NewMessage, StoreMessage, StoredMessage};
 use crate::message_ids::{FailedTable, UniqueIdTable, UnsentOperation, UnsentTable};
 use crate::message_index::MessageIndexTable;
-use crate::message_lists::{CustomTagIds, MessageList, MessageListIds, MessageLists, Start};
+use crate::message_lists::{read_index, CustomTagIds, MessageList, MessageListIds, MessageLists, Start};
 use crate::message_tags::{GlobalTagOperation, GlobalTagTable, LocalTagOperation, LocalTagTable};
 use crate::pending_actions::{PendingActionChanges, PendingActionTables};
 use crate::read_states::{PeerReadStates, ReadStateTable, ReadSyncChanges, ReadSyncTable};
@@ -341,6 +341,33 @@ impl HistoryTables {
         tag: Option<u32>,
     ) -> MessageList {
         self.lists.custom_tag(peer, namespace, thread, self.holes.custom_tag_id(custom_tag), tag)
+    }
+
+    pub fn all(&self, peer: PeerId) -> Vec<MessageIndex> {
+        let start = Key::from_i64(peer.to_i64());
+        let mut indices = Vec::new();
+        self.value_box.range_keys(self.spec, &start, &start.successor(), 0, |key| {
+            indices.push(read_index(peer, key));
+            true
+        });
+        indices
+    }
+
+    pub(crate) fn by_author(
+        &self,
+        peer: PeerId,
+        namespace: i32,
+        is_match: impl Fn(Option<PeerId>, Option<PeerId>) -> bool,
+    ) -> Vec<MessageId> {
+        let start = Key::from_i64(peer.to_i64()).with_i32(namespace);
+        let mut ids = Vec::new();
+        self.value_box.range(self.spec, &start, &start.successor(), 0, |key, value| {
+            if message_record::decode_authors(value).is_some_and(|(author, forwarded)| is_match(author, forwarded)) {
+                ids.push(read_index(peer, key).id);
+            }
+            true
+        });
+        ids
     }
 
     pub fn list_in_id_range(

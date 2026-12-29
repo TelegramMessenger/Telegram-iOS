@@ -170,6 +170,12 @@ impl HistoryMetadata {
         self.read_i32(&peer_key(peer, THREAD_FILL_MARK).with_i64(thread).with_i32(namespace))
     }
 
+    pub fn remove_fill_marks(&self, peer: PeerId, thread: Option<i64>) {
+        let start = peer_key(peer, THREAD_FILL_MARK);
+        let start = thread.map_or(start.clone(), |thread| start.with_i64(thread));
+        self.value_box.remove_range(self.spec, &start, &start.successor());
+    }
+
     pub fn next_custom_tag_id(&self) -> i32 {
         let key = Key::new().with_i8(NEXT_CUSTOM_TAG_ID);
         let id = self.read_i32(&key).unwrap_or(1);
