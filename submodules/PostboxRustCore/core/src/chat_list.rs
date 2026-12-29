@@ -271,6 +271,10 @@ impl ChatListTables {
         Self { value_box, metadata, seed, places, entries, marks: ChatMarks::default() }
     }
 
+    pub(crate) fn validates_summaries(&self, namespace: i32) -> bool {
+        self.seed.validated_summary_namespaces.contains(&namespace)
+    }
+
     pub fn place(&self, peer: PeerId) -> ChatPlace {
         let value = self.value_box.get(self.places, &peer_key(peer));
         value.and_then(|value| ChatPlace::decode(peer, &value)).unwrap_or_default()
@@ -379,6 +383,33 @@ impl ChatListTables {
             true
         });
         holes
+    }
+
+    pub fn peers(&self, group: GroupId) -> Vec<PeerId> {
+        let mut peers = Vec::new();
+        self.each(group, |entry| {
+            if let ChatEntry::Chat { index, .. } = entry {
+                peers.push(index.peer());
+            }
+            true
+        });
+        peers
+    }
+
+    pub fn groups(&self) -> Vec<GroupId> {
+        let mut groups = Vec::new();
+        let mut start = lower_bound(1);
+        let end = upper_bound(i32::MAX - 1);
+        loop {
+            let mut found = None;
+            self.value_box.range_keys(self.entries, &start, &end, 1, |key| {
+                found = Some(key.i32_at(0));
+                false
+            });
+            let Some(group) = found else { return groups };
+            groups.push(group);
+            start = lower_bound(group + 1);
+        }
     }
 
     pub fn pinned(&self, group: GroupId, pending: &BTreeMap<PeerId, ChatInclusion>) -> Vec<PeerId> {

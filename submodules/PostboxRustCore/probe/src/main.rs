@@ -18,6 +18,7 @@ mod peers;
 mod queries;
 mod ranges;
 mod references;
+mod reindex;
 mod states;
 mod storage;
 mod stories;
@@ -36,7 +37,7 @@ use postbox_core::host::{AttributeInfo, CachedPeerData, Host, MediaInfo, Object,
 use postbox_core::ids::{MessageId, PeerId};
 use postbox_core::key::Key;
 use postbox_core::postbox::{Error, Postbox, Tables, ViewId};
-use postbox_core::preferences::{PreferencesSelection, PreferencesView};
+use postbox_core::preferences::{PreferencesSelection, PreferencesTable, PreferencesView};
 use postbox_core::value_box::{CipherKey, Encryption, Options};
 use postbox_core::view::View;
 use serde_json::{json, Value};
@@ -56,7 +57,13 @@ pub fn key(text: &Value) -> Key {
     Key::from(bytes(text))
 }
 
-struct Fixtures;
+#[derive(Default)]
+struct Fixtures {
+    counter_tags: i32,
+    counts_associated_threads: bool,
+    contact_tags: Option<i32>,
+    uncounted: Option<PeerId>,
+}
 
 impl Host for Fixtures {
     fn collection_item_index_keys(&self, item: &[u8]) -> Vec<Vec<u8>> {
@@ -104,7 +111,19 @@ impl Host for Fixtures {
     }
 
     fn counts_threads(&self, peer: &[u8], associated: Option<&[u8]>) -> bool {
-        fixtures::is_forum(peer) || associated.is_some_and(fixtures::is_forum)
+        fixtures::is_forum(peer) || self.counts_associated_threads && associated.is_some_and(fixtures::is_forum)
+    }
+
+    fn counter_tags(&self, _: &[u8], is_contact: bool) -> i32 {
+        self.contact_tags.filter(|_| is_contact).unwrap_or(self.counter_tags)
+    }
+
+    fn counts_by_default(&self, _: &PreferencesTable, peer: &[u8]) -> bool {
+        self.uncounted != Some(fixtures::peer(peer).id)
+    }
+
+    fn is_silenced(&self, settings: &[u8], _: bool) -> bool {
+        fixtures::is_silenced(settings)
     }
 
     fn media(&self, media: &[u8]) -> MediaInfo {
@@ -157,11 +176,13 @@ pub struct Probe {
     folders: Watch,
     last_chats: Option<Postbox>,
     pages: Watch,
+    reindex: Option<Postbox>,
     lists: Watch,
     ops: ops::Watches,
     peers: Watch,
     stories: Watch,
     timing: BTreeMap<String, Watch>,
+    unread: Option<unread::Unread>,
 }
 
 fn main_options(create: bool) -> Options {
@@ -180,8 +201,8 @@ fn main_options(create: bool) -> Options {
 
 impl Probe {
     fn open(directory: &str, create: bool) -> Self {
-        let mut postbox =
-            Postbox::open(directory, main_options(create), Rc::new(Fixtures), fixtures::seed()).expect("open failed");
+        let mut postbox = Postbox::open(directory, main_options(create), Rc::<Fixtures>::default(), fixtures::seed())
+            .expect("open failed");
         postbox.prepare(true, 0).expect("prepare failed");
         Self {
             directory: directory.to_owned(),
@@ -193,11 +214,13 @@ impl Probe {
             folders: Watch::default(),
             last_chats: None,
             pages: Watch::default(),
+            reindex: None,
             lists: Watch::default(),
             ops: ops::Watches::default(),
             peers: Watch::default(),
             stories: Watch::default(),
             timing: BTreeMap::new(),
+            unread: None,
         }
     }
 
@@ -301,6 +324,7 @@ impl Probe {
             "interrupt" => self.interrupt(op),
             "callbacks" => self.callbacks(),
             "chats" => self.chats(op),
+            "badgegaps" => self.group_summaries(op),
             "chatgaps" => Ok(self.chat_gaps(op)),
             "chatlast" => self.last_chats(op),
             "pages" => self.pages(op),
@@ -315,6 +339,7 @@ impl Probe {
             "peeraudit" => self.peer_audit(op),
             "peergaps" => self.peer_gaps(op),
             "ranges" => self.ranges(op),
+            "reindex" => self.reindex(op),
             "references" => self.references(op),
             "states" => self.states(op),
             "stories" => self.stories(op),

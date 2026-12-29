@@ -1,6 +1,6 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::chat_list::{ChatBound, ChatEntry, ChatPlace, ROOT_GROUP};
+use crate::chat_list::{ChatBound, ChatEntry, ChatPlace, GroupId, ROOT_GROUP};
 use crate::ids::{MessageId, MessageIndex, PeerId};
 use crate::peer_names::NameCategories;
 use crate::postbox::{Changes, Tables};
@@ -8,8 +8,10 @@ use crate::postbox::{Changes, Tables};
 const USER_NAMESPACE: i32 = 0;
 const SECRET_CHAT_NAMESPACE: i32 = 2;
 
+pub(crate) type MovedChats = BTreeMap<PeerId, [Option<GroupId>; 2]>;
+
 impl Tables {
-    pub(crate) fn commit_chat_list(&self, changes: &mut Changes) {
+    pub(crate) fn commit_chat_list(&self, changes: &mut Changes) -> MovedChats {
         let mut peers: BTreeSet<PeerId> = changes.messages.operations.keys().copied().collect();
         peers.extend(&changes.interface_states);
         peers.extend(changes.chats.inclusions.keys());
@@ -20,13 +22,18 @@ impl Tables {
             .collect();
         peers.extend(users);
         self.chat_list.prepare(ROOT_GROUP);
+        let mut moved = MovedChats::new();
         for peer in peers {
             let (previous, place) = self.move_chat(peer, changes);
-            let (was_listed, is_listed) = (previous.listed(peer).is_some(), place.listed(peer).is_some());
-            if was_listed != is_listed {
-                self.peers.names.set_category(peer, NameCategories::CHATS, is_listed);
+            let [previous, current] = [previous, place].map(|place| place.listed(peer).map(|(group, _)| group));
+            if previous.is_some() != current.is_some() {
+                self.peers.names.set_category(peer, NameCategories::CHATS, current.is_some());
+            }
+            if previous != current {
+                moved.insert(peer, [previous, current]);
             }
         }
+        moved
     }
 
     fn move_chat(&self, peer: PeerId, changes: &mut Changes) -> (ChatPlace, ChatPlace) {

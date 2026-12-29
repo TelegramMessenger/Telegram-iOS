@@ -23,10 +23,13 @@ use crate::stories::{
 };
 use crate::threads::{ThreadChanges, ThreadTableIds, ThreadTables};
 use crate::unordered_list::UnorderedListTable;
+use crate::unread_counters::{UnreadChanges, UnreadTables};
 use crate::value_box::{OpenFailure, Options, TableSpec, ValueBox};
 use crate::view::View;
 
 pub const SCHEMA_VERSION: i32 = 25;
+
+const UNREAD_REINDEX_VERSION: i32 = 2;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -60,6 +63,7 @@ pub struct Tables {
     pub interface_states: InterfaceStateTables,
     pub chat_list: ChatListTables,
     pub additional_chats: AdditionalChatTable,
+    pub unread: UnreadTables,
 }
 
 impl Tables {
@@ -106,6 +110,7 @@ impl Tables {
             interface_states: InterfaceStateTables::new(store(), 67, 68),
             chat_list: ChatListTables::new(store(), history.metadata.clone(), seed, 8, 9),
             additional_chats: AdditionalChatTable::new(store(), 55),
+            unread: UnreadTables::new(store(), history.metadata.clone(), 58, 59),
             history,
         }
     }
@@ -143,6 +148,7 @@ pub struct Changes {
     pub threads: ThreadChanges,
     pub interface_states: BTreeSet<PeerId>,
     pub chats: ChatChanges,
+    pub unread: UnreadChanges,
 }
 
 impl Changes {
@@ -161,6 +167,7 @@ impl Changes {
             && self.threads.is_empty()
             && self.interface_states.is_empty()
             && self.chats.is_empty()
+            && self.unread.is_empty()
     }
 }
 
@@ -228,14 +235,34 @@ impl Postbox {
         Ok(Self { value_box, tables, views: Vec::new(), next_view: 0, transaction_state_version, external_commits: 0 })
     }
 
-    pub fn prepare(&mut self, is_main_process: bool, now: i32) -> Result<(), Error> {
-        let is_temporary = self.value_box.options().is_temporary;
+    pub fn prepare(&mut self, is_main_process: bool, now: i32) -> Result<bool, Error> {
+        let Options { is_temporary, use_caches, .. } = *self.value_box.options();
         self.transaction(|transaction| {
             if is_main_process {
                 transaction.convert_tagged_counters();
             }
-            if !is_temporary {
-                transaction.fail_unsent_messages(now);
+            if is_temporary {
+                return false;
+            }
+            let metadata = &transaction.tables.history.metadata;
+            let is_reindexed =
+                metadata.unread_reindex_version() == Some(UNREAD_REINDEX_VERSION) && !metadata.needs_unread_reindex();
+            metadata.set_unread_reindex_version(UNREAD_REINDEX_VERSION);
+            metadata.set_needs_unread_reindex(use_caches || !is_reindexed);
+            if use_caches && !is_reindexed {
+                transaction.tables.reindex_unread_counters(&mut Changes::default());
+                metadata.set_needs_unread_reindex(false);
+            }
+            transaction.fail_unsent_messages(now);
+            use_caches && is_reindexed
+        })
+    }
+
+    pub fn reindex_unread_counters(&mut self) -> Result<(), Error> {
+        self.transaction(|transaction| {
+            if transaction.tables.history.metadata.needs_unread_reindex() {
+                transaction.reindex_unread_counters();
+                transaction.tables.history.metadata.set_needs_unread_reindex(false);
             }
         })
     }
@@ -259,10 +286,14 @@ impl Postbox {
         };
         let result = body(&mut transaction);
         let Transaction { mut changes, after_commit, .. } = transaction;
-        self.tables.commit_chat_list(&mut changes);
+        let moved = self.tables.commit_chat_list(&mut changes);
         self.tables.history.counters.commit(&mut changes.messages.counters);
         self.tables.threads.commit(&self.tables.history.lists, &mut changes.threads);
+        self.tables.commit_unread_counters(moved, &mut changes);
         self.tables.peers.update_timeouts(&mut changes.peers);
+        if changes.unread.is_reindex_needed {
+            self.tables.reindex_unread_counters(&mut changes);
+        }
         let updated = self.before_commit(&changes);
         self.value_box.commit().map_err(|error| Error::Commit(error.code))?;
         if let Some(updated) = updated {

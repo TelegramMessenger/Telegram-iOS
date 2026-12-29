@@ -43,7 +43,7 @@ impl PeerObjectTable {
         self.cached.borrow_mut().insert(peer, Some(object));
     }
 
-    fn updated(&self) -> BTreeMap<PeerId, Option<Object>> {
+    pub fn updated(&self) -> BTreeMap<PeerId, Option<Object>> {
         self.previous.borrow().clone()
     }
 
@@ -312,6 +312,10 @@ impl PeerTables {
 
     pub fn is_contact(&self, peer: PeerId) -> bool {
         self.contacts.with(|contacts| contacts.contains(&peer))
+    }
+
+    pub fn updated_contacts(&self) -> BTreeMap<PeerId, bool> {
+        self.contacts.updated()
     }
 
     pub fn replace_contacts(&self, peers: BTreeSet<PeerId>, changes: &mut PeerChanges) {

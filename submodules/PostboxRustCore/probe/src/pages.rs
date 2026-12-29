@@ -128,7 +128,7 @@ impl Probe {
             let id = MessageId { peer: PeerId::from_i64(80), namespace: 0, id: 5 };
             let seed = Seed { chat_group_hole: Some(MessageIndex { id, timestamp: 5 }), ..Seed::default() };
             let path = format!("{}/chatlast", self.directory);
-            self.last_chats = Some(Postbox::open(&path, main_options(true), Rc::new(Fixtures), seed)?);
+            self.last_chats = Some(Postbox::open(&path, main_options(true), Rc::<Fixtures>::default(), seed)?);
         }
         self.last_chats.as_mut().expect("the database is open").transaction(|tx| {
             let mut reads = Vec::new();

@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use crate::counters::KINDS;
 use crate::ids::{MediaId, MessageId, PeerId};
 use crate::key::Key;
+use crate::preferences::PreferencesTable;
 use crate::stories::StoryId;
 use crate::threads::ThreadInfo;
 
@@ -148,6 +149,22 @@ pub trait Host {
 
     fn counts_threads(&self, _peer: &[u8], _associated: Option<&[u8]>) -> bool {
         false
+    }
+
+    fn shows_as_regular_chat(&self, _cached_data: &[u8]) -> bool {
+        false
+    }
+
+    fn counter_tags(&self, _peer: &[u8], _is_contact: bool) -> i32 {
+        0
+    }
+
+    fn counts_by_default(&self, _preferences: &PreferencesTable, _peer: &[u8]) -> bool {
+        true
+    }
+
+    fn is_silenced(&self, _settings: &[u8], default: bool) -> bool {
+        default
     }
 
     fn automatic_thread_info(&self, _peer: PeerId, _thread: i64) -> Option<ThreadInfo> {

@@ -13,12 +13,12 @@ use postbox_core::tag_views::TagSummaryView;
 use serde_json::{json, Value};
 
 use crate::convert::{ids, ranges, stats_fields};
-use crate::unread::{fields, flag};
+use crate::unread::{flag, state_fields};
 use crate::{bytes, hex, int, list, long, text, unsupported, Probe, Watch};
 
 fn snapshot(states: Option<&PeerReadStates>) -> Value {
     states.map_or(Value::Null, |states| {
-        let rows: Vec<_> = states.iter().map(|(namespace, state)| fields(*namespace, state)).collect();
+        let rows: Vec<_> = states.iter().map(|(namespace, state)| state_fields(*namespace, state)).collect();
         json!([unread_count(states), is_marked_unread(states), is_unread(states), rows])
     })
 }

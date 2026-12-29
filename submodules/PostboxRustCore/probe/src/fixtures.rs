@@ -65,6 +65,10 @@ pub fn reset_timestamp(settings: &[u8]) -> Option<i32> {
     value(settings)[1].as_i64().map(|timestamp| timestamp as i32)
 }
 
+pub fn is_silenced(settings: &[u8]) -> bool {
+    value(settings)[0].as_i64().is_some_and(|value| value > 0)
+}
+
 const CYRILLIC: [&str; 32] = [
     "a", "b", "v", "g", "d", "e", "z", "z", "i", "j", "k", "l", "m", "n", "o", "p", "r", "s", "t", "u", "f", "h", "c",
     "c", "s", "s", "", "y", "", "e", "u", "a",

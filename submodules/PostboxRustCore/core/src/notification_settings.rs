@@ -200,6 +200,10 @@ impl NotificationTables {
         peers
     }
 
+    pub fn updated(&self) -> BTreeMap<PeerId, NotificationEntry> {
+        self.previous.borrow().clone()
+    }
+
     fn set_timestamp(&self, peer: PeerId, timestamp: Option<i32>, changes: &mut NotificationChanges) {
         let value = self.value_box.get(self.timestamps, &peer_key(peer));
         let previous = value.and_then(|value| Reader::new(&value).i32());

@@ -194,7 +194,7 @@ impl Probe {
         };
         self.own_databases += 1;
         let path = format!("{}/convert-{}", self.directory, self.own_databases);
-        let mut postbox = Postbox::open(&path, options, Rc::new(Fixtures), seed)?;
+        let mut postbox = Postbox::open(&path, options, Rc::<Fixtures>::default(), seed)?;
         postbox.prepare(flag(&op[1]), 0)?;
         let (mut reads, mut mark) = (Vec::new(), 0);
         for actions in &op[2 + usize::from(converts_mentions_only)..] {

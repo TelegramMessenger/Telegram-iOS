@@ -31,6 +31,7 @@ use crate::tag_summaries::TagSummaryKey;
 use crate::tag_views::{CustomTagCountsView, InvalidTagSummaries, InvalidTagSummariesView, TagSummaryView};
 use crate::thread_views::{SavedChatCountView, ThreadHolesView, ThreadInfoView, ThreadListKind, ThreadListView};
 use crate::time_attributes::TimeAttributesView;
+use crate::unread_views::{InvalidSummariesView, UnreadCountsView, UnreadItem};
 
 pub trait View: 'static {
     fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool;
@@ -93,6 +94,8 @@ views! {
     ChatPlaceView: |tables, changes| (tables, changes);
     ListedChatView: |tables, changes| (tables, changes);
     AdditionalChatsView: |_tables, changes| (changes);
+    UnreadCountsView: |tables, changes| (tables, changes);
+    InvalidSummariesView: |_tables, changes| (changes);
     CounterStatsView: |tables, changes| (tables, changes);
     TimeAttributesView: |tables, changes| (&tables.history.time_attributes, &changes.messages.time_attributes);
     ChatStateView: |tables, changes| (tables, changes);
@@ -179,6 +182,8 @@ combined_views! {
     ChatPlace(peer: PeerId) => ChatPlaceView |tables| ChatPlaceView::new(tables, peer);
     ListedChat(peer: PeerId) => ListedChatView |tables| ListedChatView::new(tables, peer);
     AdditionalChats => AdditionalChatsView |tables| AdditionalChatsView::new(&tables.additional_chats);
+    UnreadCounts(items: Vec<UnreadItem>) => UnreadCountsView |tables| UnreadCountsView::new(tables, items);
+    InvalidSummaries => InvalidSummariesView |tables| InvalidSummariesView::new(tables);
     CounterStats(keys: BTreeSet<CounterKey>) => CounterStatsView |tables| CounterStatsView::new(tables, keys);
     PendingActions(kind: u32) => PendingActionsView |tables| PendingActionsView::new(&tables.history.pending_actions, kind);
     PendingActionsSummary(key: SummaryKey) => PendingActionsSummaryView

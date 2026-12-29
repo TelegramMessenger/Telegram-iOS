@@ -10,7 +10,10 @@ const CHAT_LIST_INITIALIZED: i8 = 0;
 const NEXT_MESSAGE_ID: i8 = 2;
 const NEXT_STABLE_ID: i8 = 3;
 const CHAT_GROUP_INITIALIZED: i8 = 6;
+const UNREAD_REINDEX_NEEDED: i8 = 8;
 const HISTORY_INITIALIZED: i8 = 9;
+const UNREAD_REINDEX_VERSION: i8 = 10;
+const UNREAD_TOTALS: i8 = 11;
 const TAG_INITIALIZED: i8 = 12;
 const THREAD_HOLES_INITIALIZED: i8 = 13;
 const NEXT_CUSTOM_TAG_ID: i8 = 14;
@@ -99,6 +102,49 @@ impl HistoryMetadata {
             0 => Key::new().with_i8(CHAT_LIST_INITIALIZED),
             _ => Key::new().with_i32(group).with_i8(CHAT_GROUP_INITIALIZED),
         })
+    }
+
+    fn unread_totals_key(group: i32) -> Key {
+        Key::new().with_i8(UNREAD_TOTALS).with_i32(group)
+    }
+
+    pub fn unread_totals(&self, group: i32) -> Option<Vec<u8>> {
+        self.value_box.get(self.spec, &Self::unread_totals_key(group))
+    }
+
+    pub fn set_unread_totals(&self, group: i32, totals: &[u8]) {
+        self.value_box.set(self.spec, &Self::unread_totals_key(group), totals);
+    }
+
+    pub fn groups_with_unread_totals(&self) -> BTreeSet<i32> {
+        let mut groups = BTreeSet::new();
+        self.each_key(&Key::new().with_i8(UNREAD_TOTALS), |key| {
+            if key.len() == 5 {
+                groups.insert(key.i32_at(1));
+            }
+        });
+        groups
+    }
+
+    pub fn needs_unread_reindex(&self) -> bool {
+        self.value_box.exists(self.spec, &Key::new().with_i8(UNREAD_REINDEX_NEEDED))
+    }
+
+    pub fn set_needs_unread_reindex(&self, is_needed: bool) {
+        let key = Key::new().with_i8(UNREAD_REINDEX_NEEDED);
+        if is_needed {
+            self.value_box.set(self.spec, &key, &[]);
+        } else {
+            self.value_box.remove(self.spec, &key, false);
+        }
+    }
+
+    pub fn unread_reindex_version(&self) -> Option<i32> {
+        self.read_i32(&Key::new().with_i8(UNREAD_REINDEX_VERSION))
+    }
+
+    pub fn set_unread_reindex_version(&self, version: i32) {
+        self.value_box.set(self.spec, &Key::new().with_i8(UNREAD_REINDEX_VERSION), &version.to_le_bytes());
     }
 
     pub fn mark_history(&self, peer: PeerId) -> bool {

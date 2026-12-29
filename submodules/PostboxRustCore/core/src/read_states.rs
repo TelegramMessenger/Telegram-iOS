@@ -455,7 +455,7 @@ impl Tables {
         Some(PeerReadStates::from([(0, ReadState { position, count, is_marked_unread: false })]))
     }
 
-    fn may_have_unread_change(&self, peer: PeerId, handles_threads: bool, changes: &Changes) -> bool {
+    pub(crate) fn may_have_unread_change(&self, peer: PeerId, handles_threads: bool, changes: &Changes) -> bool {
         let updated = &changes.peers.peers;
         let associated = || self.peers.peer(peer).and_then(|peer| peer.associated);
         self.history.read_states.is_altered(peer)

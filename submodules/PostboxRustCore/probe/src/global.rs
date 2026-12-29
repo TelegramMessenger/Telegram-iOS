@@ -5,6 +5,7 @@ use postbox_core::message_views::TagPresenceView;
 use postbox_core::postbox::{Error, Transaction, ViewId};
 use postbox_core::tag_summaries::{InvalidatedSummary, TagSummaryKey};
 use postbox_core::tag_views::{InvalidTagSummaries, InvalidTagSummariesView, TagSummaryView};
+use postbox_core::unread_views::InvalidSummariesView;
 use serde_json::{json, Value};
 
 use crate::{bytes, hex, int, list, long, text, unsupported, Probe, Samples};
@@ -59,6 +60,8 @@ fn step(tx: &mut Transaction, a: &[Value]) {
         custom_tag: a[4].as_str().map(|_| bytes(&a[4])),
     };
     match text(&a[0]) {
+        "mark" => tx.mark_group_summary(int(&a[1]), int(&a[2]), true),
+        "confirm" => tx.mark_group_summary(int(&a[1]), int(&a[2]), false),
         "invalidate" => tx.invalidate_tag_summary(&key()),
         "resolve" => tx.confirm_tag_summary(&InvalidatedSummary { key: key(), version: int(&a[5]) }),
         "clear" => tx.confirm_custom_tag_summaries(&key()),
@@ -93,6 +96,7 @@ impl Probe {
                 let key = GlobalTagKey { tag: 1, position, count: long(&selector[1]) as usize };
                 self.sample(|tables| GlobalTagView::new(tables, key), page)
             }
+            "groups" => self.sample(InvalidSummariesView::new, |view| json!(view.summaries())),
             "empty" => self.sample(|tables| TagPresenceView::new(tables, peer, TAG), |view| json!(view.is_empty())),
             "count" => {
                 let key = TagSummaryKey { peer, namespace: 0, tag: TAG, thread: None, custom_tag: None };

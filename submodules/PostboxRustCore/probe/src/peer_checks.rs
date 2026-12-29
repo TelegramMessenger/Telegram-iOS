@@ -33,7 +33,7 @@ fn name(fields: &Value) -> PeerName {
 
 fn name_sample(sample: &Value) -> Value {
     let (name, query) = (name(&sample[0]), text(&sample[1]));
-    let found = name.matches(&Fixtures, query);
+    let found = name.matches(&Fixtures::default(), query);
     json!([name.is_empty(), name.first_name_first(), name.last_name_first(), found, found, found])
 }
 
@@ -98,10 +98,10 @@ fn shared_fields(peers: &BTreeSet<PeerId>, view: &CombinedView) -> Value {
 
 fn shared(directory: &str, op: &[Value]) -> Result<Vec<Value>, Error> {
     let path = format!("{directory}/peer-gap-shared");
-    let mut writer = Postbox::open(&path, main_options(true), Rc::new(Fixtures), crate::fixtures::seed())?;
+    let mut writer = Postbox::open(&path, main_options(true), Rc::<Fixtures>::default(), crate::fixtures::seed())?;
     change(&mut writer, &op[0])?;
     let options = Options { is_temporary: true, ..main_options(false) };
-    let mut reader = Postbox::open(&path, options, Rc::new(Fixtures), crate::fixtures::seed())?;
+    let mut reader = Postbox::open(&path, options, Rc::<Fixtures>::default(), crate::fixtures::seed())?;
     let peers: BTreeSet<_> = list(&op[1]).iter().map(peer).collect();
     let samples = Samples::default();
     let (taken, shown) = (samples.clone(), peers.clone());
