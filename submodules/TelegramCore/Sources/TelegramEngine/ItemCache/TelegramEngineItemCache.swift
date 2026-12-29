@@ -28,12 +28,37 @@ func updateItemCacheEntry<T: Codable>(postbox: Postbox, key: ItemCacheEntryId, u
     }
 }
 
+func setItemCacheEntries(transaction: Transaction, entries: [(EngineItemCacheEntryId, EngineCodableEntry?)]) {
+    for (id, entry) in entries {
+        if let entry = entry {
+            transaction.putItemCacheEntry(id: id, entry: entry)
+        } else {
+            transaction.removeItemCacheEntry(id: id)
+        }
+    }
+}
+
 public extension TelegramEngine {
     final class ItemCache {
         private let account: Account
 
         init(account: Account) {
             self.account = account
+        }
+
+        public func entries(ids: [EngineItemCacheEntryId]) -> Signal<[EngineItemCacheEntryId: EngineCodableEntry], NoError> {
+            return self.account.postbox.transaction { transaction in
+                var entries: [EngineItemCacheEntryId: EngineCodableEntry] = [:]
+                for id in ids {
+                    entries[id] = transaction.retrieveItemCacheEntry(id: id)
+                }
+                return entries
+            }
+        }
+
+        public func setEntries(_ entries: [(EngineItemCacheEntryId, EngineCodableEntry?)]) -> Signal<Never, NoError> {
+            return self.account.postbox.transaction { setItemCacheEntries(transaction: $0, entries: entries) }
+            |> ignoreValues
         }
 
         public func put<T: Codable>(collectionId: Int8, id: EngineDataBuffer, item: T) -> Signal<Never, NoError> {

@@ -48,6 +48,19 @@ final class EngineTransactionTests: XCTestCase {
         return try XCTUnwrap(result.with { $0 }, file: file, line: line)
     }
 
+    func testOrderedItemCacheBatch() throws {
+        let blob = EngineItemCacheEntryId(collectionId: -76, key: EngineDataBuffer("blob"))
+        let registry = EngineItemCacheEntryId(collectionId: -76, key: EngineDataBuffer("registry"))
+        let first = EngineCodableEntry(data: Data([1]))
+        let last = EngineCodableEntry(data: Data([2]))
+        try value(postbox.transaction { transaction in
+            setItemCacheEntries(transaction: transaction, entries: [(registry, first), (blob, first), (blob, nil), (registry, last)])
+        })
+        let result = try value(postbox.transaction { ($0.retrieveItemCacheEntry(id: blob), $0.retrieveItemCacheEntry(id: registry)) })
+        XCTAssertNil(result.0)
+        XCTAssertEqual(result.1?.data, last.data)
+    }
+
     func testLocalExistenceUsesTheFullMessageId() throws {
         let id = SparseFixtures.messageId(SparseFixtures.groupId, 37)
         let otherPeer = SparseFixtures.messageId(SparseFixtures.channelId, 37)
