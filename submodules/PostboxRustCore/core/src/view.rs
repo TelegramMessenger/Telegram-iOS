@@ -12,6 +12,7 @@ use crate::peer_views::{
     AssociatedPeersView, BasicPeerView, CachedPeerDataView, ContactsView, IsContactView, NotificationSettingsView,
     NotificationTimestampView, PeerView, PendingNotificationSettingsView, PresencesView,
 };
+use crate::pending_actions::{PendingActionsSummaryView, PendingActionsView, SummaryKey};
 use crate::postbox::{Changes, Tables};
 use crate::preferences::PreferencesView;
 use crate::stories::{
@@ -58,6 +59,8 @@ views! {
     StoryView: |tables, changes| (&tables.stories, &changes.stories);
     StoryStatsView: |tables, changes| (&tables.stories, &changes.stories);
     StoryExpirationView: |tables, changes| (&tables.stories, &changes.stories);
+    PendingActionsView: |_tables, changes| (&changes.messages.pending_actions.operations);
+    PendingActionsSummaryView: |_tables, changes| (&changes.messages.pending_actions.summaries);
     FailedView: |tables, _changes| (&tables.history.failed);
     ChatStateView: |tables, changes| (tables, changes);
     NoticeView: |tables, changes| (tables, changes);
@@ -111,6 +114,9 @@ combined_views! {
         |tables| CollectionInfosView::new(&tables.collections, namespaces);
     CollectionIds(namespaces: Vec<i32>) => CollectionIdsView
         |tables| CollectionIdsView::new(&tables.collections, &namespaces);
+    PendingActions(kind: u32) => PendingActionsView |tables| PendingActionsView::new(&tables.history.pending_actions, kind);
+    PendingActionsSummary(key: SummaryKey) => PendingActionsSummaryView
+        |tables| PendingActionsSummaryView::new(&tables.history.pending_actions, key);
     StoryGroup(group: StoryGroup) => StoryGroupView |tables| StoryGroupView::new(&tables.stories, group);
     StoryState(source: StoryStateSource) => StoryStateView |tables| StoryStateView::new(&tables.stories, source);
     StoryItems(peer: PeerId) => StoryItemsView |tables| StoryItemsView::new(&tables.stories, peer);

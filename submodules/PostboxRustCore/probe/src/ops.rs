@@ -4,7 +4,9 @@ use postbox_core::ids::{MessageId, PeerId};
 use postbox_core::message::{flags, StoreMessage};
 use postbox_core::message_ids::{FailedView, UnsentView};
 use postbox_core::operation_log::{LogEntry, LogEntryUpdate, MergedIndexUpdate, MergedLogView};
+use postbox_core::pending_actions::{PendingAction, SummaryKey};
 use postbox_core::postbox::{Error, Transaction, ViewId};
+use postbox_core::view::{CombinedPart, CombinedView, ViewKey};
 use serde_json::{json, Value};
 
 use crate::{int, list, long, text, Probe, Samples};
@@ -48,6 +50,29 @@ fn payload_text(object: &[u8]) -> &str {
 fn log_fields(entry: &LogEntry) -> Value {
     let peer = entry.peer.to_i64().to_string();
     json!([peer, entry.local_index, entry.merged_index, payload_text(&entry.contents)])
+}
+
+fn kind(value: &Value) -> u32 {
+    long(value) as u32
+}
+
+fn summary_key(a: &[Value]) -> SummaryKey {
+    SummaryKey { kind: kind(&a[0]), peer: peer(&a[1]), namespace: int(&a[2]) }
+}
+
+fn pending_fields(entries: &[PendingAction]) -> Value {
+    let fields = |PendingAction { id, action }: &PendingAction| {
+        json!([id.peer.to_i64().to_string(), id.namespace, id.id, payload_text(action)])
+    };
+    entries.iter().map(fields).collect()
+}
+
+fn part_result(part: &CombinedPart) -> Value {
+    match part {
+        CombinedPart::PendingActions(view) => pending_fields(view.entries()),
+        CombinedPart::PendingActionsSummary(view) => json!(view.count()),
+        _ => panic!("unknown operations view"),
+    }
 }
 
 impl Probe {
@@ -96,7 +121,17 @@ impl Probe {
                 |tables| FailedView::new(&tables.history.failed, peer(&op[4])),
                 move |view| record.push(id_fields(view.ids())),
             )?,
-            name => crate::unsupported(&format!("ops watch {name}")),
+            name => {
+                let key = match name {
+                    "pending" => ViewKey::PendingActions(kind(&op[4])),
+                    "summary" => ViewKey::PendingActionsSummary(summary_key(&op[4..])),
+                    _ => crate::unsupported(&format!("ops watch {name}")),
+                };
+                self.postbox.watch(
+                    |tables| CombinedView::new(tables, &[key]),
+                    move |view| record.push(part_result(&view.parts()[0])),
+                )?
+            }
         };
         self.ops.insert(name.to_owned(), (id, samples.clone()));
         Ok(samples.take())
@@ -169,6 +204,18 @@ fn perform(a: &Value, tx: &mut Transaction, reads: &mut Vec<Value>) {
         }
         "failed-list" => reads.push(id_fields(&tx.tables().history.failed.first(peer(&a[1])))),
         "outbox" => reads.push(id_fields(&tx.unsent_and_failed_messages())),
+        "pending-set" => {
+            tx.set_pending_action(message_id(&a[2]), kind(&a[1]), a[3].as_str().map(|_| payload(&a[3])));
+        }
+        "pending-get" => {
+            let action = tx.tables().history.pending_actions.action(message_id(&a[2]), kind(&a[1]));
+            reads.push(json!(action.as_deref().map(payload_text)));
+        }
+        "pending-list" => reads.push(pending_fields(&tx.tables().history.pending_actions.actions(kind(&a[1])))),
+        "pending-count" => {
+            let key = summary_key(&list(a)[1..]);
+            reads.push(json!(tx.tables().history.pending_actions.count(key)));
+        }
         name => crate::unsupported(&format!("ops {name}")),
     }
 }

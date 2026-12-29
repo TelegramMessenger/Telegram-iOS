@@ -72,6 +72,13 @@ impl Transaction<'_> {
         self.tables.history.delete_range(peer, namespace, range, &mut each_media, &mut self.changes.messages);
     }
 
+    pub fn set_pending_action(&mut self, id: MessageId, kind: u32, action: Option<Object>) {
+        let history = &self.tables.history;
+        if history.index.exists(id) {
+            history.pending_actions.set(id, kind, action, &mut self.changes.messages.pending_actions);
+        }
+    }
+
     pub fn global_message_ids(&self, ids: &[i32]) -> Vec<MessageId> {
         ids.iter().filter_map(|id| self.tables.history.index.global(*id)).collect()
     }

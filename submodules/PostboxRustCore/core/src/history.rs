@@ -12,6 +12,7 @@ use crate::message::{flags, message_record, NewMessage, StoreMessage, StoredMess
 use crate::message_ids::{FailedTable, UniqueIdTable, UnsentOperation, UnsentTable};
 use crate::message_index::MessageIndexTable;
 use crate::message_lists::{MessageListIds, MessageLists, Start};
+use crate::pending_actions::{PendingActionChanges, PendingActionTables};
 use crate::seed::Seed;
 use crate::text_index::TextIndex;
 use crate::value_box::{TableSpec, ValueBox};
@@ -40,11 +41,12 @@ pub struct MessageChanges {
     pub operations: PeerOperations,
     pub media: UpdatedMedia,
     pub unsent: Vec<UnsentOperation>,
+    pub pending_actions: PendingActionChanges,
 }
 
 impl MessageChanges {
     pub fn is_empty(&self) -> bool {
-        self.operations.is_empty() && self.media.is_empty() && self.unsent.is_empty()
+        self.operations.is_empty() && self.media.is_empty() && self.unsent.is_empty() && self.pending_actions.is_empty()
     }
 
     pub fn add_operation(&mut self, peer: PeerId, operation: MessageOperation) {
@@ -71,6 +73,7 @@ pub struct HistoryTables {
     pub unsent: UnsentTable,
     pub failed: FailedTable,
     pub text_index: TextIndex,
+    pub pending_actions: PendingActionTables,
     pub(crate) deleted: RefCell<DeletedMessages>,
 }
 
@@ -106,6 +109,7 @@ impl HistoryTables {
             unsent: UnsentTable::new(store(), 11),
             failed: FailedTable::new(store(), 49),
             text_index: TextIndex::new(store(), 41),
+            pending_actions: PendingActionTables::new(store(), 45, 46),
             deleted: RefCell::default(),
         }
     }
@@ -113,11 +117,13 @@ impl HistoryTables {
     pub fn clear_memory_cache(&self) {
         self.metadata.clear_memory_cache();
         self.index.clear_memory_cache();
+        self.pending_actions.clear_memory_cache();
     }
 
     pub fn before_commit(&self) {
         self.metadata.before_commit();
         self.failed.before_commit();
+        self.pending_actions.before_commit();
     }
 
     pub(crate) fn key(&self, index: MessageIndex) -> Key {

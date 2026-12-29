@@ -29,6 +29,19 @@ fn count_ids(ids: impl IntoIterator<Item = MediaId>) -> BTreeMap<MediaId, usize>
     counts
 }
 
+fn replaced_ids(operations: &[IndexOperation]) -> BTreeSet<MessageId> {
+    let (mut removed, mut inserted) = (BTreeSet::new(), BTreeSet::new());
+    for operation in operations {
+        match operation {
+            IndexOperation::Remove(index) => removed.insert(index.id),
+            IndexOperation::Insert(message) => inserted.insert(message.index.id),
+            _ => false,
+        };
+    }
+    removed.retain(|id| inserted.contains(id));
+    removed
+}
+
 impl HistoryTables {
     fn store(&self, message: &StoredMessage) {
         if let Some(unique_id) = message.unique_id {
@@ -281,7 +294,12 @@ impl HistoryTables {
         message
     }
 
-    fn remove(&self, index: MessageIndex, changes: &mut MessageChanges) -> Option<StoredMessage> {
+    fn remove(
+        &self,
+        index: MessageIndex,
+        kept_actions: &BTreeSet<MessageId>,
+        changes: &mut MessageChanges,
+    ) -> Option<StoredMessage> {
         let message = self.stored(index)?;
         let id = index.id;
         for media in &message.embedded_media {
@@ -297,6 +315,9 @@ impl HistoryTables {
         }
         if let Some(unique_id) = message.unique_id {
             self.unique_ids.remove(id.peer, unique_id);
+        }
+        if !kept_actions.contains(&id) {
+            self.pending_actions.remove_message(id, &mut changes.pending_actions);
         }
         self.lists_with(index, message.tags, message.thread).iter().for_each(|list| list.remove(index));
         for media in &message.referenced_media {
@@ -440,11 +461,17 @@ impl HistoryTables {
         runs
     }
 
-    fn commit_removed(&self, peer: PeerId, removed: Vec<MessageIndex>, changes: &mut MessageChanges) {
+    fn commit_removed(
+        &self,
+        peer: PeerId,
+        removed: Vec<MessageIndex>,
+        kept_actions: &BTreeSet<MessageId>,
+        changes: &mut MessageChanges,
+    ) {
         for run in self.removal_runs(removed) {
             let mut rows = Vec::new();
             for index in &run {
-                let message = self.remove(*index, changes).unwrap_or_default();
+                let message = self.remove(*index, kept_actions, changes).unwrap_or_default();
                 rows.push(RemovedMessage { index: *index, tags: message.tags, thread: message.thread });
             }
             changes.add_operation(peer, MessageOperation::Remove(rows));
@@ -455,10 +482,11 @@ impl HistoryTables {
     }
 
     fn apply(&self, peer: PeerId, operations: Vec<IndexOperation>, changes: &mut MessageChanges) {
+        let kept_actions = replaced_ids(&operations);
         let (mut removed, mut refreshed) = (Vec::new(), BTreeMap::new());
         for operation in operations {
             if !matches!(operation, IndexOperation::Remove(_)) {
-                self.commit_removed(peer, std::mem::take(&mut removed), changes);
+                self.commit_removed(peer, std::mem::take(&mut removed), &kept_actions, changes);
             }
             let (index, message, is_stored_again) = match operation {
                 IndexOperation::Insert(message) => {
@@ -485,7 +513,7 @@ impl HistoryTables {
                 changes.add_operation(peer, MessageOperation::Insert(message.into()));
             }
         }
-        self.commit_removed(peer, removed, changes);
+        self.commit_removed(peer, removed, &kept_actions, changes);
         changes.operations.entry(peer).or_default();
         for (id, media) in &refreshed {
             self.update_media(*id, Some(media), changes);

@@ -25,6 +25,7 @@ pub mod ordered_list;
 pub mod peer_names;
 pub mod peer_views;
 pub mod peers;
+pub mod pending_actions;
 pub mod postbox;
 pub mod preferences;
 pub mod reencryption;
