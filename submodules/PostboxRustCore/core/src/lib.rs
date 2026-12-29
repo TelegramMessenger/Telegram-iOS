@@ -62,6 +62,7 @@ pub mod text_index;
 pub mod thread_views;
 pub mod threads;
 pub mod time_attributes;
+pub mod typing_drafts;
 pub mod unordered_list;
 mod unread_commit;
 pub mod unread_counters;

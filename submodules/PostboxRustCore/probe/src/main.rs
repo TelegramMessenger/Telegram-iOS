@@ -5,6 +5,7 @@ mod chat_checks;
 mod chats;
 mod convert;
 mod counters;
+mod drafts;
 mod external;
 mod fixtures;
 mod folders;
@@ -221,6 +222,7 @@ pub struct Probe {
     own_databases: u32,
     counters: Watch,
     clients: external::Clients,
+    drafts: BTreeMap<String, Watch>,
     folders: Watch,
     last_chats: last_chats::LastChats,
     chat_checks: BTreeMap<String, chat_checks::ChatChecks>,
@@ -289,6 +291,7 @@ impl Probe {
             own_databases: 0,
             counters: Watch::default(),
             clients: external::Clients::default(),
+            drafts: BTreeMap::new(),
             folders: Watch::default(),
             last_chats: last_chats::LastChats::default(),
             chat_checks: BTreeMap::new(),
@@ -431,6 +434,7 @@ impl Probe {
             "tagaudit" => self.tagaudit(op),
             "listgaps" => self.listgaps(op),
             "external" => self.external(op),
+            "drafts" => self.drafts(op),
             "convert" => self.convert(op),
             "counters" => self.counters(op),
             "threads" => self.threads(op),

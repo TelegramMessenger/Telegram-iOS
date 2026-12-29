@@ -22,6 +22,7 @@ use crate::stories::{
     PeerStoryState, StoryChanges, StoryGroup, StoryId, StoryItem, StoryStateKey, StoryTableIds, StoryTables,
 };
 use crate::threads::{ThreadChanges, ThreadTableIds, ThreadTables};
+use crate::typing_drafts::{DraftPlace, TypingDrafts};
 use crate::unordered_list::UnorderedListTable;
 use crate::unread_counters::{UnreadChanges, UnreadTables};
 use crate::value_box::{OpenFailure, Options, TableSpec, ValueBox};
@@ -64,6 +65,7 @@ pub struct Tables {
     pub interface_states: InterfaceStateTables,
     pub chat_list: ChatListTables,
     pub additional_chats: AdditionalChatTable,
+    pub typing_drafts: TypingDrafts,
     pub unread: UnreadTables,
 }
 
@@ -111,6 +113,7 @@ impl Tables {
             interface_states: InterfaceStateTables::new(store(), 67, 68),
             chat_list: ChatListTables::new(store(), history.metadata.clone(), seed, 8, 9),
             additional_chats: AdditionalChatTable::new(store(), 55),
+            typing_drafts: TypingDrafts::default(),
             unread: UnreadTables::new(store(), history.metadata.clone(), 58, 59),
             history,
         }
@@ -152,6 +155,7 @@ pub struct Changes {
     pub messages: MessageChanges,
     pub threads: ThreadChanges,
     pub interface_states: BTreeSet<PeerId>,
+    pub typing_drafts: BTreeSet<DraftPlace>,
     pub chats: ChatChanges,
     pub unread: UnreadChanges,
 }
@@ -171,6 +175,7 @@ impl Changes {
             && self.messages.is_empty()
             && self.threads.is_empty()
             && self.interface_states.is_empty()
+            && self.typing_drafts.is_empty()
             && self.chats.is_empty()
             && self.unread.is_empty()
     }

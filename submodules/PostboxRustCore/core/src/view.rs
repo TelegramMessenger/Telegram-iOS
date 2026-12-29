@@ -32,6 +32,7 @@ use crate::tag_summaries::TagSummaryKey;
 use crate::tag_views::{CustomTagCountsView, InvalidTagSummaries, InvalidTagSummariesView, TagSummaryView};
 use crate::thread_views::{SavedChatCountView, ThreadHolesView, ThreadInfoView, ThreadListKind, ThreadListView};
 use crate::time_attributes::TimeAttributesView;
+use crate::typing_drafts::{DraftPlace, TypedPlacesView, TypingDraftView};
 use crate::unread_views::{InvalidSummariesView, UnreadCountsView, UnreadItem};
 use crate::wanted_holes::WantedHoles;
 
@@ -213,6 +214,8 @@ combined_views! {
     ThreadHoles(source: (PeerId, i64, i32)) => ThreadHolesView
         |tables| ThreadHolesView::new(tables, source.0, source.1, source.2);
     SavedChatCount(peer: PeerId) => SavedChatCountView |tables| SavedChatCountView::new(tables, peer);
+    TypingDraft(place: DraftPlace) => TypingDraftView |tables| TypingDraftView::new(tables, place);
+    TypedPlaces => TypedPlacesView |tables| TypedPlacesView::new(tables);
     InterfaceState(peer: PeerId) => InterfaceStateView |tables| InterfaceStateView::new(tables, peer);
     LatestChatHole(group: GroupId) => LatestChatHoleView |tables| LatestChatHoleView::new(tables, group);
     ChatPlace(peer: PeerId) => ChatPlaceView |tables| ChatPlaceView::new(tables, peer);

@@ -2,11 +2,15 @@ use postbox_core::entry_table::{ChatStateView, NoticeView};
 use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::interface_states::{InterfaceState, InterfaceStateView};
 use postbox_core::key::Key;
+use postbox_core::message::flags;
 use postbox_core::postbox::{Error, Transaction, ViewId};
+use postbox_core::rendered_message::Message;
 use postbox_core::threads::{ThreadListState, ThreadPosition};
+use postbox_core::typing_drafts::{DraftPlace, TypedPlacesView, TypingDraft, TypingDraftView};
 use serde_json::{json, Value};
 
 use crate::fixtures::{object, value};
+use crate::unread::flag;
 use crate::{bytes, hex, int, list, long, text, Probe, Samples};
 
 fn peer(value: &Value) -> PeerId {
@@ -57,6 +61,32 @@ fn step(tx: &mut Transaction, a: &[Value], reads: &mut Vec<Value>) {
         "setChat" => {
             tx.set_chat_state(peer(&a[1]), &object(&json!([a[2], a[3]])));
         }
+        "peer" => tx.update_peer(peer(&a[1]), |_| Some(object(&json!([a[1], a[2]])))),
+        "setDraft" => {
+            let place = place(&a[1..]);
+            let draft = a[3].as_i64().map(|id| TypingDraft {
+                id,
+                namespace: 0,
+                thread: place.1,
+                author: peer(&a[4]),
+                timestamp: int(&a[5]),
+                text: text(&a[6]).to_owned(),
+                attributes: Vec::new(),
+                is_stopped: flag(&a[7]),
+            });
+            tx.update_typing_draft(place, |_| draft);
+        }
+        "draft" => {
+            let shown = tx.tables().typing_drafts.get(place(&a[1..]));
+            reads.push(shown.map_or(Value::Null, |shown| {
+                let draft = shown.draft;
+                json!([draft.id, shown.stable_id, draft.author.to_i64(), draft.timestamp, draft.text, draft.is_stopped])
+            }));
+        }
+        "finishDraft" => tx.finish_typing_draft(place(&a[1..]), long(&a[3]), int(&a[4])),
+        "draftFinished" => {
+            reads.push(json!(tx.tables().typing_drafts.is_finished(place(&a[1..]), long(&a[3]), int(&a[4]))));
+        }
         "chat" => reads.push(json!(tx.tables().chat_state(peer(&a[1])).as_deref().map(value))),
         "setNotice" => {
             tx.set_notice(notice_key(&a[1..]), a[3].as_str().map(|_| bytes(&a[3])));
@@ -94,6 +124,24 @@ fn step(tx: &mut Transaction, a: &[Value], reads: &mut Vec<Value>) {
     }
 }
 
+fn place(fields: &[Value]) -> DraftPlace {
+    (peer(&fields[0]), fields[1].as_i64())
+}
+
+fn draft_fields(message: Option<&Message>) -> Value {
+    let Some(Message { stored, .. }) = message else { return Value::Null };
+    json!([
+        id_fields(stored.index.id),
+        stored.stable_id,
+        stored.stable_version,
+        stored.thread,
+        stored.author.map(PeerId::to_i64),
+        stored.index.timestamp,
+        stored.text,
+        flags::is_incoming(stored.flags)
+    ])
+}
+
 fn transact(tx: &mut Transaction, actions: &[Value]) -> Vec<Value> {
     let mut reads = Vec::new();
     actions.iter().for_each(|a| step(tx, list(a), &mut reads));
@@ -113,6 +161,13 @@ impl Probe {
                 |tables| NoticeView::new(tables, notice_key(&selector[1..])),
                 |view| json!(view.value().map(hex)),
             ),
+            "draft" => self.sample(
+                |tables| TypingDraftView::new(tables, place(&selector[1..])),
+                |view| draft_fields(view.message()),
+            ),
+            "allDrafts" => self.sample(TypedPlacesView::new, |view| {
+                view.places().iter().map(|(peer, thread)| json!([peer.to_i64(), thread])).collect()
+            }),
             name => crate::unsupported(&format!("states {name}")),
         }
     }
