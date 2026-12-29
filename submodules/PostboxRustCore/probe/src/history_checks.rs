@@ -239,6 +239,11 @@ impl Probe {
 
     pub fn history_checks(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
         let name = text(&op[1]);
+        match name {
+            "bench-space-newest-id" => return self.newest_ids_in_long_history(),
+            "bench-thread-tag-spaces" => return self.holes_of_many_topics(),
+            _ => {}
+        }
         let mut postbox = self.own(seed(name.starts_with("thread-holes-view-")))?;
         match name {
             "chatlist-rename-top-topic" => {

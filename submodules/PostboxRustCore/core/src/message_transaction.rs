@@ -1,8 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::counters::CounterKey;
-use crate::history_holes::HistoryPart;
-use crate::holes::{HolePlace, HoleSpace, ALL_IDS};
+use crate::holes::{HolePlace, HoleSpace};
 use crate::host::Object;
 use crate::id_ranges::IdRanges;
 use crate::ids::{IdRange, MediaId, MessageId, MessageIndex, PeerId};
@@ -16,25 +15,6 @@ use crate::tag_summaries::{InvalidatedSummary, TagSummary, TagSummaryKey};
 const UNSENT_LIFETIME: i64 = 60 * 10;
 
 impl Transaction<'_> {
-    pub fn add_messages(&mut self, messages: Vec<StoreMessage>) -> BTreeMap<i64, MessageId> {
-        self.tables.history.add(messages, &mut self.changes.messages)
-    }
-
-    pub fn add_newest_messages(&mut self, messages: Vec<StoreMessage>) -> BTreeMap<i64, MessageId> {
-        let mut earliest: BTreeMap<(PeerId, i32), i32> = BTreeMap::new();
-        for message in &messages {
-            if let Some(id) = message.id {
-                let entry = earliest.entry((message.peer, message.namespace)).or_insert(id);
-                *entry = id.min(*entry);
-            }
-        }
-        let ids = self.add_messages(messages);
-        for ((peer, namespace), id) in earliest {
-            self.close_history_range(&HolePlace::everywhere(peer, namespace, None), &(id..=*ALL_IDS.end()));
-        }
-        ids
-    }
-
     pub fn message(&self, id: MessageId) -> Option<StoredMessage> {
         self.tables.history.message(id)
     }
@@ -57,13 +37,6 @@ impl Transaction<'_> {
 
     pub fn top_message_id(&self, peer: PeerId, namespace: i32) -> Option<i32> {
         self.tables.history.index.top(peer, namespace).map(|index| index.id.id)
-    }
-
-    pub fn update_message(&mut self, id: MessageId, update: impl FnOnce(&StoredMessage) -> Option<StoreMessage>) {
-        let Some(message) = self.message(id) else { return };
-        if let Some(message) = update(&message) {
-            self.tables.history.replace(id, message, &mut self.changes.messages);
-        }
     }
 
     pub fn update_message_timestamp(&mut self, id: MessageId, timestamp: i32) {
@@ -134,10 +107,6 @@ impl Transaction<'_> {
         self.tables.history.delete_forwarded_from(place, author, &mut each_media, &mut self.changes.messages);
     }
 
-    pub fn clear_history(&mut self, part: &HistoryPart, mut each_media: impl FnMut(&Object)) {
-        self.tables.history.clear(part, &mut each_media, &mut self.changes.messages);
-    }
-
     pub fn set_pending_action(&mut self, id: MessageId, kind: u32, action: Option<Object>) {
         let history = &self.tables.history;
         if history.index.exists(id) {
@@ -197,14 +166,6 @@ impl Transaction<'_> {
 
     pub fn add_hole_everywhere(&mut self, peer: PeerId, namespace: i32, range: &IdRange) {
         self.tables.history.add_hole_everywhere(peer, namespace, range, &mut self.changes.messages.holes);
-    }
-
-    pub fn close_history_range(&mut self, place: &HolePlace, range: &IdRange) {
-        self.tables.history.holes.remove(place, range, &mut self.changes.messages.holes);
-    }
-
-    pub fn mark_history_start(&mut self, id: MessageId, thread: Option<i64>) {
-        self.tables.history.mark_history_start(id, thread, &mut self.changes.messages.holes);
     }
 
     pub fn holes(&self, place: &HolePlace, range: &IdRange) -> IdRanges {

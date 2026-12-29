@@ -324,6 +324,15 @@ impl ChatListTables {
         value.and_then(|value| ChatPlace::decode(peer, &value)).unwrap_or_default()
     }
 
+    pub fn all_peers(&self) -> Vec<PeerId> {
+        let mut peers = Vec::new();
+        self.value_box.scan_keys(self.places, |key| {
+            peers.push(PeerId::from_i64(key.i64_at(0)));
+            true
+        });
+        peers
+    }
+
     pub fn set_place(&self, peer: PeerId, place: &ChatPlace) {
         self.value_box.set(self.places, &peer_key(peer), &place.encode());
     }

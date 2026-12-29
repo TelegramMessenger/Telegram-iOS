@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use crate::complete_history::CompleteHistoryTable;
 use crate::counters::{CounterChanges, CounterTables};
 use crate::history_metadata::HistoryMetadata;
 use crate::holes::{HoleChanges, HoleTableIds, HoleTables};
@@ -118,6 +119,7 @@ pub struct HistoryTables {
     pub text_index: TextIndex,
     pub pending_actions: PendingActionTables,
     pub newest_indexed: NewestIndexedTable,
+    pub complete: CompleteHistoryTable,
     pub(crate) deleted: RefCell<DeletedMessages>,
     pub(crate) edited: RefCell<EditedMessages>,
 }
@@ -174,6 +176,7 @@ impl HistoryTables {
             text_index: TextIndex::new(store(), 41),
             pending_actions: PendingActionTables::new(store(), 45, 46),
             newest_indexed: NewestIndexedTable::new(store(), 28),
+            complete: CompleteHistoryTable::new(store(), 89),
             deleted: RefCell::default(),
             edited: RefCell::default(),
         }

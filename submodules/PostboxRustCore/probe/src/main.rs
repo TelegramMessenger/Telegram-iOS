@@ -4,6 +4,7 @@ mod anchor;
 mod audits;
 mod chat_checks;
 mod chats;
+mod complete_history;
 mod convert;
 mod counters;
 mod drafts;
@@ -14,6 +15,7 @@ mod global;
 mod groups;
 mod history;
 mod history_checks;
+mod history_volume;
 mod holdback;
 mod holes;
 mod identity;
@@ -274,6 +276,11 @@ fn open_own(directory: &str, name: &str, host: Fixtures, seed: Seed) -> Result<P
     Postbox::open(&format!("{directory}/{name}"), options, Rc::new(host), seed)
 }
 
+fn open_kept(directory: &str, name: &str, seed: Seed) -> Result<Postbox, Error> {
+    let options = Options { encryption: None, ..main_options(false) };
+    Postbox::open(&format!("{directory}/{name}"), options, Rc::<Fixtures>::default(), seed)
+}
+
 pub fn sample<V: View>(
     postbox: &mut Postbox,
     view: impl FnOnce(&Tables) -> V,
@@ -424,6 +431,10 @@ impl Probe {
             "interrupt" => self.interrupt(op),
             "callbacks" => self.callbacks(),
             "anchor" => self.anchor(op),
+            "anchor-seed" => self.first_complete_history(op),
+            "index" => self.complete_history(op),
+            "rulegaps" => self.history_rules(op),
+            "spaces" => self.history_spaces(op),
             "chats" => self.chats(op),
             "badgegaps" => self.group_summaries(op),
             "chatgaps" | "chataudit" => self.check_chats(op),

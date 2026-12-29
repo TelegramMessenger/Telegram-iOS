@@ -191,6 +191,10 @@ impl HoleTables {
         self.custom_tags.get(tag, || self.metadata.next_custom_tag_id())
     }
 
+    pub fn custom_tag(&self, id: i32) -> Option<Vec<u8>> {
+        self.custom_tags.tag(id)
+    }
+
     fn list(&self, place: &HolePlace) -> HoleList<'_> {
         let (spec, prefix) = match &place.space {
             HoleSpace::Everywhere | HoleSpace::Tag(_) => {
@@ -340,6 +344,17 @@ impl HoleTables {
         self.prepare(place);
         self.remove_row(place, range, changes);
         self.joined_tags(place).iter().for_each(|place| self.remove_row(place, range, changes));
+    }
+
+    pub fn remove_if_prepared(&self, place: &HolePlace, range: &IdRange, changes: &mut HoleChanges) {
+        if self.is_prepared(place) {
+            self.remove_row(place, range, changes);
+        }
+    }
+
+    pub fn first_above(&self, place: &HolePlace, id: i32) -> Option<IdRange> {
+        self.prepare(place);
+        self.list(place).above(id)
     }
 
     pub fn closest(&self, place: &HolePlace, range: &IdRange) -> IdRanges {

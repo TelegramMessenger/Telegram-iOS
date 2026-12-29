@@ -39,6 +39,26 @@ impl HistoryPart {
     }
 }
 
+pub(crate) struct HoleMember {
+    pub id: MessageId,
+    pub thread: Option<i64>,
+    pub tags: u32,
+    pub custom_tags: Vec<Vec<u8>>,
+}
+
+impl From<&StoredMessage> for HoleMember {
+    fn from(message: &StoredMessage) -> Self {
+        let StoredMessage { index, thread, tags, custom_tags, .. } = message;
+        Self { id: index.id, thread: *thread, tags: *tags, custom_tags: custom_tags.clone() }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct HoleTarget {
+    place: HolePlace,
+    needs_rows: bool,
+}
+
 impl HistoryTables {
     fn hole_threads(&self, peer: PeerId, namespace: i32) -> BTreeSet<i64> {
         let mut threads: BTreeSet<_> = self.lists.thread_ids(peer, namespace).into_iter().collect();
@@ -73,7 +93,13 @@ impl HistoryTables {
         }
     }
 
-    fn remove_hole_everywhere(&self, peer: PeerId, namespace: i32, range: &IdRange, changes: &mut HoleChanges) {
+    pub(crate) fn remove_hole_everywhere(
+        &self,
+        peer: PeerId,
+        namespace: i32,
+        range: &IdRange,
+        changes: &mut HoleChanges,
+    ) {
         self.holes.remove(&HolePlace::everywhere(peer, namespace, None), range, changes);
         for thread in self.hole_threads(peer, namespace) {
             self.holes.remove(&HolePlace::everywhere(peer, namespace, Some(thread)), range, changes);
@@ -91,7 +117,7 @@ impl HistoryTables {
         }
     }
 
-    fn custom_threads(&self, peer: PeerId, namespace: i32, thread: Option<i64>) -> Vec<Option<i64>> {
+    pub(crate) fn custom_threads(&self, peer: PeerId, namespace: i32, thread: Option<i64>) -> Vec<Option<i64>> {
         if !self.seed.has_thread_holes(peer, None, namespace) {
             return Vec::new();
         }
@@ -100,63 +126,69 @@ impl HistoryTables {
         std::iter::once(None).chain(own).collect()
     }
 
-    pub(crate) fn add_hole_below(&self, message: &StoredMessage, range: &IdRange, changes: &mut HoleChanges) {
-        let MessageId { peer, namespace, .. } = message.index.id;
-        let thread = message.thread;
-        let main = HolePlace::everywhere(peer, namespace, None);
-        let tags: Vec<_> = self.seed.hole_tags(peer, namespace).filter(|tag| message.tags & tag == *tag).collect();
-        self.holes.add_alone(&main, range, changes);
-        for tag in &tags {
-            self.holes.add(&main.with_space(HoleSpace::Tag(*tag)), range, changes);
-        }
-        if thread.is_some() && self.seed.has_thread_holes(peer, thread, namespace) {
+    pub(crate) fn has_hole_tag(&self, member: &HoleMember) -> bool {
+        self.seed.hole_tags(member.id.peer, member.id.namespace).any(|tag| member.tags & tag == tag)
+    }
+
+    pub(crate) fn hole_targets(&self, member: &HoleMember) -> Vec<HoleTarget> {
+        let MessageId { peer, namespace, .. } = member.id;
+        let tags = self.seed.hole_tags(peer, namespace).filter(|tag| member.tags & tag == *tag);
+        let tags: Vec<_> = tags.collect();
+        let mut targets = Vec::new();
+        let mut push = |place: HolePlace, needs_rows| targets.push(HoleTarget { place, needs_rows });
+        let thread = member.thread.filter(|thread| self.seed.has_thread_holes(peer, Some(*thread), namespace));
+        for thread in std::iter::once(None).chain(thread.map(Some)) {
             let place = HolePlace::everywhere(peer, namespace, thread);
-            self.holes.add_alone(&place, range, changes);
-            for tag in &tags {
-                self.holes.add_if_prepared(&place.with_space(HoleSpace::Tag(*tag)), range, changes);
+            tags.iter().for_each(|tag| push(place.with_space(HoleSpace::Tag(*tag)), thread.is_some()));
+            push(place, false);
+        }
+        for custom_tag in &member.custom_tags {
+            for thread in self.custom_threads(peer, namespace, member.thread) {
+                let place = |tag| HolePlace::new(peer, namespace, thread, HoleSpace::Custom(custom_tag.clone(), tag));
+                push(place(None), false);
+                tags.iter().for_each(|tag| push(place(Some(*tag)), true));
             }
         }
-        for custom_tag in &message.custom_tags {
-            for thread in self.custom_threads(peer, namespace, thread) {
-                let place = HolePlace::new(peer, namespace, thread, HoleSpace::Custom(custom_tag.clone(), None));
-                self.holes.add(&place, range, changes);
-                for tag in &tags {
-                    let space = HoleSpace::Custom(custom_tag.clone(), Some(*tag));
-                    self.holes.add_if_prepared(&place.with_space(space), range, changes);
-                }
-            }
+        targets
+    }
+
+    pub(crate) fn add_to_target(&self, target: &HoleTarget, range: &IdRange, changes: &mut HoleChanges) {
+        if target.needs_rows {
+            self.holes.add_if_prepared(&target.place, range, changes);
+        } else {
+            self.holes.add_alone(&target.place, range, changes);
         }
     }
 
-    fn hole_cleared(&self, part: &HistoryPart, indices: &[MessageIndex], changes: &mut HoleChanges) {
-        let peer = part.peer;
-        let namespaces = self.seed.holes.get(&peer.namespace).into_iter().flat_map(|holes| holes.keys());
-        for namespace in namespaces.copied().filter(|namespace| part.namespaces.contains(*namespace)) {
-            let indices = || indices.iter().filter(|index| index.id.namespace == namespace);
-            let ids = || indices().map(|index| index.id.id);
-            let last = ids().max().unwrap_or(0).min(*ALL_IDS.end());
-            if part.thread.is_none() && part.timestamps.is_none() {
-                if last >= 1 {
-                    self.add_hole_everywhere(peer, namespace, &(1..=last), changes);
-                }
-                continue;
-            }
-            let range = ids().min().unwrap_or(i32::MAX).max(1)..=last;
-            if !range.is_empty() {
-                let messages = indices().filter_map(|index| self.get(*index));
-                messages.for_each(|message| self.add_hole_below(&message, &range, changes));
-            }
+    pub(crate) fn add_hole_below(
+        &self,
+        member: &HoleMember,
+        range: &IdRange,
+        except: Option<&HolePlace>,
+        changes: &mut HoleChanges,
+    ) {
+        let targets = self.hole_targets(member);
+        for target in targets.iter().filter(|target| Some(&target.place) != except) {
+            self.add_to_target(target, range, changes);
         }
     }
 
-    pub fn clear(&self, part: &HistoryPart, each_media: &mut dyn FnMut(&Object), changes: &mut MessageChanges) {
-        self.metadata.remove_fill_marks(part.peer, part.thread);
+    pub(crate) fn rows_of(&self, part: &HistoryPart) -> Vec<MessageIndex> {
         let mut indices = self.all(part.peer);
         indices.retain(|index| part.has(*index));
         if part.thread.is_some() {
             indices.retain(|index| self.get(*index).is_some_and(|message| message.thread == part.thread));
         }
-        self.hole_cleared(part, &indices, &mut changes.holes);
+        indices
+    }
+
+    pub(crate) fn clear_rows(
+        &self,
+        part: &HistoryPart,
+        indices: &[MessageIndex],
+        each_media: &mut dyn FnMut(&Object),
+        changes: &mut MessageChanges,
+    ) {
         let ids: Vec<_> = indices.iter().map(|index| index.id).collect();
         self.delete(&ids, each_media, changes);
         self.clear_counters(part, &mut changes.counters);

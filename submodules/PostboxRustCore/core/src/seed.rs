@@ -1,11 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::complete_history::CompleteHistory;
 use crate::ids::{MessageIndex, PeerId};
 use crate::key::Key;
+use crate::postbox::Tables;
 use crate::read_states::ReadState;
 
 pub type HoleTags = BTreeMap<i32, BTreeMap<i32, BTreeSet<u32>>>;
 type ThreadHoles = Box<dyn Fn(i32, Option<i64>) -> Vec<i32>>;
+type InitialHistory = Box<dyn Fn(&Tables, PeerId, i32) -> CompleteHistory>;
+type StoredHistory = Box<dyn Fn(&Tables, PeerId, i32, CompleteHistory) -> CompleteHistory>;
 
 pub struct Seed {
     pub global_id_namespaces: BTreeSet<(i32, i32)>,
@@ -23,6 +27,9 @@ pub struct Seed {
     pub holes: HoleTags,
     pub upgraded_holes: HoleTags,
     pub thread_holes: ThreadHoles,
+    pub tracked_histories: BTreeMap<i32, BTreeSet<i32>>,
+    pub initial_complete_history: InitialHistory,
+    pub stored_complete_history: StoredHistory,
 }
 
 impl Default for Seed {
@@ -43,6 +50,9 @@ impl Default for Seed {
             holes: HoleTags::new(),
             upgraded_holes: HoleTags::new(),
             thread_holes: Box::new(|_, _| Vec::new()),
+            tracked_histories: BTreeMap::new(),
+            initial_complete_history: Box::new(|_, _, _| CompleteHistory::Unknown),
+            stored_complete_history: Box::new(|_, _, _, stored| stored),
         }
     }
 }
@@ -58,6 +68,10 @@ impl Seed {
 
     pub fn has_holes(&self, peer: PeerId, namespace: i32) -> bool {
         self.holes.get(&peer.namespace).is_some_and(|tags| tags.contains_key(&namespace))
+    }
+
+    pub fn tracks_history(&self, peer: PeerId, namespace: i32) -> bool {
+        self.tracked_histories.get(&peer.namespace).is_some_and(|namespaces| namespaces.contains(&namespace))
     }
 
     pub fn thread_hole_namespaces(&self, peer: PeerId, thread: Option<i64>) -> Vec<i32> {

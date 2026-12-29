@@ -51,6 +51,10 @@ fn custom_key(peer: PeerId, space: CustomSpace) -> Key {
     }
 }
 
+fn fill_mark_key(peer: PeerId, thread: i64, namespace: i32) -> Key {
+    peer_key(peer, THREAD_FILL_MARK).with_i64(thread).with_i32(namespace)
+}
+
 fn number(value: Vec<u8>) -> Option<[u8; 4]> {
     value.get(..4)?.try_into().ok()
 }
@@ -147,6 +151,10 @@ impl HistoryMetadata {
         self.value_box.set(self.spec, &Key::new().with_i8(UNREAD_REINDEX_VERSION), &version.to_le_bytes());
     }
 
+    pub fn is_history_marked(&self, peer: PeerId) -> bool {
+        self.is_marked(peer_key(peer, HISTORY_INITIALIZED))
+    }
+
     pub fn mark_history(&self, peer: PeerId) -> bool {
         self.mark_once(peer_key(peer, HISTORY_INITIALIZED))
     }
@@ -222,7 +230,11 @@ impl HistoryMetadata {
     }
 
     pub fn fill_mark(&self, peer: PeerId, thread: i64, namespace: i32) -> Option<i32> {
-        self.read_i32(&peer_key(peer, THREAD_FILL_MARK).with_i64(thread).with_i32(namespace))
+        self.read_i32(&fill_mark_key(peer, thread, namespace))
+    }
+
+    pub fn set_fill_mark(&self, peer: PeerId, thread: i64, namespace: i32, id: i32) {
+        self.value_box.set(self.spec, &fill_mark_key(peer, thread, namespace), &id.to_le_bytes());
     }
 
     pub fn remove_fill_marks(&self, peer: PeerId, thread: Option<i64>) {

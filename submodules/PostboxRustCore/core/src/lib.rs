@@ -12,6 +12,7 @@ pub mod chat_queries;
 pub mod chat_rows;
 pub mod chat_views;
 pub mod collections;
+pub mod complete_history;
 mod counter_conversion;
 pub mod counters;
 pub mod entry_table;
