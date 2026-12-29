@@ -140,14 +140,16 @@ public func addSavedSticker(transaction: Transaction, file: TelegramMediaFile, s
     let _ = addSavedStickerWithResult(transaction: transaction, file: file, stringRepresentations: stringRepresentations, limit: limit)
 }
 
-func addSavedStickerWithResult(transaction: Transaction, file: TelegramMediaFile, stringRepresentations: [String], limit: Int = 5) -> Bool {
+func addSavedStickerWithResult(transaction: Transaction, file: TelegramMediaFile, stringRepresentations: [String], limit: Int = 5, synchronize: Bool = true) -> Bool {
     var locallyApplied = false
     if let resource = file.resource as? CloudDocumentMediaResource {
         if let entry = CodableEntry(SavedStickerItem(file: file, stringRepresentations: stringRepresentations)) {
             transaction.addOrMoveToFirstPositionOrderedItemListItem(collectionId: Namespaces.OrderedItemList.CloudSavedStickers, item: OrderedItemListEntry(id: RecentMediaItemId(file.fileId).rawValue, contents: entry), removeTailIfCountExceeds: limit)
             locallyApplied = true
         }
-        addSynchronizeSavedStickersOperation(transaction: transaction, operation: .add(id: resource.fileId, accessHash: resource.accessHash, fileReference: .standalone(media: file)))
+        if synchronize {
+            addSynchronizeSavedStickersOperation(transaction: transaction, operation: .add(id: resource.fileId, accessHash: resource.accessHash, fileReference: .standalone(media: file)))
+        }
     }
     return locallyApplied
 }

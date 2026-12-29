@@ -249,6 +249,18 @@ public extension TelegramEngine {
             }
         }
         
+        public func addSavedGif(fileReference: FileMediaReference, limit: Int) -> Signal<Void, NoError> {
+            return TelegramCore.addSavedGif(postbox: self.account.postbox, fileReference: fileReference, limit: limit)
+        }
+
+        public func addSavedSticker(file: TelegramMediaFile, stringRepresentations: [String], limit: Int, synchronize: Bool = true) -> Signal<Int, NoError> {
+            return self.account.postbox.transaction { transaction in
+                let count = transaction.getOrderedListItemIds(collectionId: Namespaces.OrderedItemList.CloudSavedStickers).count
+                _ = addSavedStickerWithResult(transaction: transaction, file: file, stringRepresentations: stringRepresentations, limit: limit, synchronize: synchronize)
+                return count
+            }
+        }
+
         public func removeSavedGif(id: EngineMedia.Id) -> Signal<Void, NoError> {
             return TelegramCore.removeSavedGif(postbox: self.account.postbox, mediaId: id)
         }

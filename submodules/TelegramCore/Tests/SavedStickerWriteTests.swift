@@ -80,6 +80,22 @@ final class SavedStickerWriteTests: XCTestCase {
         XCTAssertEqual(try savedIds(), [1, 2])
     }
 
+    func testLocalSaveKeepsWordsAndLimitWithoutSchedulingSync() throws {
+        let files = [sticker(id: 1), sticker(id: 2)]
+        let words = try value(postbox.transaction { transaction -> [String]? in
+            for file in files {
+                _ = addSavedStickerWithResult(transaction: transaction, file: file, stringRepresentations: ["one", "two"], limit: 1, synchronize: false)
+            }
+            transaction.operationLogEnumerateEntries(peerId: PeerId(0), tag: OperationLogTags.SynchronizeSavedStickers) { _ in
+                XCTFail("Local save scheduled synchronization")
+                return false
+            }
+            return transaction.getOrderedListItems(collectionId: Namespaces.OrderedItemList.CloudSavedStickers).first?.contents.get(SavedStickerItem.self)?.stringRepresentations
+        })
+        XCTAssertEqual(words, ["one", "two"])
+        XCTAssertEqual(try savedIds(), [2])
+    }
+
     func testNonCloudResourceDoesNotClaimWriteOrScheduleSynchronization() throws {
         let file = sticker(id: 1, cloud: false)
         XCTAssertFalse(try value(postbox.transaction { transaction in
