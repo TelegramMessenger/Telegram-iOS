@@ -48,6 +48,7 @@ pub mod media_index;
 pub mod media_leases;
 pub mod media_leftovers;
 pub mod media_map;
+pub mod media_purge;
 pub mod media_volume;
 pub mod message;
 pub mod message_ids;

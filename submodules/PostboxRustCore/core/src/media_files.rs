@@ -86,6 +86,18 @@ pub(crate) fn copy_new(source: &str, destination: &str) -> io::Result<()> {
     copy_to_new(&File::open(source)?, destination)
 }
 
+pub(crate) fn move_new(source: &str, destination: &str) -> io::Result<()> {
+    if fs::symlink_metadata(destination).is_ok() {
+        return Err(ErrorKind::AlreadyExists.into());
+    }
+    match fs::rename(source, destination) {
+        Err(error) if error.kind() == ErrorKind::CrossesDevices => {
+            copy_new(source, destination).and_then(|()| fs::remove_file(source))
+        }
+        moved => moved,
+    }
+}
+
 pub(crate) fn stage_file(
     temporary: &Path,
     path: &Path,
@@ -207,6 +219,20 @@ impl MediaEncryption {
         match self.write_cipher() {
             Some(cipher) => write_encrypted(data, path, &cipher, false),
             None => fs::write(path, data),
+        }
+    }
+
+    pub fn copy_in(&self, source: &str, path: &str) -> io::Result<()> {
+        match self.write_cipher() {
+            Some(cipher) => encrypt_file(source, path, &cipher),
+            None => copy_new(source, path),
+        }
+    }
+
+    pub fn move_in(&self, source: &str, path: &str) -> io::Result<()> {
+        match self.write_cipher() {
+            Some(cipher) => encrypt_file(source, path, &cipher).and_then(|()| fs::remove_file(source)),
+            None => move_new(source, path),
         }
     }
 

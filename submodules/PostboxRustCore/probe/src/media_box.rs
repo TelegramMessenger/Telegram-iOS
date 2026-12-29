@@ -5,16 +5,18 @@ use std::path::Path;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use postbox_core::media_box::{Lifetime, MediaBox, MediaFile};
 use postbox_core::media_cleanup::Limits;
 use postbox_core::media_contents::MediaContents;
 use postbox_core::media_map::MediaMap;
+use postbox_core::purge_journal::PurgeJournal;
 use serde_json::{json, Value};
 
 use crate::media_cleanup::{exists, seconds_now, set_time};
-use crate::media_contents::raw;
+use crate::media_contents::{optional, raw};
+use crate::media_leftovers::{seed, CUTOFF};
 use crate::{bytes, hex, int, list, long, text, unsupported};
 
 const PATIENCE: Duration = Duration::from_secs(25);
@@ -34,6 +36,13 @@ fn lifetime(is_short: &Value) -> Lifetime {
     }
 }
 
+fn wait_until(is_done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !is_done() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn is_present(path: &str) -> bool {
     exists(Path::new(path))
 }
@@ -49,10 +58,13 @@ fn age(path: &str, seconds: u64) {
 
 impl Media {
     pub fn open(directory: &str, name: &str, is_owner: bool) -> Self {
-        let root = format!("{directory}/{name}");
+        Self::reopen(&format!("{directory}/{name}"), is_owner)
+    }
+
+    fn reopen(root: &str, is_owner: bool) -> Self {
         let contents = MediaContents::default();
-        let files = MediaBox::new(&root, is_owner, &contents);
-        Self { root, contents, files }
+        let files = MediaBox::new(root, is_owner, &contents);
+        Self { root: root.to_owned(), contents, files }
     }
 
     fn settle(&self) {
@@ -183,12 +195,59 @@ impl Media {
                     "cache" => self.represent_later(&id, "p", Lifetime::General, bytes(&action[2]), done.clone()),
                     "suspend" => self.files.suspend([id.as_str()]),
                     "resume" => self.files.resume(&id),
+                    "purge" => self.files.purge([id.as_str()], false, || ()),
                     name => unsupported(name),
                 }
             }
         });
         let _ = done;
         vec![json!(stored.try_iter().map(|path| path.is_some()).collect::<Vec<_>>())]
+    }
+
+    fn purge(&self, id: &str, scans_folders: bool) {
+        let (done, purged) = channel();
+        self.files.purge([id], scans_folders, move || _ = done.send(()));
+        purged.recv_timeout(PATIENCE).expect("purge");
+    }
+
+    pub fn change_files(&self, op: &[Value]) -> Vec<Value> {
+        let mut kept = HashMap::new();
+        let mut output = Vec::new();
+        for action in &op[2..] {
+            let path = |index: usize| self.path(text(&action[index]));
+            match text(&action[0]) {
+                "seed" => list(&action[1]).iter().for_each(|item| seed(&self.root, list(item))),
+                "link" => fs::hard_link(path(1), path(2)).expect("link"),
+                "exist" => {
+                    let is_present = |name: &&Value| Path::new(&self.path(text(name))).exists();
+                    output.push(json!(list(&action[1]).iter().filter(is_present).collect::<Vec<_>>()));
+                }
+                "read" => output.push(optional(self.contents.read(&path(1)))),
+                "keep" => drop(kept.insert(text(&action[1]), self.files.keep(text(&action[1])))),
+                "release" => drop(kept.remove(text(&action[1]))),
+                "clean" => output.push(json!(self.files.remove_stale_partials(CUTOFF))),
+                "track" => self.files.track(text(&action[1])),
+                "startup" => {
+                    let journal = PurgeJournal::new(self.path(".purge-journal"));
+                    wait_until(|| journal.abandoned().is_empty());
+                    output.push(json!(journal.abandoned()));
+                }
+                name => unsupported(name),
+            }
+        }
+        output
+    }
+
+    pub fn scheduled(&self) -> Vec<Value> {
+        let [empty, full] = [("empty_partial", ""), ("full_partial", "fe")].map(|(name, data)| {
+            seed(&self.root, &[json!(name), json!(data), json!(-1)]);
+            self.path(name)
+        });
+        let deadline = Instant::now() + Duration::from_secs(48);
+        while is_present(&empty) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(100));
+        }
+        vec![json!(!is_present(&empty)), raw(&full)]
     }
 
     fn leave(&self, name: &str, partial: Option<&[u8]>, meta: Option<&[u8]>, seconds: u64) {
@@ -354,6 +413,148 @@ fn links_no_suspended_file(media: &Media) -> Vec<Value> {
     ]
 }
 
+const SECRET: &str = "private-file";
+
+fn journal_path(media: &Media) -> String {
+    media.path(".purge-journal/pending")
+}
+
+fn read_text(path: &str) -> Option<String> {
+    fs::read_to_string(path).ok()
+}
+
+fn simulate_crash(media: &Media) {
+    let path = journal_path(media);
+    let own = format!(",{},", std::process::id());
+    let journal = read_text(&path).expect("journal").replace(&own, ",999999,");
+    fs::write(path, journal).expect("journal");
+}
+
+fn relaunch_until_gone(media: &Media, paths: &[String]) {
+    let relaunched = Media::reopen(&media.root, true);
+    wait_until(|| !paths.iter().any(|path| is_present(path)));
+    drop(relaunched);
+}
+
+fn restores_during_a_purge(media: &Media) -> Vec<Value> {
+    media.store(SECRET, b"voice".to_vec());
+    let (done, purged) = channel();
+    let mut is_restored = false;
+    media.while_blocked(|| {
+        media.files.purge([SECRET], false, move || _ = done.send(()));
+        if media.files.complete_path(SECRET, None).is_none() || media.files.is_suspended(SECRET) {
+            is_restored = true;
+            media.files.resume(SECRET);
+            media.store(SECRET, b"voice".to_vec());
+        }
+    });
+    purged.recv_timeout(PATIENCE).expect("purge");
+    let content = read_text(&media.path(SECRET)).unwrap_or_default();
+    vec![json!(is_restored), json!(media.files.is_suspended(SECRET)), json!(content)]
+}
+
+fn keeps_entries_of_other_instances(media: &Media) -> Vec<Value> {
+    let other = Media::reopen(&media.root, false);
+    let mut journal = None;
+    media.while_blocked(|| {
+        media.files.purge([SECRET], false, || ());
+        other.purge("ordinary-file", false);
+        journal = read_text(&journal_path(media));
+    });
+    vec![json!(journal)]
+}
+
+fn replaces_a_damaged_journal(media: &Media) -> Vec<Value> {
+    media.store(SECRET, b"private".to_vec());
+    fs::create_dir_all(media.path(".purge-journal")).expect("folder");
+    fs::write(journal_path(media), format!("{{broken\n[\"{SECRET}\"]\n")).expect("journal");
+    relaunch_until_gone(media, &[journal_path(media)]);
+    [media.path(SECRET), journal_path(media)].map(|path| json!(is_present(&path))).into()
+}
+
+fn finds_ids_with_dots(media: &Media) -> Vec<Value> {
+    let [short, long] = ["AlbumCoverResource-2-Mr", "AlbumCoverResource-2-Mr. Brightside-Killers"];
+    for (id, data) in [(short, "short"), (long, "long")] {
+        media.store(id, data.into());
+        media.files.complete_path(id, Some("jpg")).expect("link");
+    }
+    media.purge(short, true);
+    let paths = |id| [media.path(id), media.path(&format!("{id}.jpg"))];
+    let short = paths(short).map(|path| json!(is_present(&path)));
+    let long = paths(long).map(|path| json!(read_text(&path).unwrap_or_default()));
+    short.into_iter().chain(long).collect()
+}
+
+fn finds_links_with_any_extension(media: &Media) -> Vec<Value> {
+    media.store(SECRET, b"private".to_vec());
+    let links = ["properties", "текст", "tar_gz", "jpg"].map(|name| media.path(&format!("{SECRET}.{name}")));
+    links.iter().for_each(|link| fs::hard_link(media.path(SECRET), link).expect("link"));
+    media.purge(SECRET, true);
+    vec![json!(links.iter().filter(|link| is_present(link)).count())]
+}
+
+fn finds_ids_with_colons(media: &Media) -> Vec<Value> {
+    let (colon, plain, sticker) =
+        ("AlbumCoverResource-2-Re: Song-Artist", "AlbumCoverResource-2-Re", "telegram-local-file-7");
+    let preview = "2animated-sticker-w:240.0-h:240.0-v1";
+    let path = |name: String| {
+        let path = media.path(&format!("cache/{name}"));
+        fs::write(&path, "cache").expect("file");
+        path
+    };
+    let plain_preview = path(format!("{plain}:thumb"));
+    let songs = [path(format!("{colon}:thumb")), path(format!("{colon}_partial:thumb")), plain_preview.clone()];
+    let stickers = [
+        path(format!("{sticker}:{preview}")),
+        path(format!("{sticker}_partial:{preview}")),
+        path("telegram-local-file-70:thumb".to_owned()),
+    ];
+    let purge = |id, paths: &[String]| {
+        media.purge(id, true);
+        json!(paths.iter().map(|path| is_present(path)).collect::<Vec<_>>())
+    };
+    vec![purge(colon, &songs), purge(sticker, &stickers), purge(plain, &[plain_preview])]
+}
+
+fn keeps_the_entry_of_a_crashed_launch(media: &Media) -> Vec<Value> {
+    media.files.track(SECRET);
+    media.store(SECRET, b"voice".to_vec());
+    let link = media.files.complete_path(SECRET, Some("ogg")).expect("link");
+    let preview = media.represent(SECRET, "waveform", Lifetime::General, b"waveform".to_vec()).expect("preview");
+    let leftovers = [link, preview];
+    simulate_crash(media);
+    let launched = Media::reopen(&media.root, false);
+    let (done, purged) = channel();
+    launched.while_blocked(|| {
+        launched.files.purge([SECRET], true, move || _ = done.send(()));
+        launched.files.track(SECRET);
+        launched.files.resume(SECRET);
+        launched.store(SECRET, b"restored".to_vec());
+    });
+    purged.recv_timeout(PATIENCE).expect("purge");
+    launched.purge(SECRET, false);
+    let count = || json!(leftovers.iter().filter(|path| is_present(path)).count());
+    let kept = count();
+    relaunch_until_gone(media, &leftovers);
+    vec![kept, count()]
+}
+
+pub fn suffixes(root: &str, op: &[Value]) -> Vec<Value> {
+    let media = Media::reopen(root, false);
+    let data = bytes(&op[2]);
+    let (done, purged) = channel();
+    media.files.purge([], false, move || _ = done.send(()));
+    let is_done = purged.try_recv().is_ok();
+    let names = ["audit.", "audit.one two", "audit.long-extension", "audit.pdf", "another.pdf"];
+    names.iter().for_each(|name| fs::write(media.path(name), &data).expect("file"));
+    media.store("audit", data);
+    let file = media.files.file("audit");
+    let content = file.is_complete.then(|| media.contents.read(&file.path)).flatten();
+    media.purge("audit", true);
+    let kept = names.map(|name| is_present(&media.path(name)));
+    vec![json!(is_done), optional(content), json!(kept)]
+}
+
 pub fn checks(directory: &str, name: &str) -> Option<Vec<Value>> {
     let run = match name {
         "stale_empty_next_to_complete" => keeps_the_complete_file,
@@ -365,7 +566,47 @@ pub fn checks(directory: &str, name: &str) -> Option<Vec<Value>> {
         "susp_resume_no_revive" => resumes_without_old_writes,
         "susp_unrelated_write_copy" => writes_other_files,
         "susp_completed_path_no_link" => links_no_suspended_file,
+        "susp_restore_pending_purge" => restores_during_a_purge,
+        "susp_journal_keeps_other_instance" => keeps_entries_of_other_instances,
+        "susp_damaged_journal_replaced" => replaces_a_damaged_journal,
+        "susp_scan_dotted_ids" => finds_ids_with_dots,
+        "susp_scan_any_ext_dot_free" => finds_links_with_any_extension,
+        "susp_scan_colons" => finds_ids_with_colons,
+        "susp_lock_purge_keeps_backstop" => keeps_the_entry_of_a_crashed_launch,
         _ => return None,
     };
     Some(run(&Media::open(directory, name, false)))
+}
+
+pub fn transfers(directory: &str, media: &Media, op: &[Value]) -> Vec<Value> {
+    let id = "content-probe";
+    let files = &media.files;
+    let temporary = format!("{directory}/transfer");
+    let mut output = Vec::new();
+    for action in &op[2..] {
+        let permit = files.permit(id);
+        match text(&action[0]) {
+            "track" => files.track(id),
+            "purge" => media.purge(id, action[1] == true),
+            "suspend" => files.suspend([id]),
+            "resume" => files.resume(id),
+            "put" => drop(media.store(id, bytes(&action[1]))),
+            "cache" => {
+                let stored = media.represent(id, "preview", Lifetime::General, bytes(&action[1]));
+                output.push(json!(stored.is_some()));
+            }
+            "temp" => output.push(json!(media.contents.write(bytes(&action[1]), &temporary).is_ok())),
+            "copyIn" => output.push(json!(permit.and_then(|permit| files.copy_in(&permit, &temporary)).is_ok())),
+            "moveIn" => drop(permit.and_then(|permit| files.move_in(&permit, &temporary))),
+            "moveOut" => drop(permit.and_then(|permit| files.move_out(&permit, &temporary))),
+            "state" => {
+                let cached = files.representation_path(id, "preview", Lifetime::General);
+                let [path, cached, temporary] =
+                    [&media.path(id), &cached, &temporary].map(|path| optional(media.contents.read(path)));
+                output.push(json!([files.is_suspended(id), path, cached, temporary]));
+            }
+            name => unsupported(name),
+        }
+    }
+    output
 }

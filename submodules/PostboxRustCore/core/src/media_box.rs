@@ -6,18 +6,24 @@ use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::media_access::{MediaAccess, MediaPermit};
-use crate::media_cleanup::{Cleaned, CleanupObserver, Folders, Limits, MediaCleanup};
+use crate::media_cleanup::{Cleaned, CleanupObserver, Folders, Limits, MediaCleanup, PURGE_JOURNAL_NAME};
 use crate::media_contents::MediaContents;
-use crate::media_files::{copy_new, MediaEncryption, Opened, CONFIGURED_MARKER_NAME};
+use crate::media_files::{copy_new, move_new, MediaEncryption, Opened, CONFIGURED_MARKER_NAME};
 use crate::media_index::{MediaIndex, ResourceId};
+use crate::media_leftovers::remove_scratch_files;
 use crate::media_map::MediaMap;
+use crate::purge_journal::PurgeJournal;
 use crate::worker::Worker;
 
 const CLEANUP_DELAY: Duration = Duration::from_secs(10);
 const STALE_BATCH: usize = 64;
+const STALE_DELAY: Duration = Duration::from_secs(30);
+const STALE_AGE: i64 = 24 * 60 * 60;
+const SCRATCH_AGE: i64 = 10 * 60;
 
 pub type IndexWorker = Worker<Option<MediaIndex>>;
 
@@ -51,9 +57,10 @@ pub struct KeptMedia {
 }
 
 pub struct MediaBox {
-    folder: String,
+    pub(crate) folder: String,
     encryption: Arc<MediaEncryption>,
-    access: MediaAccess,
+    pub(crate) access: MediaAccess,
+    pub(crate) purge_journal: PurgeJournal,
     kept: Mutex<HashMap<String, Weak<()>>>,
     files: Worker<()>,
     index: Arc<IndexWorker>,
@@ -64,6 +71,10 @@ pub struct MediaBox {
 struct IndexCleaner {
     index: Arc<IndexWorker>,
     cache_index: Arc<IndexWorker>,
+}
+
+fn unix_time() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64)
 }
 
 fn update(worker: &IndexWorker, change: impl FnOnce(&mut MediaIndex) + Send + 'static) {
@@ -93,7 +104,7 @@ impl MediaPaths {
         format!("{}.meta", self.partial)
     }
 
-    fn remove(&self) {
+    pub(crate) fn remove(&self) {
         for path in [&self.complete, &self.partial, &self.meta()] {
             let _ = fs::remove_file(path);
         }
@@ -137,16 +148,36 @@ impl MediaBox {
             resources: folder.into(),
         };
         let cleaner = IndexCleaner { index: index.clone(), cache_index: cache_index.clone() };
-        Arc::new(Self {
+        let media = Arc::new(Self {
             folder: folder.to_owned(),
             encryption,
             access: MediaAccess::default(),
+            purge_journal: PurgeJournal::new(path(PURGE_JOURNAL_NAME)),
             kept: Mutex::default(),
             files: Worker::start(|| ()),
             index,
             cache_index,
             cleanup: MediaCleanup::new(folders, CLEANUP_DELAY, cleaner),
-        })
+        });
+        if is_owner {
+            media.tidy_up();
+        }
+        media
+    }
+
+    fn tidy_up(self: &Arc<Self>) {
+        let interrupted = self.purge_journal.abandoned();
+        if !interrupted.is_empty() {
+            self.purge(interrupted.iter().map(String::as_str), true, || ());
+        }
+        let (folder, media) = (self.folder.clone(), Arc::downgrade(self));
+        thread::spawn(move || {
+            remove_scratch_files(&folder, unix_time() - SCRATCH_AGE);
+            thread::sleep(STALE_DELAY);
+            if let Some(media) = media.upgrade() {
+                media.remove_stale_partials(unix_time() - STALE_AGE);
+            }
+        });
     }
 
     pub fn encryption(&self) -> &Arc<MediaEncryption> {
@@ -165,7 +196,7 @@ impl MediaBox {
         self.cleanup.set_limits(limits);
     }
 
-    pub fn later(self: &Arc<Self>, work: impl FnOnce(&Self) + Send + 'static) {
+    pub fn later(self: &Arc<Self>, work: impl FnOnce(&Arc<Self>) + Send + 'static) {
         let media = self.clone();
         self.files.later(move |()| work(&media));
     }
@@ -252,6 +283,28 @@ impl MediaBox {
     pub fn store(&self, permit: &MediaPermit, data: Vec<u8>) -> Result<(), StoreError> {
         let path = self.paths(permit.id()).complete;
         self.write(permit, &[], || self.encryption.write(data, &path))
+    }
+
+    pub fn copy_in(&self, permit: &MediaPermit, source: &str) -> Result<(), StoreError> {
+        let path = self.paths(permit.id()).complete;
+        self.write(permit, &[], || self.encryption.copy_in(source, &path))
+    }
+
+    pub fn move_in(&self, permit: &MediaPermit, source: &str) -> Result<(), StoreError> {
+        let path = self.paths(permit.id()).complete;
+        self.write(permit, &[], || self.encryption.move_in(source, &path))
+    }
+
+    pub fn move_out(&self, permit: &MediaPermit, destination: &str) -> Result<(), StoreError> {
+        let path = self.paths(permit.id()).complete;
+        self.write(permit, &[], || match self.encryption.open(&path) {
+            Opened::Missing => Err(io::ErrorKind::NotFound.into()),
+            Opened::Unavailable => Err(io::ErrorKind::PermissionDenied.into()),
+            Opened::Reader(reader) if reader.is_encrypted() => {
+                self.encryption.decrypt_file(&path, destination).and_then(|()| fs::remove_file(&path))
+            }
+            Opened::Reader(_) => move_new(&path, destination),
+        })
     }
 
     fn between(

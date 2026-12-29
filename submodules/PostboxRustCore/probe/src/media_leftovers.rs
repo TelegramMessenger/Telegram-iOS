@@ -18,7 +18,7 @@ use crate::media_contents::{names, numbered_key, optional, raw, Media};
 use crate::media_files::payload;
 use crate::{bytes, list, long, text, unsupported};
 
-const CUTOFF: i64 = 1_000_000_000;
+pub const CUTOFF: i64 = 1_000_000_000;
 const FAULT_TIME: u64 = 4_000_000_000;
 
 fn key(id: u32) -> MediaEncryptionKey {
@@ -33,7 +33,7 @@ fn at(seconds: i64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(seconds as u64)
 }
 
-fn seed(root: &str, item: &[Value]) {
+pub fn seed(root: &str, item: &[Value]) {
     let path = format!("{root}/{}", text(&item[0]));
     fs::create_dir_all(Path::new(&path).parent().expect("folder")).expect("folder");
     match item[1].as_str() {

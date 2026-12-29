@@ -10,10 +10,12 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::media_files::CONFIGURED_MARKER_NAME;
 use crate::media_index::ResourceId;
 
 pub const NO_LIMIT: i32 = i32::MAX;
-const KEPT_NAMES: [&str; 2] = [".encryption-configured", ".purge-journal"];
+pub(crate) const PURGE_JOURNAL_NAME: &str = ".purge-journal";
+const KEPT_NAMES: [&str; 2] = [CONFIGURED_MARKER_NAME, PURGE_JOURNAL_NAME];
 const TOUCH_INTERVAL: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

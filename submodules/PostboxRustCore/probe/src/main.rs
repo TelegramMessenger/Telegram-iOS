@@ -544,6 +544,13 @@ impl Probe {
                     None => media_cleanup::checks(&self.directory, name),
                 })
             }
+            "content" if op[1] == "storage" => {
+                let directory = self.directory.clone();
+                Ok(media_box::transfers(&directory, self.media(), op))
+            }
+            "mediaaudit" if op[1] == "suffix" => {
+                Ok(media_files::in_folder(&self.directory, "media-audit", |root| media_box::suffixes(root, op)))
+            }
             "content" => Ok(media_contents::content(&self.directory, op)),
             "mediagaps" => match text(&op[1]) {
                 "cursor" => Ok(media_contents::cursor(&self.directory, op)),
@@ -553,6 +560,8 @@ impl Probe {
                 "scan" => media_leftovers::unreadable(&self.directory, op),
                 "journal" => media_access::journal(&self.directory, op),
                 "queue" => self.media().queue(op),
+                "files" => self.media().change_files(op),
+                "scheduled" => self.media().scheduled(),
                 "scratch" => media_leftovers::scratch(&self.directory, op),
                 name => unsupported(name),
             }),
