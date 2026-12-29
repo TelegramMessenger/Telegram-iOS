@@ -60,6 +60,16 @@ public extension TelegramEngineUnauthorized {
             return _internal_requestPasskeyLoginData(network: self.account.network, apiId: apiId, apiHash: apiHash)
         }
         
+        public func resetPaymentStep() -> Signal<Bool, NoError> {
+            return self.account.postbox.transaction { [account = self.account] transaction in
+                guard let state = transaction.getState() as? UnauthorizedAccountState, case .payment = state.contents else {
+                    return false
+                }
+                transaction.setState(UnauthorizedAccountState(isTestingEnvironment: account.testingEnvironment, masterDatacenterId: account.masterDatacenterId, contents: .empty))
+                return true
+            }
+        }
+
         public func state() -> Signal<TelegramEngineAuthorizationState?, NoError> {
             return self.account.postbox.stateView()
             |> map { view -> TelegramEngineAuthorizationState? in
