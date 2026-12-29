@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::counters::{CounterKey, CounterStats, KINDS};
+use crate::counters::CounterStats;
 use crate::history::MessageOperation;
 use crate::holes::{HolePlace, ALL_IDS};
 use crate::host::{Object, PeerName};
@@ -70,30 +70,24 @@ impl Tables {
         found.into_iter().map(|(_, peer)| peer).collect()
     }
 
-    fn thread_counters(&self, chat: PeerId, thread: i64, kinds: i32) -> BTreeMap<i32, CounterStats> {
-        let stats = |kind| self.history.counters.stats(&CounterKey { peer: chat, thread: Some(thread), kind });
-        let kinds = KINDS.into_iter().filter(|kind| kinds & kind != 0);
-        kinds.filter_map(|kind| Some((kind, stats(kind)?))).collect()
-    }
-
     fn thread_rows(&self, chat: PeerId, kind: ThreadListKind) -> Vec<ThreadRow> {
         let pinned = self.threads.pinned(chat);
+        let mut counters = match kind {
+            ThreadListKind::Topics { counter_kinds } => self.history.counters.stats_of_threads(chat, counter_kinds),
+            ThreadListKind::SavedChats => BTreeMap::new(),
+        };
+        let mut interface_states = self.interface_states.of_threads(chat);
         let row = |item: ThreadItem| {
-            let (counters, peer) = match kind {
-                ThreadListKind::Topics { counter_kinds } => {
-                    (self.thread_counters(chat, item.thread, counter_kinds), None)
-                }
-                ThreadListKind::SavedChats => (BTreeMap::new(), self.peers.peers.get(PeerId::from_i64(item.thread))),
-            };
+            let peer = PeerId::from_i64(item.thread);
             ThreadRow {
                 thread: item.thread,
                 pin: pinned.iter().position(|thread| *thread == item.thread),
                 index: item.index,
                 info: item.info,
-                counters,
-                top_message: self.message(item.index.id),
-                interface_state: self.interface_states.get(chat, Some(item.thread)),
-                peer,
+                counters: counters.remove(&item.thread).unwrap_or_default(),
+                top_message: self.history.get(item.index).map(|message| self.render(message)),
+                interface_state: interface_states.remove(&item.thread),
+                peer: if kind == ThreadListKind::SavedChats { self.peers.peers.get(peer) } else { None },
             }
         };
         let mut rows: Vec<_> = self.threads.items(chat, 0).into_iter().map(row).collect();

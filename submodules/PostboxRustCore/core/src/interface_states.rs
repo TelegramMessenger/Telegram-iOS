@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use postbox_codec::coding::{Reader, Writer};
@@ -5,7 +6,7 @@ use postbox_codec::type_hash;
 
 use crate::buffer::encode_codable;
 use crate::ids::{MessageId, MessageIndex, PeerId};
-use crate::key::Key;
+use crate::key::{Key, KeyBytes};
 use crate::peers::peer_key;
 use crate::postbox::{Changes, Tables, Transaction};
 use crate::value_box::{TableSpec, ValueBox};
@@ -89,6 +90,16 @@ impl InterfaceStateTables {
     pub fn get(&self, peer: PeerId, thread: Option<i64>) -> Option<InterfaceState> {
         let (spec, key) = self.row(peer, thread);
         self.value_box.get(spec, &key).as_deref().and_then(InterfaceState::decode)
+    }
+
+    pub fn of_threads(&self, peer: PeerId) -> BTreeMap<i64, InterfaceState> {
+        let start = peer_key(peer);
+        let mut states = BTreeMap::new();
+        self.value_box.range(self.threads, &start, &start.successor(), 0, |key, value| {
+            states.extend(InterfaceState::decode(value).map(|state| (key.i64_at(8), state)));
+            true
+        });
+        states
     }
 
     pub fn set(&self, peer: PeerId, thread: Option<i64>, state: Option<&InterfaceState>) -> bool {

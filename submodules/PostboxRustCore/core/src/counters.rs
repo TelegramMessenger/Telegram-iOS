@@ -90,6 +90,17 @@ fn lists(ids: &BTreeMap<CounterKey, BTreeSet<i32>>, key: &CounterKey, id: i32) -
     ids.get(key).is_some_and(|ids| ids.contains(&id))
 }
 
+fn read_row(value: &[u8]) -> Option<(CounterStats, i32)> {
+    let input = &mut Reader::new(value);
+    let stats = CounterStats {
+        count: input.i32()?,
+        known_members: input.i32()?,
+        lowest: Some(input.i32()?).filter(|lowest| *lowest != 0),
+        is_confirmed: input.i8()? != 0,
+    };
+    Some((stats, input.i32()?))
+}
+
 pub struct CounterTables {
     value_box: Rc<ValueBox>,
     stats: TableSpec,
@@ -116,15 +127,7 @@ impl CounterTables {
     }
 
     fn row(&self, key: &CounterKey) -> Option<(CounterStats, i32)> {
-        let value = self.value_box.get(self.stats, &key.prefix())?;
-        let input = &mut Reader::new(&value);
-        let stats = CounterStats {
-            count: input.i32()?,
-            known_members: input.i32()?,
-            lowest: Some(input.i32()?).filter(|lowest| *lowest != 0),
-            is_confirmed: input.i8()? != 0,
-        };
-        Some((stats, input.i32()?))
+        read_row(&self.value_box.get(self.stats, &key.prefix())?)
     }
 
     pub fn stats(&self, key: &CounterKey) -> Option<CounterStats> {
@@ -134,6 +137,19 @@ impl CounterTables {
     pub fn stats_of_kinds(&self, peer: PeerId, thread: Option<i64>, kinds: i32) -> BTreeMap<i32, CounterStats> {
         let kinds = KINDS.into_iter().filter(|kind| kinds & kind != 0);
         kinds.filter_map(|kind| Some((kind, self.stats(&CounterKey { peer, thread, kind })?))).collect()
+    }
+
+    pub fn stats_of_threads(&self, peer: PeerId, kinds: i32) -> BTreeMap<i64, BTreeMap<i32, CounterStats>> {
+        let start = Key::from_i64(peer.to_i64());
+        let mut threads = BTreeMap::<_, BTreeMap<_, _>>::new();
+        self.value_box.range(self.stats, &start, &start.successor(), 0, |key, value| {
+            let CounterKey { thread, kind, .. } = CounterKey::read(key);
+            if let Some((thread, (stats, _))) = thread.filter(|_| kinds & kind != 0).zip(read_row(value)) {
+                threads.entry(thread).or_default().insert(kind, stats);
+            }
+            true
+        });
+        threads
     }
 
     pub fn version(&self, key: &CounterKey) -> Option<i32> {
