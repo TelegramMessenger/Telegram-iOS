@@ -14,9 +14,7 @@ public struct EngineLocalMessage {
 
 extension TelegramEngine.Messages {
     public func insertLocalMessages(_ messages: [EngineLocalMessage]) -> Signal<Never, NoError> {
-        return self.account.postbox.transaction { transaction in
-            _ = transaction.addMessages(messages.map { $0.message }, location: .UpperHistoryBlock)
-        } |> ignoreValues
+        return self.insertLocalMessageBatches([messages])
     }
 
     public func insertLocalMessages(updatingPreference key: EngineRawValueBoxKey, _ update: @escaping (EnginePreferencesEntry?) -> (messages: [EngineLocalMessage], preference: EnginePreferencesEntry?)?) -> Signal<Never, NoError> {
@@ -26,6 +24,18 @@ extension TelegramEngine.Messages {
                 _ = transaction.addMessages(result.messages.map { $0.message }, location: .UpperHistoryBlock)
             }
             transaction.setPreferencesEntry(key: key, value: result.preference)
+        } |> ignoreValues
+    }
+
+    public func debugInsertLocalMessages(batches: [[EngineLocalMessage]]) -> Signal<Never, NoError> {
+        return self.insertLocalMessageBatches(batches)
+    }
+
+    private func insertLocalMessageBatches(_ batches: [[EngineLocalMessage]]) -> Signal<Never, NoError> {
+        return self.account.postbox.transaction { transaction in
+            for batch in batches {
+                _ = transaction.addMessages(batch.map { $0.message }, location: .UpperHistoryBlock)
+            }
         } |> ignoreValues
     }
 }
