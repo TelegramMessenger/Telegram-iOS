@@ -48,6 +48,18 @@ final class EngineTransactionTests: XCTestCase {
         return try XCTUnwrap(result.with { $0 }, file: file, line: line)
     }
 
+    func testLocalExistenceUsesTheFullMessageId() throws {
+        let id = SparseFixtures.messageId(SparseFixtures.groupId, 37)
+        let otherPeer = SparseFixtures.messageId(SparseFixtures.channelId, 37)
+        let local = MessageId(peerId: id.peerId, namespace: Namespaces.Message.Local, id: id.id)
+        let stored = StoreMessage(id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: 5, flags: [], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: nil, text: "", attributes: [], media: [])
+        try value(postbox.transaction { _ = $0.addMessages([stored], location: .Random) })
+        let read = postbox.transaction { existingMessageIds(transaction: $0, ids: [id, otherPeer, local]) }
+        XCTAssertEqual(try value(read), [id])
+        try value(postbox.transaction { $0.deleteMessages([id], forEachMedia: nil) })
+        XCTAssertEqual(try value(read), [])
+    }
+
     func testSentIdBeforeAndAfterDelivery() throws {
         let peerId = SparseFixtures.groupId
         let local = MessageId(peerId: peerId, namespace: Namespaces.Message.Local, id: 1)
