@@ -48,6 +48,40 @@ final class EngineTransactionTests: XCTestCase {
         return try XCTUnwrap(result.with { $0 }, file: file, line: line)
     }
 
+    func testSharedPreferenceTracksReplacementAndRemoval() throws {
+        let manager = AccountManager<TelegramAccountManagerTypes>(basePath: directory.appendingPathComponent("manager").path, isTemporary: true, isReadOnly: false, useCaches: false, removeDatabaseOnError: true, accessChallenge: AccountManagerAccessChallenge(prepare: { _ in }, resolve: { current, _ in current }, finishInitialization: {}))
+        let key = EngineDataBuffer("theme")
+        let second = EngineDataBuffer("night")
+        let entry = EnginePreferencesEntry(data: Data([1]))
+        let initial = expectation(description: "absent")
+        let inserted = expectation(description: "inserted")
+        let removed = expectation(description: "removed")
+        let events = Atomic<[EnginePreferencesEntry?]>(value: [])
+        let watch = TelegramEngine.sharedPreference(accountManager: manager, id: key).start(next: { entry in
+            switch events.modify({ $0 + [entry] }).count {
+            case 1: initial.fulfill()
+            case 2: inserted.fulfill()
+            case 3: removed.fulfill()
+            default: XCTFail("Unexpected emission")
+            }
+        })
+        defer { watch.dispose() }
+        wait(for: [initial], timeout: 5)
+        let write = TelegramEngine.updateSharedPreference(accountManager: manager, id: key) { _ in entry }.start()
+        defer { write.dispose() }
+        wait(for: [inserted], timeout: 5)
+        let previous = try value(TelegramEngine.withSharedPreferences(accountManager: manager) { get, update in
+            let stored = get(key)
+            update(second) { _ in stored }
+            update(key) { _ in nil }
+            return stored
+        })
+        wait(for: [removed], timeout: 5)
+        XCTAssertEqual(previous, entry)
+        XCTAssertEqual(try value(TelegramEngine.sharedPreference(accountManager: manager, id: second)), entry)
+        XCTAssertEqual(events.with { $0 }, [nil, entry, nil])
+    }
+
     func testScopedStoredReadsKeepMissingSettingsAndIndexBounds() throws {
         let peerId = SparseFixtures.groupId
         let namespace = Namespaces.Message.Cloud
