@@ -159,16 +159,21 @@ impl MediaContents {
     }
 
     pub fn appender(&self, path: &str) -> Option<MediaAppender> {
-        let encryption = self.encryption(path);
+        self.encryption(path).appender(path)
+    }
+}
+
+impl MediaEncryption {
+    pub fn appender(&self, path: &str) -> Option<MediaAppender> {
         let mut file = OpenOptions::new().read(true).append(true).create(true).mode(0o600).open(path).ok()?;
-        let cipher = encryption.write_cipher().filter(|_| file.metadata().is_ok_and(|metadata| metadata.len() == 0));
+        let cipher = self.write_cipher().filter(|_| file.metadata().is_ok_and(|metadata| metadata.len() == 0));
         if let Some(cipher) = cipher {
             if file.write_all(&cipher.new_header().0).is_err() {
                 let _ = file.set_len(0);
                 return None;
             }
         }
-        match encryption.open_file(file) {
+        match self.open_file(file) {
             Opened::Reader(reader) => Some(MediaAppender(reader)),
             Opened::Missing | Opened::Unavailable => None,
         }

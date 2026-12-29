@@ -40,6 +40,7 @@ mod ops;
 mod pages;
 mod peer_checks;
 mod peers;
+mod purge_checks;
 mod queries;
 mod ranges;
 mod read_checks;
@@ -48,6 +49,7 @@ mod references;
 mod reindex;
 mod replay;
 mod replay_chats;
+mod representations;
 mod states;
 mod storage;
 mod stories;
@@ -549,12 +551,30 @@ impl Probe {
                 let directory = self.directory.clone();
                 Ok(media_box::transfers(&directory, self.media(), op))
             }
-            "mediaaudit" if op[1] == "suffix" => {
-                Ok(media_files::in_folder(&self.directory, "media-audit", |root| media_box::suffixes(root, op)))
+            "mediaaudit" => {
+                let run = match text(&op[1]) {
+                    "suffix" => media_box::suffixes,
+                    "append" | "protected-append" => representations::appended,
+                    name => unsupported(name),
+                };
+                Ok(media_files::in_folder(&self.directory, "media-audit", |root| run(root, op)))
             }
+            "mediachecks" => {
+                let run = match text(&op[1]) {
+                    "blocked-partial" => representations::blocked_partial,
+                    name => unsupported(name),
+                };
+                Ok(media_files::in_folder(&self.directory, "media-checks", |root| run(root, op)))
+            }
+            "mediaextra" if op[1] == "preview" => Ok(representations::protected(&self.directory, op)),
+            "cache" => Ok(representations::cache(&self.directory, op)),
+            "fetch" => Ok(self.media().previews(&op[1..])),
             "content" => Ok(media_contents::content(&self.directory, op)),
             "mediagaps" => match text(&op[1]) {
                 "cursor" => Ok(media_contents::cursor(&self.directory, op)),
+                "cache" => Ok(representations::shared(&self.directory, op)),
+                "discard" => Ok(representations::discarded(&self.directory, op)),
+                "release" => Ok(representations::released(&self.directory, op)),
                 name => unsupported(name),
             },
             "purge" => Ok(match text(&op[1]) {

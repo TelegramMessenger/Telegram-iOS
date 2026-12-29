@@ -73,6 +73,7 @@ pub mod read_states;
 pub mod recent_messages;
 pub mod reencryption;
 pub mod rendered_message;
+pub mod representations;
 pub mod reverse_index;
 pub mod schema_upgrades;
 pub mod seed;

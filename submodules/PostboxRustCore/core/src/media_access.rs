@@ -131,29 +131,21 @@ impl MediaAccess {
     }
 
     pub fn write<T>(&self, permit: &MediaPermit, paths: &[&str], write: impl FnOnce() -> T) -> Option<T> {
-        self.perform(&permit.id, Some(permit.generation), paths, write)
-    }
-
-    pub fn write_now<T>(&self, id: &str, paths: &[&str], write: impl FnOnce() -> T) -> Option<T> {
-        self.perform(id, None, paths, write)
-    }
-
-    fn perform<T>(&self, id: &str, generation: Option<u64>, paths: &[&str], write: impl FnOnce() -> T) -> Option<T> {
         let thread = thread::current().id();
         {
             let mut state = self.state();
             let State { resources, writers } = &mut *state;
-            let resource = resources.get_mut(id);
-            let current = resource.as_ref().map_or(0, |resource| resource.generation);
-            if resource.as_ref().is_some_and(|resource| resource.is_suspended)
-                || generation.is_some_and(|generation| generation != current)
-            {
+            let resource = resources.get_mut(&permit.id);
+            let is_valid = resource.as_ref().map_or(permit.generation == 0, |resource| {
+                !resource.is_suspended && resource.generation == permit.generation
+            });
+            if !is_valid {
                 return None;
             }
             if let Some(resource) = resource.filter(|resource| resource.is_tracked) {
                 resource.paths.extend(paths.iter().map(|path| (*path).to_owned()));
             }
-            writers.push(Writer { id: id.to_owned(), thread, generation: current });
+            writers.push(Writer { id: permit.id.clone(), thread, generation: permit.generation });
         }
         let written = write();
         let mut state = self.state();

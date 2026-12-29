@@ -17,18 +17,20 @@ use serde_json::{json, Value};
 use crate::media_cleanup::{exists, seconds_now, set_time};
 use crate::media_contents::{optional, raw};
 use crate::media_leftovers::{seed, CUTOFF};
-use crate::{bytes, hex, int, list, long, text, unsupported};
+use crate::{bytes, hex, int, list, long, purge_checks, representations, text, unsupported};
 
-const PATIENCE: Duration = Duration::from_secs(25);
+pub const PATIENCE: Duration = Duration::from_secs(25);
+pub const SECRET: &str = "private-file";
+pub const ORDINARY: &str = "ordinary-file";
 const DAY: u64 = 86_400;
 
 pub struct Media {
-    root: String,
-    contents: MediaContents,
-    files: Arc<MediaBox>,
+    pub root: String,
+    pub contents: MediaContents,
+    pub files: Arc<MediaBox>,
 }
 
-fn lifetime(is_short: &Value) -> Lifetime {
+pub fn lifetime(is_short: &Value) -> Lifetime {
     if is_short == true {
         Lifetime::Short
     } else {
@@ -36,14 +38,14 @@ fn lifetime(is_short: &Value) -> Lifetime {
     }
 }
 
-fn wait_until(is_done: impl Fn() -> bool) {
+pub fn wait_until(is_done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !is_done() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
     }
 }
 
-fn is_present(path: &str) -> bool {
+pub fn is_present(path: &str) -> bool {
     exists(Path::new(path))
 }
 
@@ -61,24 +63,24 @@ impl Media {
         Self::reopen(&format!("{directory}/{name}"), is_owner)
     }
 
-    fn reopen(root: &str, is_owner: bool) -> Self {
+    pub fn reopen(root: &str, is_owner: bool) -> Self {
         let contents = MediaContents::default();
         let files = MediaBox::new(root, is_owner, &contents);
         Self { root: root.to_owned(), contents, files }
     }
 
-    fn settle(&self) {
+    pub fn settle(&self) {
         self.files.finish_writes();
         for index in [self.files.index(), self.files.cache_index()] {
             index.wait(|_| ());
         }
     }
 
-    fn path(&self, name: &str) -> String {
+    pub fn path(&self, name: &str) -> String {
         format!("{}/{name}", self.root)
     }
 
-    fn store(&self, id: &str, data: Vec<u8>) -> bool {
+    pub fn store(&self, id: &str, data: Vec<u8>) -> bool {
         self.files.permit(id).and_then(|permit| self.files.store(&permit, data)).is_ok()
     }
 
@@ -95,13 +97,13 @@ impl Media {
         });
     }
 
-    fn represent(&self, id: &str, name: &str, lifetime: Lifetime, data: Vec<u8>) -> Option<String> {
+    pub fn represent(&self, id: &str, name: &str, lifetime: Lifetime, data: Vec<u8>) -> Option<String> {
         let (done, stored) = channel();
         self.represent_later(id, name, lifetime, data, done);
         stored.recv_timeout(PATIENCE).expect("stored representation")
     }
 
-    fn between(&self, action: &str, source: &str, target: &str) {
+    pub fn between(&self, action: &str, source: &str, target: &str) {
         let (source, target) = (self.files.permit(source), self.files.permit(target));
         if let (Ok(source), Ok(target)) = (source, target) {
             let transfer = if action == "copy" { MediaBox::copy_to } else { MediaBox::move_to };
@@ -114,7 +116,7 @@ impl Media {
         vec![json!(file.is_complete), json!(0), json!(file.size), json!(content.map(|data| hex(&data)))]
     }
 
-    fn while_blocked(&self, work: impl FnOnce()) {
+    pub fn while_blocked(&self, work: impl FnOnce()) {
         let (started, has_started) = channel();
         let (release, is_released) = channel::<()>();
         self.files.later(move |_| {
@@ -144,6 +146,7 @@ impl Media {
                 let path = self.represent(&id, text(&op[3]), lifetime(&op[4]), bytes(&op[5]));
                 return vec![json!(path.unwrap_or_default())];
             }
+            "representation" => return self.stored_representation(&id, text(&op[3]), lifetime(&op[4])),
             "remove" => {
                 let _keeper = (op[3] == true).then(|| self.files.keep(&id));
                 let is_removed = self.files.remove(&id, op[4] == true);
@@ -204,7 +207,7 @@ impl Media {
         vec![json!(stored.try_iter().map(|path| path.is_some()).collect::<Vec<_>>())]
     }
 
-    fn purge(&self, id: &str, scans_folders: bool) {
+    pub fn purge(&self, id: &str, scans_folders: bool) {
         let (done, purged) = channel();
         self.files.purge([id], scans_folders, move || _ = done.send(()));
         purged.recv_timeout(PATIENCE).expect("purge");
@@ -370,7 +373,7 @@ fn keeps_links_and_folders(media: &Media) -> Vec<Value> {
 }
 
 fn resumes_without_old_writes(media: &Media) -> Vec<Value> {
-    let (secret, name) = ("private-file", "thumbnail");
+    let (secret, name) = (SECRET, "thumbnail");
     let (done, _stored) = channel();
     media.while_blocked(|| {
         media.store_later(secret, b"stale-original");
@@ -379,7 +382,7 @@ fn resumes_without_old_writes(media: &Media) -> Vec<Value> {
         media.files.resume(secret);
     });
     let original = media.path(secret);
-    let cached = media.files.representation_path(secret, name, Lifetime::General);
+    let cached = media.files.representation_paths(secret, name, Lifetime::General).complete;
     let stale = [&original, &cached].map(|path| json!(is_present(path)));
     media.store(secret, b"authorized".to_vec());
     media.represent(secret, name, Lifetime::General, b"fresh".to_vec());
@@ -388,7 +391,7 @@ fn resumes_without_old_writes(media: &Media) -> Vec<Value> {
 }
 
 fn writes_other_files(media: &Media) -> Vec<Value> {
-    let (secret, ordinary) = ("private-file", "ordinary-file");
+    let (secret, ordinary) = (SECRET, ORDINARY);
     media.files.suspend([secret]);
     media.store(ordinary, b"ordinary".to_vec());
     let cached = media.represent(ordinary, "thumbnail", Lifetime::General, b"ordinary-cache".to_vec());
@@ -398,7 +401,7 @@ fn writes_other_files(media: &Media) -> Vec<Value> {
 }
 
 fn links_no_suspended_file(media: &Media) -> Vec<Value> {
-    let (secret, ordinary) = ("private-file", "ordinary-file");
+    let (secret, ordinary) = (SECRET, ORDINARY);
     media.store(secret, b"private".to_vec());
     media.store(ordinary, b"ordinary".to_vec());
     media.files.suspend([secret]);
@@ -413,24 +416,22 @@ fn links_no_suspended_file(media: &Media) -> Vec<Value> {
     ]
 }
 
-const SECRET: &str = "private-file";
-
-fn journal_path(media: &Media) -> String {
+pub fn journal_path(media: &Media) -> String {
     media.path(".purge-journal/pending")
 }
 
-fn read_text(path: &str) -> Option<String> {
+pub fn read_text(path: &str) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
-fn simulate_crash(media: &Media) {
+pub fn simulate_crash(media: &Media) {
     let path = journal_path(media);
     let own = format!(",{},", std::process::id());
     let journal = read_text(&path).expect("journal").replace(&own, ",999999,");
     fs::write(path, journal).expect("journal");
 }
 
-fn relaunch_until_gone(media: &Media, paths: &[String]) {
+pub fn relaunch_until_gone(media: &Media, paths: &[String]) {
     let relaunched = Media::reopen(&media.root, true);
     wait_until(|| !paths.iter().any(|path| is_present(path)));
     drop(relaunched);
@@ -458,7 +459,7 @@ fn keeps_entries_of_other_instances(media: &Media) -> Vec<Value> {
     let mut journal = None;
     media.while_blocked(|| {
         media.files.purge([SECRET], false, || ());
-        other.purge("ordinary-file", false);
+        other.purge(ORDINARY, false);
         journal = read_text(&journal_path(media));
     });
     vec![json!(journal)]
@@ -573,7 +574,7 @@ pub fn checks(directory: &str, name: &str) -> Option<Vec<Value>> {
         "susp_scan_any_ext_dot_free" => finds_links_with_any_extension,
         "susp_scan_colons" => finds_ids_with_colons,
         "susp_lock_purge_keeps_backstop" => keeps_the_entry_of_a_crashed_launch,
-        _ => return None,
+        name => representations::checks(name).or_else(|| purge_checks::checks(name))?,
     };
     Some(run(&Media::open(directory, name, false)))
 }
@@ -600,7 +601,7 @@ pub fn transfers(directory: &str, media: &Media, op: &[Value]) -> Vec<Value> {
             "moveIn" => drop(permit.and_then(|permit| files.move_in(&permit, &temporary))),
             "moveOut" => drop(permit.and_then(|permit| files.move_out(&permit, &temporary))),
             "state" => {
-                let cached = files.representation_path(id, "preview", Lifetime::General);
+                let cached = files.representation_paths(id, "preview", Lifetime::General).complete;
                 let [path, cached, temporary] =
                     [&media.path(id), &cached, &temporary].map(|path| optional(media.contents.read(path)));
                 output.push(json!([files.is_suspended(id), path, cached, temporary]));

@@ -17,6 +17,8 @@ use crate::media_index::{MediaIndex, ResourceId};
 use crate::media_leftovers::remove_scratch_files;
 use crate::media_map::MediaMap;
 use crate::purge_journal::PurgeJournal;
+use crate::representations::{cancel, Contexts, Part};
+use crate::temporary_files::TemporaryFile;
 use crate::worker::Worker;
 
 const CLEANUP_DELAY: Duration = Duration::from_secs(10);
@@ -46,7 +48,7 @@ pub struct MediaFile {
     pub is_complete: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lifetime {
     General,
     Short,
@@ -62,7 +64,7 @@ pub struct MediaBox {
     pub(crate) access: MediaAccess,
     pub(crate) purge_journal: PurgeJournal,
     kept: Mutex<HashMap<String, Weak<()>>>,
-    files: Worker<()>,
+    files: Worker<Contexts>,
     index: Arc<IndexWorker>,
     cache_index: Arc<IndexWorker>,
     cleanup: MediaCleanup,
@@ -154,7 +156,7 @@ impl MediaBox {
             access: MediaAccess::default(),
             purge_journal: PurgeJournal::new(path(PURGE_JOURNAL_NAME)),
             kept: Mutex::default(),
-            files: Worker::start(|| ()),
+            files: Worker::start(Contexts::new),
             index,
             cache_index,
             cleanup: MediaCleanup::new(folders, CLEANUP_DELAY, cleaner),
@@ -197,12 +199,16 @@ impl MediaBox {
     }
 
     pub fn later(self: &Arc<Self>, work: impl FnOnce(&Arc<Self>) + Send + 'static) {
+        self.with_contexts(|media, _| work(media));
+    }
+
+    pub(crate) fn with_contexts(self: &Arc<Self>, work: impl FnOnce(&Arc<Self>, &mut Contexts) + Send + 'static) {
         let media = self.clone();
-        self.files.later(move |()| work(&media));
+        self.files.later(move |contexts| work(&media, contexts));
     }
 
     pub fn finish_writes(&self) {
-        self.files.wait(|()| ());
+        self.files.wait(|_| ());
     }
 
     pub fn paths(&self, id: &str) -> MediaPaths {
@@ -210,18 +216,19 @@ impl MediaBox {
         MediaPaths { partial: format!("{complete}_partial"), complete }
     }
 
-    pub fn representation_path(&self, id: &str, name: &str, lifetime: Lifetime) -> String {
+    pub fn representation_paths(&self, id: &str, name: &str, lifetime: Lifetime) -> MediaPaths {
         let folder = match lifetime {
             Lifetime::General => "cache",
             Lifetime::Short => "short-cache",
         };
-        format!("{}/{folder}/{id}:{name}", self.folder)
+        let path = |id_suffix| format!("{}/{folder}/{id}{id_suffix}:{name}", self.folder);
+        MediaPaths { complete: path(""), partial: path("_partial") }
     }
 
     pub fn file(&self, id: &str) -> MediaFile {
         let MediaPaths { complete, partial } = self.paths(id);
         if let Some(size) = self.encryption.content_size(&complete) {
-            self.cleanup.touch([PathBuf::from(&complete)]);
+            self.touch(&complete);
             return MediaFile { path: complete, size, is_complete: true };
         }
         let size = self.encryption.content_size(&partial).unwrap_or(0);
@@ -243,15 +250,27 @@ impl MediaBox {
     pub fn complete_path(&self, id: &str, extension: Option<&str>) -> Option<String> {
         let path = self.paths(id).complete;
         fs::metadata(&path).ok()?;
-        self.cleanup.touch([PathBuf::from(&path)]);
-        let Some(extension) = extension else { return Some(path) };
+        self.touch(&path);
+        match extension {
+            Some(_) => self.link(&self.permit(id).ok()?, &path, extension).ok(),
+            None => Some(path),
+        }
+    }
+
+    pub(crate) fn touch(&self, path: &str) {
+        self.cleanup.touch([PathBuf::from(path)]);
+    }
+
+    pub(crate) fn link(&self, permit: &MediaPermit, path: &str, extension: Option<&str>) -> Result<String, StoreError> {
+        let Some(extension) = extension else { return Ok(path.to_owned()) };
         let link = format!("{path}.{extension}");
-        self.access.write_now(id, &[&link], || {
+        self.write(permit, &[&link], || {
             if fs::metadata(&link).is_err() {
-                let _ = fs::hard_link(&path, &link);
+                let _ = fs::hard_link(path, &link);
             }
+            Ok(())
         })?;
-        Some(link)
+        Ok(link)
     }
 
     pub fn permit(&self, id: &str) -> Result<MediaPermit, StoreError> {
@@ -262,15 +281,17 @@ impl MediaBox {
         self.access.is_suspended(id)
     }
 
-    pub fn suspend<'a>(&self, ids: impl IntoIterator<Item = &'a str>) {
-        self.access.suspend(ids);
+    pub fn suspend<'a>(self: &Arc<Self>, ids: impl IntoIterator<Item = &'a str>) {
+        let ids = self.access.invalidate(ids);
+        self.access.wait_for_writers(&ids);
+        self.with_contexts(move |_, contexts| cancel(contexts, &ids));
     }
 
     pub fn resume(&self, id: &str) {
         self.access.resume(id);
     }
 
-    fn write<T>(
+    pub(crate) fn write<T>(
         &self,
         permit: &MediaPermit,
         paths: &[&str],
@@ -344,14 +365,31 @@ impl MediaBox {
         lifetime: Lifetime,
         data: Vec<u8>,
     ) -> Result<String, StoreError> {
-        let path = self.representation_path(permit.id(), name, lifetime);
+        let path = self.representation_paths(permit.id(), name, lifetime).complete;
         self.write(permit, &[&path], || {
-            let (id, size) = (path.clone().into_bytes(), data.len() as i64);
+            let size = data.len() as u64;
             self.encryption.overwrite(data, &path)?;
-            update(&self.cache_index, move |index| drop(index.set_size(&id, size)));
+            self.set_cached_size(&path, size);
             Ok(())
         })?;
         Ok(path)
+    }
+
+    pub fn move_representation(
+        &self,
+        permit: &MediaPermit,
+        name: &str,
+        lifetime: Lifetime,
+        file: TemporaryFile,
+    ) -> Result<String, StoreError> {
+        let paths = self.representation_paths(permit.id(), name, lifetime);
+        self.write(permit, &[&paths.complete], || self.write_part(&paths, Part::Temporary(file)))?;
+        Ok(paths.complete)
+    }
+
+    pub(crate) fn set_cached_size(&self, path: &str, size: u64) {
+        let id = path.as_bytes().to_vec();
+        update(&self.cache_index, move |index| drop(index.set_size(&id, size as i64)));
     }
 
     fn kept(&self) -> MutexGuard<'_, HashMap<String, Weak<()>>> {
@@ -390,7 +428,7 @@ impl MediaBox {
         let remove = |batch: &[String]| {
             let (media, batch) = (self.clone(), batch.to_vec());
             let is_removed = move |id: &&String| !media.is_kept(id) && media.paths(id).remove_if_stale(older_than);
-            self.files.wait(move |()| batch.iter().filter(is_removed).count())
+            self.files.wait(move |_| batch.iter().filter(is_removed).count())
         };
         ids.chunks(STALE_BATCH).filter_map(remove).sum()
     }
