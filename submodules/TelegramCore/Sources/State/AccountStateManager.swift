@@ -16,6 +16,14 @@ public enum DeletedMessageId: Hashable {
 }
 
 final class MessagesRemovedContext {
+    let refusals = ValuePipe<EngineMessageRemovalRefusal>()
+
+    func reportRefusal(_ refusal: EngineMessageRemovalRefusal, error: MTRpcError) {
+        if historyFillRequestErrorIsDefinite(error) && error.errorDescription?.hasPrefix("TL_") != true {
+            self.refusals.putNext(refusal)
+        }
+    }
+
     private var messagesRemovedInteractively = Set<DeletedMessageId>()
     private var messagesRemovedRemotely = Set<DeletedMessageId>()
     private var messagesRemovedInteractivelyLock = NSLock()

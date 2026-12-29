@@ -252,7 +252,10 @@ private func removeMessages(postbox: Postbox, network: Network, stateManager: Ac
                 |> map { result -> Api.messages.AffectedMessages? in
                     return result
                 }
-                |> `catch` { _ in
+                |> `catch` { error in
+                    if operation.type == .forEveryone {
+                        stateManager.messagesRemovedContext.reportRefusal(.deleteMessages(ids: ids), error: error)
+                    }
                     return .single(nil)
                 }
                 |> mapToSignal { result -> Signal<Void, NoError> in
@@ -313,10 +316,17 @@ private func removeChat(transaction: Transaction, postbox: Postbox, network: Net
             return .complete()
         }
     } else if peer.id.namespace == Namespaces.Peer.CloudGroup {
+        let topMessageId = operation.topMessageId ?? transaction.getTopPeerMessageId(peerId: peer.id, namespace: Namespaces.Message.Cloud)
         let deleteUser: Signal<Void, NoError>
         if operation.deleteGloballyIfPossible {
             deleteUser = requestRetryingTransientErrors(network.request(Api.functions.messages.deleteChat(chatId: peer.id.id._internalGetInt64Value())), once: once, logTag: "CloudChatRemoveMessages", describe: { "messages.deleteChat" })
-            |> `catch` { _ in
+            |> beforeNext { result in
+                if case .boolFalse = result {
+                    stateManager.messagesRemovedContext.refusals.putNext(.deleteGroup(peerId: peer.id, topMessageId: topMessageId))
+                }
+            }
+            |> `catch` { error in
+                stateManager.messagesRemovedContext.reportRefusal(.deleteGroup(peerId: peer.id, topMessageId: topMessageId), error: error)
                 return .single(.boolFalse)
             }
             |> mapToSignal { _ in
@@ -327,7 +337,8 @@ private func removeChat(transaction: Transaction, postbox: Postbox, network: Net
                 |> map { result -> Api.Updates? in
                     return result
                 }
-                |> `catch` { _ in
+                |> `catch` { error in
+                    stateManager.messagesRemovedContext.reportRefusal(.leaveGroup(peerId: peer.id, topMessageId: topMessageId), error: error)
                     return .single(nil)
                 }
                 |> mapToSignal { updates in
@@ -350,8 +361,8 @@ private func removeChat(transaction: Transaction, postbox: Postbox, network: Net
             reportSignal = .complete()
         }
         let deleteMessages: Signal<Void, NoError>
-        if let inputPeer = apiInputPeer(peer), let topMessageId = operation.topMessageId ?? transaction.getTopPeerMessageId(peerId: peer.id, namespace: Namespaces.Message.Cloud) {
-            deleteMessages = requestClearHistory(postbox: postbox, network: network, stateManager: stateManager, inputPeer: inputPeer, maxId: topMessageId.id, justClear: false, minTimestamp: nil, maxTimestamp: nil, type: operation.deleteGloballyIfPossible ? .forEveryone : .forLocalPeer, once: once)
+        if let inputPeer = apiInputPeer(peer), let topMessageId = topMessageId {
+            deleteMessages = requestClearHistory(postbox: postbox, network: network, stateManager: stateManager, inputPeer: inputPeer, peerId: peer.id, topMessageId: topMessageId, justClear: false, minTimestamp: nil, maxTimestamp: nil, type: operation.deleteGloballyIfPossible ? .forEveryone : .forLocalPeer, once: once)
         } else {
             deleteMessages = .complete()
         }
@@ -375,7 +386,7 @@ private func removeChat(transaction: Transaction, postbox: Postbox, network: Net
             } else {
                 reportSignal = .complete()
             }
-            return requestClearHistory(postbox: postbox, network: network, stateManager: stateManager, inputPeer: inputPeer, maxId: operation.topMessageId?.id ?? Int32.max - 1, justClear: false, minTimestamp: nil, maxTimestamp: nil, type: operation.deleteGloballyIfPossible ? .forEveryone : .forLocalPeer, once: once)
+            return requestClearHistory(postbox: postbox, network: network, stateManager: stateManager, inputPeer: inputPeer, peerId: peer.id, topMessageId: operation.topMessageId, justClear: false, minTimestamp: nil, maxTimestamp: nil, type: operation.deleteGloballyIfPossible ? .forEveryone : .forLocalPeer, once: once)
             |> then(reportSignal)
             |> then(postbox.transaction { transaction -> Void in
                 _internal_clearHistory(transaction: transaction, mediaBox: postbox.mediaBox, peerId: peer.id, threadId: nil, namespaces: .not(Namespaces.Message.allNonRegular), claim: .none)
@@ -388,7 +399,7 @@ private func removeChat(transaction: Transaction, postbox: Postbox, network: Net
     }
 }
 
-private func requestClearHistory(postbox: Postbox, network: Network, stateManager: AccountStateManager, inputPeer: Api.InputPeer, maxId: Int32, justClear: Bool, minTimestamp: Int32?, maxTimestamp: Int32?, type: CloudChatClearHistoryType, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
+private func requestClearHistory(postbox: Postbox, network: Network, stateManager: AccountStateManager, inputPeer: Api.InputPeer, peerId: PeerId, topMessageId: MessageId?, justClear: Bool, minTimestamp: Int32?, maxTimestamp: Int32?, type: CloudChatClearHistoryType, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     var flags: Int32 = 0
     if justClear {
         flags |= 1 << 0
@@ -396,7 +407,7 @@ private func requestClearHistory(postbox: Postbox, network: Network, stateManage
     if case .forEveryone = type {
         flags |= 1 << 1
     }
-    var updatedMaxId = maxId
+    var updatedMaxId = topMessageId?.id ?? Int32.max - 1
     if minTimestamp != nil {
         flags |= 1 << 2
         updatedMaxId = 0
@@ -409,7 +420,8 @@ private func requestClearHistory(postbox: Postbox, network: Network, stateManage
     |> map { result -> Api.messages.AffectedHistory? in
         return result
     }
-    |> `catch` { _ -> Signal<Api.messages.AffectedHistory?, Bool> in
+    |> `catch` { error -> Signal<Api.messages.AffectedHistory?, Bool> in
+        stateManager.messagesRemovedContext.reportRefusal(.clearHistory(peerId: peerId, topMessageId: topMessageId, minTimestamp: minTimestamp, maxTimestamp: maxTimestamp), error: error)
         return .fail(true)
     }
     |> mapToSignal { result -> Signal<Void, Bool> in
@@ -522,7 +534,7 @@ private func _internal_clearHistory(transaction: Transaction, postbox: Postbox, 
                     }
                 }
             } else {
-                return requestClearHistory(postbox: postbox, network: network, stateManager: stateManager, inputPeer: inputPeer, maxId: operation.topMessageId.id, justClear: true, minTimestamp: operation.minTimestamp, maxTimestamp: operation.maxTimestamp, type: operation.type, once: once)
+                return requestClearHistory(postbox: postbox, network: network, stateManager: stateManager, inputPeer: inputPeer, peerId: peer.id, topMessageId: operation.topMessageId, justClear: true, minTimestamp: operation.minTimestamp, maxTimestamp: operation.maxTimestamp, type: operation.type, once: once)
             }
         } else {
             return .complete()

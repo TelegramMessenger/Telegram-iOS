@@ -4,6 +4,13 @@ import SwiftSignalKit
 import Postbox
 internal import TelegramApi
 
+public enum EngineMessageRemovalRefusal: Equatable {
+    case deleteMessages(ids: [EngineMessage.Id])
+    case clearHistory(peerId: EnginePeer.Id, topMessageId: EngineMessage.Id?, minTimestamp: Int32?, maxTimestamp: Int32?)
+    case leaveGroup(peerId: EnginePeer.Id, topMessageId: EngineMessage.Id?)
+    case deleteGroup(peerId: EnginePeer.Id, topMessageId: EngineMessage.Id?)
+}
+
 public enum EngineOutgoingMessageContent {
     case text(String, [MessageTextEntity])
     case file(FileMediaReference)
@@ -351,6 +358,10 @@ public extension TelegramEngine {
 
         public func clearCallHistory(forEveryone: Bool) -> Signal<Never, ClearCallHistoryError> {
             return _internal_clearCallHistory(account: self.account, forEveryone: forEveryone)
+        }
+
+        public func messageRemovalRefusals() -> Signal<EngineMessageRemovalRefusal, NoError> {
+            return self.account.stateManager.messagesRemovedContext.refusals.signal()
         }
 
         public func deleteMessagesInteractively(messageIds: [MessageId], type: InteractiveMessagesDeletionType, deleteAllInGroup: Bool = false) -> Signal<Void, NoError> {
