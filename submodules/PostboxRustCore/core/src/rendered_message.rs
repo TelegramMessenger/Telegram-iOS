@@ -30,22 +30,20 @@ impl Message {
         self.stored.index.id
     }
 
-    pub(crate) fn replace_peers(&mut self, updated: &BTreeMap<PeerId, Object>) -> bool {
-        let mut is_updated = false;
-        for (id, peer) in &mut self.peers {
+    pub(crate) fn has_updated_peers(&self, updated: &BTreeMap<PeerId, Object>) -> bool {
+        let author = self.stored.author.filter(|_| self.author.is_some());
+        self.peers.keys().chain(&author).any(|id| updated.contains_key(id))
+            || self.associated_messages.values().any(|message| message.has_updated_peers(updated))
+    }
+
+    pub(crate) fn replace_peers(&mut self, updated: &BTreeMap<PeerId, Object>) {
+        let author = self.author.as_mut().zip(self.stored.author.as_ref());
+        for (peer, id) in self.peers.iter_mut().map(|(id, peer)| (peer, id)).chain(author) {
             if let Some(value) = updated.get(id) {
                 peer.clone_from(value);
-                is_updated = true;
             }
         }
-        let author = self.author.as_mut().zip(self.stored.author.and_then(|author| updated.get(&author)));
-        if let Some((author, value)) = author {
-            author.clone_from(value);
-            is_updated = true;
-        }
-        self.associated_messages
-            .values_mut()
-            .fold(is_updated, |is_updated, message| message.replace_peers(updated) | is_updated)
+        self.associated_messages.values_mut().for_each(|message| message.replace_peers(updated));
     }
 }
 

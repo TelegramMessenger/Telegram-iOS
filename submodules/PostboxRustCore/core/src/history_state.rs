@@ -14,7 +14,6 @@ use crate::ids::{IdRange, MessageId, MessageIndex, PeerId};
 use crate::message::StoredMessage;
 use crate::message_lists::{EntryLocation, Start};
 use crate::postbox::Tables;
-use crate::rendered_message::Message;
 use crate::stories::StoryId;
 
 const GROUP_LIMIT: usize = 20;
@@ -238,11 +237,11 @@ impl LoadedHistory {
 
     pub fn update_media(&mut self, tables: &Tables, updated: &UpdatedMedia) -> bool {
         self.edit_rendered(|entry, reloads_peers| {
-            let mut message = Message::clone(&entry.message);
-            let Some(has_other_peers) = tables.update_message_media(&mut message, updated) else { return false };
-            *reloads_peers |= has_other_peers;
-            entry.message = Rc::new(message);
-            true
+            let is_updated = tables.has_updated_media(&entry.message, updated);
+            if is_updated {
+                *reloads_peers |= tables.update_message_media(Rc::make_mut(&mut entry.message), updated) == Some(true);
+            }
+            is_updated
         })
     }
 
@@ -258,10 +257,9 @@ impl LoadedHistory {
 
     pub fn update_peers(&mut self, updated: &BTreeMap<PeerId, Object>) -> bool {
         self.edit_rendered(|entry, _| {
-            let mut message = Message::clone(&entry.message);
-            let is_updated = message.replace_peers(updated);
+            let is_updated = entry.message.has_updated_peers(updated);
             if is_updated {
-                entry.message = Rc::new(message);
+                Rc::make_mut(&mut entry.message).replace_peers(updated);
             }
             is_updated
         })
