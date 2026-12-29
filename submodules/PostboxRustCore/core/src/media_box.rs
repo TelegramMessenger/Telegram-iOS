@@ -13,6 +13,7 @@ use crate::media_cipher::MediaEncryption;
 use crate::media_cleanup::Removed;
 use crate::media_file::{FetchPriority, FileEvent, MediaFile, RequestId};
 use crate::media_folder::{CacheKind, CachedContent, MediaFolder, Purge};
+use crate::media_migration::{Applied, FileChange};
 use crate::storage_box::{MediaReference, StorageBox};
 use crate::value_box::OpenFailure;
 
@@ -156,6 +157,15 @@ impl MediaBox {
 
     pub fn remove_stale_partial(&self, id: &str, older_than: i64) -> bool {
         !self.is_used(id) && self.folder.remove_stale_partial(id, older_than)
+    }
+
+    pub fn apply(&self, change: &FileChange) -> Applied {
+        let ids: Vec<_> = change.group().ids().into_iter().collect();
+        let mut applied = Applied::InUse;
+        if !ids.iter().any(|id| self.is_used(id) || self.cached.is_making(id)) {
+            self.folder.write_all(&ids, &mut || applied = change.apply());
+        }
+        applied
     }
 
     pub fn store_cached(

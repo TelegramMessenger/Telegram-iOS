@@ -17,6 +17,7 @@ pub mod media_file;
 pub mod media_file_map;
 pub mod media_folder;
 pub mod media_leases;
+pub mod media_migration;
 pub mod media_sweep;
 pub mod media_usage;
 pub mod metadata;

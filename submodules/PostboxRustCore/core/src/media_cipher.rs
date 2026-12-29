@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use postbox_sqlite::crypto::{hmac_sha256, random_bytes, AesCtr};
 
+use crate::media_file_map::FileMap;
+
 pub const HEADER_SIZE: usize = 64;
 
 pub(crate) const SIGNATURE_SIZE: usize = 8;
@@ -255,6 +257,26 @@ impl FileCipher {
             let _ = fs::remove_file(&temporary);
         }
         result
+    }
+
+    pub fn write_parts(&self, source: &File, map: &FileMap, destination: &Path) -> io::Result<()> {
+        let size = source.metadata()?.len();
+        let file = create_private(destination)?;
+        let (header, keystream) = self.new_header();
+        file.write_all_at(&header, 0)?;
+        let mut chunk = vec![0; CHUNK];
+        for range in map.ranges().as_slice() {
+            let (mut offset, end) = (range.start as u64, size.min(range.end as u64));
+            while offset < end {
+                let part = &mut chunk[..(end - offset).min(CHUNK as u64) as usize];
+                source.read_exact_at(part, offset)?;
+                encrypt(&keystream, part, offset)?;
+                file.write_all_at(part, HEADER_SIZE as u64 + offset)?;
+                offset += part.len() as u64;
+            }
+        }
+        file.set_len(HEADER_SIZE as u64 + size)?;
+        file.sync_all()
     }
 
     fn write_new(&self, source: &mut dyn Read, path: &Path) -> io::Result<()> {

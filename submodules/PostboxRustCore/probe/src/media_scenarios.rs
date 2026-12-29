@@ -30,7 +30,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 const SECRET: &str = "private-file";
 const ORDINARY: &str = "ordinary-file";
 
-fn ago(seconds: u64) -> SystemTime {
+pub fn ago(seconds: u64) -> SystemTime {
     SystemTime::now() - Duration::from_secs(seconds)
 }
 
@@ -184,7 +184,7 @@ fn remaining(files: &[PathBuf]) -> usize {
     files.iter().filter(|path| path.exists()).count()
 }
 
-fn open(root: &Path, is_main_process: bool, encryption: MediaEncryption) -> MediaProbe {
+pub fn open(root: &Path, is_main_process: bool, encryption: MediaEncryption) -> MediaProbe {
     MediaProbe::open(root.to_str().expect("text"), is_main_process, encryption)
 }
 
@@ -631,7 +631,7 @@ fn cached(fixture: Fixture, name: &str) -> Vec<Value> {
     }
 }
 
-fn signature(path: &Path) -> Value {
+pub fn signature(path: &Path) -> Value {
     json!(fs::read(path).ok().map(|bytes| hex(&bytes[..8])))
 }
 

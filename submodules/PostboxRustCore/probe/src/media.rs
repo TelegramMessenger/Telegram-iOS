@@ -12,7 +12,7 @@ use postbox_core::media_file::{
 use postbox_core::media_file_map::FileMap;
 use serde_json::{json, Value};
 
-use crate::{bytes, hex, list, long, text, unsupported};
+use crate::{bytes, hex, list, long, migration, text, unsupported};
 
 pub fn payload(count: usize, seed: u32) -> Vec<u8> {
     let mut state = seed;
@@ -338,10 +338,25 @@ pub fn partial_next(directory: &str, op: &[Value]) -> Vec<Value> {
     vec![json!(existed), json!(events), json!(exists), json!(paths.map.exists()), harness.status("completed")]
 }
 
+pub fn observe(encryption: &MediaEncryption, path: &Path, ranges: Option<&Value>) -> Vec<Value> {
+    let reader = match encryption.open(path) {
+        Err(ReadFailure::Missing) => return vec![json!("missing")],
+        Err(ReadFailure::Unavailable) => return vec![json!("unavailable")],
+        Ok(reader) => reader,
+    };
+    let read = |range: &Value| hex(&reader.read_padded(long(&range[0]), long(&range[1]) as usize));
+    let content = match ranges {
+        Some(ranges) => list(ranges).iter().map(read).collect(),
+        None => json!(reader.read_all().map(|bytes| hex(&bytes))),
+    };
+    let format = if reader.is_encrypted() { "encrypted" } else { "plain" };
+    vec![json!(format), json!(reader.size()), json!(size_of(path)), content]
+}
+
 pub fn encryption(directory: &str, op: &[Value]) -> Vec<Value> {
     let action = text(&op[1]);
     if action == "migration" {
-        unsupported("encryption migration");
+        return migration::steps(directory, op);
     }
     let root = format!("{directory}/encryption-probe/files");
     fs::create_dir_all(&root).expect("directory");
@@ -358,19 +373,7 @@ pub fn encryption(directory: &str, op: &[Value]) -> Vec<Value> {
             let is_written = write(&payload(long(&op[3]) as usize, long(&op[4]) as u32));
             vec![json!(is_written), json!(path.with_extension("mbtmp").exists())]
         }
-        "read" | "locked" => match encryption.open(&path) {
-            Err(ReadFailure::Missing) => vec![json!("missing")],
-            Err(ReadFailure::Unavailable) => vec![json!("unavailable")],
-            Ok(reader) => {
-                let read = |range: &Value| hex(&reader.read_padded(long(&range[0]), long(&range[1]) as usize));
-                let content = match op.get(3) {
-                    Some(ranges) => list(ranges).iter().map(read).collect(),
-                    None => json!(reader.read_all().map(|bytes| hex(&bytes))),
-                };
-                let format = if reader.is_encrypted() { "encrypted" } else { "plain" };
-                vec![json!(format), json!(reader.size()), json!(size_of(&path)), content]
-            }
-        },
+        "read" | "locked" => observe(&encryption, &path, op.get(3)),
         "export" => {
             let output = path.with_extension("export");
             let is_exported = encryption.export(&path, &output).is_ok();

@@ -15,7 +15,7 @@ use crate::media_file_map::FileMap;
 use crate::purge_journal::PurgeJournal;
 
 const LARGEST_READ: i64 = 64 * 1024 * 1024;
-const PARTIAL: &str = "_partial";
+pub(crate) const PARTIAL: &str = "_partial";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheKind {
@@ -180,6 +180,15 @@ impl MediaFolder {
         write: impl FnOnce() -> io::Result<T>,
     ) -> io::Result<T> {
         self.access.write(ticket, paths, write).unwrap_or_else(|| Err(io::ErrorKind::PermissionDenied.into()))
+    }
+
+    pub(crate) fn write_all(&self, ids: &[String], write: &mut dyn FnMut()) -> bool {
+        let Some((id, others)) = ids.split_first() else {
+            write();
+            return true;
+        };
+        let ticket = self.ticket(id);
+        ticket.and_then(|ticket| self.access.write(&ticket, &[], || self.write_all(others, write))).unwrap_or(false)
     }
 
     pub fn store(&self, ticket: &AccessTicket, bytes: &[u8]) -> io::Result<()> {

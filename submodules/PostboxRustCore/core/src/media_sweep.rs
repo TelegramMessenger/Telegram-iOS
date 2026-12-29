@@ -1,20 +1,22 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use postbox_sqlite::crypto::random_bytes;
 use postbox_sqlite::system::is_local_volume;
 
-use crate::media_cipher::{read_up_to, with_suffix, FileFormat, MarkerKind, MediaEncryption, SIGNATURE_SIZE};
+use crate::media_cipher::{
+    read_up_to, with_suffix, FileCipher, FileFormat, MarkerKind, MediaEncryption, SIGNATURE_SIZE,
+};
 use crate::media_cleanup::CONFIGURED_MARKER;
 use crate::media_content::{is_scratch_name, random_name};
 
 pub const UNREADABLE_MARKER: &str = ".unreadable-scanned";
 
-const WATERMARK_SLACK: i64 = 2;
+pub const WATERMARK_SLACK: i64 = 2;
 const LARGEST_DRIFT: i64 = 1_000_000_000;
 const LONGEST_WAIT: Duration = Duration::from_millis(1100);
 
@@ -39,7 +41,7 @@ pub struct Moment {
     pub monotonic: i64,
 }
 
-fn trusts_change_times(folder: &Path) -> bool {
+pub fn trusts_change_times(folder: &Path) -> bool {
     is_local_volume(folder) && changes_time_on_rename(folder).unwrap_or(false)
 }
 
@@ -93,19 +95,55 @@ pub struct SweepOptions<'a> {
     pub clock: &'a dyn Fn() -> Moment,
 }
 
-fn is_missing(error: &io::Error) -> bool {
+pub(crate) fn is_missing(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound
+}
+
+pub(crate) fn system_clock() -> impl Fn() -> Moment {
+    let started = Instant::now();
+    move || Moment {
+        wall: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as i64,
+        monotonic: started.elapsed().as_nanos() as i64,
+    }
+}
+
+pub(crate) struct ScanPass<'a> {
+    pub cipher: &'a FileCipher,
+    pub kind: MarkerKind,
+    pub marker: PathBuf,
+    pub trusts_change_times: bool,
+    pub clock: &'a dyn Fn() -> Moment,
+    pub started: Moment,
+}
+
+impl ScanPass<'_> {
+    pub fn second(&self) -> i64 {
+        self.started.wall / 1_000_000_000
+    }
+
+    pub fn changed_since(&self) -> i64 {
+        if !self.trusts_change_times {
+            let _ = fs::remove_file(&self.marker);
+        }
+        let stored = fs::read(&self.marker).ok().and_then(|bytes| self.cipher.read_marker(self.kind, &bytes));
+        stored.filter(|watermark| *watermark <= self.second()).unwrap_or(i64::MIN)
+    }
+
+    pub fn finish(&self, watermark: i64, is_complete: bool) -> bool {
+        let finished = (self.clock)();
+        let drift = (finished.wall - self.started.wall) - (finished.monotonic - self.started.monotonic);
+        is_complete
+            && self.trusts_change_times
+            && drift.abs() <= LARGEST_DRIFT
+            && write_marker(&self.marker, &self.cipher.marker(self.kind, watermark)).is_ok()
+    }
 }
 
 pub fn remove_unreadable_files(encryption: &MediaEncryption, folder: &Path) -> usize {
     if encryption.cipher().is_none() {
         return 0;
     }
-    let started = Instant::now();
-    let clock = || Moment {
-        wall: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as i64,
-        monotonic: started.elapsed().as_nanos() as i64,
-    };
+    let clock = system_clock();
     let [chance] = random_bytes();
     let trusts_change_times = trusts_change_times(folder);
     sweep(encryption, folder, &SweepOptions { trusts_change_times, rescans_all: chance % 16 == 0, clock: &clock })
@@ -113,17 +151,17 @@ pub fn remove_unreadable_files(encryption: &MediaEncryption, folder: &Path) -> u
 
 pub fn sweep(encryption: &MediaEncryption, folder: &Path, options: &SweepOptions) -> usize {
     let (Some(cipher), Ok(entries)) = (encryption.cipher(), fs::read_dir(folder)) else { return 0 };
-    let started = (options.clock)();
-    let scan_started = started.wall / 1_000_000_000;
-    let marker = folder.join(UNREADABLE_MARKER);
-    let mut changed_since = i64::MIN;
-    if !options.trusts_change_times {
-        let _ = fs::remove_file(&marker);
-    } else if !options.rescans_all {
-        let stored = fs::read(&marker).ok().and_then(|bytes| cipher.read_marker(MarkerKind::Unreadable, &bytes));
-        changed_since = stored.filter(|watermark| *watermark <= scan_started).unwrap_or(i64::MIN);
-    }
-    let mut watermark = scan_started - WATERMARK_SLACK;
+    let pass = ScanPass {
+        cipher: &cipher,
+        kind: MarkerKind::Unreadable,
+        marker: folder.join(UNREADABLE_MARKER),
+        trusts_change_times: options.trusts_change_times,
+        clock: options.clock,
+        started: (options.clock)(),
+    };
+    let watermark = pass.changed_since();
+    let changed_since = if options.rescans_all { i64::MIN } else { watermark };
+    let mut watermark = pass.second() - WATERMARK_SLACK;
     let (mut is_complete, mut removed) = (true, 0);
     for entry in entries {
         let Ok(entry) = entry else {
@@ -160,10 +198,6 @@ pub fn sweep(encryption: &MediaEncryption, folder: &Path, options: &SweepOptions
             Err(_) => watermark = watermark.min(metadata.ctime()),
         }
     }
-    let finished = (options.clock)();
-    let drift = (finished.wall - started.wall) - (finished.monotonic - started.monotonic);
-    if options.trusts_change_times && is_complete && drift.abs() <= LARGEST_DRIFT {
-        let _ = write_marker(&marker, &cipher.marker(MarkerKind::Unreadable, watermark));
-    }
+    pass.finish(watermark, is_complete);
     removed
 }

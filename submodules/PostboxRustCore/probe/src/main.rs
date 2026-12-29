@@ -8,6 +8,7 @@ mod lists;
 mod media;
 mod media_box;
 mod media_scenarios;
+mod migration;
 mod queries;
 mod storage;
 mod sweep;
@@ -227,6 +228,11 @@ impl Probe {
             "partialnext" => Ok(media::partial_next(&self.directory, op)),
             "encryption" => Ok(media::encryption(&self.directory, op)),
             "fetch" if op[1] == "reentry" => Ok(media::reentry(&self.directory, &bytes(&op[2]))),
+            "p2mediaa" if text(&op[1]).starts_with("mig_") => Ok(migration::scenario(&self.directory, text(&op[1]))),
+            "filegaps" => Ok(migration::gaps(&self.directory, op)),
+            "protected" if op[1] == "migration-recovery" => Ok(migration::recovery(&self.directory)),
+            "protected" if op[1] == "migration-groups" => Ok(migration::groups(&self.directory)),
+            "fileaudit" if op[1] == "lifetime" => Ok(migration::closed_boxes(&self.directory)),
             "p2mediaa" => Ok(media_scenarios::run(&self.directory, text(&op[1]))
                 .unwrap_or_else(|| media::scenario(&self.directory, text(&op[1])))),
             "content" => Ok(content::run(&self.directory, op)),
