@@ -4,6 +4,8 @@ use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use postbox_sqlite::volume::clone_file;
+
 use crate::media_cipher::{has_signature, Keystream, Marker, MediaCipher, HEADER_LENGTH};
 use crate::metadata::MediaEncryptionKey;
 
@@ -71,15 +73,18 @@ fn new_file(path: &Path) -> io::Result<File> {
 }
 
 fn copy_to_new(mut source: &File, destination: &str) -> io::Result<()> {
+    if !source.metadata()?.is_file() {
+        return Err(io::Error::from_raw_os_error(INVALID_ARGUMENT));
+    }
+    if clone_file(source, destination) {
+        return Ok(());
+    }
     let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(destination)?;
-    let copied = source.metadata().and_then(|metadata| match metadata.is_file() {
-        true => source.rewind().and_then(|()| io::copy(&mut source, &mut file)),
-        false => Err(io::Error::from_raw_os_error(INVALID_ARGUMENT)),
-    });
+    let copied = source.rewind().and_then(|()| io::copy(&mut source, &mut file));
     if copied.is_err() {
         let _ = fs::remove_file(destination);
     }
-    copied.map(|_| ())
+    copied.map(drop)
 }
 
 pub(crate) fn copy_new(source: &str, destination: &str) -> io::Result<()> {

@@ -39,3 +39,24 @@ pub fn run_in_background() {
 
 #[cfg(not(target_vendor = "apple"))]
 pub fn run_in_background() {}
+
+#[cfg(target_vendor = "apple")]
+pub fn clone_file(source: &std::fs::File, destination: &str) -> bool {
+    use std::ffi::{c_char, c_int, CString};
+    use std::os::fd::AsRawFd;
+
+    const WORKING_FOLDER: c_int = -2;
+
+    extern "C" {
+        fn fclonefileat(source: c_int, folder: c_int, destination: *const c_char, flags: u32) -> c_int;
+    }
+
+    let Ok(destination) = CString::new(destination) else { return false };
+    // SAFETY: the descriptor is open while `source` is borrowed, the path ends in a zero.
+    unsafe { fclonefileat(source.as_raw_fd(), WORKING_FOLDER, destination.as_ptr(), 0) == 0 }
+}
+
+#[cfg(not(target_vendor = "apple"))]
+pub fn clone_file(_source: &std::fs::File, _destination: &str) -> bool {
+    false
+}
