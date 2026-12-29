@@ -12,6 +12,7 @@ mod folders;
 mod global;
 mod groups;
 mod history;
+mod history_checks;
 mod holdback;
 mod holes;
 mod identity;
@@ -26,6 +27,7 @@ mod peer_checks;
 mod peers;
 mod queries;
 mod ranges;
+mod recent_checks;
 mod references;
 mod reindex;
 mod replay;
@@ -33,12 +35,14 @@ mod replay_chats;
 mod states;
 mod storage;
 mod stories;
+mod table_checks;
 mod tags;
 mod threads;
 mod timing;
 mod unread;
 mod viewgaps;
 mod watchers;
+mod window_checks;
 mod windows;
 
 use std::cell::RefCell;
@@ -436,6 +440,7 @@ impl Probe {
             "messages" => self.messages(op),
             "ops" => self.ops(op),
             "peers" => self.peers(op),
+            "p2histd" => self.history_checks(op),
             "peeraudit" => self.peer_audit(op),
             "peergaps" => self.peer_gaps(op),
             "ranges" => self.ranges(op),
