@@ -946,7 +946,7 @@ impl ValueBox {
             return;
         }
         self.select_secure_delete(secure);
-        let sql = || format!("DELETE FROM ft{id} WHERE itemId=?");
+        let sql = || format!("DELETE FROM ft{id} WHERE ft{id} MATCH 'itemId:\"' || ?1 || '\"' AND itemId=?1");
         self.run(Query::TextDelete, id, 0, sql, |statement| {
             statement.bind_text(1, item);
             self.finish(statement);
