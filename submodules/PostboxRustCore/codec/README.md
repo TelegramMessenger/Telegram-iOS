@@ -1,4 +1,4 @@
-# Postbox in Rust: coding
+# Postbox in Rust: coding and keys
 
 The bytes that Postbox keeps in its tables. Nothing in the app uses this crate yet. It is checked with the cases of [`PostboxRust`](../../PostboxRust).
 
@@ -7,6 +7,8 @@ The bytes that Postbox keeps in its tables. Nothing in the app uses this crate y
 | `coding` | The keyed format of `PostboxEncoder` and `PostboxDecoder`, plain and `Codable` |
 | `json` | The JSON inside `encodeCodable` fields, written like Foundation writes it |
 | `hash32`, `type_hash` | The hash that stands for a Swift type |
+| `ids` | Ids of peers, messages and media: number, order, neighbours, text |
+| `keys` | The keys of the tables, to bytes and back |
 
 There are no outside crates and no `unsafe`.
 
@@ -21,7 +23,7 @@ cargo build --release --example candidate
 cd ../../PostboxRust
 POSTBOX_BACKEND=candidate POSTBOX_CANDIDATE="$PWD/../PostboxRustCore/codec/target/release/examples/candidate" \
     cargo test --locked --test conformance -- coding:: coding_matrix:: coding_boundaries:: codec:: codegaps:: \
-    adapted:: exact_coding_bytes
+    adapted:: exact_coding_bytes phase3_storage_format::
 ```
 
 For an operation it doesn't have the program stops with "unknown operation".
