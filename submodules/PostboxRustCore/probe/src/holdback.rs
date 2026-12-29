@@ -9,6 +9,7 @@ use postbox_core::message::flags;
 use postbox_core::postbox::{Error, Tables, Transaction};
 use postbox_core::read_states::{PeerReadStates, ReadState};
 use postbox_core::threads::ThreadInfo;
+use postbox_core::typing_drafts::TypingDraft;
 use serde_json::{json, Value};
 
 use crate::fixtures::{object, text_message};
@@ -63,6 +64,20 @@ fn perform(tx: &mut Transaction, peer: PeerId, a: &Value) {
         "move" => {
             let except = ids(&a[2]).into_iter().collect();
             tx.move_unsent_messages(MessageId { peer, namespace: 0, id: int(&a[1]) }, &except, int(&a[3]));
+        }
+        "draft" => {
+            let thread = a[1].as_i64();
+            let draft = a[2].as_str().map(|text| TypingDraft {
+                id: 42,
+                namespace: 0,
+                thread,
+                author: AUTHOR,
+                timestamp: 35,
+                text: text.to_owned(),
+                attributes: Vec::new(),
+                is_stopped: false,
+            });
+            tx.update_typing_draft((peer, thread), |_| draft);
         }
         "info" => {
             let info = ThreadInfo { max_outgoing_read: int(&a[2]), ..ThreadInfo::default() };

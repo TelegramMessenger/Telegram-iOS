@@ -1,12 +1,23 @@
 use std::collections::BTreeSet;
 
 use crate::chat_list::GroupId;
+use crate::history_entries::ViewHole;
+use crate::holes::HoleSpace;
 use crate::ids::MessageIndex;
 use crate::postbox::{Postbox, ViewId};
 use crate::thread_views::ThreadListHole;
 
+pub const FILL_COUNT: usize = 100;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WantedHistory {
+    pub hole: ViewHole,
+    pub space: HoleSpace,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WantedHoles {
+    pub history: BTreeSet<WantedHistory>,
     pub chats: BTreeSet<(GroupId, MessageIndex)>,
     pub threads: BTreeSet<ThreadListHole>,
 }

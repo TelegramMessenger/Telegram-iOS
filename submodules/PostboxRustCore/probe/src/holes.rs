@@ -1,3 +1,5 @@
+use postbox_core::history_input::Namespaces;
+use postbox_core::history_view::{HistoryAnchor, HistoryRequest, HistoryView};
 use postbox_core::holes::{HolePlace, HoleSpace};
 use postbox_core::ids::{IdRange, MessageId, PeerId};
 use postbox_core::message::{flags, StoreMessage};
@@ -5,9 +7,10 @@ use postbox_core::postbox::{Error, Transaction};
 use postbox_core::read_states::{ReadPosition, ReadState};
 use serde_json::{json, Value};
 
-use crate::{bytes, int, list, long, text, Probe};
+use crate::history::ids;
+use crate::{bytes, int, list, long, text, unsupported, Probe};
 
-fn space(value: &Value) -> HoleSpace {
+pub fn space(value: &Value) -> HoleSpace {
     match list(value) {
         [] => HoleSpace::Everywhere,
         [Value::String(_), mask @ ..] => {
@@ -36,7 +39,19 @@ impl Probe {
                 op[2..].iter().for_each(|action| perform(action, tx, &mut reads));
                 reads
             }),
-            name => crate::unsupported(&format!("holes {name}")),
+            "tagView" => {
+                let snapshot = self.postbox.read(|tables| {
+                    let location = tables.chat_location(PeerId { namespace: 3, id: long(&op[2]) }, op[4].as_i64());
+                    let request = HistoryRequest {
+                        space: space(&op[5]),
+                        namespaces: Namespaces::Only([int(&op[3])].into()),
+                        ..HistoryRequest::new(location, HistoryAnchor::Latest, 20)
+                    };
+                    HistoryView::new(tables, request).snapshot()
+                })?;
+                Ok(vec![json!(snapshot.is_loading), json!(ids(&snapshot))])
+            }
+            name => unsupported(&format!("holes {name}")),
         }
     }
 }
@@ -79,6 +94,6 @@ fn perform(a: &Value, tx: &mut Transaction, reads: &mut Vec<Value>) {
             tx.reset_read_states(&[(peer, [(int(&a[2]), state)].into())].into());
         }
         "applyRead" => tx.read_incoming(id(int(&a[3]))),
-        name => crate::unsupported(&format!("holes {name}")),
+        name => unsupported(&format!("holes {name}")),
     }
 }

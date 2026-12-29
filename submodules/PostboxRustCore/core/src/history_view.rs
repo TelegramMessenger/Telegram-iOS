@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
+use std::rc::Rc;
 
 use crate::history::MessageOperation;
 use crate::history_entries::{count_to_anchor, Anchor, RenderedEntry, ViewHole};
@@ -11,8 +12,11 @@ use crate::message::{flags, StoredMessage};
 use crate::message_lists::EntryLocation;
 use crate::postbox::{Changes, Tables};
 use crate::read_states::{unread_count, PeerReadStates, ReadPosition, ReadState};
+use crate::rendered_message::Message;
 use crate::stories::StoryStats;
-use crate::view::{assign, View};
+use crate::typing_drafts::DraftPlace;
+use crate::view::{assign, CombinedPart, CombinedView, View, ViewKey};
+use crate::wanted_holes::{WantedHistory, WantedHoles};
 
 const GROUP_LIMIT: usize = 20;
 
@@ -42,6 +46,8 @@ pub struct HistoryRequest {
     pub kept_ids: BTreeSet<MessageId>,
     pub shows_anchor_while_loading: bool,
     pub read_states: Option<ReadStates>,
+    pub wants_holes_filled: bool,
+    pub companions: Vec<ViewKey>,
 }
 
 impl HistoryRequest {
@@ -60,6 +66,8 @@ impl HistoryRequest {
             kept_ids: BTreeSet::new(),
             shows_anchor_while_loading: false,
             read_states: None,
+            wants_holes_filled: true,
+            companions: Vec::new(),
         }
     }
 
@@ -95,14 +103,16 @@ enum Sampled {
 }
 
 pub struct HistoryView {
-    request: HistoryRequest,
+    request: Box<HistoryRequest>,
     fixed_read_states: Option<ReadStates>,
     read_states: Option<ReadStates>,
     state: State,
     sampled: Sampled,
     story_stats: BTreeMap<PeerId, StoryStats>,
     thread_reads: Option<BTreeMap<i64, i32>>,
+    typing: Option<Rc<Message>>,
     is_in_chat_list: bool,
+    companions: CombinedView,
     last_update: HistoryUpdate,
 }
 
@@ -214,12 +224,15 @@ impl HistoryView {
             state,
             story_stats: BTreeMap::new(),
             thread_reads: None,
+            typing: None,
             is_in_chat_list: tables.is_in_chat_list(&request.location),
+            companions: CombinedView::new(tables, &request.companions),
             last_update: HistoryUpdate::Initial,
-            request,
+            request: Box::new(request),
         };
         view.update_story_stats(tables);
         view.update_thread_reads(tables);
+        view.load_typing(tables);
         view
     }
 
@@ -247,6 +260,10 @@ impl HistoryView {
         self.is_in_chat_list
     }
 
+    pub fn companions(&self) -> &[CombinedPart] {
+        self.companions.parts()
+    }
+
     pub fn last_update(&self) -> HistoryUpdate {
         self.last_update
     }
@@ -270,6 +287,24 @@ impl HistoryView {
         self.sampled = sample(tables, &self.request, &mut self.state);
         self.update_story_stats(tables);
         self.update_thread_reads(tables);
+        self.load_typing(tables);
+    }
+
+    fn typing_place(&self) -> Option<DraftPlace> {
+        match self.request.location {
+            HistoryLocation::Chat { peer, thread } if self.request.space == HoleSpace::Everywhere => {
+                Some((peer, thread))
+            }
+            _ => None,
+        }
+    }
+
+    fn load_typing(&mut self, tables: &Tables) {
+        let place = self.typing_place().filter(|place| {
+            let shown = tables.typing_drafts.get(*place);
+            shown.is_some_and(|shown| self.request.namespaces.contains(shown.draft.namespace))
+        });
+        self.typing = place.and_then(|place| tables.typing_message(place)).map(Rc::new);
     }
 
     fn sampled_entries(&self) -> &[RenderedEntry] {
@@ -400,10 +435,14 @@ impl HistoryView {
         if has_changes || !changes.threads.infos.is_empty() {
             has_changes |= self.update_thread_reads(tables);
         }
+        if self.typing_place().is_some_and(|place| changes.typing_drafts.contains(&place)) {
+            self.load_typing(tables);
+            has_changes = true;
+        }
         if !changes.chats.operations.is_empty() {
             self.is_in_chat_list = tables.is_in_chat_list(&self.request.location);
         }
-        has_changes
+        self.companions.replay(tables, changes) | has_changes
     }
 
     pub fn snapshot(&self) -> HistorySnapshot {
@@ -413,6 +452,11 @@ impl HistoryView {
         };
         if !snapshot.is_anchor_only {
             snapshot.last_read = last_read(&self.request.location, self.fixed_read_states.as_ref(), &snapshot.entries);
+        }
+        if let Some(message) = self.typing.clone().filter(|_| !snapshot.has_hole_above) {
+            let entry = RenderedEntry { message, location: None, is_author_contact: false };
+            snapshot.entries.push(SnapshotEntry { entry, is_read: false });
+            snapshot.entries.sort_by_key(SnapshotEntry::index);
         }
         snapshot
     }
@@ -666,5 +710,16 @@ impl View for HistoryView {
             self.reset(tables);
         }
         is_updated || is_moved
+    }
+
+    fn refresh(&mut self, tables: &Tables) -> bool {
+        self.last_update = HistoryUpdate::Generic;
+        self.reset(tables);
+        true
+    }
+
+    fn add_wanted_holes(&self, holes: &mut WantedHoles) {
+        let hole = self.hole().filter(|_| self.request.wants_holes_filled);
+        holes.history.extend(hole.map(|hole| WantedHistory { hole, space: self.request.space.clone() }));
     }
 }

@@ -11,9 +11,10 @@ use postbox_core::postbox::{Error, Tables, Transaction};
 use postbox_core::read_states::{PeerReadStates, ReadPosition, ReadState};
 use postbox_core::stories::{PeerStoryState, StoryId, StoryItem};
 use postbox_core::threads::ThreadInfo;
+use postbox_core::view::{CombinedPart, ViewKey};
 use serde_json::{json, Value};
 
-use crate::fixtures::{object, text_message, title, value, PEER_THREADS};
+use crate::fixtures::{cached_peer_data, object, text_message, title, value, PEER_THREADS};
 use crate::history::{anchor_value, ids};
 use crate::unread::flag;
 use crate::{bytes, hex, int, list, long, text, unsupported, Probe};
@@ -84,6 +85,11 @@ fn perform(tx: &mut Transaction, a: &Value) {
             let replacement = a[1].as_str().map(|label| attachment(label, long(&a[2])));
             tx.update_media(MEDIA, replacement.as_ref());
         }
+        "cache" => {
+            let links: Vec<_> = list(&a[1]).iter().map(|number| json!([OWNER.to_i64(), number])).collect();
+            tx.update_cached_peer_data(OWNER, |_| Some(object(&json!([[], null, links]))));
+        }
+        "chat" => tx.set_chat_state(OWNER, &object(&a[1])),
         "story" => tx.set_story(StoryId { peer: SENDER, id: int(&a[1]) }, &bytes(&a[2])),
         "items" => {
             let items = list(&a[1]).iter().map(|number| StoryItem {
@@ -117,11 +123,28 @@ fn perform(tx: &mut Transaction, a: &Value) {
     }
 }
 
+fn metadata(part: &CombinedPart) -> Vec<Value> {
+    match part {
+        CombinedPart::CachedPeerData(view) => {
+            let mut texts: Vec<_> = view.messages().values().map(|message| &message.stored.text).collect();
+            texts.sort_unstable();
+            let ids = |data: &Object| cached_peer_data(data).messages.iter().map(|id| id.id).collect::<Vec<_>>();
+            vec![json!(view.data().map(ids)), json!(texts)]
+        }
+        CombinedPart::ChatState(view) => vec![json!(view.state().map(value))],
+        CombinedPart::MessageGroup(view) => {
+            vec![view.messages().iter().map(|message| message.stored.text.clone()).collect()]
+        }
+        _ => unreachable!("only requested parts"),
+    }
+}
+
 fn snapshot(view: &HistoryView, mode: &str) -> Value {
     let snapshot = view.snapshot();
     let messages = snapshot.entries.iter().map(|entry| (&entry.entry.message, entry.is_read));
     match mode {
         "forum" => messages.map(|(message, is_read)| json!([message.id().id, is_read])).collect(),
+        "metadata" => view.companions().iter().flat_map(metadata).collect(),
         "stories" => {
             let stats = view.story_stats().get(&SENDER);
             let stats = stats.map(|stats| json!([stats.total, stats.unseen, stats.has_unseen_close_friends]));
@@ -158,8 +181,8 @@ fn snapshot(view: &HistoryView, mode: &str) -> Value {
 impl Probe {
     pub fn replay(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
         let mode = text(&op[1]).to_owned();
-        if matches!(mode.as_str(), "offsets" | "metadata") {
-            unsupported(&format!("replay {mode}"));
+        if mode == "offsets" {
+            unsupported("replay offsets");
         }
         let options = &op[2];
         for batch in list(&op[3]) {
@@ -172,6 +195,12 @@ impl Probe {
             }
             None => HistoryAnchor::Latest,
         };
+        let companions = match mode.as_str() {
+            "metadata" => {
+                vec![ViewKey::CachedPeerData((OWNER, true)), ViewKey::ChatState(OWNER), ViewKey::MessageGroup(id(2))]
+            }
+            _ => Vec::new(),
+        };
         let skipped = &options["skip"];
         let view = |tables: &Tables| {
             let location = tables.chat_location(OWNER, options["thread"].as_i64());
@@ -180,6 +209,7 @@ impl Probe {
                 namespaces: Namespaces::Only([0].into()),
                 completes_groups: options.get("expand").is_some_and(flag),
                 ignored_timestamps: skipped.as_array().map(|_| int(&skipped[0])..=int(&skipped[1])),
+                companions,
                 ..HistoryRequest::new(location, anchor, options["count"].as_u64().unwrap_or(20) as usize)
             };
             HistoryView::new(tables, request)

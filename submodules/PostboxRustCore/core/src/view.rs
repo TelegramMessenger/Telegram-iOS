@@ -8,6 +8,7 @@ use crate::collections::{CollectionId, CollectionIdsView, CollectionInfoView, Co
 use crate::counters::{CounterKey, CounterStatsView};
 use crate::entry_table::{ChatStateView, NoticeView};
 use crate::global_tag_view::{GlobalTagKey, GlobalTagView};
+use crate::history_view::{HistoryRequest, HistoryView};
 use crate::ids::{MessageId, PeerId};
 use crate::interface_states::InterfaceStateView;
 use crate::item_cache::{CacheEntryId, CachedItemView};
@@ -224,6 +225,7 @@ combined_views! {
     UnreadCounts(items: Vec<UnreadItem>) => UnreadCountsView |tables| UnreadCountsView::new(tables, items);
     InvalidSummaries => InvalidSummariesView |tables| InvalidSummariesView::new(tables);
     CounterStats(keys: BTreeSet<CounterKey>) => CounterStatsView |tables| CounterStatsView::new(tables, keys);
+    History(request: Box<HistoryRequest>) => HistoryView |tables| HistoryView::new(tables, *request);
     PendingActions(kind: u32) => PendingActionsView |tables| PendingActionsView::new(&tables.history.pending_actions, kind);
     PendingActionsSummary(key: SummaryKey) => PendingActionsSummaryView
         |tables| PendingActionsSummaryView::new(&tables.history.pending_actions, key);
@@ -269,6 +271,13 @@ impl CombinedView {
 
     pub fn parts(&self) -> &[CombinedPart] {
         &self.parts
+    }
+
+    pub fn reset_histories(&mut self, tables: &Tables) -> bool {
+        self.parts.iter_mut().fold(false, |updated, part| match part {
+            CombinedPart::History(view) => View::refresh(view, tables),
+            _ => updated,
+        })
     }
 }
 

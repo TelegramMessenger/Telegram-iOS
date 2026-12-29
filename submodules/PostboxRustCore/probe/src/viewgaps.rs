@@ -2,16 +2,22 @@ use std::collections::BTreeMap;
 
 use postbox_core::chat_list::ChatInclusion;
 use postbox_core::chat_list_view::{ChatListItem, ChatListRequest, ChatListView};
+use postbox_core::history_entries::HoleDirection;
+use postbox_core::history_input::{HistoryLocation, Namespaces};
+use postbox_core::history_view::{HistoryAnchor, HistoryRequest, HistoryUpdate, HistoryView, SnapshotEntry};
+use postbox_core::holes::{HolePlace, HoleSpace};
 use postbox_core::ids::{MessageId, PeerId};
 use postbox_core::peer_views::PeerView;
 use postbox_core::postbox::{Error, Postbox, Transaction, ViewId};
 use postbox_core::preferences::PreferencesSelection;
 use postbox_core::read_states::{unread_count, ReadSync, ReadSyncView};
-use postbox_core::view::{CombinedPart, CombinedView, View, ViewKey};
+use postbox_core::view::{CombinedPart, CombinedView, ViewKey};
+use postbox_core::wanted_holes::WantedHistory;
 use serde_json::{json, Value};
 
 use crate::external::{preference_values, selection};
 use crate::fixtures::{object, text_message, title};
+use crate::watchers::{sorted, space_fields};
 use crate::{bytes, int, key, list, long, text, unsupported, Probe, Samples};
 
 #[derive(Default)]
@@ -26,17 +32,64 @@ fn peer(value: &Value) -> PeerId {
     PeerId::from_i64(long(value))
 }
 
+fn space(value: &Value) -> HoleSpace {
+    match value {
+        Value::Null => HoleSpace::Everywhere,
+        Value::String(_) => HoleSpace::Custom(bytes(value), None),
+        _ => HoleSpace::Tag(long(value) as u32),
+    }
+}
+
+fn request(location: HistoryLocation, space: HoleSpace) -> HistoryRequest {
+    HistoryRequest {
+        space,
+        clips_holes: false,
+        namespaces: Namespaces::Only([0].into()),
+        ..HistoryRequest::new(location, HistoryAnchor::Latest, 15)
+    }
+}
+
 fn view_key(spec: &Value) -> ViewKey {
     match text(&spec[0]) {
         "prefix" => ViewKey::Preferences(PreferencesSelection::Prefix(key(&spec[1]))),
         "exact" => ViewKey::Preferences(selection(&spec[1])),
+        "history" => {
+            let location = HistoryLocation::Chat { peer: peer(&spec[1]), thread: spec[2].as_i64() };
+            ViewKey::History(Box::new(request(location, space(&spec[3]))))
+        }
         name => unsupported(&format!("viewgaps {name}")),
     }
+}
+
+fn update_name(view: &HistoryView) -> &'static str {
+    match view.last_update() {
+        HistoryUpdate::Initial => "initial",
+        HistoryUpdate::Generic => "generic",
+        HistoryUpdate::HoleFilled => "fill",
+        HistoryUpdate::LocationChanged => "visible",
+    }
+}
+
+fn messages(view: &HistoryView) -> Value {
+    let row = |entry: &SnapshotEntry| {
+        let id = entry.index().id;
+        json!([id.peer.to_i64(), id.id, entry.entry.message.stored.text])
+    };
+    view.snapshot().entries.iter().map(row).collect()
+}
+
+fn hole(WantedHistory { hole, space }: &WantedHistory) -> Value {
+    let range = match hole.direction {
+        HoleDirection::Range { start, end } => json!([start, end]),
+        HoleDirection::Around(id) => json!([id]),
+    };
+    json!([hole.peer.to_i64(), hole.thread, range, space_fields(space)])
 }
 
 fn parts(view: &CombinedView) -> Value {
     let part = |part: &CombinedPart| match part {
         CombinedPart::Preferences(view) => preference_values(view),
+        CombinedPart::History(view) => messages(view),
         _ => unreachable!("only requested parts"),
     };
     view.parts().iter().map(part).collect()
@@ -76,6 +129,19 @@ fn write(tx: &mut Transaction, a: &Value) {
                 text_message(MessageId { peer: subject(), namespace: 0, id: int(&a[2]) }, int(&a[3]), text(&a[4]));
             tx.add_messages(vec![message]);
         }
+        "migrate" => {
+            let earlier = a[2].as_i64().map(|peer| [peer, 1]);
+            tx.update_cached_peer_data(subject(), |_| Some(object(&json!([[], earlier]))));
+        }
+        name @ ("hole" | "close") => {
+            let place = HolePlace::new(subject(), 0, a[2].as_i64(), space(&a[3]));
+            let range = int(&a[4])..=int(&a[5]);
+            if name == "hole" {
+                tx.add_hole(&place, &range);
+            } else {
+                tx.close_history_range(&place, &range);
+            }
+        }
         "validate" => tx.set_read_sync(subject(), Some(ReadSync::Validate)),
         "push" => {
             let states = tx.tables().history.read_states.get(subject());
@@ -91,6 +157,17 @@ fn watch(postbox: &mut Postbox, spec: &Value, samples: Samples) -> Result<ViewId
         "combined" => {
             let keys: Vec<_> = list(&spec[1]).iter().map(view_key).collect();
             postbox.watch(|tables| CombinedView::new(tables, &keys), move |view| samples.push(parts(view)))
+        }
+        "holes" => Ok(postbox.watch_wanted_holes(
+            |holes| sorted(holes.history.iter().map(hole).collect()),
+            move |rows| samples.push(rows.clone()),
+        )),
+        "history" => {
+            let peer = peer(&spec[1]);
+            postbox.watch(
+                |tables| HistoryView::new(tables, request(tables.chat_location(peer, None), HoleSpace::Everywhere)),
+                move |view| samples.push(json!([update_name(view), messages(view)])),
+            )
         }
         "chat" => postbox.watch(
             |tables| ChatListView::new(tables, ChatListRequest::top(0, 15)),
@@ -139,7 +216,7 @@ impl Probe {
             }
             "refresh" => {
                 let view = gaps.held.get_mut(text(&op[2])).expect("held view");
-                let is_updated = self.postbox.read(|tables| view.refresh(tables))?;
+                let is_updated = self.postbox.read(|tables| view.reset_histories(tables))?;
                 reads = json!([is_updated, parts(view)]);
             }
             name => unsupported(&format!("viewgaps {name}")),

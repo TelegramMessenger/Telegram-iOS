@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+use postbox_core::history_input::{HistoryLocation, Namespaces};
+use postbox_core::history_view::{HistoryAnchor, HistoryRequest, HistoryView, SnapshotEntry};
+use postbox_core::holes::HoleSpace;
 use postbox_core::ids::PeerId;
 use postbox_core::message::flags;
 use postbox_core::postbox::{Error, Transaction};
@@ -84,6 +87,22 @@ fn message_fields(message: &Message) -> Value {
     ])
 }
 
+fn history_fields(view: &HistoryView) -> Value {
+    let snapshot = view.snapshot();
+    let row = |entry: &SnapshotEntry| json!([message_fields(&entry.entry.message), entry.is_read]);
+    json!([snapshot.has_hole_above, snapshot.entries.iter().map(row).collect::<Vec<_>>()])
+}
+
+fn history_request(selector: &Value) -> HistoryRequest {
+    let (peer, thread) = place(&selector[1]);
+    HistoryRequest {
+        space: HoleSpace::tag(selector[3].as_u64().map(|tag| tag as u32)),
+        namespaces: Namespaces::Only(list(&selector[2]).iter().map(int).collect()),
+        wants_holes_filled: false,
+        ..HistoryRequest::new(HistoryLocation::Chat { peer, thread }, HistoryAnchor::Latest, 10)
+    }
+}
+
 fn places(view: &TypedPlacesView) -> Value {
     view.places().iter().map(|place| place_fields(*place)).collect()
 }
@@ -132,6 +151,7 @@ fn perform(tx: &mut Transaction, a: &Value) -> Option<Value> {
                 draft.is_stopped
             ])
         })),
+        "history" => Some(history_fields(&HistoryView::new(tx.tables(), history_request(a)))),
         name => unsupported(&format!("drafts {name}")),
     }
 }
@@ -144,6 +164,7 @@ impl Probe {
                 let message = |view: &TypingDraftView| view.message().map_or(Value::Null, message_fields);
                 self.sample(|tables| TypingDraftView::new(tables, place(&selector[1])), message)
             }
+            "history" => self.sample(|tables| HistoryView::new(tables, history_request(selector)), history_fields),
             name => unsupported(&format!("drafts {name}")),
         }
     }

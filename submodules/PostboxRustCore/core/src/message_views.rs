@@ -104,14 +104,12 @@ impl MessagesView {
 
 pub struct MessageGroupView {
     id: MessageId,
-    grouping_key: Option<i64>,
     messages: Vec<Message>,
 }
 
 impl MessageGroupView {
     pub fn new(tables: &Tables, id: MessageId) -> Self {
-        let messages = tables.message_group(id).unwrap_or_default();
-        Self { id, grouping_key: messages.first().and_then(|message| message.stored.grouping_key), messages }
+        Self { id, messages: tables.message_group(id).unwrap_or_default() }
     }
 
     pub fn messages(&self) -> &[Message] {
@@ -120,13 +118,17 @@ impl MessageGroupView {
 
     fn is_affected_by(&self, operation: &MessageOperation) -> bool {
         let is_shown = |id: MessageId| self.messages.iter().any(|message| message.id() == id);
+        let grouping_key = self.messages.first().and_then(|message| message.stored.grouping_key);
         match operation {
             MessageOperation::Insert(message) => {
-                message.index.id == self.id || self.grouping_key.is_some() && message.grouping_key == self.grouping_key
+                message.index.id == self.id || grouping_key.is_some() && message.grouping_key == grouping_key
             }
             MessageOperation::Remove(messages) => messages.iter().any(|message| is_shown(message.index.id)),
-            MessageOperation::UpdateEmbeddedMedia(index, _) => is_shown(index.id),
-            _ => false,
+            MessageOperation::UpdateGroups(groups) => groups.keys().any(|id| is_shown(*id)),
+            MessageOperation::UpdateEmbeddedMedia(index, _) | MessageOperation::UpdateTimestamp(index, _) => {
+                is_shown(index.id)
+            }
+            MessageOperation::UpdateReadState(_) => false,
         }
     }
 

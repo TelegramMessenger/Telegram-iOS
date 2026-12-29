@@ -8,15 +8,18 @@ use postbox_core::history_view::{HistoryAnchor, HistoryRequest, HistoryView, Rea
 use postbox_core::holes::HoleSpace;
 use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::interface_states::InterfaceState;
+use postbox_core::item_cache::CacheEntryId;
+use postbox_core::key::Key;
 use postbox_core::message::flags;
 use postbox_core::postbox::{Error, Tables, Transaction};
 use postbox_core::read_states::{unread_count, PeerReadStates, ReadState};
+use postbox_core::view::{CombinedPart, ViewKey};
 use serde_json::{json, Value};
 
 use crate::fixtures::{object, text_message, title};
 use crate::history::{anchor_value, change_holes, ids, update_name};
 use crate::unread::flag;
-use crate::{int, list, long, text, unsupported, Probe};
+use crate::{bytes, hex, int, list, long, text, Probe};
 
 const OLD: PeerId = PeerId { namespace: 0, id: 601 };
 const AUTHOR: PeerId = PeerId { namespace: 0, id: 603 };
@@ -58,6 +61,9 @@ fn perform(tx: &mut Transaction, peer: PeerId, a: &Value) {
             let earlier = a[2].as_i64().map(|id| [OLD.to_i64(), id]);
             tx.update_cached_peer_data(peer, |_| Some(object(&json!([a[1], earlier]))));
         }
+        "pref" => tx.set_preferences_entry(preference(), Some(bytes(&a[1]))),
+        "cache" if a[1].is_null() => tx.remove_cache_entry(cache_id()),
+        "cache" => tx.put_cache_entry(cache_id(), &bytes(&a[1])),
         name @ ("put" | "old") => {
             let start = if name == "old" { 100 } else { 1000 };
             let messages = list(a)[1..].iter().map(|fields| {
@@ -93,6 +99,36 @@ fn perform(tx: &mut Transaction, peer: PeerId, a: &Value) {
     }
 }
 
+fn cache_id() -> CacheEntryId {
+    CacheEntryId { collection: 7, key: Key::from(vec![0xaa]) }
+}
+
+fn preference() -> Key {
+    Key::from(vec![0xba])
+}
+
+fn companion_keys(tables: &Tables, peer: PeerId) -> Vec<ViewKey> {
+    vec![
+        ViewKey::BasicPeer(AUTHOR),
+        ViewKey::IsContact(AUTHOR),
+        ViewKey::IsContact(tables.peers.peer(ALIAS).map_or(ALIAS, |peer| peer.identity())),
+        ViewKey::Peer(peer),
+        ViewKey::MessageGroup(MessageId { peer, namespace: 0, id: 3 }),
+        ViewKey::CachedItem(cache_id()),
+    ]
+}
+
+fn companion(part: &CombinedPart, chat: PeerId) -> Value {
+    match part {
+        CombinedPart::BasicPeer(view) => json!(title(view.peer.as_ref())),
+        CombinedPart::IsContact(view) => json!(view.is_contact()),
+        CombinedPart::Peer(view) => view.peers.keys().filter(|id| **id != chat).map(|id| id.to_i64()).collect(),
+        CombinedPart::MessageGroup(view) => view.messages().iter().map(|message| message.id().id).collect(),
+        CombinedPart::CachedItem(view) => json!(view.value().map(hex)),
+        _ => unreachable!("only requested parts"),
+    }
+}
+
 fn initial(tables: &Tables, peer: PeerId) -> [Value; 3] {
     let state = tables.interface_states.get(peer, None);
     let associated = state.iter().flat_map(|state| &state.associated_messages);
@@ -103,7 +139,7 @@ fn initial(tables: &Tables, peer: PeerId) -> [Value; 3] {
     [json!(title(tables.peers.peers.get(peer).as_ref())), json!(scroll), json!(associated)]
 }
 
-fn row(view: &HistoryView, mode: &str, peer: PeerId, initial: Option<[Value; 3]>) -> Value {
+fn row(view: &HistoryView, mode: &str, peer: PeerId, initial: Option<[Value; 3]>, preference: Option<&str>) -> Value {
     let snapshot = view.snapshot();
     let ids = ids(&snapshot);
     let last_read = snapshot.last_read.map(|index| index.id.id);
@@ -119,6 +155,11 @@ fn row(view: &HistoryView, mode: &str, peer: PeerId, initial: Option<[Value; 3]>
             let reads: Vec<_> = entries().map(|entry| entry.is_read).collect();
             let (fixed, current) = (unread(view.fixed_read_states()), unread(view.read_states()));
             json!([update_name(view), ids, reads, fixed, current, last_read])
+        }
+        "details" => {
+            let mut parts: Vec<_> = view.companions().iter().map(|part| companion(part, peer)).collect();
+            parts.insert(5, json!(preference));
+            json!([update_name(view), parts])
         }
         "positions" => {
             let rows = entries().map(|entry| {
@@ -145,11 +186,9 @@ impl Probe {
             self.postbox.transaction(|tx| op[3..].iter().for_each(|a| perform(tx, peer, a)))?;
             return Ok(Vec::new());
         }
-        if mode == "details" {
-            unsupported("windows details");
-        }
         let options = &op[3];
         let id = |value: &Value| value.as_i64().map(|_| MessageId { peer, namespace: 0, id: int(value) });
+        let preference = self.postbox.read(|tables| tables.preferences.get(&preference()).map(|value| hex(&value)))?;
         let known = Rc::new(RefCell::new(None));
         let (read, view_mode) = (known.clone(), mode.clone());
         let view = |tables: &Tables| {
@@ -174,11 +213,12 @@ impl Probe {
                 kept_ids: options["keep"].as_array().into_iter().flatten().filter_map(id).collect(),
                 shows_anchor_while_loading: view_mode == "anchor",
                 read_states: options["fixed"].as_array().map(|_| [(peer, read_states(&options["fixed"]))].into()),
+                companions: if view_mode == "details" { companion_keys(tables, peer) } else { Vec::new() },
                 ..HistoryRequest::new(location, anchor, options["count"].as_u64().unwrap_or(20) as usize)
             };
             HistoryView::new(tables, request)
         };
-        let snapshot = move |view: &HistoryView| row(view, &mode, peer, known.take());
+        let snapshot = move |view: &HistoryView| row(view, &mode, peer, known.take(), preference.as_deref());
         self.observe(view, snapshot, &op[4..], |tx, a| perform(tx, peer, a))
     }
 }

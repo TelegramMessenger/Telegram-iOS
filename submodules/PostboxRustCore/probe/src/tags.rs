@@ -1,4 +1,7 @@
 use postbox_core::global_tag_view::{GlobalTagKey, GlobalTagRow, GlobalTagView};
+use postbox_core::history_input::{HistoryLocation, Namespaces};
+use postbox_core::history_view::{HistoryAnchor, HistoryRequest, HistoryView};
+use postbox_core::holes::HoleSpace;
 use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::message::{flags, StoreMessage};
 use postbox_core::message_lists::Start;
@@ -181,6 +184,21 @@ impl Probe {
             "counts" => {
                 let view = |tables: &_| CustomTagCountsView::new(tables, peer, op[3].as_i64(), 0);
                 Ok(vec![counts(&self.postbox.read(view)?)])
+            }
+            "history" => {
+                let location = HistoryLocation::Chat { peer, thread: op[5].as_i64() };
+                let tag = op[3].as_u64().map(|mask| mask as u32);
+                let request = HistoryRequest {
+                    space: match op[4].as_str() {
+                        Some(_) => HoleSpace::Custom(bytes(&op[4]), tag),
+                        None => HoleSpace::tag(tag),
+                    },
+                    namespaces: Namespaces::Only([0].into()),
+                    clips_holes: false,
+                    ..HistoryRequest::new(location, HistoryAnchor::Latest, 32)
+                };
+                let snapshot = self.postbox.read(|tables| HistoryView::new(tables, request).snapshot())?;
+                Ok(snapshot.entries.iter().map(|entry| json!(entry.index().id.id)).collect())
             }
             "watchLocal" => {
                 let (id, samples) = self.sample(
