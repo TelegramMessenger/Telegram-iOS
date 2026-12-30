@@ -159,6 +159,7 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
         
         self.backgroundNode = ASDisplayNode()
         self.scrollNode = ASScrollNode()
+        self.scrollNode.canCancelAllTouchesInViews = true
         self.giftsListView = GiftsListView(context: context, peerId: peerId, profileGifts: profileGifts, giftsCollections: profileGiftsCollections, canSelect: false)
                 
         super.init()
