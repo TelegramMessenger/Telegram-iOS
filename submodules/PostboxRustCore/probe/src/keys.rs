@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use crate::system::set_mode;
 use crate::{bytes, hex, int, list, long, text};
 
+pub mod file_format;
 pub mod rotation;
 
 const ROWS: TableSpec = TableSpec::binary(1000);

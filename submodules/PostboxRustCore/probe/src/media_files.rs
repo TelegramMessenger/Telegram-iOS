@@ -13,9 +13,10 @@ use postbox_core::media_map::MediaMap;
 use postbox_core::metadata::MediaEncryptionKey;
 use serde_json::{json, Value};
 
+use crate::keys::file_format;
 use crate::system::remove_folder;
 use crate::{bytes, hex, list, long, text, unsupported};
-use crate::{media_cleanup, media_index, migration};
+use crate::{media_cleanup, media_index, migration, table_formats};
 
 fn count(value: &Value) -> usize {
     value.as_u64().expect("count") as usize
@@ -480,7 +481,14 @@ fn map_formats(root: &str, op: &[Value]) -> Vec<Value> {
 }
 
 pub fn formats(directory: &str, op: &[Value]) -> Vec<Value> {
-    let run: fn(&str, &[Value]) -> Vec<Value> = match text(&op[1]) {
+    let name = text(&op[1]);
+    if let Some(format) = table_formats::of(name) {
+        return in_folder(directory, "table-formats", |folder| format.run(folder));
+    }
+    if let Some(check) = file_format::check(name) {
+        return in_folder(directory, "file-formats", check);
+    }
+    let run: fn(&str, &[Value]) -> Vec<Value> = match name {
         "mediabox_cipher_interop" => both_ways,
         "mediabox_cipher_tamper_and_markers" => tampering,
         "mediabox_filemap_formats" => map_formats,

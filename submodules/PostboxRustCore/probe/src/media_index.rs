@@ -4,10 +4,9 @@ use std::rc::Rc;
 use postbox_core::ids::PeerId;
 use postbox_core::media_index::{ContentSizes, MediaEntry, MediaIndex, MediaReference, NewMedia, ResourceId};
 use postbox_core::value_box::{Options, TableSpec, ValueBox};
-use postbox_sqlite::Connection;
 use serde_json::{json, Value};
 
-use crate::{bytes, hex, int, list, long, text, unsupported};
+use crate::{bytes, int, list, long, table_formats, text, unsupported};
 
 const FAILED: &str = "the index can be read and written";
 
@@ -200,17 +199,5 @@ pub fn tables(folder: &str) -> Vec<Value> {
     index.add(reference(0, 11), second, 2).expect(FAILED);
     index.set_size(second, 2048).expect(FAILED);
     index.set_size(second, 4096).expect(FAILED);
-    let connection = Connection::open(&format!("{folder}/db/db_sqlite"), true).expect("the database opens");
-    let table = |name: &str| {
-        let mut schema = connection.prepare("SELECT sql FROM sqlite_master WHERE name = ?").expect(FAILED);
-        schema.bind_text(1, name);
-        assert!(schema.step().expect(FAILED), "{name} exists");
-        let mut statement = connection.prepare(&format!("SELECT key, value FROM {name} ORDER BY key")).expect(FAILED);
-        let mut rows = Vec::new();
-        while statement.step().expect(FAILED) {
-            rows.push(json!([hex(statement.column_blob(0)), hex(statement.column_blob(1))]));
-        }
-        (name.to_owned(), json!({"sql": schema.column_text(0), "rows": rows}))
-    };
-    vec![Value::Object(["t15", "t16", "t17", "t19", "t20", "t21"].map(table).into_iter().collect())]
+    vec![table_formats::dump(&format!("{folder}/db"), &["t15", "t16", "t17", "t19", "t20", "t21"])]
 }

@@ -67,6 +67,7 @@ mod storage;
 mod stories;
 mod system;
 mod table_checks;
+mod table_formats;
 mod tag_checks;
 mod tags;
 mod thread_checks;

@@ -164,7 +164,7 @@ pub fn reset_timestamp(settings: &[u8]) -> Option<i32> {
 
 pub fn is_silenced(settings: &[u8]) -> bool {
     let settings = value(settings);
-    settings.as_i64().or(settings[0].as_i64()).is_some_and(|value| value > 0)
+    settings == true || settings.as_i64().or(settings[0].as_i64()).is_some_and(|value| value > 0)
 }
 
 const CYRILLIC: [&str; 32] = [

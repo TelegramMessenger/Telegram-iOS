@@ -75,8 +75,12 @@ pub const PAYLOAD: Class = class("OpsPayload", &[("v", Text)]);
 pub const RECORD: Class = class("MaintenanceRecord", &[("l", Text)]);
 pub const LIST_VALUE: Class = class("ListFixtureValue", &[("v", Text)]);
 pub const LIST_ITEM: Class = class("ListFixtureItem", &[("i", Int), ("d", Long), ("v", Text), ("k", BytesList)]);
+pub const LEAF: Class = class("P3FmtLeaf", &[("k", Int), ("v", Text)]);
+pub const LIST_REVISION: Class = class("P3FmtUnorderedMeta", &[("r", Int)]);
+pub const ACCOUNT_STATE: Class = class("P3FmtRawState", &[("s", Int)]);
+pub const MUTED_SETTINGS: Class = class("P3FmtNotifSettings", &[("m", Flag)]);
 
-const CLASSES: [Class; 32] = [
+const CLASSES: [Class; 36] = [
     PEER,
     EXTRA_PEER,
     TIMING_PEER,
@@ -109,6 +113,10 @@ const CLASSES: [Class; 32] = [
     RECORD,
     LIST_VALUE,
     LIST_ITEM,
+    LEAF,
+    LIST_REVISION,
+    ACCOUNT_STATE,
+    MUTED_SETTINGS,
 ];
 
 impl Class {
