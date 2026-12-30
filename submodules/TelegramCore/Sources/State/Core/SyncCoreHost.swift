@@ -72,6 +72,7 @@ final class SyncCoreHost: SyncCoreHosting {
     private var countersTimers: [UInt64: SignalKitTimer] = [:]
     /// The counter keys on screen by context (`showMessageCounters`), and the confirmed bit last fed for each.
     private var shownCounterKeys: [Int: Set<MessageCounterKey>] = [:]
+    private var visibleCounterKeys = Set<MessageCounterKey>()
     private var toldCounterStats: [MessageCounterKey: Bool] = [:]
     private let counterStatsDisposable = MetaDisposable()
     /// The jumps waiting for their key's fill to end (`fillMessageCounter`).
@@ -1537,35 +1538,28 @@ final class SyncCoreHost: SyncCoreHosting {
     /// changes (a `messageCounterStats` view). The app's only.
     func showMessageCounters(context: Int, keys: Set<MessageCounterKey>) {
         assert(self.queue.isCurrent())
-        if self.kind != .mainApp || self.isTornDown {
-            return
-        }
-        if keys.isEmpty {
-            self.shownCounterKeys.removeValue(forKey: context)
-        } else {
-            self.shownCounterKeys[context] = keys
-        }
-        var shown = Set<MessageCounterKey>()
-        for (_, keys) in self.shownCounterKeys {
-            shown.formUnion(keys)
-        }
+        guard self.kind == .mainApp, !self.isTornDown, self.shownCounterKeys[context, default: []] != keys else { return }
+        self.shownCounterKeys[context] = keys.isEmpty ? nil : keys
+        let shown = self.shownCounterKeys.values.reduce(into: Set<MessageCounterKey>()) { $0.formUnion($1) }
+        guard shown != self.visibleCounterKeys else { return }
+        self.visibleCounterKeys = shown
         self.toldCounterStats = self.toldCounterStats.filter { shown.contains($0.key) }
-        self.feedCounters(.visible(keys: syncCoreCounterKeys(shown)))
+        let ordered = sortedMessageCounterKeys(shown)
+        self.feedCounters(.visible(keys: ordered.map(\.syncCoreKey)))
         guard let postbox = self.impl?.postbox, !shown.isEmpty else {
             self.counterStatsDisposable.set(nil)
             return
         }
         let viewKey = PostboxViewKey.messageCounterStats(keys: shown)
         self.counterStatsDisposable.set((postbox.combinedView(keys: [viewKey])
-        |> deliverOn(self.queue)).start(next: { [weak self] view in
-            guard let self, let statsView = view.views[viewKey] as? MessageCounterStatsView else {
-                return
-            }
-            for (key, stats) in statsView.stats.sorted(by: { "\($0.key)" < "\($1.key)" }) {
-                if self.toldCounterStats[key] != stats.confirmed {
-                    self.toldCounterStats[key] = stats.confirmed
-                    self.feedCounters(.stats(key: key.syncCoreKey, confirmed: stats.confirmed))
-                }
+        |> map { ($0.views[viewKey] as? MessageCounterStatsView)?.stats.mapValues(\.confirmed) ?? [:] }
+        |> distinctUntilChanged
+        |> deliverOn(self.queue)).start(next: { [weak self] confirmations in
+            guard let self, self.visibleCounterKeys == shown else { return }
+            for key in ordered {
+                guard let confirmed = confirmations[key], self.toldCounterStats[key] != confirmed else { continue }
+                self.toldCounterStats[key] = confirmed
+                self.feedCounters(.stats(key: key.syncCoreKey, confirmed: confirmed))
             }
         }))
     }
@@ -2562,6 +2556,7 @@ final class SyncCoreHost: SyncCoreHosting {
         self.countersTimers.removeAll()
         self.counterStatsDisposable.dispose()
         self.shownCounterKeys.removeAll()
+        self.visibleCounterKeys.removeAll()
         self.toldCounterStats.removeAll()
         self.storedReadAlls.removeAll()
         self.counterReadAllsSent.removeAll()

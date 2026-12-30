@@ -37,15 +37,9 @@ extension MessageCounterKey {
 
 /// Keys in a fixed order (by chat, thread, kind).
 func sortedMessageCounterKeys<S: Sequence>(_ keys: S) -> [MessageCounterKey] where S.Element == MessageCounterKey {
-    return keys.sorted(by: { lhs, rhs in
-        if lhs.peerId != rhs.peerId {
-            return lhs.peerId.toInt64() < rhs.peerId.toInt64()
-        }
-        if lhs.threadId != rhs.threadId {
-            return (lhs.threadId ?? Int64.min) < (rhs.threadId ?? Int64.min)
-        }
-        return lhs.kind.rawValue < rhs.kind.rawValue
-    })
+    return keys.map { key in
+        (key, (key.peerId.toInt64(), key.threadId == nil ? 0 : 1, key.threadId ?? 0, key.kind.rawValue))
+    }.sorted { $0.1 < $1.1 }.map { $0.0 }
 }
 
 /// The keys as the machine takes them, in that order.

@@ -101,7 +101,12 @@ final class LeanSyncCoreCountersTests: StateSyncTestCase {
         Thread.sleep(forTimeInterval: 0.5)
         XCTAssertEqual(self.requests(getPeerDialogs).count, 1)
 
+        self.show([self.key(user)], context: 2)
+        self.show([self.key(user)], context: 2)
         self.show([])
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertEqual(self.requests(getPeerDialogs).count, 1)
+        self.show([], context: 2)
         self.show([self.key(user)])
         self.fixture.eventually { self.requests(getPeerDialogs).count == 2 }
     }
