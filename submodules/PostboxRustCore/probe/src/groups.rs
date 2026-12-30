@@ -5,8 +5,8 @@ use postbox_core::postbox::{Error, Transaction};
 use postbox_core::rendered_message::Message;
 use serde_json::{json, Value};
 
-use crate::objects::{value, LINKS, PEER, REFERENCE, REPLY, TIME};
-use crate::{int, list, long, replay, text, Probe};
+use crate::objects::{value, GAP_MEDIA, LAST_ATTACHMENT, LINKS, PEER, REFERENCE, REPLY, TIME};
+use crate::{int, list, long, message_checks, message_gaps, replay, text, Probe};
 
 fn peer_id(value: &Value) -> Option<PeerId> {
     value.as_i64().map(PeerId::from_i64)
@@ -30,7 +30,11 @@ fn index_fields(index: MessageIndex) -> Value {
 
 pub fn attribute(object: &[u8]) -> AttributeInfo {
     let fields = value(object);
-    if TIME.is(object) {
+    if GAP_MEDIA.is(object) {
+        message_gaps::attribute_info()
+    } else if LAST_ATTACHMENT.is(object) {
+        message_checks::attribute_info(&fields)
+    } else if TIME.is(object) {
         AttributeInfo { timestamp: Some((long(&fields[0]) as u16, int(&fields[1]))), ..AttributeInfo::default() }
     } else if LINKS.is(object) {
         replay::linked(&fields)

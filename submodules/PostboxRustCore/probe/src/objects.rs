@@ -66,6 +66,8 @@ pub const MEDIA: Class = class("ProbeReferenceMedia", &[("id", Long), ("label", 
 pub const INTEREST_MEDIA: Class = class("ProbeInterestMedia", &[("id", Long), ("label", Text)]);
 pub const SHARED_MEDIA: Class = class("InterestEdgeMedia", &[("l", Text), ("p", Long)]);
 pub const ATTACHMENT: Class = class("ReplayAttachment", &[("l", Text), ("p", Long)]);
+pub const GAP_MEDIA: Class = class("GapMedia", &[("n", Long)]);
+pub const LAST_ATTACHMENT: Class = class("LastAttachment", &[("n", Long), ("r", Int)]);
 pub const PENDING_MEDIA: Class = class("OpenedgeMedia", &[("p", Flag)]);
 pub const PENDING_READ: Class = class("FixturePendingRead", &[]);
 pub const PAYLOAD: Class = class("OpsPayload", &[("v", Text)]);
@@ -73,7 +75,7 @@ pub const RECORD: Class = class("MaintenanceRecord", &[("l", Text)]);
 pub const LIST_VALUE: Class = class("ListFixtureValue", &[("v", Text)]);
 pub const LIST_ITEM: Class = class("ListFixtureItem", &[("i", Int), ("d", Long), ("v", Text), ("k", BytesList)]);
 
-const CLASSES: [Class; 29] = [
+const CLASSES: [Class; 31] = [
     PEER,
     EXTRA_PEER,
     TIMING_PEER,
@@ -97,6 +99,8 @@ const CLASSES: [Class; 29] = [
     INTEREST_MEDIA,
     SHARED_MEDIA,
     ATTACHMENT,
+    GAP_MEDIA,
+    LAST_ATTACHMENT,
     PENDING_MEDIA,
     PENDING_READ,
     PAYLOAD,

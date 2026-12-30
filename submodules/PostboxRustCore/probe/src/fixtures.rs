@@ -8,10 +8,10 @@ use postbox_core::seed::Seed;
 use serde_json::{json, Value};
 
 use crate::objects::{
-    value, ATTACHMENT, CACHED_DATA, EXTRA_PEER, IDENTITY_CACHE, IDENTITY_PEER, INTEREST_MEDIA, LINKS, PENDING_MEDIA,
-    SHARED_MEDIA, TIMING_PEER,
+    value, ATTACHMENT, CACHED_DATA, EXTRA_PEER, GAP_MEDIA, IDENTITY_CACHE, IDENTITY_PEER, INTEREST_MEDIA,
+    LAST_ATTACHMENT, LINKS, PENDING_MEDIA, SHARED_MEDIA, TIMING_PEER,
 };
-use crate::{int, interest, list, long, replay, text};
+use crate::{int, interest, list, long, message_checks, message_gaps, replay, text};
 
 pub const PEER_THREADS: i64 = 9930;
 
@@ -144,6 +144,10 @@ pub fn media(object: &[u8]) -> MediaInfo {
         interest::shared_info(&fields)
     } else if ATTACHMENT.is(object) {
         replay::attached(&fields)
+    } else if GAP_MEDIA.is(object) {
+        message_gaps::media_info(&fields)
+    } else if LAST_ATTACHMENT.is(object) {
+        message_checks::media_info(&fields)
     } else if PENDING_MEDIA.is(object) {
         MediaInfo { keeps_message_sending: fields == true, ..MediaInfo::default() }
     } else {

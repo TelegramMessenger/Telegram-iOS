@@ -39,6 +39,8 @@ mod media_index;
 mod media_leases;
 mod media_leftovers;
 mod media_usage;
+mod message_checks;
+mod message_gaps;
 mod messages;
 mod migration;
 mod migration_checks;
@@ -283,6 +285,7 @@ pub struct Probe {
     timing: BTreeMap<String, Watch>,
     unread: Option<unread::Unread>,
     view_gaps: viewgaps::ViewGaps,
+    last_messages: Option<Postbox>,
     watchers: watchers::Watchers,
 }
 
@@ -361,6 +364,7 @@ impl Probe {
             timing: BTreeMap::new(),
             unread: None,
             view_gaps: viewgaps::ViewGaps::default(),
+            last_messages: None,
             watchers: watchers::Watchers::default(),
         }
     }
@@ -490,6 +494,9 @@ impl Probe {
             "interestedge" => self.interest(op),
             "lists" => self.lists(op),
             "maintenance" => self.maintenance(op),
+            "messageaudit" => self.message_audit(op),
+            "messagelast" => self.last_messages(op),
+            "messagegaps" => self.message_gaps(op),
             "messages" => self.messages(op),
             "misc" if op[1] == "state" => self.account_states(op),
             "open" => self.opened(op),
