@@ -3,6 +3,10 @@ import SwiftSignalKit
 import Postbox
 
 public final class TelegramEngine {
+    public static func setMediaMigrationDelay(_ delay: Double) {
+        MediaBox.migrationDelay = delay
+    }
+
     public static func setEncryptsNewMediaByDefault(_ value: Bool) {
         MediaBox.encryptsNewMediaByDefault = value
     }

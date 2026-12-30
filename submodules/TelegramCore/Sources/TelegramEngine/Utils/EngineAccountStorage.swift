@@ -1,3 +1,4 @@
+import Foundation
 import Postbox
 import SwiftSignalKit
 
@@ -11,6 +12,19 @@ public typealias EngineValueBoxTable = ValueBoxTable
 @_spi(Testing) public typealias EngineTestSqliteDatabase = Database
 
 extension TelegramEngine {
+    public static func holdDatabaseQueuesUntilExit(timeout: Double) -> Bool {
+        let queues = [Postbox.sharedQueue, AccountManager<TelegramAccountManagerTypes>.sharedQueue]
+        let held = DispatchSemaphore(value: 0)
+        for queue in queues {
+            queue.async {
+                held.signal()
+                DispatchSemaphore(value: 0).wait()
+            }
+        }
+        let deadline = DispatchTime.now() + timeout
+        return queues.allSatisfy { _ in held.wait(timeout: deadline) == .success }
+    }
+
     public static func accessChallengeData(accountManager: AccountManager<TelegramAccountManagerTypes>) -> Signal<EnginePostboxAccessChallengeData, NoError> {
         return accountManager.accessChallengeData() |> map { $0.data }
     }
