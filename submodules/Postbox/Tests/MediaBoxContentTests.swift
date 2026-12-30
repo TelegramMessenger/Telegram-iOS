@@ -141,6 +141,56 @@ final class MediaBoxContentTests: XCTestCase {
         XCTAssertNil(MediaBoxContent.lease(path: copied, fileName: "x"))
     }
 
+    private func makePartialResource() throws -> (MediaBox, MediaResourceId, Int64) {
+        let mediaBox = self.makeMediaBox(key: nil, encryptWrites: false)
+        let id = MediaResourceId("partial")
+        let offset: Int64 = 16 * 1024 * 1024
+        mediaBox.storeResourceData(id, range: offset ..< (offset + 4096), data: MediaBoxContentTests.payload(4096))
+        mediaBox.dataQueue.sync {}
+
+        let url = URL(fileURLWithPath: mediaBox.storePathsForId(id).partial)
+        let values = try url.resourceValues(forKeys: [.fileAllocatedSizeKey])
+        let allocated = Int64(try XCTUnwrap(values.fileAllocatedSize))
+        XCTAssertGreaterThan(allocated, 0)
+        return (mediaBox, id, allocated)
+    }
+
+    func testPartialResourceUsageCountsAllocatedBytes() throws {
+        let (mediaBox, id, allocated) = try self.makePartialResource()
+        XCTAssertEqual(mediaBox.fileSizeForId(id), allocated)
+        XCTAssertEqual(mediaBox.resourceUsage(id: id), allocated)
+
+        let ready = self.expectation(description: "cache usage")
+        let disposable = mediaBox.collectResourceCacheUsage([id]).start(next: { usage in
+            XCTAssertEqual(usage[id], allocated)
+            ready.fulfill()
+        })
+        self.wait(for: [ready], timeout: 5.0)
+        disposable.dispose()
+    }
+
+    func testReindexingAnUnreferencedPartialFileCountsAllocatedBytes() throws {
+        let (mediaBox, id, allocated) = try self.makePartialResource()
+
+        // Leave the file on disk without a corresponding entry in the index.
+        mediaBox.storageBox.remove(ids: [Data(id.stringRepresentation.utf8)])
+
+        let ready = self.expectation(description: "index rebuilt")
+        let rebuild = mediaBox.updateResourceIndex(otherResourceContentType: 3, lowImpact: false, completion: {
+            ready.fulfill()
+        })
+        self.wait(for: [ready], timeout: 5.0)
+        rebuild.dispose()
+
+        let counted = self.expectation(description: "size after reindexing")
+        let disposable = mediaBox.storageBox.getAllStats().start(next: { stats in
+            XCTAssertEqual(stats.total.contentTypes[3]?.size, allocated)
+            counted.fulfill()
+        })
+        self.wait(for: [counted], timeout: 5.0)
+        disposable.dispose()
+    }
+
     func testPartialResourceDataReadsOnlyItsAvailableRange() {
         let data = MediaBoxContentTests.payload(10_000)
         let mediaBox = self.makeMediaBox(key: MediaBoxContentTests.key(1, 1), encryptWrites: true)
