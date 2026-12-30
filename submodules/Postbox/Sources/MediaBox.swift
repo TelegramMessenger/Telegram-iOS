@@ -771,6 +771,20 @@ public final class MediaBox {
         if synchronous { begin() } else { self.dataQueue.async(begin) }
     }
 
+    private func isPartialFileComplete(_ path: String, size: Int64?) -> Bool {
+        guard let size = size, size >= 0, self.encryption.contentSize(path) == size else {
+            return false
+        }
+        if size == 0 {
+            return true
+        }
+        // A write at the end can extend the file to its final length while earlier ranges are missing.
+        let manager = MediaBoxFileManager(queue: nil)
+        let fileMap = try? MediaBoxFileMap.read(manager: manager, path: path + ".meta")
+        let range = 0 ..< size
+        return fileMap?.contains(range) == range
+    }
+
     public func resourceStatus(_ resource: MediaResource, approximateSynchronousValue: Bool = false) -> Signal<MediaResourceStatus, NoError> {
         return self.resourceStatus(resource.id, resourceSize: resource.size, approximateSynchronousValue: approximateSynchronousValue)
     }
@@ -861,9 +875,7 @@ public final class MediaBox {
         if approximateSynchronousValue {
             return Signal<Signal<MediaResourceStatus, NoError>, NoError> { subscriber in
                 let paths = self.storePathsForId(resourceId)
-                if let _ = fileSize(paths.complete) {
-                    subscriber.putNext(.single(.Local))
-                } else if let size = self.encryption.contentSize(paths.partial), size == resourceSize {
+                if fileSize(paths.complete) != nil || self.isPartialFileComplete(paths.partial, size: resourceSize) {
                     subscriber.putNext(.single(.Local))
                 } else {
                     subscriber.putNext(.single(.Remote(progress: 0.0)) |> then(signal))
