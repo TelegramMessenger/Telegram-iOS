@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -7,6 +7,7 @@ use std::thread;
 use crate::files::original_name;
 use crate::media_access::Generations;
 use crate::media_box::MediaBox;
+use crate::media_cleanup::remove_file;
 
 const LONGEST_EXTENSION: usize = 8;
 
@@ -66,7 +67,7 @@ impl MediaBox {
             active.stop(&ids);
             media.access.wait_for_writers(&ids);
             let purged = media.purge_now(&ids, &Leftovers::new());
-            purged.iter().for_each(|id| active.reopen(media, id));
+            purged.keys().for_each(|id| active.reopen(media, id));
             if !scans_folders {
                 media.finish_purge(&ids, &purged, false);
                 return done();
@@ -83,22 +84,22 @@ impl MediaBox {
         });
     }
 
-    fn purge_now(&self, ids: &Generations, leftovers: &Leftovers) -> BTreeSet<String> {
-        let is_purged = |(id, generation): &(&String, &u64)| {
-            self.access.purge(id, **generation, |recorded| {
-                self.paths(id).remove();
-                let leftovers = leftovers.get(*id).into_iter().flatten().cloned();
-                for path in recorded.into_iter().map(PathBuf::from).chain(leftovers) {
-                    let _ = fs::remove_file(path);
-                }
-            })
+    fn purge_now(&self, ids: &Generations, leftovers: &Leftovers) -> BTreeMap<String, bool> {
+        let purge = |(id, generation): (&String, &u64)| {
+            let mut is_removed = false;
+            let is_purged = self.access.purge(id, *generation, |recorded| {
+                let leftovers = leftovers.get(id).into_iter().flatten().cloned();
+                let paths = recorded.into_iter().map(PathBuf::from).chain(leftovers);
+                is_removed = paths.fold(self.paths(id).remove(), |is_removed, path| remove_file(&path) && is_removed);
+            });
+            is_purged.then(|| (id.clone(), is_removed))
         };
-        ids.iter().filter(is_purged).map(|(id, _)| id.clone()).collect()
+        ids.iter().filter_map(purge).collect()
     }
 
-    fn finish_purge(&self, ids: &Generations, purged: &BTreeSet<String>, has_scanned: bool) {
+    fn finish_purge(&self, ids: &Generations, purged: &BTreeMap<String, bool>, has_scanned: bool) {
         self.purge_journal.remove(has_scanned, |id| {
-            let generation = ids.get(id).filter(|_| purged.contains(id));
+            let generation = ids.get(id).filter(|_| purged.get(id) == Some(&true));
             generation.is_some_and(|generation| self.access.is_purged(id, *generation))
         });
     }

@@ -86,7 +86,7 @@ The objects of the tests are stored as Swift stores them, so with `POSTBOX_BACKE
 - `space_used` of an unfinished file counts blocks of 512 bytes, as `stat` does. Swift multiplies them by `st_blksize`, so it gets eight times the size on a disk with blocks of 4 KB.
 - Changes of the media index wait while its transactions aren't allowed, whoever makes them.
 - `MediaCleanup` doesn't touch the index itself. It tells its observer which files it removed. Swift keeps the list of found files in a SQLite database in memory, here it is a sorted array, and the sizes of the folders aren't estimated first.
-- A file that can't be deleted stays in the index. Swift removes it from the index anyway.
+- A file that can't be deleted stays in the index, and in the purge journal, so the next start tries it again. Swift removes it from both anyway.
 - Files that were used recently are marked in the same thread that cleans up, before the next scan starts. Swift does it in another queue.
 - Windows doesn't allow some characters in a file name, for example `:` in `<resource>:<preview>`, or a dot or a space at the end. There a letter from U+F000 on stands for each of them in the names of media and previews, as in Cygwin and WSL. Swift can't store such files.
 - On Windows nobody can replace or delete a database that is open. So a key change closes the old file, takes it for itself, checks that nobody wrote to it in between, and then puts the new one in its place. A damaged database is deleted at the next start, a file with the ending `-corrupted` says so. Every owner waits for the owner's lock there, not only one that may change the key.

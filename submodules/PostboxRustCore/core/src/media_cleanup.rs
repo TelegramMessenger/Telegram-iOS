@@ -79,7 +79,7 @@ pub fn resource_id(file_name: &[u8]) -> &[u8] {
     suffixes.iter().find_map(|suffix| file_name.strip_suffix(*suffix)).unwrap_or(file_name)
 }
 
-fn remove_file(path: &Path) -> bool {
+pub(crate) fn remove_file(path: &Path) -> bool {
     fs::remove_file(path).map_or_else(|error| error.kind() == ErrorKind::NotFound, |()| true)
 }
 

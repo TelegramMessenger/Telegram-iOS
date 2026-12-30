@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::downloads::{Download, Downloads};
 use crate::files::{file_name, original_name, FileInfo};
 use crate::media_access::{Generations, MediaAccess, MediaPermit};
-use crate::media_cleanup::{Cleaned, CleanupObserver, Folders, Limits, MediaCleanup, PURGE_JOURNAL_NAME};
+use crate::media_cleanup::{remove_file, Cleaned, CleanupObserver, Folders, Limits, MediaCleanup, PURGE_JOURNAL_NAME};
 use crate::media_contents::MediaContents;
 use crate::media_files::{copy_new, link_or_copy, move_new, MediaEncryption, Opened, CONFIGURED_MARKER_NAME};
 use crate::media_index::{MediaIndex, ResourceId};
@@ -129,10 +129,9 @@ impl MediaPaths {
         format!("{}.meta", self.partial)
     }
 
-    pub(crate) fn remove(&self) {
-        for path in [&self.complete, &self.partial, &self.meta()] {
-            let _ = fs::remove_file(path);
-        }
+    pub(crate) fn remove(&self) -> bool {
+        let paths = [&self.complete, &self.partial, &self.meta()];
+        paths.iter().filter(|path| !remove_file(path.as_ref())).count() == 0
     }
 
     fn remove_if_stale(&self, older_than: i64) -> bool {

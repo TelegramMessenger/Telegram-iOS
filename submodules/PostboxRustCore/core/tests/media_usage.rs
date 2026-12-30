@@ -108,3 +108,23 @@ fn media_whose_name_a_file_cannot_have_is_stored_and_purged() {
         assert!(names.iter().all(|name| media.read(name, 0..2).is_none()));
     });
 }
+
+#[cfg(unix)]
+#[test]
+fn a_purge_that_leaves_a_file_stays_in_the_journal() {
+    use std::os::unix::fs::PermissionsExt;
+
+    with_media("locked", |folder, media| {
+        let permit = media.permit("photo").unwrap();
+        let path = media.store_representation(&permit, "small", Lifetime::General, vec![3]).unwrap();
+        let set_mode = |mode| fs::set_permissions(format!("{folder}/cache"), fs::Permissions::from_mode(mode)).unwrap();
+        for (mode, is_kept) in [(0o500, true), (0o700, false)] {
+            set_mode(mode);
+            let (done, is_done) = channel();
+            media.purge(["photo"], true, move || done.send(()).unwrap());
+            is_done.recv_timeout(PATIENCE).unwrap();
+            assert_eq!(fs::metadata(&path).is_ok(), is_kept);
+            assert_eq!(fs::metadata(format!("{folder}/.purge-journal/pending")).is_ok(), is_kept);
+        }
+    });
+}
