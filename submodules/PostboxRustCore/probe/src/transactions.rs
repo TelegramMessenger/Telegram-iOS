@@ -84,7 +84,7 @@ fn step(tx: &mut Transaction, a: &[Value], reads: &mut Vec<Value>) {
             reads.push(json!(id.map(|id| id.id)));
         }
         "top" => {
-            let top = tx.tables().history.top(peer(&a[1]));
+            let top = tx.tables().history.top_by_id(peer(&a[1]));
             reads.push(json!(top.map(|top| [top.id.namespace, top.id.id, top.timestamp])));
         }
         name => unsupported(&format!("txextra {name}")),

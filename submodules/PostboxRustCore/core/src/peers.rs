@@ -311,7 +311,7 @@ impl PeerTables {
         let current = self.cached_data.get(peer);
         if let Some(updated) = update(current.as_deref()) {
             self.cached_data.set(peer, updated.clone());
-            changes.cached_data.insert(peer, (current, updated));
+            changes.cached_data.entry(peer).or_insert_with(|| (current, Vec::new())).1 = updated;
         }
     }
 

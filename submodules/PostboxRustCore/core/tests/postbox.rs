@@ -60,7 +60,19 @@ impl Host for TextOnly {
     }
 
     fn cached_peer_data(&self, _data: &[u8]) -> CachedPeerData {
-        unreachable!()
+        CachedPeerData::default()
+    }
+
+    fn counts_threads(&self, peer: &[u8], _associated: Option<&[u8]>) -> bool {
+        peer == b"forum"
+    }
+
+    fn shows_as_regular_chat(&self, cached_data: &[u8]) -> bool {
+        cached_data[0] == 1
+    }
+
+    fn counter_tags(&self, peer: &[u8], _is_contact: bool) -> i32 {
+        i32::from(peer == b"forum")
     }
 
     fn notification_reset_timestamp(&self, _settings: &[u8]) -> Option<i32> {
@@ -161,6 +173,71 @@ fn reading_a_chat_reads_the_earlier_messages_of_its_other_namespaces() {
         postbox.transaction(|tx| tx.read_interactively(read)).unwrap();
         assert_eq!(unread(postbox), [0, 1]);
     });
+}
+
+#[test]
+fn a_chat_is_read_up_to_its_highest_id_after_an_import() {
+    with_postbox("imported", |postbox| {
+        let peer = message(1, "").peer;
+        let incoming = |id: i32| {
+            let id = MessageId { peer, namespace: 0, id };
+            let mut message = StoreMessage::new(id, if id.id <= 10 { 1000 + id.id } else { 100 + id.id });
+            message.data.flags = flags::INCOMING;
+            message
+        };
+        postbox
+            .transaction(|tx| {
+                tx.reset_read_states(&[(peer, [(0, ReadState::ids(0, 0, 0, 0, false))].into())].into());
+                tx.add_messages((1..=20).map(incoming).collect());
+            })
+            .unwrap();
+        let unread = |tables: &Tables| tables.history.read_states.get(peer).unwrap()[&0].count;
+        assert_eq!(postbox.read(unread).unwrap(), 20);
+        let top = postbox.read(|tables| tables.history.top_by_id(peer)).unwrap().unwrap();
+        assert_eq!((top.id.id, top.timestamp), (20, 120));
+        postbox.transaction(|tx| tx.read_interactively(top)).unwrap();
+        assert_eq!(postbox.read(unread).unwrap(), 0);
+    });
+}
+
+#[test]
+fn a_forum_that_becomes_a_regular_chat_counts_its_messages() {
+    let updates: [(&[[u8; 2]], _); 3] =
+        [(&[[1, 0]], (40, 1)), (&[[1, 0], [1, 5]], (40, 1)), (&[[1, 0], [0, 5]], (1, 1))];
+    for (updates, expected) in updates {
+        with_postbox("regular", |postbox| {
+            let peer = message(1, "").peer;
+            postbox
+                .transaction(|tx| {
+                    tx.update_peer(peer, |_| Some(b"forum".to_vec()));
+                    tx.set_chat_inclusion(
+                        peer,
+                        ChatInclusion::Included { group: ROOT_GROUP, pin: None, minimum: None },
+                    );
+                    let mut message = message(1, "");
+                    message.data.flags = flags::INCOMING;
+                    message.data.thread = Some(1);
+                    tx.add_messages(vec![message]);
+                    tx.set_thread_info(
+                        peer,
+                        1,
+                        Some(ThreadInfo { data: vec![1], unread: 40, ..ThreadInfo::default() }),
+                    );
+                    tx.reset_read_states(&[(peer, [(0, ReadState::ids(0, 0, 1, 40, false))].into())].into());
+                })
+                .unwrap();
+            let total = |tables: &Tables| {
+                let totals = tables.unread.totals(ROOT_GROUP);
+                (totals.all[&1].messages, totals.all[&1].chats)
+            };
+            assert_eq!(postbox.read(total).unwrap(), (1, 1));
+            let update = |tx: &mut Transaction| {
+                updates.iter().for_each(|data| tx.update_cached_peer_data(peer, |_| Some(data.to_vec())));
+            };
+            postbox.transaction(update).unwrap();
+            assert_eq!(postbox.read(total).unwrap(), expected, "{updates:?}");
+        });
+    }
 }
 
 #[test]
