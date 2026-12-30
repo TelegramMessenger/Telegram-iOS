@@ -102,6 +102,32 @@ impl MessagesView {
     }
 }
 
+pub struct DeletedMessagesView {
+    peer: PeerId,
+    ids: Vec<MessageId>,
+}
+
+impl DeletedMessagesView {
+    pub fn new(peer: PeerId) -> Self {
+        Self { peer, ids: Vec::new() }
+    }
+
+    pub fn ids(&self) -> &[MessageId] {
+        &self.ids
+    }
+
+    pub fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
+        self.ids.clear();
+        for operation in operations(changes, self.peer) {
+            if let MessageOperation::Remove(messages) = operation {
+                self.ids.extend(messages.iter().map(|message| message.index.id));
+            }
+        }
+        self.ids.retain(|id| !tables.history.index.exists(*id));
+        !self.ids.is_empty()
+    }
+}
+
 pub struct MessageGroupView {
     id: MessageId,
     messages: Vec<Message>,

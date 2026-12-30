@@ -15,7 +15,9 @@ use crate::interface_states::InterfaceStateView;
 use crate::item_cache::{CacheEntryId, CachedItemView};
 use crate::key::Key;
 use crate::message_ids::{FailedView, UnsentView};
-use crate::message_views::{LocalTagView, MessageGroupView, MessageView, MessagesView, TagPresenceView};
+use crate::message_views::{
+    DeletedMessagesView, LocalTagView, MessageGroupView, MessageView, MessagesView, TagPresenceView,
+};
 use crate::operation_log::MergedLogView;
 use crate::ordered_list::OrderedListView;
 use crate::peer_views::{
@@ -85,6 +87,7 @@ views! {
     MessageView: |tables, changes| (tables, changes);
     MessagesView: |tables, changes| (tables, changes);
     MessageGroupView: |tables, changes| (tables, changes);
+    DeletedMessagesView: |tables, changes| (tables, changes);
     GlobalTagView: |tables, changes| (tables, changes);
     LocalTagView: |tables, changes| (tables, changes);
     TagPresenceView: |tables, changes| (tables, changes);
@@ -203,6 +206,7 @@ combined_views! {
         |tables| CollectionIdsView::new(&tables.collections, &namespaces);
     Messages(ids: BTreeSet<MessageId>) => MessagesView |tables| MessagesView::new(tables, ids);
     MessageGroup(id: MessageId) => MessageGroupView |tables| MessageGroupView::new(tables, id);
+    DeletedMessages(peer: PeerId) => DeletedMessagesView |_tables| DeletedMessagesView::new(peer);
     GlobalTag(key: GlobalTagKey) => GlobalTagView |tables| GlobalTagView::new(tables, key);
     LocalTag(tag: u32) => LocalTagView |tables| LocalTagView::new(tables, tag);
     TagPresence(source: (PeerId, u32)) => TagPresenceView |tables| TagPresenceView::new(tables, source.0, source.1);

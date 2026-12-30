@@ -20,6 +20,7 @@ use postbox_core::read_states::ReadState;
 use postbox_core::seed::Seed;
 use postbox_core::threads::ThreadInfo;
 use postbox_core::value_box::Options;
+use postbox_core::view::{CombinedPart, CombinedView, ViewKey};
 
 fn mute_key() -> Key {
     Key::from_i64(1)
@@ -308,4 +309,28 @@ fn a_master_client_hears_that_another_process_took_over() {
     assert_eq!(told.take(), [0, 1, 2]);
     drop((first, second));
     fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn deleted_messages_are_named_once() {
+    with_postbox("deleted", |postbox| {
+        let [first, second] = [1, 2].map(|id| message(id, "").index().unwrap().id);
+        postbox.transaction(|tx| tx.add_messages(vec![message(1, ""), message(2, "")]).len()).unwrap();
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let log = told.clone();
+        let keys = [ViewKey::DeletedMessages(first.peer), ViewKey::Messages([first, second].into())];
+        let watch = postbox
+            .watch(
+                |tables| CombinedView::new(tables, &keys),
+                move |view| {
+                    let CombinedPart::DeletedMessages(deleted) = &view.parts()[0] else { panic!("another view") };
+                    log.borrow_mut().push(deleted.ids().to_vec());
+                },
+            )
+            .unwrap();
+        postbox.transaction(|tx| tx.delete_messages(&[first], |_| ())).unwrap();
+        postbox.transaction(|tx| tx.update_message(second, |_| Some(message(2, "new")))).unwrap();
+        assert_eq!(told.take(), [vec![], vec![first], vec![]]);
+        postbox.unwatch(watch);
+    });
 }
