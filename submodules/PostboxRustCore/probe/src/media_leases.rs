@@ -1,12 +1,11 @@
 use std::fs::{self, File};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::os::unix::process::parent_id;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::Duration;
 
+use postbox_core::files::FileInfo;
 use postbox_core::media_contents::MediaContents;
 use postbox_core::media_leases::{MediaLease, MediaLeases};
 use postbox_core::metadata::MediaEncryptionKey;
@@ -15,6 +14,7 @@ use serde_json::{json, Value};
 
 use crate::media_contents::{names, optional, raw, stored, Media};
 use crate::media_files::payload;
+use crate::system::{mode, OtherProcess};
 use crate::{bytes, text, unsupported};
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -23,16 +23,14 @@ fn leases(root: &str, grace: Duration) -> MediaLeases {
     MediaLeases::new(format!("{root}/leases"), grace)
 }
 
+const REGULAR_FILE: u32 = 0o100_000;
+
 fn exists(path: &str) -> bool {
     Path::new(path).exists()
 }
 
 fn relative<'a>(path: &'a str, folder: &str) -> &'a str {
     path.strip_prefix(folder).and_then(|path| path.strip_prefix('/')).unwrap_or(path)
-}
-
-fn mode(path: impl AsRef<Path>) -> u32 {
-    fs::metadata(path).expect("metadata").permissions().mode() & 0o777
 }
 
 pub fn named(directory: &str, media: &Media, path: &str, name: &str) -> Vec<Value> {
@@ -92,9 +90,9 @@ fn plain_copies(root: &str) -> Vec<Value> {
     let leases = leases(root, Duration::ZERO);
     let lease = |name| leases.lease(&contents, &plain, name).expect("lease");
     let copy = lease("../../escape/../video.mp4");
-    let metadata = fs::symlink_metadata(copy.path());
-    let kind = metadata.as_ref().map_or(0, |metadata| metadata.mode() & 0o170_000);
-    let links = metadata.as_ref().map_or(0, |metadata| metadata.nlink());
+    let info = FileInfo::at(copy.path());
+    let kind = info.as_ref().map_or(0, |file| if file.is_file { REGULAR_FILE } else { 0 });
+    let links = info.as_ref().map_or(0, |file| file.links);
     let initial = raw(copy.path());
     fs::write(&plain, [1]).expect("file");
     let isolated = raw(copy.path());
@@ -102,7 +100,7 @@ fn plain_copies(root: &str) -> Vec<Value> {
     let paths = [copy.path(), leases.process_folder(), hidden.path(), blank.path()].map(|path| relative(path, root));
     let mut output = vec![
         json!(copy.is_decrypted()),
-        json!(metadata.map_or(-1, |_| 0)),
+        json!(info.map_or(-1, |_| 0)),
         json!(kind),
         json!(links),
         json!(mode(copy.path())),
@@ -174,11 +172,12 @@ fn kept(root: &str) -> Vec<Value> {
 
 fn abandoned(root: &str) -> Vec<Value> {
     let leases = leases(root, MINUTE);
-    let parent = parent_id();
-    let start = start_time(parent).expect("parent process");
+    let process = OtherProcess::start();
+    let running = process.id();
+    let start = start_time(running).expect("running process");
     let folder = |name: &str| format!("{root}/leases/{name}");
-    let live = folder(&format!("{parent}-{start}"));
-    let reused = folder(&format!("{parent}-{}", start + 1));
+    let live = folder(&format!("{running}-{start}"));
+    let reused = folder(&format!("{running}-{}", start + 1));
     let folders = [live, leases.process_folder().to_owned(), reused, folder("999999-1"), folder("garbage")];
     for folder in &folders {
         fs::create_dir_all(folder).expect("folder");

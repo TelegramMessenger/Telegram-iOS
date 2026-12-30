@@ -13,6 +13,7 @@ use postbox_core::media_map::MediaMap;
 use postbox_core::metadata::MediaEncryptionKey;
 use serde_json::{json, Value};
 
+use crate::system::remove_folder;
 use crate::{bytes, hex, list, long, text, unsupported};
 use crate::{media_cleanup, media_index, migration};
 
@@ -250,7 +251,7 @@ pub fn in_folder(directory: &str, name: &str, run: impl FnOnce(&str) -> Vec<Valu
     let folder = format!("{directory}/{name}");
     fs::create_dir(&folder).expect("folder");
     let result = run(&folder);
-    fs::remove_dir_all(&folder).expect("folder");
+    remove_folder(&folder);
     result
 }
 

@@ -1,6 +1,5 @@
 use std::cell::Cell;
-use std::fs::{self, Permissions};
-use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+use std::fs;
 use std::slice;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
@@ -25,6 +24,7 @@ use crate::media_cleanup::seconds_now;
 use crate::media_contents::{names, optional, raw};
 use crate::media_files::payload;
 use crate::migration::{age, encrypting, files_in, migrate, read, scanned, set_key, TestVolume};
+use crate::system::{file_name, remove_folder, set_mode, symlink};
 
 const KEY: MediaEncryptionKey = MediaEncryptionKey { id: 5, key: [3; 32] };
 const HOUR: u64 = 3600;
@@ -39,7 +39,7 @@ fn header(path: &str) -> Value {
 }
 
 fn inode(path: &str) -> Value {
-    json!(fs::symlink_metadata(path).ok().map(|file| file.ino()))
+    json!(FileInfo::at(path).ok().map(|file| file.id))
 }
 
 fn seen(media: &Media, paths: &[String]) -> Value {
@@ -193,7 +193,7 @@ fn keeps_partials_sparse(root: &str) -> Vec<Value> {
     let migrated = header(&partial);
     let new_meta = raw(&meta);
     let parts = json!([part(0), part(FAR)]);
-    let file = fs::symlink_metadata(&partial).expect("file");
+    let file = FileInfo::at(&partial).expect("file");
     let is_staged = is_present(&format!("{partial}.mbcopy"));
     Session::new(&media, "sparse").store(1000, payload(1000, 23));
     vec![
@@ -203,7 +203,7 @@ fn keeps_partials_sparse(root: &str) -> Vec<Value> {
         migrated,
         json!([old_meta, new_meta]),
         parts,
-        json!([file.len(), file.blocks()]),
+        json!([file.size, file.allocated / 512]),
         json!(is_staged),
         header(&partial),
         json!([part(1000), part(0)]),
@@ -282,7 +282,7 @@ fn listed(folder: &str) -> Vec<LinkedNames> {
 
 fn finds_every_file(root: &str) -> Vec<Value> {
     let folder = format!("{root}/stream");
-    let path = |name: &str| format!("{folder}/{name}");
+    let path = |name: &str| format!("{folder}/{}", file_name(name));
     ["storage", "cache", "sub"].iter().for_each(|name| fs::create_dir_all(path(name)).expect("folder"));
     (0..600).for_each(|index| fs::write(path(&format!("file{index}")), vec![index as u8; index % 17]).expect("file"));
     let ordinary = ["a", "b", "c", "p_partial", "p_partial.meta", "q_partial", "abc:thumb", "abc:thumb_partial"];
@@ -462,7 +462,7 @@ fn repeats_a_failed_scan(root: &str) -> Vec<Value> {
         let path = format!("{folder}/hidden{index}:thumb");
         fs::write(&path, [0x42; 500]).expect("file");
         wait_for_next_second();
-        let set_mode = |mode| fs::set_permissions(&folder, Permissions::from_mode(mode)).expect("permissions");
+        let set_mode = |mode| set_mode(&folder, mode);
         let failed = match mode {
             Some(mode) => {
                 set_mode(*mode);
@@ -484,7 +484,7 @@ fn repeats_a_failed_scan(root: &str) -> Vec<Value> {
             read(&media, &path)
         ]));
     }
-    fs::remove_dir_all(media.path("short-cache")).expect("folder");
+    remove_folder(media.path("short-cache"));
     output.push(json!(migrate(&media, exact()).watermark_lag));
     output.push(has_marker(&media));
     output
@@ -611,7 +611,7 @@ fn rejects_a_moved_clock(root: &str) -> Vec<Value> {
 }
 
 fn needs_one_device(root: &str) -> Vec<Value> {
-    let device = |path: &str| json!(fs::metadata(path).ok().map(|folder| folder.dev()));
+    let device = |path: &str| json!(FileInfo::following(path).ok().map(|folder| folder.volume));
     let observe = |paths: Vec<String>| {
         let devices: Vec<_> = paths.iter().map(|path| device(path)).collect();
         json!([share_device(&paths), devices])
@@ -671,7 +671,8 @@ pub fn edge_cases(root: &str, op: &[Value]) -> Vec<Value> {
     let (data, previews, links, blocked) = (bytes(&op[2]), count(3), count(4), count(5));
     let is_shared = share_device(&[root.to_owned(), "/dev".to_owned()]);
     let locked = format!("{root}/locked");
-    fs::create_dir(&locked).and_then(|()| fs::set_permissions(&locked, Permissions::from_mode(0o500))).expect("folder");
+    fs::create_dir(&locked).expect("folder");
+    set_mode(&locked, 0o500);
     let follows = SystemVolume.renaming_changes_time(&locked);
     let key = MediaEncryptionKey { id: 73, key: [73; 32] };
     let (events, replaced) = channel();
@@ -699,7 +700,7 @@ pub fn edge_cases(root: &str, op: &[Value]) -> Vec<Value> {
     let folder = blocker.clone();
     let encrypted = migrate(&second, volume(Box::new(move || fs::create_dir(&folder).expect("folder"))));
     let missing: Vec<_> = (0..links).filter(|index| !is_present(&names[*index])).collect();
-    let link_count = fs::metadata(&primary).expect("file").nlink();
+    let link_count = FileInfo::following(&primary).expect("file").links;
     let removed = fs::remove_dir(blocker).map_or(-1, |()| 0);
     let staged: Vec<_> =
         crate::media_contents::names(&second.root).into_iter().filter(|name| is_scratch_name(name)).collect();

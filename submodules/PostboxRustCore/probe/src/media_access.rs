@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 use std::fs;
-use std::os::unix::process::parent_id;
 use std::path::Path;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Mutex, PoisonError};
@@ -14,6 +13,7 @@ use postbox_sqlite::process::start_time;
 use serde_json::{json, Value};
 
 use crate::media_contents::raw;
+use crate::system::OtherProcess;
 use crate::{bytes, list, text, unsupported};
 
 const ID: &str = "resource";
@@ -217,8 +217,8 @@ pub fn leftovers(root: &str) -> Vec<Value> {
     let journal = PurgeJournal::new(folder.clone());
     journal.add([]);
     let is_created = Path::new(&folder).exists();
-    let parent = parent_id();
-    let line = json!(["parent-resource", parent, start_time(parent), "parent-fixture"]);
+    let process = OtherProcess::start();
+    let line = json!(["parent-resource", process.id(), start_time(process.id()), "parent-fixture"]);
     fs::create_dir_all(&folder).expect("folder");
     fs::write(&path, line.to_string()).expect("journal");
     let abandoned = journal.abandoned();

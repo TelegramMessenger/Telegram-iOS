@@ -1,11 +1,11 @@
 use std::cell::{Cell, RefCell};
-use std::fs::{self, DirEntry, File, Permissions, ReadDir};
+use std::fs::{self, DirEntry, File, ReadDir};
 use std::io;
-use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use postbox_core::files::FileInfo;
 use postbox_core::media_cipher::Marker;
 use postbox_core::media_contents::MediaContents;
 use postbox_core::media_files::{KeyProvider, MediaEncryption};
@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 
 use crate::media_contents::{names, numbered_key, optional, raw, Media};
 use crate::media_files::payload;
+use crate::system::{file_name, set_mode, set_time, symlink};
 use crate::{bytes, list, long, text, unsupported};
 
 pub const CUTOFF: i64 = 1_000_000_000;
@@ -34,18 +35,18 @@ fn at(seconds: i64) -> SystemTime {
 }
 
 pub fn seed(root: &str, item: &[Value]) {
-    let path = format!("{root}/{}", text(&item[0]));
+    let path = format!("{root}/{}", file_name(text(&item[0])));
     fs::create_dir_all(Path::new(&path).parent().expect("folder")).expect("folder");
     match item[1].as_str() {
         Some(_) => fs::write(&path, bytes(&item[1])).expect("file"),
         None => fs::create_dir_all(&path).expect("folder"),
     }
     let time = at(CUTOFF + long(&item[2]));
-    File::open(&path).and_then(|file| file.set_modified(time)).expect("time");
+    set_time(&path, time);
 }
 
 fn change_time(path: &str) -> i64 {
-    fs::symlink_metadata(path).expect("metadata").ctime()
+    FileInfo::at(path).expect("metadata").changed.0
 }
 
 struct TestVolume {
@@ -89,7 +90,7 @@ impl<'a> FaultyVolume<'a> {
     }
 
     fn set_mode(&self, mode: u32) {
-        fs::set_permissions(self.root, Permissions::from_mode(mode)).expect("permissions");
+        set_mode(self.root, mode);
     }
 
     fn unblock(&self) {
@@ -193,13 +194,12 @@ pub fn unreadable(directory: &str, op: &[Value]) -> Vec<Value> {
             "marker" => json!(watermark()),
             "temporary-count" => json!(names(&root).iter().filter(|name| name.ends_with(".mbtmp")).count()),
             "block-open" => {
-                fs::set_permissions(path(), Permissions::from_mode(0o0)).expect("permissions");
+                set_mode(path(), 0o000);
                 blocked = Some(path());
                 continue;
             }
             "unblock" => {
-                fs::set_permissions(blocked.take().expect("blocked"), Permissions::from_mode(0o600))
-                    .expect("permissions");
+                set_mode(blocked.take().expect("blocked"), 0o600);
                 continue;
             }
             "rename-updates" => {

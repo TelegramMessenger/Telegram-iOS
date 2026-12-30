@@ -41,6 +41,8 @@ POSTBOX_BACKEND=candidate POSTBOX_CANDIDATE="$PWD/../PostboxRustCore/target/debu
 - 11 in `phase1_storage` look at the text of Swift's log and at functions that only its adapter calls;
 - `storage::value_box_key_comparison_and_binary_operations` is about `ValueBoxKey`.
 
+On Windows Server 2022 with MSVC these pass too, except 23 tests that can't work there as they are written: 13 take rights away with a Unix mode, read a mode or a Unix error number, four replace a database while it is open, five need `/dev`, a second disk or the exact text of a path, and one measures a pause that is longer there.
+
 The 555 tests of `codec` need its own program, see its README.
 
 The objects of the tests are stored as Swift stores them, so with `POSTBOX_BACKEND=both` the two programs can take turns on one database. That needs a Mac. `cargo test -p postbox-probe` compares the bytes of the objects with ones that Swift wrote.

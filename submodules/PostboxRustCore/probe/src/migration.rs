@@ -1,12 +1,12 @@
-use std::fs::{self, DirEntry, Permissions, ReadDir};
+use std::fs::{self, DirEntry, ReadDir};
 use std::io;
 use std::ops::ControlFlow;
-use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use postbox_core::files::FileInfo;
 use postbox_core::media_box::Lifetime;
 use postbox_core::media_cipher::MediaCipher;
 use postbox_core::media_files::{Opened, CONFIGURED_MARKER_NAME, MIGRATED_MARKER_NAME};
@@ -19,9 +19,10 @@ use serde_json::{json, Value};
 
 use crate::downloads::Session;
 use crate::media_box::{is_present, Media, DAY, PATIENCE};
-use crate::media_cleanup::{seconds_now, set_time};
+use crate::media_cleanup::seconds_now;
 use crate::media_contents::{names, numbered_key, optional, raw};
 use crate::media_files::observe;
+use crate::system::{set_mode, set_time, symlink};
 use crate::{bytes, hex, text, unsupported};
 
 const KEY: MediaEncryptionKey = MediaEncryptionKey { id: 51, key: [18; 32] };
@@ -150,7 +151,7 @@ pub fn scanned(folder: &str, changed_since: Option<i64>, limit: usize) -> Scanne
 }
 
 pub fn age(path: &str, seconds: u64) {
-    set_time(path.as_ref(), SystemTime::now() - Duration::from_secs(seconds));
+    set_time(path, SystemTime::now() - Duration::from_secs(seconds));
 }
 
 pub fn read(media: &Media, path: &str) -> Value {
@@ -191,7 +192,8 @@ pub fn stages(directory: &str, op: &[Value]) -> Vec<Value> {
     let [first, link, second, busy, partial, preview] =
         ["first", "first.jpg", "second", "busy", "sparse_partial", "cache/first:thumb"].map(|name| media.path(name));
     let identities = || {
-        let id = |path: &String| fs::metadata(path).map(|file| [file.dev(), file.ino()].map(|part| part.to_string()));
+        let id =
+            |path: &String| FileInfo::following(path).map(|file| [file.volume, file.id].map(|part| part.to_string()));
         json!([id(&first).expect("file"), id(&link).expect("link")])
     };
     match text(&op[2]) {
@@ -472,7 +474,7 @@ pub fn lookup(root: &str, op: &[Value]) -> Vec<Value> {
         json!([result.encrypted, result.failed, result.deferred, has_marker(&media)])
     };
     let (touched, was_touched) = channel();
-    let set_mode = move |mode| fs::set_permissions(&folder, Permissions::from_mode(mode)).expect("permissions");
+    let set_mode = move |mode| set_mode(&folder, mode);
     let mut is_blocked = false;
     let volume = TestVolume::reading(move |entries| {
         if std::mem::take(&mut is_blocked) {

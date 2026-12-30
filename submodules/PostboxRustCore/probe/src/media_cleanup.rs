@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
-use std::fs::{self, File, FileTimes};
-use std::os::unix::fs::{symlink, MetadataExt};
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use postbox_core::files::FileInfo;
 use postbox_core::media_cleanup::{
     clamped_time, Cleaned, CleanupObserver, Folders, FoundFiles, Limits, MediaCleanup, Scan, Scanned, NO_LIMIT,
 };
@@ -13,6 +13,7 @@ use postbox_core::media_index::{MediaIndex, MediaReference};
 use serde_json::{json, Value};
 
 use crate::media_index::{id, names, open};
+use crate::system::{file_name, remove_folder, set_time, symlink};
 use crate::{int, list, long, text, unsupported};
 
 const DAY: u64 = 86_400;
@@ -57,7 +58,7 @@ impl Media {
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        self.folder.join(name)
+        self.folder.join(&*file_name(name))
     }
 
     fn write(&self, name: &str, size: u64) -> PathBuf {
@@ -114,12 +115,6 @@ fn limits(cache_age: i32, short_lived_age: i32, gigabytes: i32) -> Limits {
     Limits { cache_age, short_lived_age, gigabytes }
 }
 
-pub fn set_time(path: &Path, time: SystemTime) {
-    File::open(path)
-        .and_then(|file| file.set_times(FileTimes::new().set_accessed(time).set_modified(time)))
-        .expect("time");
-}
-
 fn at(seconds: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
 }
@@ -129,15 +124,19 @@ pub fn exists(path: &Path) -> bool {
 }
 
 fn modified(path: &Path) -> Option<i64> {
-    fs::metadata(path).ok().map(|metadata| metadata.mtime())
+    FileInfo::following(path).ok().map(|file| file.modified.0)
 }
 
 pub fn seconds_now() -> i64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).expect("time").as_secs() as i64
 }
 
+fn slashed(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
 fn relative(path: &Path, root: &Path) -> String {
-    path.strip_prefix(root).unwrap_or(path).to_string_lossy().into_owned()
+    slashed(path.strip_prefix(root).unwrap_or(path))
 }
 
 fn sorted_names(paths: &[PathBuf], root: &Path) -> Vec<String> {
@@ -163,7 +162,7 @@ pub fn scan_cache(directory: &str, op: &[Value]) -> Vec<Value> {
     fs::create_dir_all(root.join("outside")).expect("folder");
     let write = |path: &str, size: usize, time| {
         fs::write(root.join(path), vec![42; size]).expect("file");
-        set_time(&root.join(path), at(time));
+        set_time(root.join(path), at(time));
     };
     write("cache/old", 5, 100);
     write("cache/item", 17, 200);
@@ -184,7 +183,7 @@ pub fn scan_cache(directory: &str, op: &[Value]) -> Vec<Value> {
     let kept =
         ["outside/safe", "cache/.encryption-configured", "cache/.purge-journal"].map(|path| exists(&root.join(path)));
     let removed = sorted_names(&scanned.removed, &cache);
-    fs::remove_dir_all(&root).expect("folder");
+    remove_folder(&root);
     vec![json!(scanned.size), json!(scanned.removed.len()), json!(removed), json!(order), json!(kept)]
 }
 
@@ -240,13 +239,12 @@ fn scan_folders(directory: &str, op: &[Value]) -> Vec<Value> {
         output.push(json!([scanned.size, scanned.removed.len()]));
     }
     output.push(json!(list_files(listed, &root)));
-    fs::remove_dir_all(&root).expect("folder");
+    remove_folder(&root);
     output
 }
 
 fn apply(cleaned: &Cleaned, resources: &mut MediaIndex, cache: &mut MediaIndex) {
-    let paths: Vec<_> =
-        cleaned.cached_paths.iter().map(|path| path.to_string_lossy().into_owned().into_bytes()).collect();
+    let paths: Vec<_> = cleaned.cached_paths.iter().map(|path| slashed(path).into_bytes()).collect();
     resources.remove(&cleaned.resource_ids).and_then(|()| cache.remove(&paths)).expect("the indexes are written");
 }
 
@@ -256,7 +254,7 @@ fn clean_media(directory: &str, op: &[Value]) -> Vec<Value> {
         ["resources", "cache-index"].map(|name| open(&media.root.join(name).to_string_lossy(), false));
     seed(&media.folder, &op[5], &op[6]);
     let reference = MediaReference { peer: 1, namespace: 0, message: 1 };
-    let path = |name: &Value| media.path(text(name)).to_string_lossy().into_owned().into_bytes();
+    let path = |name: &Value| slashed(&media.path(text(name))).into_bytes();
     let resource_ids: Vec<_> = list(&op[7]).iter().map(id).collect();
     let cache_ids: Vec<_> = list(&op[8]).iter().map(path).collect();
     for (index, ids) in [(&mut resources, &resource_ids), (&mut cache, &cache_ids)] {
@@ -416,7 +414,7 @@ fn scan_equal_sizes(media: &Media) -> Vec<Value> {
 
 fn scan_in_order(media: &Media, names: &[String], time: impl Fn(u64) -> u64) -> Vec<Vec<String>> {
     for (index, name) in names.iter().enumerate().rev() {
-        set_time(&media.write(name, 1), at(time(index as u64)));
+        set_time(media.write(name, 1), at(time(index as u64)));
     }
     let mut found = FoundFiles::default();
     scan(&mut found, &media.folder, 0, false);
@@ -475,7 +473,7 @@ pub fn checks(directory: &str, name: &str) -> Vec<Value> {
         "cleanup_release_cancel" => release(&media),
         name => unsupported(name),
     };
-    let _ = fs::remove_dir_all(&media.root);
+    remove_folder(&media.root);
     result
 }
 

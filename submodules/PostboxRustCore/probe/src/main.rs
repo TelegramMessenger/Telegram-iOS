@@ -60,6 +60,7 @@ mod representations;
 mod states;
 mod storage;
 mod stories;
+mod system;
 mod table_checks;
 mod tags;
 mod threads;
@@ -679,6 +680,9 @@ pub fn unsupported(name: &str) -> ! {
 
 fn main() {
     let arguments: Vec<String> = std::env::args().collect();
+    if arguments.get(1).is_some_and(|argument| argument == system::WAIT) {
+        return system::wait_for_the_end();
+    }
     let [_, directory, mode] = arguments.as_slice() else { panic!("usage: postbox-probe <directory> create|reopen") };
     assert!(matches!(mode.as_str(), "create" | "reopen"), "unknown mode {mode}");
     let mut probe = Probe::open(directory, mode == "create");
@@ -699,6 +703,8 @@ fn main() {
         request.insert("status".into(), json!(status));
         request.insert("reads".into(), Value::Array(reads));
         request.insert("events".into(), Value::Array(probe.events.take()));
-        writeln!(output, "{reply}").and_then(|()| output.flush()).expect("reply");
+        writeln!(output, "{}", reply.to_string().replace('\u{f03a}', ":"))
+            .and_then(|()| output.flush())
+            .expect("reply");
     }
 }

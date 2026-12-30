@@ -15,6 +15,7 @@ use postbox_core::value_box::{
 use postbox_sqlite::{self as sqlite, Connection};
 use serde_json::{json, Value};
 
+use crate::system::set_mode;
 use crate::{bytes, hex, int, list, long, text};
 
 const ROWS: TableSpec = TableSpec::binary(1000);
@@ -506,11 +507,7 @@ fn filesystem_fault(name: &str, path: &str) -> Value {
             ("reopen-directory", Step::Exported) => fs::remove_file(&copy).and_then(|()| fs::create_dir(&copy)),
             ("cold-journal", Step::Verified) => fs::write(&journal, [0]),
             ("active-journal", Step::Verified) => fs::write(&journal, [1]),
-            ("inaccessible-journal", Step::Verified) => fs::write(&journal, []).and_then(|()| {
-                let mut permissions = fs::metadata(&journal)?.permissions();
-                std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o000);
-                fs::set_permissions(&journal, permissions)
-            }),
+            ("inaccessible-journal", Step::Verified) => fs::write(&journal, []).map(|()| set_mode(&journal, 0o000)),
             ("rename-missing-export", Step::SourceSidecarsRemoved) => fs::remove_file(&copy),
             _ => return true,
         };
@@ -859,7 +856,6 @@ pub fn wal(directory: &str, op: &[Value]) -> Vec<Value> {
 }
 
 pub fn snapshot(directory: &str, op: &[Value]) -> Vec<Value> {
-    use std::os::unix::fs::PermissionsExt;
     let mode = text(&op[1]);
     let (source, path) = (format!("{directory}/snapshot-source"), format!("{directory}/snapshot-copy"));
     let wal = format!("{path}-wal");
@@ -883,7 +879,7 @@ pub fn snapshot(directory: &str, op: &[Value]) -> Vec<Value> {
         fs::copy(format!("{source}-wal"), &wal).expect("copy");
     }
     if mode.ends_with("-denied") {
-        fs::set_permissions(&wal, fs::Permissions::from_mode(0o000)).expect("permissions");
+        set_mode(&wal, 0o000);
     }
     let main = main_file_status(&path, Some(&PROBE_KEY));
     let status = key_status(&path, &PROBE_KEY);
@@ -898,7 +894,7 @@ pub fn snapshot(directory: &str, op: &[Value]) -> Vec<Value> {
         }
     }
     if mode.ends_with("-denied") {
-        fs::set_permissions(&wal, fs::Permissions::from_mode(0o600)).expect("permissions");
+        set_mode(&wal, 0o600);
     }
     vec![json!(main), json!(status), json!(rows)]
 }

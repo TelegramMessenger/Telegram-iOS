@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::fs;
-use std::os::unix::fs::symlink;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +14,7 @@ use serde_json::{json, Value};
 use crate::media_box::{is_present, lifetime, wait_until, Media, ORDINARY, PATIENCE, SECRET};
 use crate::media_contents::{numbered_key, optional, raw};
 use crate::media_files::payload;
+use crate::system::symlink;
 use crate::{bytes, hex, media_index, text, unsupported};
 
 pub struct Seen {

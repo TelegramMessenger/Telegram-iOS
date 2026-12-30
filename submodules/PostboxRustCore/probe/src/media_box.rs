@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
@@ -15,9 +14,10 @@ use postbox_core::purge_journal::PurgeJournal;
 use serde_json::{json, Value};
 
 use crate::downloads::Session;
-use crate::media_cleanup::{exists, seconds_now, set_time};
+use crate::media_cleanup::{exists, seconds_now};
 use crate::media_contents::{optional, raw};
 use crate::media_leftovers::{seed, CUTOFF};
+use crate::system::{file_name, set_time, symlink};
 use crate::{bytes, download_checks, hex, int, list, long, purge_checks, representations, text, unsupported};
 
 pub const PATIENCE: Duration = Duration::from_secs(25);
@@ -78,7 +78,7 @@ impl Media {
     }
 
     pub fn path(&self, name: &str) -> String {
-        format!("{}/{name}", self.root)
+        format!("{}/{}", self.root, file_name(name))
     }
 
     pub fn store(&self, id: &str, data: Vec<u8>) -> bool {

@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs;
-use std::process::{id, Command};
+use std::process::id;
 use std::sync::mpsc::channel;
 
 use postbox_core::media_box::Lifetime;
@@ -11,6 +11,7 @@ use crate::media_box::{is_present, journal_path, read_text, relaunch_until_gone,
 use crate::media_box::{ORDINARY, SECRET};
 use crate::media_contents::names;
 use crate::representations::representation;
+use crate::system::OtherProcess;
 use crate::text;
 
 fn seed(media: &Media, id: &str, is_tracked: bool) -> Vec<String> {
@@ -133,11 +134,11 @@ fn hides_its_journal(media: &Media) -> Vec<Value> {
 
 fn finishes_entries_of_reused_process_ids(media: &Media) -> Vec<Value> {
     let paths = [SECRET, ORDINARY].map(|id| seed(media, id, true)).concat();
-    let mut sleeper = Command::new("/bin/sleep").arg("30").spawn().expect("process");
-    let other = sleeper.id();
+    let other_process = OtherProcess::start();
+    let other = other_process.id();
     change_journal(media, |entry| entry[1] = json!(if entry[0] == SECRET { other } else { 1 }));
     relaunch_until_gone(media, &paths);
-    sleeper.kill().and_then(|()| sleeper.wait()).expect("end of the process");
+    drop(other_process);
     vec![json!(paths.len()), json!(left(&paths))]
 }
 
