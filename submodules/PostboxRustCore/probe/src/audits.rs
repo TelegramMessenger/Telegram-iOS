@@ -139,6 +139,17 @@ impl Probe {
         match text(&op[1]) {
             "local" => self.audit_local_tags(op),
             "external" => self.audit_external_tags(op),
+            "keys" => {
+                let key = |row: &Value| TagSummaryKey {
+                    thread: row[0].as_i64(),
+                    ..summary_key(INVALID_TAG, row[1].as_str().map(|_| bytes(&row[1])))
+                };
+                let compare = |pair: &Value| {
+                    let (first, second) = (key(&pair[0]), key(&pair[1]));
+                    json!([first < second, second < first, first == second])
+                };
+                Ok(list(&op[2]).iter().map(compare).collect())
+            }
             name => unsupported(&format!("tagaudit {name}")),
         }
     }

@@ -36,11 +36,7 @@ fn page(view: &GlobalTagView) -> Value {
 
 pub fn invalid_fields(view: &InvalidTagSummariesView) -> Vec<(TagSummaryKey, i32)> {
     let mut entries = view.entries().to_vec();
-    let nil_last = |entry: &InvalidatedSummary| {
-        let TagSummaryKey { peer, thread, custom_tag, .. } = entry.key.clone();
-        (peer, thread.is_none(), thread, custom_tag.is_none(), custom_tag)
-    };
-    entries.sort_by_key(nil_last);
+    entries.sort_by(|first, second| first.key.cmp(&second.key));
     entries.into_iter().map(|InvalidatedSummary { key, version }| (key, version)).collect()
 }
 

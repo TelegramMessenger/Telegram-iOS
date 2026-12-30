@@ -28,6 +28,7 @@ mod index_checks;
 mod interest;
 mod keys;
 mod last_chats;
+mod last_peers;
 mod lists;
 mod maintenance;
 mod media_access;
@@ -38,6 +39,7 @@ mod media_files;
 mod media_index;
 mod media_leases;
 mod media_leftovers;
+mod media_links;
 mod media_usage;
 mod message_checks;
 mod message_gaps;
@@ -65,7 +67,9 @@ mod storage;
 mod stories;
 mod system;
 mod table_checks;
+mod tag_checks;
 mod tags;
+mod thread_checks;
 mod threads;
 mod timing;
 mod transactions;
@@ -520,6 +524,10 @@ impl Probe {
             "states" => self.states(op),
             "stories" => self.stories(op),
             "tags" => self.tags(op),
+            "tableextra" => self.media_links(op),
+            "countlast" => self.last_counters(op),
+            "peerlast" => self.last_peers(op),
+            "taggaps" => self.tag_gaps(op),
             "taglast" => self.tag_counts(op),
             "tagextra" => self.tag_pages(op),
             "tagaudit" => self.tagaudit(op),

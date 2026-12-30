@@ -9,9 +9,9 @@ use serde_json::{json, Value};
 
 use crate::objects::{
     value, ATTACHMENT, CACHED_DATA, EXTRA_PEER, GAP_MEDIA, IDENTITY_CACHE, IDENTITY_PEER, INTEREST_MEDIA,
-    LAST_ATTACHMENT, LINKS, PENDING_MEDIA, SHARED_MEDIA, TIMING_PEER,
+    LAST_ATTACHMENT, LINKED_MEDIA, LINKS, PENDING_MEDIA, SHARED_MEDIA, TIMING_PEER,
 };
-use crate::{int, interest, list, long, message_checks, message_gaps, replay, text};
+use crate::{int, interest, list, long, media_links, message_checks, message_gaps, replay, text};
 
 pub const PEER_THREADS: i64 = 9930;
 
@@ -148,6 +148,8 @@ pub fn media(object: &[u8]) -> MediaInfo {
         message_gaps::media_info(&fields)
     } else if LAST_ATTACHMENT.is(object) {
         message_checks::media_info(&fields)
+    } else if LINKED_MEDIA.is(object) {
+        media_links::media_info(&fields)
     } else if PENDING_MEDIA.is(object) {
         MediaInfo { keeps_message_sending: fields == true, ..MediaInfo::default() }
     } else {

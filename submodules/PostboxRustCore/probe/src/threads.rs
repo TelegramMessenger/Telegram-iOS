@@ -153,16 +153,3 @@ impl Probe {
         Ok(batches)
     }
 }
-
-impl Probe {
-    pub fn thread_gaps(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
-        match op[1].as_str() {
-            Some("info") => {
-                let mut request = vec![op[0].clone(), json!(0)];
-                request.extend_from_slice(&op[1..]);
-                self.threads(&request)
-            }
-            _ => unsupported("threadgaps"),
-        }
-    }
-}

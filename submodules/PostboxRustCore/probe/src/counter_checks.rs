@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use postbox_core::chat_list::ChatInclusion;
 use postbox_core::chat_list_view::{ChatListItem, ChatListRequest, ChatListView};
-use postbox_core::counters::{CounterKey, CounterStatsView, MENTION, POLL_VOTE, REACTION};
+use postbox_core::counters::{CounterChanges, CounterKey, CounterStatsView, MENTION, POLL_VOTE, REACTION};
 use postbox_core::holes::{HolePlace, HoleSpace};
 use postbox_core::id_ranges::IdRanges;
 use postbox_core::ids::{IdRange, MessageId, PeerId};
@@ -16,7 +16,7 @@ use crate::convert::{ranges, stats_fields};
 use crate::fixtures::text_message;
 use crate::history_checks::{put_peer, user};
 use crate::objects::COUNTED;
-use crate::{sample, unsupported, Probe};
+use crate::{int, list, sample, text, unsupported, Probe};
 
 const CHAT: PeerId = PeerId { namespace: 0, id: 960 };
 const MENTION_TAG: u32 = 1 << 5;
@@ -293,6 +293,33 @@ fn members(postbox: &mut Postbox, name: &str) -> Result<Vec<Value>, Error> {
     }
 }
 
+fn change_counter(tx: &Transaction, a: &[Value], changes: &mut CounterChanges) -> Option<Value> {
+    let counters = &tx.tables().history.counters;
+    let counter = &key(PeerId::from_i64(9611), Some(8), MENTION);
+    let ids = |place: usize| list(&a[place]).iter().map(int).collect::<Vec<_>>();
+    let range = || int(&a[1])..=int(&a[2]);
+    match text(&a[0]) {
+        "reset" => counters.reset(counter, int(&a[1]), int(&a[2]), true, &ids(3), changes),
+        "touch" => counters.touch(counter, changes),
+        "confirm" => counters.set_confirmed(counter, true, changes),
+        "remove" => counters.remove_range(counter, &range(), changes),
+        "fill" => counters.fill(counter, &range(), &ids(3), Some(int(&a[4])), changes),
+        "member" => counters.set_member(counter, int(&a[1]), a[2] == true, a[3] == true, changes),
+        "delete" => counters.delete(counter, int(&a[1]), changes),
+        "has" => return Some(json!(counters.has_recorded(counter, int(&a[1])))),
+        "keys" => return Some(counters.keys(counter.peer).iter().map(|key| key.kind).collect()),
+        "state" => {
+            return Some(json!(counters.stats(counter).map(|stats| {
+                let (holes, members) = (holes(tx, counter), counters.members(counter, 0, 0));
+                let version = counters.version(counter);
+                json!([version, stats.count, stats.known_members, stats.lowest, stats.is_confirmed, holes, members])
+            })));
+        }
+        name => unsupported(&format!("countlast index {name}")),
+    }
+    None
+}
+
 fn after_cache_clear(postbox: &mut Postbox) -> Result<Vec<Value>, Error> {
     let counter = key(user(1), None, MENTION);
     let mention = |id| message(user(1), id, id, true);
@@ -441,6 +468,16 @@ impl Probe {
             Some(("mcr", "survive-cache-clear")) => after_cache_clear(&mut postbox),
             Some(("mcr", "random-sessions")) => random_sessions(&mut postbox),
             _ => unsupported(name),
+        }
+    }
+
+    pub fn last_counters(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
+        match text(&op[1]) {
+            "index" => self.postbox.transaction(|tx| {
+                let mut changes = CounterChanges::default();
+                op[2..].iter().filter_map(|a| change_counter(tx, list(a), &mut changes)).collect()
+            }),
+            name => unsupported(&format!("countlast {name}")),
         }
     }
 }

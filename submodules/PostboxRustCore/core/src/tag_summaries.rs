@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -7,13 +8,32 @@ use crate::ids::PeerId;
 use crate::key::{Key, KeyBytes};
 use crate::value_box::{TableSpec, ValueBox};
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagSummaryKey {
     pub peer: PeerId,
     pub namespace: i32,
     pub tag: u32,
     pub thread: Option<i64>,
     pub custom_tag: Option<Vec<u8>>,
+}
+
+impl TagSummaryKey {
+    fn order(&self) -> impl Ord + '_ {
+        let Self { peer, namespace, tag, thread, custom_tag } = self;
+        (peer, namespace, tag, thread.is_none(), thread, custom_tag.is_none(), custom_tag)
+    }
+}
+
+impl Ord for TagSummaryKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.order().cmp(&other.order())
+    }
+}
+
+impl PartialOrd for TagSummaryKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
