@@ -14,6 +14,7 @@ use crate::media_box::{is_present, wait_until, Media, DAY, SECRET};
 use crate::media_contents::{numbered_key, optional, raw};
 use crate::media_files::payload;
 use crate::representations::{base64, gap_media, reader, temporary};
+use crate::system::symlink;
 use crate::{bytes, hex, list, long, text};
 
 const ID: &str = "resource";
@@ -771,4 +772,50 @@ pub fn checks(name: &str) -> Option<fn(&Media) -> Vec<Value>> {
         "content_partial_range" => reads_a_partial_file,
         _ => return None,
     })
+}
+
+pub fn cache_edges(directory: &str, op: &[Value]) -> Vec<Value> {
+    let media = Media::open(directory, "mediaedge", false);
+    if op[2] == true {
+        media.protect(38, 6, true);
+    }
+    let data = bytes(&op[3]);
+    let file = temporary(&format!("{directory}/edge-temp"), &data);
+    let source = file.path().to_owned();
+    let permit = media.files.permit("edge").expect("permit");
+    let row = |path: String| {
+        let reader = reader(media.files.encryption(), &path).expect("file");
+        let name = path.strip_prefix(&media.root).expect("name");
+        json!([name, reader.is_encrypted(), optional(reader.read_all())])
+    };
+    let tiny = media.files.store_representation(&permit, "tiny", Lifetime::Short, data).expect("stored");
+    let large = media.files.move_representation(&permit, "large", Lifetime::General, file).expect("moved");
+    vec![row(tiny), row(large), json!(is_present(&source))]
+}
+
+pub fn unavailable(root: &str, op: &[Value]) -> Vec<Value> {
+    let media = Media::reopen(root, false);
+    let paths = media.files.paths("audit");
+    symlink(format!("{}.missing", paths.complete), &paths.complete).expect("link");
+    let window = || {
+        let (part, is_complete) = Session::new(&media, "audit").part(0..2);
+        json!([part.expect("part")[3], is_complete])
+    };
+    let mut output = vec![window()];
+    media.protect(42, 42, true);
+    output.push(window());
+    fs::remove_file(&paths.complete).expect("file");
+    let read = |range| media.files.read("audit", range).filter(|content| !content.is_empty());
+    let mut map = MediaMap::default();
+    map.fill(0..4);
+    map.write(&paths.meta()).expect("map");
+    output.push(json!(read(0..1).is_none()));
+    fs::write(&paths.partial, bytes(&op[2])).expect("file");
+    output.push(json!(read(1..1).is_none()));
+    let byte = read(1..2).expect("byte");
+    output.extend([json!(byte.len()), json!(byte[0])]);
+    media.store("audit", bytes(&op[2]));
+    media.set_key(None);
+    output.push(json!(read(1..2).is_none()));
+    output
 }

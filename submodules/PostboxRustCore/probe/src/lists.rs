@@ -117,6 +117,30 @@ fn window_result(view: &CollectionsView) -> Value {
 }
 
 impl Probe {
+    pub fn sorted_items(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
+        let mut collections = BTreeMap::<i32, Vec<_>>::new();
+        for row in list(&op[2]) {
+            let id = CollectionId { namespace: int(&row[0]), id: long(&row[1]) };
+            let items = list(&row[2]).iter().map(|raw| Item {
+                index: ItemIndex { index: int(&raw[0]), id: long(&raw[1]) },
+                object: LIST_ITEM.object(&json!([raw[0], raw[1], raw[2], []])),
+            });
+            collections.entry(id.namespace).or_default().push((id, LIST_VALUE.object(&json!("info")), items.collect()));
+        }
+        self.postbox.transaction(|tx| {
+            collections.iter().for_each(|(namespace, rows)| tx.replace_collections(*namespace, rows));
+            let tables = &tx.tables().collections;
+            let read = |namespace| {
+                let mut ids: Vec<_> = tables.infos(namespace).into_iter().map(|info| info.id).collect();
+                ids.sort_unstable();
+                let rows = ids.into_iter().map(|id| (id.id, tables.items(id))).filter(|(_, items)| !items.is_empty());
+                let fields = |item: &Item| Value::from(list(&item_result(item))[..3].to_vec());
+                rows.map(|(id, items)| json!([id, items.iter().map(fields).collect::<Vec<_>>()])).collect()
+            };
+            list(&op[3]).iter().map(|namespace| read(int(namespace))).collect()
+        })
+    }
+
     fn stop_lists(&mut self) {
         if let Some(id) = self.lists.id.take() {
             self.postbox.unwatch(id);

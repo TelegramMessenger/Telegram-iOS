@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use crate::fixtures::{cached_data, text_message, title, topics_preference};
 use crate::objects::PEER;
 use crate::pages::inclusion_fields;
-use crate::{hex, int, key, long, open_own, text, unsupported, Fixtures, Probe};
+use crate::{damaged_rows, hex, int, key, long, open_own, text, unsupported, Fixtures, Probe};
 
 const ACCOUNT: i64 = 90;
 const REGULAR: i64 = 99;
@@ -60,15 +60,19 @@ fn total(tables: &Tables) -> i32 {
     tables.unread.totals(ROOT_GROUP).all.get(&1).copied().unwrap_or_default().messages
 }
 
-fn unread_chats(tables: &Tables) -> Value {
-    let filter = ChatFilter {
+fn everyone() -> ChatFilter {
+    ChatFilter {
         included: Default::default(),
         excluded: Default::default(),
         pinned: Vec::new(),
         groups: Vec::new(),
         counter_kind: Some(MENTION),
-        includes: Rc::new(|facts| facts.is_unread),
-    };
+        includes: Rc::new(|_| true),
+    }
+}
+
+fn unread_chats(tables: &Tables) -> Value {
+    let filter = ChatFilter { includes: Rc::new(|facts| facts.is_unread), ..everyone() };
     let view =
         ChatListView::new(tables, ChatListRequest { filter: Some(filter), ..ChatListRequest::top(ROOT_GROUP, 20) });
     let row = |row: &ChatRow| {
@@ -155,6 +159,11 @@ fn step(tx: &mut Transaction, held: &mut Option<ChatListView>, a: &Value) -> Opt
                 ChatListRequest { account: Some(PeerId::from_i64(ACCOUNT)), ..ChatListRequest::top(ROOT_GROUP, 20) };
             *held = Some(ChatListView::new(tx.tables(), request));
         }
+        "query" => {
+            let found = tx.tables().search_peers(text(&a[1]), Some(&everyone())).into_iter();
+            return Some(found.map(|(id, _)| id.to_i64()).collect());
+        }
+        "unindexPeer" => {}
         "refresh" => return Some(json!(View::refresh(held.as_mut().expect("a held view"), tx.tables()))),
         "snapshot" => return Some(held_fields(held.as_ref().expect("a held view"))),
         name => unsupported(&format!("chat check {name}")),
@@ -181,6 +190,17 @@ impl Probe {
             self.chat_checks.insert(name.to_owned(), ChatChecks { postbox, held: None });
         }
         let ChatChecks { postbox, held } = self.chat_checks.get_mut(name).expect("the database is open");
-        postbox.transaction(|tx| op[1..].iter().filter_map(|a| step(tx, held, a)).collect())
+        let mut reads = Vec::new();
+        for actions in op[1..].split_inclusive(|a| a[0] == "unindexPeer") {
+            reads.extend(
+                postbox.transaction(|tx| actions.iter().filter_map(|a| step(tx, held, a)).collect::<Vec<_>>())?,
+            );
+            if let Some(a) = actions.last().filter(|a| a[0] == "unindexPeer") {
+                let peer = PeerId::from_i64(long(&a[1]));
+                damaged_rows::forget_peer(&format!("{}/{name}", self.directory), peer);
+                reads.push(json!(postbox.read(|tables| tables.peers.peer(peer).is_none())?));
+            }
+        }
+        Ok(reads)
     }
 }

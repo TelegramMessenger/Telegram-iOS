@@ -9,6 +9,7 @@ mod complete_history;
 mod convert;
 mod counter_checks;
 mod counters;
+mod damaged_rows;
 mod download_checks;
 mod downloads;
 mod drafts;
@@ -532,7 +533,10 @@ impl Probe {
             "taglast" => self.tag_counts(op),
             "tagextra" => self.tag_pages(op),
             "tagaudit" => self.tagaudit(op),
+            "listgaps" if op[1] == "namespace" => self.sorted_items(op),
             "listgaps" => self.listgaps(op),
+            "p1chattx" | "p1histmig" => damaged_rows::history(&self.directory, op),
+            "storygaps" if op[1] == "tables" => Ok(damaged_rows::story_rows(&self.directory, op)),
             "external" => self.external(op),
             "drafts" => self.drafts(op),
             "convert" => self.convert(op),
@@ -543,7 +547,7 @@ impl Probe {
             "timing" => self.timing(op),
             "txextra" => self.transactions(op),
             "unread" => self.unread(op),
-            "upgrades" => Ok(self.upgrades(op)),
+            "upgrades" | "legacy" | "codeaudit" => Ok(self.upgrades(op)),
             "p3mig" => self.migrations(op),
             "viewgaps" => self.viewgaps(op),
             "watchers" => self.watchers(op),
@@ -602,10 +606,14 @@ impl Probe {
                     "migration" => migration::scheduled,
                     "append" | "protected-append" => representations::appended,
                     "index" => media_usage::updated,
+                    "lease" => media_leases::refused_and_purged,
+                    "copy" => media_leases::temporary_copy,
+                    "unavailable" => download_checks::unavailable,
                     name => unsupported(name),
                 };
                 Ok(media_files::in_folder(&self.directory, "media-audit", |root| run(root, op)))
             }
+            "mediaedge" if op[1] == "cache" => Ok(download_checks::cache_edges(&self.directory, op)),
             "mediachecks" => {
                 let run = match text(&op[1]) {
                     "blocked-partial" => representations::blocked_partial,
@@ -676,6 +684,9 @@ impl Probe {
                 }
                 if let Some(run) = migration_checks::checks(name) {
                     return Ok(media_files::in_folder(&self.directory, name, run));
+                }
+                if name == "enc_cleanup_keeps_marker_journal" {
+                    return Ok(media_files::in_folder(&self.directory, name, media_cleanup::scan_beside_state));
                 }
                 if name == "mediabox_lifecycle" {
                     return Ok(media_files::in_folder(&self.directory, name, media_usage::cancelled));

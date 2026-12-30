@@ -13,6 +13,11 @@ use serde_json::{json, Value};
 
 use crate::{bytes, hex, int, list, long, text, Probe};
 
+const ITEMS: i32 = 69;
+pub const GROUPS: i32 = 78;
+pub const PEER_STATES: i32 = 79;
+pub const TOP_ITEMS: i32 = 80;
+
 fn peer(raw: &Value) -> PeerId {
     PeerId::from_i64(long(raw))
 }
@@ -97,7 +102,7 @@ fn snapshot(view: &CombinedView) -> Value {
     view.parts().iter().map(part_result).collect()
 }
 
-fn legacy(directory: &str, op: &[Value]) -> Vec<Value> {
+pub fn in_own_tables<T>(directory: &str, work: impl FnOnce(&ValueBox, &StoryTables) -> T) -> T {
     let options = Options {
         is_temporary: true,
         is_read_only: false,
@@ -105,26 +110,39 @@ fn legacy(directory: &str, op: &[Value]) -> Vec<Value> {
         remove_on_error: false,
         encryption: None,
     };
-    let path = format!("{directory}/story-legacy-rows");
+    let path = format!("{directory}/story-rows");
     let value_box = Rc::new(ValueBox::open(&path, options).unwrap_or_else(|_| panic!("the row store opens")));
-    let table_ids = StoryTableIds { states: 65, items: 69, stories: 70, groups: 78, peer_states: 79, top_items: 80 };
+    let table_ids = StoryTableIds {
+        states: 65,
+        items: ITEMS,
+        stories: 70,
+        groups: GROUPS,
+        peer_states: PEER_STATES,
+        top_items: TOP_ITEMS,
+    };
     let tables = StoryTables::new(value_box.clone(), table_ids);
     value_box.begin().expect("begin");
-    for row in &op[5..] {
-        let key = Key::from_i64(long(&row[0])).with_i32(int(&row[1]));
-        value_box.set(TableSpec::binary(69), &key, &bytes(&row[2]));
-    }
+    let result = work(&value_box, &tables);
     value_box.commit().expect("commit");
-    let owner = peer(&op[2]);
-    let reads = vec![
-        items(&tables.items(owner)),
-        stats_row(tables.item_stats(owner, int(&op[3]))),
-        ids(&tables.expired(int(&op[4]))),
-        earliest_row(tables.earliest_expiration()),
-    ];
     value_box.close();
     let _ = std::fs::remove_dir_all(path);
-    reads
+    result
+}
+
+fn legacy(directory: &str, op: &[Value]) -> Vec<Value> {
+    in_own_tables(directory, |value_box, tables| {
+        for row in &op[5..] {
+            let key = Key::from_i64(long(&row[0])).with_i32(int(&row[1]));
+            value_box.set(TableSpec::binary(ITEMS), &key, &bytes(&row[2]));
+        }
+        let owner = peer(&op[2]);
+        vec![
+            items(&tables.items(owner)),
+            stats_row(tables.item_stats(owner, int(&op[3]))),
+            ids(&tables.expired(int(&op[4]))),
+            earliest_row(tables.earliest_expiration()),
+        ]
+    })
 }
 
 impl Probe {

@@ -207,6 +207,25 @@ pub fn cancelled_scan(folder: &str) -> Vec<Value> {
     ]
 }
 
+pub fn scan_beside_state(folder: &str) -> Vec<Value> {
+    let folder = Path::new(folder).join("scan");
+    fs::create_dir_all(folder.join(".purge-journal")).expect("folder");
+    let now = SystemTime::now();
+    let old = [".encryption-configured", ".purge-journal/entry", "ordinary"].map(|name| folder.join(name));
+    for path in &old {
+        fs::write(path, [0; 4]).expect("file");
+        set_time(path, now - Duration::from_secs(30 * DAY));
+    }
+    fs::write(folder.join("fresh"), [0; 4]).expect("file");
+    set_time(folder.join("fresh"), now + Duration::from_secs(3600));
+    let mut found = FoundFiles::default();
+    scan(&mut found, &folder, seconds_now() as i32, true);
+    scan(&mut found, &folder, 0, true);
+    let paths: BTreeSet<_> = found.oldest_first().into_iter().flat_map(|file| file.paths).collect();
+    let paths: Vec<_> = paths.iter().map(|path| slashed(path)).collect();
+    [json!(paths)].into_iter().chain(old.iter().map(|path| json!(exists(path)))).collect()
+}
+
 fn seed(root: &Path, files: &Value, links: &Value) {
     for row in list(files) {
         let path = root.join(text(&row[0]));

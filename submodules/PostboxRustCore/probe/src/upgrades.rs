@@ -15,10 +15,10 @@ use crate::opening::{open, options, Mode};
 use crate::{bytes, hex, int, key, list, long, text, unsupported, Fixtures, Probe};
 
 const STANDALONE_UPGRADE: i32 = 21;
-const OLD_MEDIA: i32 = 0x5033_4d47;
+const OLD_MEDIA: [i32; 2] = [0x5033_4d47, 0xfa20_2314_u32 as i32];
 
 pub fn old_media(object: &[u8]) -> Option<MediaInfo> {
-    let media = Reader::new(object).object("_").filter(|media| media.hash == OLD_MEDIA)?;
+    let media = Reader::new(object).object("_").filter(|media| OLD_MEDIA.contains(&media.hash))?;
     let id = media.reader().i64("i").map(|id| MediaId { namespace: 1, id });
     Some(MediaInfo { id, ..MediaInfo::default() })
 }

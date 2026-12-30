@@ -12,10 +12,11 @@ use postbox_core::metadata::MediaEncryptionKey;
 use postbox_sqlite::process::start_time;
 use serde_json::{json, Value};
 
+use crate::media_box::Media as BoxMedia;
 use crate::media_contents::{names, optional, raw, stored, Media};
 use crate::media_files::payload;
 use crate::system::{mode, OtherProcess};
-use crate::{bytes, text, unsupported};
+use crate::{bytes, hex, text, unsupported};
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -329,4 +330,37 @@ fn during_a_copy(root: &str, data: Vec<u8>, purges: bool) -> Vec<Value> {
     drop(retry);
     output.push(counts());
     output
+}
+
+pub fn refused_and_purged(root: &str, op: &[Value]) -> Vec<Value> {
+    let media = BoxMedia::reopen(root, false);
+    let paths = media.files.paths("audit");
+    let store = |name| MediaLeases::new(format!("{root}/{name}"), Duration::from_millis(1));
+    let (blocked, leases) = (store("absent/child"), store("private"));
+    let lease = |leases: &MediaLeases, name| leases.lease(&media.contents, &paths.complete, name);
+    let missing = lease(&leases, "missing").is_none();
+    let missing_copy = lease(&leases, "missing").map(|copy| leases.keep(copy, MINUTE)).is_none();
+    media.store("audit", bytes(&op[2]));
+    let is_blocked = lease(&blocked, "copy").is_none();
+    let copy = lease(&leases, "copy").expect("lease");
+    let path = copy.path().to_owned();
+    leases.purge(&[&paths.partial]);
+    let content = raw(&path);
+    drop(copy);
+    leases.purge(&[&paths.complete]);
+    vec![json!(missing), json!(missing_copy), json!(is_blocked), content, json!(exists(&path))]
+}
+
+pub fn temporary_copy(root: &str, op: &[Value]) -> Vec<Value> {
+    let source = format!("{root}/source");
+    fs::write(&source, bytes(&op[2])).expect("file");
+    let leases = leases(root, Duration::ZERO);
+    let lease = leases.lease(&MediaContents::default(), &source, "lease.bin").expect("lease");
+    let copy = lease.path().to_owned();
+    leases.keep(lease, MINUTE);
+    let folder = Path::new(root).ancestors().nth(2).and_then(Path::to_str).expect("folder");
+    vec![
+        json!(hex(&fs::read(&copy).expect("file"))),
+        json!([source, copy].map(|path| relative(&path, folder).to_owned())),
+    ]
 }
