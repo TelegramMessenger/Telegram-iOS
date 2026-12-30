@@ -7,20 +7,29 @@ use postbox_core::chat_list::{ChatInclusion, ROOT_GROUP};
 use postbox_core::chat_list_view::{ChatListItem, ChatListRequest, ChatListView};
 use postbox_core::history_input::HistoryLocation;
 use postbox_core::history_view::{HistoryAnchor, HistoryRequest, HistoryView};
-use postbox_core::host::{AttributeInfo, CachedPeerData, Host, MediaInfo, Peer, Transliteration};
+use postbox_core::host::{AttributeInfo, CachedPeerData, Host, MediaInfo, Peer, PeerName, Transliteration};
 use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::key::Key;
 use postbox_core::message::{flags, StoreMessage};
 use postbox_core::message_actions::MessageEvents;
 use postbox_core::postbox::Postbox;
+use postbox_core::preferences::PreferencesTable;
 use postbox_core::read_states::ReadState;
 use postbox_core::seed::Seed;
 use postbox_core::threads::ThreadInfo;
 use postbox_core::value_box::Options;
 
+fn mute_key() -> Key {
+    Key::from_i64(1)
+}
+
 struct TextOnly;
 
 impl Host for TextOnly {
+    fn counts_by_default(&self, preferences: &PreferencesTable, _peer: &[u8]) -> bool {
+        preferences.get(&mute_key()).is_none()
+    }
+
     fn collection_item_index_keys(&self, _item: &[u8]) -> Vec<Vec<u8>> {
         unreachable!()
     }
@@ -30,7 +39,16 @@ impl Host for TextOnly {
     }
 
     fn peer(&self, _peer: &[u8]) -> Peer {
-        unreachable!()
+        Peer {
+            id: PeerId { namespace: 0, id: 7 },
+            name: PeerName::Title { title: String::new(), address_names: vec![] },
+            associated: None,
+            additional_associated: None,
+            associated_overrides_identity: false,
+            container: None,
+            notification_settings: None,
+            timeout: None,
+        }
     }
 
     fn cached_peer_data(&self, _data: &[u8]) -> CachedPeerData {
@@ -200,5 +218,41 @@ fn a_message_with_a_new_time_is_still_found() {
             postbox.transaction(|tx| tx.delete_messages(&[index.id], |_| ())).unwrap();
             assert_eq!(found(postbox), 0);
         }
+    });
+}
+
+#[test]
+fn muting_all_chats_reaches_the_open_chat_list() {
+    with_postbox("muted", |postbox| {
+        let peer = message(1, "").peer;
+        postbox
+            .transaction(|tx| {
+                tx.update_peer(peer, |_| Some(vec![]));
+                tx.add_messages(vec![message(1, "")]);
+                tx.set_chat_inclusion(peer, ChatInclusion::Included { group: ROOT_GROUP, pin: None, minimum: None });
+            })
+            .unwrap();
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let log = told.clone();
+        let request = ChatListRequest::top(ROOT_GROUP, 5);
+        let watch = postbox
+            .watch(
+                |tables| ChatListView::new(tables, request),
+                move |view| {
+                    let [ChatListItem::Chat(row)] = view.items()[..] else { panic!("one chat") };
+                    log.borrow_mut().push(row.is_silenced);
+                },
+            )
+            .unwrap();
+        postbox
+            .transaction(|tx| {
+                tx.set_preferences_entry(mute_key(), Some(vec![]));
+                tx.note_global_notification_change();
+            })
+            .unwrap();
+        assert_eq!(told.take(), [false, true]);
+        postbox.transaction(|tx| tx.note_global_notification_change()).unwrap();
+        assert!(told.take().is_empty());
+        postbox.unwatch(watch);
     });
 }

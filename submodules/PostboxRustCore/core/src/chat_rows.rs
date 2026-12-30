@@ -194,7 +194,9 @@ impl Tables {
         chats: &BTreeSet<PeerId>,
         changes: &Changes,
     ) -> bool {
-        let is_touched = chats.contains(&row.id()) || row.shown_peers().any(|peer| is_updated_peer(changes, peer));
+        let is_touched = changes.unread.is_reindex_needed
+            || chats.contains(&row.id())
+            || row.shown_peers().any(|peer| is_updated_peer(changes, peer));
         is_touched && crate::view::assign(row, self.render_chat(row.index, row.top, parts))
     }
 }
