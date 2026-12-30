@@ -88,6 +88,10 @@ public extension TelegramEngine {
             return _internal_markFeaturedStickerPacksAsSeenInteractively(postbox: self.account.postbox, ids: ids)
         }
 
+        public func preloadedFeaturedStickerSet(id: ItemCollectionId) -> Signal<Void, NoError> {
+            return TelegramCore.preloadedFeaturedStickerSet(network: self.account.network, postbox: self.account.postbox, id: id)
+        }
+
         public func searchEmojiKeywords(inputLanguageCode: String, query: String, completeMatch: Bool) -> Signal<[EmojiKeywordItem], NoError> {
             return _internal_searchEmojiKeywords(postbox: self.account.postbox, inputLanguageCode: inputLanguageCode, query: query, completeMatch: completeMatch)
         }

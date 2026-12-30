@@ -656,6 +656,10 @@ public extension TelegramEngine {
             return removeExpiredMediaPage(postbox: self.account.postbox, after: nil)
         }
 
+        public var mediaExpiryScheduleUpdates: Signal<Void, NoError> {
+            return self.account.postbox.timestampBasedMessageAttributesView(tag: 1) |> map { _ in () }
+        }
+
         public var didRemoveResources: Signal<Void, NoError> {
             return self.account.postbox.mediaBox.didRemoveResources
         }
