@@ -145,3 +145,34 @@ pub fn file_information(file: &std::fs::File) -> std::io::Result<FileInformation
     let [allocated, ..] = sizes;
     Ok(FileInformation { volume, id: u64::from(high) << 32 | u64::from(low), links, allocated, modified, changed })
 }
+
+#[cfg(windows)]
+pub fn allow_holes(file: &std::fs::File) {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr::{null, null_mut};
+
+    const SET_SPARSE: u32 = 0x9_00C4;
+
+    extern "system" {
+        fn DeviceIoControl(
+            file: *mut c_void,
+            request: u32,
+            input: *const c_void,
+            input_length: u32,
+            output: *mut c_void,
+            output_length: u32,
+            written: *mut u32,
+            overlapped: *mut c_void,
+        ) -> i32;
+    }
+
+    let mut written = 0;
+    // SAFETY: the handle is open while `file` is borrowed, and this request takes and gives no data.
+    let _ = unsafe {
+        DeviceIoControl(file.as_raw_handle(), SET_SPARSE, null(), 0, null_mut(), 0, &mut written, null_mut())
+    };
+}
+
+#[cfg(not(windows))]
+pub fn allow_holes(_: &std::fs::File) {}

@@ -3,6 +3,8 @@ use std::io::{self, ErrorKind, Write};
 use std::ops::Range;
 use std::sync::Arc;
 
+use postbox_sqlite::volume::allow_holes;
+
 use crate::files::{private, write_all_at};
 use crate::media_box::MediaPaths;
 use crate::media_cipher::{MediaCipher, HEADER_LENGTH};
@@ -16,6 +18,7 @@ pub(crate) struct PartialFile {
 }
 
 fn copy_parts(old: &MediaReader, new: &MediaReader, parts: impl Iterator<Item = Range<i64>>) -> io::Result<()> {
+    allow_holes(&new.file);
     for part in parts {
         for start in part.clone().step_by(CHUNK) {
             let count = (part.end - start).min(CHUNK as i64);
@@ -71,7 +74,10 @@ impl PartialFile {
 
     fn create(&self) -> io::Result<File> {
         let _ = fs::remove_file(&self.paths.partial);
-        private(&mut OpenOptions::new()).read(true).write(true).create_new(true).open(&self.paths.partial)
+        let partial = &self.paths.partial;
+        let file = private(&mut OpenOptions::new()).read(true).write(true).create_new(true).open(partial)?;
+        allow_holes(&file);
+        Ok(file)
     }
 
     fn reader(&self, file: File) -> io::Result<MediaReader> {

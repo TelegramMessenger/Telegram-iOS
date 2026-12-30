@@ -66,3 +66,19 @@ fn a_missing_folder_is_not_local() {
     assert!(is_local(folder.to_str().unwrap()));
     assert!(!is_local(folder.join("missing-folder-of-this-test").to_str().unwrap()));
 }
+
+#[cfg(windows)]
+#[test]
+fn a_file_with_holes_takes_only_the_space_of_its_parts() {
+    use postbox_sqlite::volume::{allow_holes, file_information};
+    use std::os::windows::fs::FileExt;
+
+    let path = std::env::temp_dir().join(format!("postbox-holes-{}", std::process::id()));
+    let file = std::fs::File::create(&path).unwrap();
+    allow_holes(&file);
+    file.seek_write(&[1; 4096], 1 << 32).unwrap();
+    file.sync_all().unwrap();
+    assert!(file_information(&file).unwrap().allocated < 1 << 20);
+    drop(file);
+    std::fs::remove_file(path).unwrap();
+}
