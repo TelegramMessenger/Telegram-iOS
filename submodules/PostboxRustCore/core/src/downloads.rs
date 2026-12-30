@@ -227,6 +227,7 @@ impl State {
             Arrival::Temporary(source) => return self.replace(source.path()),
             Arrival::Copy(copy) => {
                 let path = format!("{}.mbcopy", file.paths.complete);
+                let _ = fs::remove_file(&path);
                 let copied = copy(&path).and_then(|()| self.replace(&path));
                 let _ = fs::remove_file(path);
                 return copied;
@@ -413,8 +414,10 @@ impl MediaBox {
             let id = permit.id();
             active.downloads.entry(id.to_owned()).or_insert_with(|| Download::open(media, id));
             active.change_download(id, |download| {
-                let is_complete = download.state.file.complete_size().is_some();
-                if mem::take(&mut download.is_stopped) || is_complete != download.state.is_complete {
+                let State { file, is_complete, .. } = &download.state;
+                let is_outdated = file.complete_size().is_some() != *is_complete
+                    || download.transfer.is_none() && !file.backs(&file.map);
+                if mem::take(&mut download.is_stopped) || is_outdated {
                     download.reopen(media);
                 }
                 work(media, Some(download));

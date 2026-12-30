@@ -1,7 +1,9 @@
 mod common;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
+use std::{fs, thread};
 
 use postbox_core::downloads::{Arrival, ArrivalSink, DownloadWatch, Priority, Status, Wanted};
 use postbox_core::media_box::MediaBox;
@@ -9,7 +11,7 @@ use postbox_core::media_box::MediaBox;
 use common::{with_media, PATIENCE};
 
 struct Request {
-    _watch: Option<DownloadWatch>,
+    watch: Option<DownloadWatch>,
     sink: ArrivalSink,
     wanted: Receiver<Vec<Wanted>>,
     finished: Receiver<bool>,
@@ -24,7 +26,7 @@ fn request(media: &Arc<MediaBox>, id: &str) -> Request {
         Box::new(move |wanted: &[Wanted]| wants.send(wanted.to_vec()).unwrap()) as _
     });
     let watch = media.download(id, None, Priority::Default, loader, move |is_stored| finishes.send(is_stored).unwrap());
-    Request { _watch: watch, sink: sink.recv_timeout(PATIENCE).unwrap(), wanted, finished }
+    Request { watch, sink: sink.recv_timeout(PATIENCE).unwrap(), wanted, finished }
 }
 
 #[cfg(unix)]
@@ -74,5 +76,61 @@ fn a_status_goes_on_after_the_end_of_the_download() {
         let [none, loading, local] = [Status::Remote(0.0), Status::Loading(0.0), Status::Local];
         assert_eq!(status.iter().collect::<Vec<_>>(), [none, loading, local, none, loading, local, none]);
         assert!(media.open_downloads().is_empty());
+    });
+}
+
+#[test]
+fn a_reset_gives_no_short_part() {
+    with_media("reset", |_, media| {
+        let download = request(media, "a");
+        let is_over = AtomicBool::new(false);
+        thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    while !is_over.load(Ordering::SeqCst) {
+                        assert!(media.read("a", 0..1000).is_none_or(|data| data == [7; 1000]));
+                    }
+                });
+            }
+            for _ in 0..200 {
+                download.sink.send(Arrival::Data { offset: 0, data: vec![7; 1000], is_last: false });
+                download.sink.send(Arrival::Reset);
+            }
+            media.finish_writes();
+            is_over.store(true, Ordering::SeqCst);
+        });
+    });
+}
+
+#[test]
+fn a_part_that_was_deleted_is_loaded_again() {
+    with_media("deleted", |folder, media| {
+        let _status = media.observe_status("a", Some(2000), |_| ());
+        let mut first = request(media, "a");
+        first.sink.send(Arrival::Data { offset: 0, data: vec![7; 1000], is_last: false });
+        media.finish_writes();
+        first.watch = None;
+        media.finish_writes();
+        fs::remove_file(format!("{folder}/a_partial")).unwrap();
+        fs::remove_file(format!("{folder}/a_partial.meta")).unwrap();
+        let second = request(media, "a");
+        assert_eq!(second.wanted.recv_timeout(PATIENCE).unwrap()[0].range.start, 0);
+        second.sink.send(Arrival::Data { offset: 0, data: vec![7; 2000], is_last: true });
+        assert!(second.finished.recv_timeout(PATIENCE).unwrap());
+        assert_eq!(media.read("a", 0..2000), Some(vec![7; 2000]));
+    });
+}
+
+#[test]
+fn a_copy_replaces_what_a_crash_left() {
+    with_media("copy", |folder, media| {
+        fs::write(format!("{folder}/a.mbcopy"), b"con").unwrap();
+        let download = request(media, "a");
+        download.sink.send(Arrival::Copy(Box::new(|path| {
+            fs::File::create_new(path)?;
+            fs::write(path, b"content")
+        })));
+        assert!(download.finished.recv_timeout(PATIENCE).unwrap());
+        assert_eq!(media.read("a", 0..7).as_deref(), Some(&b"content"[..]));
     });
 }

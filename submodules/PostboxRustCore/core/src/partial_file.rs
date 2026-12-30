@@ -150,8 +150,8 @@ impl PartialFile {
 
     pub(crate) fn reset(&mut self) -> io::Result<()> {
         self.map.reset();
-        self.create()?;
-        self.save()
+        self.save()?;
+        self.create().map(drop)
     }
 
     pub(crate) fn complete(&self) -> io::Result<bool> {

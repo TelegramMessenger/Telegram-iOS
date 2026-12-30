@@ -272,7 +272,10 @@ impl MediaBox {
             false => MediaMap::read(&self.paths(id).meta()).ok()?.stored_part(range)?,
         };
         match self.encryption.open(&path) {
-            Opened::Reader(reader) => reader.read_part(range.start, range.end.saturating_sub(range.start)),
+            Opened::Reader(reader) => {
+                let count = range.end.saturating_sub(range.start);
+                reader.read_part(range.start, count).filter(|data| is_complete || data.len() as i64 == count)
+            }
             Opened::Missing | Opened::Unavailable => None,
         }
     }
