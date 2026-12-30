@@ -4478,6 +4478,16 @@ public final class WebAppController: ViewController, AttachmentContainable {
     
     override public func loadDisplayNode() {
         self.displayNode = Node(context: self.context, controller: self)
+
+        self.scrollToTop = { [weak self] in
+            guard let scrollView = self?.controllerNode.webView?.scrollView else {
+                return
+            }
+            let top = -scrollView.adjustedContentInset.top
+            if scrollView.contentOffset.y > top {
+                scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: top), animated: true)
+            }
+        }
         
         self.navigationBar?.setBackdropAlpha(0.0, transition: .immediate)
         self.updateTabBarAlpha(1.0, .immediate)
