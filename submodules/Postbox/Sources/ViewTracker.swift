@@ -208,25 +208,38 @@ final class ViewTracker {
     func addCombinedView(_ view: CombinedMutableView) -> (Bag<(CombinedMutableView, ValuePipe<CombinedView>)>.Index, Signal<CombinedView, NoError>) {
         let record = (view, ValuePipe<CombinedView>())
         let index = self.combinedViews.add(record)
-        
-        // A topic-list view's hole is tracked at once: a saved-messages index view was not, so its list waited for the
-        // next transaction that changed something (TelegramCore's M5c, L-9).
-        if view.views.keys.contains(where: { key in
-            switch key {
-            case .messageHistoryThreadIndex, .savedMessagesIndex:
-                return true
-            default:
-                return false
-            }
-        }) {
-            self.updateTrackedForumTopicListHoles()
-        }
+        self.updateTrackedHolesForCombinedViewChange(view)
         
         return (index, record.1.signal())
     }
-    
+
     func removeCombinedView(_ index: Bag<(CombinedMutableView, ValuePipe<CombinedView>)>.Index) {
-        self.combinedViews.remove(index)
+        if let (view, _) = self.combinedViews.get(index) {
+            self.combinedViews.remove(index)
+            self.updateTrackedHolesForCombinedViewChange(view)
+        }
+    }
+
+    private func updateTrackedHolesForCombinedViewChange(_ view: CombinedMutableView) {
+        var hasHistory = false
+        var hasTopicList = false
+        for key in view.views.keys {
+            switch key {
+            case let .historyView(history) where history.trackHoles:
+                hasHistory = true
+            case .messageHistoryThreadIndex, .savedMessagesIndex:
+                hasTopicList = true
+            default:
+                break
+            }
+        }
+        // Requests are shared by all subscribers. Recompute the affected sets even on a quiet account.
+        if hasHistory {
+            self.updateTrackedHoles()
+        }
+        if hasTopicList {
+            self.updateTrackedForumTopicListHoles()
+        }
     }
     
     func refreshViewsDueToExternalTransaction(postbox: PostboxImpl, currentTransaction: Transaction, fetchUnsentMessageIds: () -> [MessageId], fetchSynchronizePeerReadStateOperations: () -> [PeerId: PeerReadStateSynchronizationOperation]) {
