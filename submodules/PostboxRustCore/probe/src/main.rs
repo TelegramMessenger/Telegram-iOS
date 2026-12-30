@@ -575,6 +575,14 @@ impl Probe {
             }),
             "p2mediab" => {
                 let name = text(&op[1]);
+                match name {
+                    "content_media_key_creation" => return Ok(opening::media_keys(&self.directory)),
+                    "sql_exists_layouts" | "sql_exists_interleaved" => return Ok(queries::existence(name)),
+                    _ => {}
+                }
+                if let Some(reads) = keys::rotation::check(&self.directory, name) {
+                    return Ok(reads);
+                }
                 Ok(match media_contents::checks(name) {
                     Some(run) => media_files::in_folder(&self.directory, name, run),
                     None => match download_checks::checks(name) {

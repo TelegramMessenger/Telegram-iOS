@@ -3,8 +3,9 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Arc;
 
+use postbox_core::media_box::MediaBox;
 use postbox_core::media_contents::{CopyError, MediaContents};
-use postbox_core::media_files::MediaEncryption;
+use postbox_core::media_files::{MediaEncryption, CONFIGURED_MARKER_NAME};
 use postbox_core::metadata::MediaEncryptionKey;
 use serde_json::{json, Value};
 
@@ -159,6 +160,34 @@ pub fn stored(root: &str, data: Vec<u8>) -> (Media, String) {
     (media, path)
 }
 
+fn recorded_keys(root: &str) -> Vec<Value> {
+    let configure = |id, is_owner| {
+        let media = MediaBox::new(root, is_owner, &MediaContents::default());
+        media.configure_encryption(numbered_key(id, 3), false, |_| ());
+        let marker = fs::read(format!("{root}/{CONFIGURED_MARKER_NAME}")).expect("marker");
+        json!(marker.try_into().map(u32::from_le_bytes).expect("key id"))
+    };
+    vec![configure(2, true), configure(9, false), configure(5, true)]
+}
+
+fn configured(root: &str) -> Vec<Value> {
+    let mut reads = Vec::new();
+    for encrypts in [true, false] {
+        let folder = format!("{root}/{encrypts}");
+        let contents = MediaContents::default();
+        let media = MediaBox::new(&folder, true, &contents);
+        media.configure_encryption(numbered_key(2, 3), encrypts, |_| ());
+        if encrypts {
+            reads.push(json!(media.encryption().is_configured()));
+        }
+        media.store(&media.permit("a").expect("permit"), payload(9000, 7)).expect("resource");
+        let path = media.complete_path("a", None).expect("resource");
+        reads.extend([json!(hex(&fs::read(&path).expect("resource")[..8])), optional(contents.read(&path))]);
+    }
+    reads.push(json!(Path::new(&format!("{root}/false/{CONFIGURED_MARKER_NAME}")).exists()));
+    reads
+}
+
 fn protected_reads(root: &str) -> Vec<Value> {
     let data = payload(200_000, 7);
     let (media, path) = stored(root, data.clone());
@@ -263,6 +292,8 @@ pub fn checks(name: &str) -> Option<fn(&str) -> Vec<Value>> {
         "content_export_atomic" => Some(exports),
         "content_append_writer" => Some(appended),
         "content_protected_dirs" => Some(media_leftovers::protected_folders),
+        "content_owner_marker_key_id" => Some(recorded_keys),
+        "content_configure_enabled" => Some(configured),
         name => media_leases::checks(name),
     }
 }

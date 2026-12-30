@@ -22,7 +22,7 @@ POSTBOX_BACKEND=candidate POSTBOX_CANDIDATE="$PWD/../PostboxRustCore/target/debu
     cargo test --locked --test conformance
 ```
 
-5,714 tests of the suite pass on Linux. A full run takes about five minutes, because two tests wait for a lock that long. For an operation it doesn't have the probe stops with "unsupported operation", and the test fails. In the parts that are done:
+5,742 tests of the suite pass on Linux. A full run takes about five minutes, because two tests wait for a lock that long. For an operation it doesn't have the probe stops with "unsupported operation", and the test fails. In the parts that are done:
 
 - all of `storage_matrix`, `list_matrix`, `preference_matrix`, `story_matrix`, `list_boundaries`, `lists`, `story_boundaries`, `stories`, `peer_matrix`, `peers`, `identity`, `message_matrix`, `message_boundaries`, `messages`, `groups`, `references`, `ops`, `queue_matrix`, `queue_boundaries`, `hole_matrix`, `hole_boundaries`, `unread_matrix`, `storage_review`, `queries`, `sqlnext`, `walnext`, `snapshotnext`, `durability`, `recovery`, `storegaps`, `storeaudit`, `database_checks`, `portable_wal` and the preference tests in `conformance.rs` pass;
 - in `peeraudit`, `peergaps` and `states` the tests pass, except those that compare objects of Swift or reach into its tables;
@@ -38,6 +38,7 @@ POSTBOX_BACKEND=candidate POSTBOX_CANDIDATE="$PWD/../PostboxRustCore/target/debu
 - of `MediaBox` there are the files themselves, their contents for the rest of the app, their index, the cleanup, the operations on whole files, the previews, the downloads, encrypting older files and updating the index. `collectAllResourceUsage`, `collectOtherResourceUsage`, `removeOtherCachedResources` and `collectResourceCacheUsage` aren't here, because only tests call them, and those tests fail. All of `retention`, `reach_media`, `partial` and `fetch` passes, and in `cache`, `content`, `encryption`, `fileaudit`, `filegaps`, `files`, `leasenext`, `media`, `media_checks`, `mediaaudit`, `mediaextra`, `mediagaps`, `medialast`, `phase1_media`, `phase2_media_a`, `phase2_media_storage_b`, `phase3_storage_format`, `portable_media`, `protected` and `purge` the tests of these parts;
 - all of `counters`, `convert`, `external`, `ranges`, `threads`, `timing` and `unread` passes;
 - all of `api_tx` passes, in `txextra` all but two: one compares a transaction of Swift, the other needs `countIncomingMessage`, which TelegramCore doesn't call. In `maintenance` and `misc` the tests of the contacts, the account state and the message actions pass;
+- in `phase2_media_storage_b` the tests of the database key, its change, the recovery and the media key pass too, except `rotation_owner_open_file_replaced_under_handle`, which waits for a line of Swift's log. `core/tests/value_box.rs` has the same case;
 - 11 in `phase1_storage` look at the text of Swift's log and at functions that only its adapter calls;
 - `storage::value_box_key_comparison_and_binary_operations` is about `ValueBoxKey`.
 

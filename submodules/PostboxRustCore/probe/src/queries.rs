@@ -1,6 +1,6 @@
 use std::fs;
 
-use postbox_core::value_box::{CipherKey, Encryption, Options, TableSpec, ValueBox};
+use postbox_core::value_box::{CipherKey, Encryption, KeyType, Options, TableSpec, ValueBox};
 use postbox_sqlite::{self as sqlite, Connection};
 use serde_json::{json, Value};
 
@@ -155,6 +155,51 @@ fn perform(action: &[Value], store: &ValueBox, source: &str, export: &str) -> Op
         name => panic!("unknown query action {name}"),
     }
     None
+}
+
+fn numbered(spec: TableSpec, number: i64) -> Vec<u8> {
+    let mut key = number.to_be_bytes().to_vec();
+    if spec.key_type == KeyType::Binary {
+        key.extend(7_i32.to_be_bytes());
+    }
+    key
+}
+
+pub fn existence(name: &str) -> Vec<Value> {
+    let store = ValueBox::open_in_memory().expect("the store opens");
+    let exists = |spec, number| store.exists(spec, &numbered(spec, number));
+    let pair =
+        |spec, number| json!([exists(spec, number), store.get(spec, &numbered(spec, number)).map(|it| hex(&it))]);
+    let change = |write: &dyn Fn()| {
+        store.begin().expect("begin");
+        write();
+        store.commit().expect("commit");
+    };
+    let layout = |spec| {
+        let is_early = exists(spec, 1);
+        let sizes = [(1, 64), (2, 0), (3, 20_000)];
+        change(&|| {
+            sizes.iter().for_each(|&(number, size)| store.set(spec, &numbered(spec, number), &vec![0x5a; size]))
+        });
+        let pairs: Vec<_> = (0..=4).map(|number| pair(spec, number)).collect();
+        let found = [1, 2, 3, 4].map(|number| exists(spec, number));
+        change(&|| store.remove(spec, &numbered(spec, 1), false));
+        json!([is_early, pairs, found, exists(spec, 1), exists(spec, 2)])
+    };
+    let compact = TableSpec::compact(1101);
+    match name {
+        "sql_exists_layouts" => {
+            let specs = [TableSpec::binary(1100), compact, TableSpec::int64(1102), TableSpec::compact_int64(1103)];
+            specs.map(layout).into()
+        }
+        "sql_exists_interleaved" => {
+            change(&|| {
+                (0..50).step_by(2).for_each(|number| store.set(compact, &numbered(compact, number), &[0x5a; 16]))
+            });
+            (0..3).map(|_| (0..50).map(|number| pair(compact, number)).collect()).collect()
+        }
+        name => panic!("unknown existence check {name}"),
+    }
 }
 
 pub fn statements(op: &[Value]) -> Vec<Value> {

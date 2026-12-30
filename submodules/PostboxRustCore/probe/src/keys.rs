@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::Read;
+use std::ops::RangeInclusive;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,8 @@ use serde_json::{json, Value};
 
 use crate::system::set_mode;
 use crate::{bytes, hex, int, list, long, text};
+
+pub mod rotation;
 
 const ROWS: TableSpec = TableSpec::binary(1000);
 const NUMBERED_ROWS: TableSpec = TableSpec::int64(1000);
@@ -136,6 +139,7 @@ fn open(
         "nonOwner" => (false, false, false),
         "temporary" => (true, false, true),
         "reader" => (true, true, true),
+        "readOnly" => (false, true, true),
         name => panic!("unknown connection mode {name}"),
     };
     let options = Options { is_temporary, is_read_only, use_caches: false, remove_on_error, encryption };
@@ -366,7 +370,7 @@ fn recovery_action(action: &[Value], path: &str) -> Value {
             let snapshot = format!("{path}-{}", text(&action[2]));
             let parameters = required(&action[1]);
             let before = probe_key(&snapshot, &parameters).state;
-            let records = rotation_rows(&owner(&snapshot, Some(parameters.clone())), long(&action[3]));
+            let records = rotation_rows(&owner(&snapshot, Some(parameters.clone())), 1..=long(&action[3]));
             let after = probe_key(&snapshot, &parameters).state;
             json!([state(before), records, state(after), exists(&export_directory(&format!("{snapshot}/db_sqlite")))])
         }
@@ -384,9 +388,9 @@ fn recovery_open(action: &[Value], path: &str) -> Value {
     json!([true, recorder.progress, recorder.steps, rows(&store)])
 }
 
-fn rotation_rows(store: &ValueBox, count: i64) -> Value {
+fn rotation_rows(store: &ValueBox, numbers: RangeInclusive<i64>) -> Value {
     let value = |number: i64| store.get(NUMBERED_ROWS, &number.to_be_bytes()).map(|value| hex(&value));
-    let values: Vec<_> = (1..=count).map(value).collect();
+    let values: Vec<_> = numbers.map(value).collect();
     let mut matches = Vec::new();
     store.text_match(TEXTS, Some("c"), "rotation", None, |_, item| {
         matches.push(json!(item));
@@ -431,7 +435,7 @@ fn rotation_snapshots(action: &[Value], path: &str) -> Value {
         true
     });
     let migrated = open(path, "owner", parameters(&action[2]), &mut recorder).expect("the owner opens");
-    json!([wal_size, recorder.steps, rotation_rows(&migrated, values.len() as i64)])
+    json!([wal_size, recorder.steps, rotation_rows(&migrated, 1..=values.len() as i64)])
 }
 
 fn gap_parameters(value: &Value) -> Option<Encryption> {

@@ -1,6 +1,8 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::PathBuf;
 use std::{env, fs, process};
 
+use postbox_core::reencryption::OpenObserver;
 use postbox_core::value_box::{open_connection, CipherKey, Encryption, OpenFailure, Options, TableSpec, ValueBox};
 
 const TABLE: TableSpec = TableSpec::binary(5);
@@ -92,4 +94,43 @@ fn a_database_keeps_its_tables_after_an_interrupted_first_start() {
         assert_eq!(start().get(table, b"key").as_deref(), Some(&b"value"[..]));
         fs::remove_dir_all(&folder).unwrap();
     }
+}
+
+struct Replacement {
+    from: PathBuf,
+    to: PathBuf,
+}
+
+impl OpenObserver for Replacement {
+    fn key_rejected(&mut self) {
+        fs::rename(&self.from, &self.to).unwrap();
+    }
+}
+
+#[test]
+fn a_database_that_gets_its_new_key_while_the_owner_opens_it_keeps_its_rows() {
+    let folder = env::temp_dir().join(format!("postbox-replaced-{}", process::id()));
+    let [old, new] = [0x11, 0x22].map(|byte| CipherKey { key: [byte; 32], salt: [byte; 16] });
+    let start = |name: &str, current: &CipherKey, previous: Option<&CipherKey>, observer: &mut dyn OpenObserver| {
+        let encryption = Encryption { force_if_not_set: true, current: current.clone(), previous: previous.cloned() };
+        let options = Options {
+            is_temporary: false,
+            is_read_only: false,
+            use_caches: true,
+            remove_on_error: true,
+            encryption: Some(encryption),
+        };
+        ValueBox::open_observed(folder.join(name).to_str().unwrap(), options, observer).ok().unwrap()
+    };
+    for (name, key) in [("store", &old), ("changed", &new)] {
+        let store = start(name, key, None, &mut ());
+        (0..300_u32).for_each(|row| store.set(TABLE, &row.to_be_bytes(), &[7; 100]));
+    }
+
+    let [from, to] = ["changed", "store"].map(|name| folder.join(name).join("db_sqlite"));
+    let mut replacement = Replacement { from, to };
+    assert_eq!(count(&start("store", &new, Some(&old), &mut replacement)), 300);
+    assert!(!replacement.from.exists());
+    assert_eq!(count(&start("store", &new, None, &mut ())), 300);
+    fs::remove_dir_all(folder).unwrap();
 }

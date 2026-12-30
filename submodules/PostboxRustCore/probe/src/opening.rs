@@ -105,6 +105,25 @@ fn new_media_key() -> Option<MediaEncryptionKey> {
     Some(MediaEncryptionKey { id: 1, key: [7; 32] })
 }
 
+pub fn media_keys(directory: &str) -> Vec<Value> {
+    let mut made = 0;
+    let mut key = |postbox: &Postbox, creates: bool| {
+        let key = postbox.media_encryption_key(|| {
+            made += 1;
+            creates.then_some(MediaEncryptionKey { id: u32::from(made), key: [made; 32] })
+        });
+        json!(key.map(|key| json!([key.id, hex(&key.key)])))
+    };
+    let open = |name| open(&format!("{directory}/{name}"), Mode::Owner, true, &mut Progress::default());
+    let first = open("media-keys").expect("the owner opens");
+    let mut reads: Vec<_> = [false, false, true, true, false].map(|creates| key(&first, creates)).into();
+    drop(first);
+    for (name, creates) in [("media-keys", false), ("other-media-keys", true)] {
+        reads.push(key(&open(name).expect("the owner opens"), creates));
+    }
+    reads
+}
+
 fn whole(value: &f32) -> Value {
     if value.fract() == 0.0 {
         json!(*value as i64)
