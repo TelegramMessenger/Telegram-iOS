@@ -52,6 +52,8 @@ public func speakText(text: String) -> SpeechSynthesizerHolder? {
     if #available(iOS 11.0, *), let language = NSLinguisticTagger.dominantLanguage(for: text) {
         utterance.voice = AVSpeechSynthesisVoice(language: language)
     }
+    // Use the voice selected in Accessibility settings for this language, if there is one.
+    utterance.prefersAssistiveTechnologySettings = true
     speechSynthesizer.speak(utterance)
     
     return SpeechSynthesizerHolder(speechSynthesizer: speechSynthesizer)
