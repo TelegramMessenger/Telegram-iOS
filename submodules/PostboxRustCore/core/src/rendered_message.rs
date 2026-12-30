@@ -19,6 +19,7 @@ pub struct Message {
     pub forward_author: Option<Object>,
     pub forward_source: Option<Object>,
     pub peers: BTreeMap<PeerId, Object>,
+    pub thread_info: Option<Vec<u8>>,
     pub associated_ids: Vec<MessageId>,
     pub associated_messages: BTreeMap<MessageId, Message>,
     pub associated_media: BTreeMap<MediaId, Object>,
@@ -60,6 +61,10 @@ impl Tables {
         ids.extend(media.iter().flat_map(|media| host.media(media).peers));
         ids.extend(message.attributes.iter().flat_map(|attribute| host.attribute(attribute).peers));
         ids.into_iter().filter_map(|id| Some((id, self.peers.peers.get(id)?))).collect()
+    }
+
+    pub(crate) fn thread_info_of(&self, message: &StoredMessage) -> Option<Vec<u8>> {
+        self.threads.info(message.index.id.peer, message.thread?).map(|info| info.data)
     }
 
     pub(crate) fn reload_message_peers(&self, message: &mut Message) {
@@ -106,6 +111,7 @@ impl Tables {
             forward_author: peer(stored.forward.as_ref().and_then(|forward| forward.author)),
             forward_source: peer(stored.forward.as_ref().and_then(|forward| forward.source)),
             peers: self.message_peers(&stored, &media),
+            thread_info: self.thread_info_of(&stored),
             associated_ids: attributes.iter().flat_map(|attribute| attribute.messages.iter().copied()).collect(),
             associated_messages: BTreeMap::new(),
             associated_media: media_ids.filter_map(|id| Some((id, history.media(id)?))).collect(),

@@ -166,7 +166,7 @@ fn a_regular_chat_does_not_show_the_topic_of_its_last_message() {
             .transaction(|tx| {
                 let mut message = message(1, "in a topic");
                 message.data.thread = Some(5);
-                tx.set_thread_info(peer, 5, Some(ThreadInfo::default()));
+                tx.set_thread_info(peer, 5, Some(ThreadInfo { data: vec![9], ..ThreadInfo::default() }));
                 tx.add_messages(vec![message]);
                 tx.set_chat_inclusion(peer, ChatInclusion::Included { group: ROOT_GROUP, pin: None, minimum: None });
             })
@@ -175,6 +175,10 @@ fn a_regular_chat_does_not_show_the_topic_of_its_last_message() {
         let [ChatListItem::Chat(row)] = view.items()[..] else { panic!("one chat") };
         assert_eq!(row.messages[0].stored.text, "in a topic");
         assert_eq!(row.top_thread, None);
+        assert_eq!(row.messages[0].thread_info, Some(vec![9]));
+        postbox.transaction(|tx| tx.set_thread_info(peer, 5, None)).unwrap();
+        let last = postbox.read(|tables| tables.message(row.messages[0].id())).unwrap();
+        assert_eq!(last.unwrap().thread_info, None);
     });
 }
 

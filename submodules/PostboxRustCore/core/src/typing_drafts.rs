@@ -139,6 +139,7 @@ impl Tables {
             ..StoredMessage::default()
         };
         Some(Message {
+            thread_info: self.thread_info_of(&stored),
             stored,
             media: Vec::new(),
             peers: BTreeMap::from([(place.0, peer), (draft.author, author.clone())]),
