@@ -1034,6 +1034,14 @@ final class ChatListV2ScreenComponent: Component {
             ))
         }
 
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            // With no folders the story camera's edge overlaps the avatars. Let vertical drags scroll the list.
+            if let pan = self.pagerRecognizer, gestureRecognizer === pan, pan.currentAllowedDirections == [.rightEdge] {
+                let velocity = pan.velocity(in: pan.view)
+                return velocity.x > abs(velocity.y)
+            }
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
             return false
