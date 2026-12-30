@@ -155,6 +155,34 @@ final class MediaBoxContentTests: XCTestCase {
         XCTAssertEqual(window.read(), data.subdata(in: 100 ..< 150))
     }
 
+    func testApproximateStatusRequiresEveryByteOfAPartialFile() {
+        let id = MediaResourceId("partial")
+        for encrypted in [false, true] {
+            let mediaBox = self.makeMediaBox(name: "media-\(encrypted)", key: encrypted ? MediaBoxContentTests.key(1, 1) : nil, encryptWrites: encrypted)
+            let status = mediaBox.resourceStatus(id, resourceSize: 8, approximateSynchronousValue: true)
+            mediaBox.storeResourceData(id, range: 4 ..< 8, data: Data([4, 5, 6, 7]))
+            mediaBox.dataQueue.sync {}
+
+            let updates = Atomic<[MediaResourceStatus]>(value: [])
+            let done = self.expectation(description: "Initial estimate and actual progress")
+            let subscription = (status |> take(2)).start(next: { value in
+                _ = updates.modify { $0 + [value] }
+            }, completed: {
+                done.fulfill()
+            })
+            self.wait(for: [done], timeout: 5.0)
+            subscription.dispose()
+            XCTAssertEqual(updates.swap([]), [.Remote(progress: 0.0), .Remote(progress: 0.5)])
+
+            mediaBox.storeResourceData(id, range: 0 ..< 4, data: Data([0, 1, 2, 3]))
+            mediaBox.dataQueue.sync {}
+            var initial: MediaResourceStatus?
+            let filled = (status |> take(1)).start(next: { initial = $0 })
+            filled.dispose()
+            XCTAssertEqual(initial, .Local)
+        }
+    }
+
     func testFFmpegRangeReadsDecryptCompleteAndPartialFiles() {
         let data = MediaBoxContentTests.payload(300_000)
         let (mediaBox, _) = self.storeEncrypted(data, id: "complete")
