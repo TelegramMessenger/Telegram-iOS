@@ -587,6 +587,10 @@ impl ValueBox {
         }
     }
 
+    pub(crate) fn write_only_at_commit(&self) {
+        self.execute("PRAGMA cache_spill=OFF");
+    }
+
     pub fn checkpoint(&self) {
         self.execute("PRAGMA wal_checkpoint(PASSIVE)");
     }

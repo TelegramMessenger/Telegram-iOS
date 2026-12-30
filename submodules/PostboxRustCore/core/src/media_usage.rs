@@ -81,7 +81,7 @@ impl Reindexing {
                 Some((id.into_bytes(), file.info().size as i64))
             });
             let items: Vec<_> = sizes.collect();
-            Self::ask(&media, move |index| index.add_unknown(&items, content_type).ok())?;
+            Self::ask(&media, move |index| index.add_unknown(&items, content_type).ok());
             drop(media);
             thread::sleep(self.pause);
         }
@@ -91,7 +91,9 @@ impl Reindexing {
         let mut last = None;
         loop {
             let media = self.media()?;
-            let (mut ids, next) = Self::ask(&media, move |index| index.page(last, BATCH).ok())?;
+            let Some((mut ids, next)) = Self::ask(&media, move |index| index.page(last, BATCH).ok()) else {
+                return Some(());
+            };
             let is_stored = |id: &str| media.stored_file(id).is_some_and(|file| !file.is_empty());
             ids.retain(|id| !str::from_utf8(id).is_ok_and(is_stored));
             remove_all(media.index(), ids);

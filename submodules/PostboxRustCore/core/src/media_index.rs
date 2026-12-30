@@ -141,7 +141,11 @@ impl MediaIndex {
             let _ = fs::remove_dir_all(&folder);
             opened = open();
         }
-        let mut index = Self { value_box: opened?, total_size: 0, size_observer: None, delayed: None };
+        let value_box = opened?;
+        if is_owner {
+            value_box.write_only_at_commit();
+        }
+        let mut index = Self { value_box, total_size: 0, size_observer: None, delayed: None };
         index.write(|index| {
             if index.value_box.get(METADATA, &VERSION_KEY).as_deref() != Some(VERSION) {
                 index.count_peer_sizes();
@@ -187,7 +191,10 @@ impl MediaIndex {
         let before = self.total_size;
         self.value_box.begin()?;
         let result = change(self);
-        self.value_box.commit()?;
+        if let Err(error) = self.value_box.commit() {
+            self.total_size = before;
+            return Err(error);
+        }
         if let Some(observer) = self.size_observer.as_mut().filter(|_| before != self.total_size) {
             observer(self.total_size);
         }
@@ -333,15 +340,11 @@ impl MediaIndex {
         self.write(|index| ids.iter().for_each(|id| index.forget(&md5(id))))
     }
 
-    fn remove_except(&mut self, items: HashMap<Hash, ResourceId>, kept: &[ResourceId]) -> Vec<ResourceId> {
+    fn remove_except(&mut self, items: BTreeMap<Hash, ResourceId>, kept: &[ResourceId]) -> Vec<ResourceId> {
         let kept: HashSet<&ResourceId> = kept.iter().collect();
-        let removed = items.into_iter().filter(|(_, id)| !kept.contains(id));
-        removed
-            .map(|(hash, id)| {
-                self.forget(&hash);
-                id
-            })
-            .collect()
+        let removed: Vec<_> = items.into_iter().filter(|(_, id)| !kept.contains(id)).collect();
+        let _ = self.write(|index| removed.iter().for_each(|(hash, _)| index.forget(hash)));
+        removed.into_iter().map(|(_, id)| id).collect()
     }
 
     pub fn remove_types(
@@ -351,16 +354,16 @@ impl MediaIndex {
         also: &[ResourceId],
         kept: &[ResourceId],
     ) -> Result<Vec<ResourceId>, sqlite::Error> {
-        self.write(|index| {
+        let items = self.read(|index| {
             let found = match peer {
                 Some(peer) => index.items_of(peer),
                 None => index.items(),
             };
             let found = found.into_iter().filter(|item| content_types.contains(&item.content_type)).map(|item| item.id);
             let also = also.iter().filter(|id| peer.is_none_or(|peer| index.peers_of(&md5(id)).contains(&peer)));
-            let items = found.chain(also.cloned()).map(|id| (md5(&id), id)).collect();
-            index.remove_except(items, kept)
-        })
+            found.chain(also.cloned()).map(|id| (md5(&id), id)).collect()
+        })?;
+        Ok(self.remove_except(items, kept))
     }
 
     pub fn remove_peers(
@@ -369,11 +372,11 @@ impl MediaIndex {
         also: &[ResourceId],
         kept: &[ResourceId],
     ) -> Result<Vec<ResourceId>, sqlite::Error> {
-        self.write(|index| {
+        let items = self.read(|index| {
             let found = peers.iter().flat_map(|peer| index.items_of(*peer)).map(|item| item.id);
-            let items = found.chain(also.iter().cloned()).map(|id| (md5(&id), id)).collect();
-            index.remove_except(items, kept)
-        })
+            found.chain(also.iter().cloned()).map(|id| (md5(&id), id)).collect()
+        })?;
+        Ok(self.remove_except(items, kept))
     }
 
     pub fn reset(&mut self) -> Result<(), sqlite::Error> {

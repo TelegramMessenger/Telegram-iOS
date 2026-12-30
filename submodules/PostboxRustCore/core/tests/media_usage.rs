@@ -85,6 +85,18 @@ fn an_update_that_is_dropped_ends_without_an_answer() {
 }
 
 #[test]
+fn an_update_ends_when_the_index_cannot_be_opened() {
+    let folder = env::temp_dir().join(format!("postbox-closed-{}", process::id()));
+    fs::create_dir_all(folder.join("storage/db/db_sqlite")).unwrap();
+    with_media("closed", |folder, media| {
+        fs::write(format!("{folder}/a"), [1]).unwrap();
+        let (done, is_done) = channel();
+        let _update = media.update_index(5, false, move || done.send(()).unwrap());
+        is_done.recv_timeout(PATIENCE).unwrap();
+    });
+}
+
+#[test]
 fn media_whose_name_a_file_cannot_have_is_stored_and_purged() {
     with_media("names", |folder, media| {
         let names = ["cover-\"a\" <b> | c*", "cover-Re: Who?", "cover-end."];
