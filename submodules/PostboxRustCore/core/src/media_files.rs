@@ -7,6 +7,7 @@ use postbox_sqlite::volume::clone_file;
 
 use crate::files::{private, read_at, INVALID_ARGUMENT};
 use crate::media_cipher::{has_signature, Keystream, Marker, MediaCipher, HEADER_LENGTH};
+use crate::media_contents::random_name;
 use crate::metadata::MediaEncryptionKey;
 
 pub const CONFIGURED_MARKER_NAME: &str = ".encryption-configured";
@@ -130,6 +131,11 @@ pub(crate) fn replace_file(path: &str, write: impl FnOnce(&mut File) -> io::Resu
     stage_file(temporary.as_ref(), path.as_ref(), write)
 }
 
+fn replace_data(path: &str, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    let path = Path::new(path);
+    stage_file(&path.with_file_name(format!("{}.mbtmp", random_name()?)), path, write)
+}
+
 pub(crate) fn encrypted(keystream: &Keystream, data: &mut [u8], offset: u64) -> io::Result<()> {
     let applied = i64::try_from(offset).is_ok_and(|offset| keystream.apply(data, offset));
     applied.then_some(()).ok_or_else(|| io::Error::other("the cipher failed"))
@@ -224,7 +230,7 @@ impl MediaEncryption {
     pub fn write(&self, data: Vec<u8>, path: &str) -> io::Result<()> {
         match self.write_cipher() {
             Some(cipher) => write_encrypted(data, path, &cipher, true),
-            None => replace_file(path, |file| file.write_all(&data)),
+            None => replace_data(path, |file| file.write_all(&data)),
         }
     }
 
@@ -265,7 +271,7 @@ pub fn write_encrypted(mut data: Vec<u8>, path: &str, cipher: &MediaCipher, atom
     encrypted(&keystream, &mut data, 0)?;
     let write = |file: &mut File| file.write_all(&header).and_then(|()| file.write_all(&data));
     match atomic {
-        true => replace_file(path, write),
+        true => replace_data(path, write),
         false => write(&mut File::create(path)?),
     }
 }
