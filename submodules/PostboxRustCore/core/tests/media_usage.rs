@@ -1,35 +1,17 @@
+mod common;
+
 use std::fs::{self, File};
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
 #[cfg(windows)]
 use std::os::windows::fs::symlink_file as symlink;
 use std::sync::mpsc::{channel, RecvTimeoutError};
-use std::sync::Arc;
-use std::thread::sleep;
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 use std::{env, process};
 
 use postbox_core::media_box::{Lifetime, MediaBox};
-use postbox_core::media_contents::MediaContents;
 
-const PATIENCE: Duration = Duration::from_secs(20);
-
-fn with_media(name: &str, check: impl FnOnce(&str, &Arc<MediaBox>)) {
-    let folder = env::temp_dir().join(format!("postbox-{name}-{}", process::id()));
-    fs::create_dir_all(&folder).unwrap();
-    let path = folder.to_str().unwrap();
-    let media = MediaBox::new(path, false, &MediaContents::default());
-    check(path, &media);
-    for index in [media.index(), media.cache_index()] {
-        index.wait(|_| ());
-    }
-    drop(media);
-    let start = Instant::now();
-    while let Err(error) = fs::remove_dir_all(&folder) {
-        assert!(start.elapsed() < PATIENCE, "{error}");
-        sleep(Duration::from_millis(10));
-    }
-}
+use common::{with_media, PATIENCE};
 
 fn ids(media: &MediaBox) -> Vec<String> {
     let page = media.index().wait(|index| index.as_ref().unwrap().page(None, 100).unwrap().0).unwrap();

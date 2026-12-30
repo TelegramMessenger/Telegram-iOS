@@ -344,7 +344,10 @@ impl Download {
 
     fn fail(&mut self, media: &MediaBox) {
         self.transfer = None;
-        self.reload(media);
+        let PartialFile { paths, map, .. } = &self.state.file;
+        if fs::metadata(&paths.complete).is_ok() || !self.state.file.backs(map) {
+            self.reload(media);
+        }
         for request in mem::take(&mut self.requests) {
             let is_stored = self.state.has(request.range());
             (request.finish)(is_stored);

@@ -64,14 +64,17 @@ impl PartialFile {
 
     pub(crate) fn open(encryption: Arc<MediaEncryption>, paths: MediaPaths) -> Self {
         let mut file = Self::new(encryption, paths);
-        let size = file.encryption.content_size(&file.paths.partial);
-        let is_backed = |map: &MediaMap| map.ranges().last().is_none_or(|last| last.end as u64 <= size.unwrap_or(0));
-        match MediaMap::read(&file.paths.meta()).ok().filter(is_backed) {
+        match MediaMap::read(&file.paths.meta()).ok().filter(|map| file.backs(map)) {
             Some(map) => file.map = map,
-            None if size.is_some() => drop(file.create()),
+            None if fs::metadata(&file.paths.partial).is_ok() => drop(file.create()),
             None => {}
         }
         file
+    }
+
+    pub(crate) fn backs(&self, map: &MediaMap) -> bool {
+        let size = self.encryption.content_size(&self.paths.partial).unwrap_or(0);
+        map.ranges().last().is_none_or(|last| last.end as u64 <= size)
     }
 
     fn create(&self) -> io::Result<File> {
