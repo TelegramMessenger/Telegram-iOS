@@ -112,8 +112,10 @@ final class HorizontalListContextResultsChatInputPanelItemNode: ListViewItemNode
             switch self.visibility {
             case .visible:
                 self.videoLayer?.shouldBeAnimating = true
+                self.animationNode?.visibility = true
             case .none:
                 self.videoLayer?.shouldBeAnimating = false
+                self.animationNode?.visibility = false
             }
         }
     }
@@ -242,7 +244,7 @@ final class HorizontalListContextResultsChatInputPanelItemNode: ListViewItemNode
                         } else if let largestRepresentation = largestImageRepresentation(file.previewRepresentations) {
                             imageDimensions = largestRepresentation.dimensions.cgSize
                         }
-                        if file.isAnimatedSticker {
+                        if file.isAnimatedSticker || file.isVideoSticker {
                             animatedStickerFile = file
                             imageResource = smallestImageRepresentation(file.previewRepresentations)?.resource
                         } else if file.isSticker {
@@ -254,7 +256,7 @@ final class HorizontalListContextResultsChatInputPanelItemNode: ListViewItemNode
                     }
                 
                     if let file = internalReference.file {
-                        if file.isVideo && file.isAnimated {
+                        if animatedStickerFile == nil && file.isVideo && file.isAnimated {
                             videoFile = file
                             imageResource = nil
                             updatedStatusSignal = item.context.engine.resources.status(resource: EngineMediaResource(file.resource))
@@ -330,7 +332,7 @@ final class HorizontalListContextResultsChatInputPanelItemNode: ListViewItemNode
                     strongSelf.item = item
                     strongSelf.currentImageResource = imageResource
                     strongSelf.currentVideoFile = videoFile
-                    strongSelf.currentAnimatedStickerFile = currentAnimatedStickerFile
+                    strongSelf.currentAnimatedStickerFile = animatedStickerFile
                     
                     if let imageApply = imageApply {
                         if let updateImageSignal = updateImageSignal {
@@ -371,6 +373,9 @@ final class HorizontalListContextResultsChatInputPanelItemNode: ListViewItemNode
                         if let animationNode = strongSelf.animationNode {
                             strongSelf.animationNode = nil
                             animationNode.removeFromSupernode()
+                            animationNode.started = {}
+                            strongSelf.imageNode.alpha = 1.0
+                            strongSelf.fetchDisposable.set(nil)
                         }
                         
                         if let animatedStickerFile = animatedStickerFile {
@@ -380,7 +385,7 @@ final class HorizontalListContextResultsChatInputPanelItemNode: ListViewItemNode
                             } else {
                                 animationNode = DefaultAnimatedStickerNodeImpl()
                                 animationNode.transform = CATransform3DMakeRotation(CGFloat.pi / 2.0, 0.0, 0.0, 1.0)
-                                animationNode.visibility = true
+                                animationNode.visibility = strongSelf.visibility != .none
                                 if let placeholderNode = strongSelf.placeholderNode {
                                     strongSelf.insertSubnode(animationNode, belowSubnode: placeholderNode)
                                 } else {
@@ -390,6 +395,7 @@ final class HorizontalListContextResultsChatInputPanelItemNode: ListViewItemNode
                             }
                             animationNode.started = { [weak self] in
                                 self?.imageNode.alpha = 0.0
+                                self?.removePlaceholder(animated: false)
                             }
                             let dimensions = animatedStickerFile.dimensions ?? PixelDimensions(width: 512, height: 512)
                             let fittedDimensions = dimensions.cgSize.aspectFitted(CGSize(width: 160.0, height: 160.0))
