@@ -65,6 +65,33 @@ final class StorageBoxPeerStatsTests: XCTestCase {
 
     // MARK: - Tests
 
+    func testAllIncludesTheLastItemWithEveryPeerReference() {
+        func entries() -> [StorageBox.Entry] {
+            let ready = self.expectation(description: "all entries")
+            var result: [StorageBox.Entry] = []
+            let disposable = self.storageBox.all().start(next: { entries in
+                result = entries
+                ready.fulfill()
+            })
+            self.wait(for: [ready], timeout: 5.0)
+            disposable.dispose()
+            return result
+        }
+
+        XCTAssertTrue(entries().isEmpty)
+        self.download("shared", by: self.peer(1), message: 10, size: 5_000)
+        self.storageBox.add(reference: self.reference(self.peer(2), message: 20), to: self.itemId("shared"), contentType: self.contentType)
+        let single = entries()
+        XCTAssertEqual(single.map { $0.id }, [self.itemId("shared")])
+        XCTAssertEqual(single.first?.references.map { $0.messageId }.sorted(), [10, 20])
+
+        self.download("other", by: self.peer(1), message: 30, size: 1_000)
+        let both = entries()
+        XCTAssertEqual(both.count, 2)
+        XCTAssertEqual(both.first(where: { $0.id == self.itemId("shared") })?.references.map { $0.messageId }.sorted(), [10, 20])
+        XCTAssertEqual(both.first(where: { $0.id == self.itemId("other") })?.references.map { $0.messageId }, [30])
+    }
+
     func testPeerReferencingAnAlreadyStoredItemIsCreditedWithItsSize() {
         let first = self.peer(1)
         let second = self.peer(2)

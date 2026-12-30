@@ -783,6 +783,16 @@ public final class StorageBox {
                 var currentReferences: [Reference] = []
                 
                 let mainKey = ValueBoxKey(length: 16)
+
+                func appendCurrentEntry() {
+                    if let currentId = currentId, !currentReferences.isEmpty {
+                        mainKey.setData(0, value: currentId)
+                        if let infoValue = self.valueBox.get(self.hashIdToInfoTable, key: mainKey) {
+                            let info = ItemInfo(buffer: infoValue)
+                            result.append(StorageBox.Entry(id: info.id, references: currentReferences))
+                        }
+                    }
+                }
                 
                 self.valueBox.scan(self.idToReferenceTable, keys: { key in
                     let id = key.getData(0, length: 16)
@@ -793,23 +803,16 @@ public final class StorageBox {
                     
                     let reference = Reference(peerId: peerId, messageNamespace: messageNamespace, messageId: messageId)
                     
-                    if currentId == id {
-                        currentReferences.append(reference)
-                    } else {
-                        if let currentId = currentId, !currentReferences.isEmpty {
-                            mainKey.setData(0, value: currentId)
-                            if let infoValue = self.valueBox.get(self.hashIdToInfoTable, key: mainKey) {
-                                let info = ItemInfo(buffer: infoValue)
-                                result.append(StorageBox.Entry(id: info.id, references: currentReferences))
-                            }
-                            currentReferences.removeAll(keepingCapacity: true)
-                        }
+                    if currentId != id {
+                        appendCurrentEntry()
+                        currentReferences.removeAll(keepingCapacity: true)
                         currentId = id
-                        currentReferences.append(reference)
                     }
+                    currentReferences.append(reference)
                     
                     return true
                 })
+                appendCurrentEntry()
                 
                 self.valueBox.commit()
                 
