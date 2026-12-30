@@ -50,6 +50,7 @@ The objects of the tests are stored as Swift stores them, so with `POSTBOX_BACKE
 ## Differences from Swift
 
 - An open that fails returns an `OpenFailure`. Swift returns `nil` or stops the process, depending on the kind of client. What is deleted, and when, is the same.
+- If the first start with encryption is interrupted after the first page is written, the next start still creates the tables with UTF-8 names. Swift takes the encoding from the encrypted page, so about half of these databases get UTF-16 names, which it doesn't find again: the account is empty after every start.
 - `begin` returns SQLite's error instead of stopping the process.
 - The caller supplies the free space of the disk through `OpenObserver::available_space`. Without it the space check before a key change is skipped.
 - `Key` has only what the tables here need. It isn't a replacement for `ValueBoxKey`.

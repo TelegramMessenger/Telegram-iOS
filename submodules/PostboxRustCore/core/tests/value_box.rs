@@ -1,7 +1,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::{env, fs, process};
 
-use postbox_core::value_box::{OpenFailure, Options, TableSpec, ValueBox};
+use postbox_core::value_box::{open_connection, CipherKey, Encryption, OpenFailure, Options, TableSpec, ValueBox};
 
 const TABLE: TableSpec = TableSpec::binary(5);
 
@@ -65,4 +65,31 @@ fn a_database_damaged_where_opening_reads_is_empty_after_the_next_start() {
 
     assert_eq!(count(&open(path)), 0);
     fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_database_keeps_its_tables_after_an_interrupted_first_start() {
+    let folder = env::temp_dir().join(format!("postbox-interrupted-{}", process::id()));
+    let key = CipherKey { key: [1; 32], salt: [2; 16] };
+    let table = TableSpec::binary(35);
+    for _ in 0..20 {
+        fs::create_dir_all(&folder).unwrap();
+        let first = open_connection(folder.join("db_sqlite").to_str().unwrap(), false, Some(&key)).ok().unwrap();
+        first.execute("PRAGMA journal_mode=WAL").unwrap();
+        drop(first);
+        let start = || {
+            let encryption = Encryption { force_if_not_set: true, current: key.clone(), previous: None };
+            let options = Options {
+                is_temporary: false,
+                is_read_only: false,
+                use_caches: true,
+                remove_on_error: true,
+                encryption: Some(encryption),
+            };
+            ValueBox::open(folder.to_str().unwrap(), options).ok().unwrap()
+        };
+        start().set(table, b"key", b"value");
+        assert_eq!(start().get(table, b"key").as_deref(), Some(&b"value"[..]));
+        fs::remove_dir_all(&folder).unwrap();
+    }
 }

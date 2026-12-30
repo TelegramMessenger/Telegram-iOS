@@ -362,6 +362,7 @@ impl ValueBox {
         let read_only = self.options.is_read_only;
         let current = encryption.current.hex();
         connection.execute(&format!("PRAGMA key=\"x'{current}'\""))?;
+        connection.execute("PRAGMA encoding='UTF-8'")?;
         match probe_schema(&connection) {
             SchemaProbe::Readable => return Ok(connection),
             SchemaProbe::Unavailable(code) => return Err(OpenFailure::Unavailable(code)),
