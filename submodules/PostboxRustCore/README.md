@@ -60,10 +60,11 @@ The objects of the tests are stored as Swift stores them, so with `POSTBOX_BACKE
 - Encoded values are plain bytes. The app supplies what depends on their type through `Host`.
 - `reset_custom_tag_holes` leaves the marks of custom tags that are combined with another tag, as Swift does. So their missing parts don't come back. It looks like a mistake there, but a test of the suite expects it, and only the debug settings call it.
 - Custom tags with a count in a whole chat (`getCustomTags` without a topic) include the tags of its topics, as in Swift after a commit. In Swift the ones changed in the current transaction are left out until it commits.
+- The custom tags of a topic are only its own. In Swift those of the topic with the number before it come with them, and confirming the counts of one topic also drops the recounts that the other still waits for.
 - `between` has an end that is included or not, as the caller says. Swift includes it in topics and custom tags and leaves it out in a whole chat.
 - A typing draft goes away twenty seconds after its last change. Swift has a timer for it. Here the caller asks `next_expiration` when that is and then calls `expire_typing_drafts`.
 - The missing parts of a history inside a `CombinedView` are reported as soon as the view opens. Swift reports them after the next commit that changes a history, or when another history opens. `viewgaps::combined_histories_…` expects the delay and fails. With only this changed in the test the rest of it passes.
-- `MessageGroupView` notices an album when the message joins one after the view was opened, and new times and groups of its messages. In Swift the additional messages of an open chat do that, the same view on its own doesn't.
+- `MessageGroupView` notices an album when the message joins one after the view was opened, and new times and groups of its messages. In Swift the additional messages of an open chat do that, the same view on its own doesn't. When the message between two halves of an album goes, the views on both halves show it whole again, in Swift neither does.
 - `DeletedMessagesView` names each deleted message once. In Swift the ids of an earlier commit come again when another part of the same `CombinedView` changes.
 - An open chat has other views as `companions` for what Swift calls additional data. Swift reads a preference among them once, a `PreferencesView` here follows it.
 - An open history shows the same messages as one that was just opened in two cases where Swift skips some or doesn't know of further ones: a commit deletes messages and also adds one past the window, and a message is deleted from a list with whole albums.
@@ -86,6 +87,7 @@ The objects of the tests are stored as Swift stores them, so with `POSTBOX_BACKE
 - All observers of a file are told in the thread that writes it. Swift has a separate queue for the status.
 - `MediaBoxPartialFile`, the older way to download that the app no longer uses, isn't here. The tests that open it directly fail: `content_partial_…`, `legacy_partial_file_…`, `legacy_initial_fetch_…` and three of `medialast`.
 - `read` answers an empty range that is stored with no bytes, as `resourceData` does. `internal_readResourceData` in Swift, which only tests call, answers with nothing. A status is never guessed from the size of an unfinished file, as `approximateSynchronousValue` does it.
+- `update_index` counts the space that an unfinished file takes on the disk, as `space_used` does. Swift takes its length, holes included.
 - `MediaBox` works without its indexes if they can't be opened.
 - `MediaContents` is a value that the app keeps, Swift has one list of protected folders for the whole process. `copy` of a folder keeps the permissions of its files, but not their dates.
 - A `MediaLease` is released when it is dropped, there is no separate call.

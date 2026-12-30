@@ -51,6 +51,14 @@ impl StoredFile {
     fn is_empty(&self) -> bool {
         !self.info().is_file || self.info().size == 0
     }
+
+    fn space_used(&self) -> u64 {
+        match self {
+            _ if self.is_empty() => 0,
+            Self::Complete(file) => file.size,
+            Self::Partial(file) => file.allocated,
+        }
+    }
 }
 
 impl Reindexing {
@@ -78,7 +86,7 @@ impl Reindexing {
             }
             let sizes = batch.into_iter().filter_map(|id| {
                 let file = media.stored_file(&id).filter(|file| !file.is_empty())?;
-                Some((id.into_bytes(), file.info().size as i64))
+                Some((id.into_bytes(), file.space_used() as i64))
             });
             let items: Vec<_> = sizes.collect();
             Self::ask(&media, move |index| index.add_unknown(&items, content_type).ok());
@@ -115,12 +123,7 @@ impl MediaBox {
     }
 
     pub fn space_used(&self, id: &str) -> u64 {
-        match self.stored_file(id) {
-            Some(file) if file.is_empty() => 0,
-            Some(StoredFile::Complete(file)) => file.size,
-            Some(StoredFile::Partial(file)) => file.allocated,
-            None => 0,
-        }
+        self.stored_file(id).map_or(0, |file| file.space_used())
     }
 
     pub fn changed_at(&self, id: &str) -> Option<i64> {

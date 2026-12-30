@@ -33,6 +33,12 @@ fn a_partial_file_takes_the_space_it_has_on_the_disk() {
         assert_eq!(media.changed_at("half"), Some(1_700_000_000));
         assert_eq!((media.space_used("link"), media.space_used("none")), (0, 0));
         assert_eq!(media.changed_at("none"), None);
+
+        let (done, is_done) = channel();
+        let _update = media.update_index(5, false, move || done.send(()).unwrap());
+        is_done.recv_timeout(PATIENCE).unwrap();
+        let total = media.index().wait(|index| index.as_ref().unwrap().total_size()).unwrap();
+        assert_eq!(total as u64, media.space_used("whole") + media.space_used("half"));
     });
 }
 

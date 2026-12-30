@@ -150,7 +150,10 @@ impl MessageGroupView {
                 message.index.id == self.id || grouping_key.is_some() && message.grouping_key == grouping_key
             }
             MessageOperation::Remove(messages) => messages.iter().any(|message| is_shown(message.index.id)),
-            MessageOperation::UpdateGroups(groups) => groups.keys().any(|id| is_shown(*id)),
+            MessageOperation::UpdateGroups(groups) => {
+                let group = self.messages.first().and_then(|message| message.stored.group_stable_id);
+                groups.iter().any(|(id, joined)| is_shown(*id) || Some(*joined) == group)
+            }
             MessageOperation::UpdateEmbeddedMedia(index, _) | MessageOperation::UpdateTimestamp(index, _) => {
                 is_shown(index.id)
             }

@@ -16,6 +16,7 @@ use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::key::Key;
 use postbox_core::message::{flags, StoreMessage};
 use postbox_core::message_actions::MessageEvents;
+use postbox_core::message_views::MessageGroupView;
 use postbox_core::operation_log::{LogEntryUpdate, MergedIndexUpdate, MergedLogView};
 use postbox_core::peer_views::PeerView;
 use postbox_core::postbox::{Error, Postbox, Tables, Transaction};
@@ -23,6 +24,7 @@ use postbox_core::preferences::PreferencesTable;
 use postbox_core::read_states::ReadState;
 use postbox_core::seed::Seed;
 use postbox_core::stories::{StoryItem, StoryStatsView};
+use postbox_core::tag_summaries::TagSummaryKey;
 use postbox_core::threads::ThreadInfo;
 use postbox_core::value_box::Options;
 use postbox_core::view::{CombinedPart, CombinedView, View, ViewKey};
@@ -499,6 +501,55 @@ fn a_view_with_whole_albums_still_knows_of_earlier_messages_after_a_deletion() {
         let request = album_request(HistoryAnchor::Latest, 4);
         let shown = window_after(postbox, request, |tx| tx.delete_messages(&ids(17..=19), |_| ()));
         assert_eq!(shown, (vec![14, 15, 16, 20], Some(13), None));
+    });
+}
+
+#[test]
+fn both_halves_of_an_open_album_show_it_whole_again() {
+    with_postbox("rejoined", |postbox| {
+        add_tagged(postbox, 1..=3, |id| (id != 2).then_some(5));
+        let show = |view: &MessageGroupView| view.messages().iter().map(|message| message.id().id).collect::<Vec<_>>();
+        for (id, separator) in [(1, 2), (3, 2)] {
+            let open = move |tables: &Tables| MessageGroupView::new(tables, ids(id..=id)[0]);
+            let shown = shown_after(postbox, open, show, |tx| tx.delete_messages(&ids(separator..=separator), |_| ()));
+            assert_eq!(shown, [1, 3]);
+            let shown = shown_after(postbox, open, show, |tx| {
+                tx.add_messages(vec![message(separator, "")]);
+            });
+            assert_eq!(shown, [id]);
+        }
+    });
+}
+
+#[test]
+fn the_tags_of_a_topic_leave_out_the_topic_before_it() {
+    with_postbox("topic-tags", |postbox| {
+        let key = |thread, tag: Option<u8>| TagSummaryKey {
+            peer: PeerId { namespace: 0, id: 7 },
+            namespace: 0,
+            tag: 0,
+            thread: Some(thread),
+            custom_tag: tag.map(|tag| vec![tag]),
+        };
+        let keys = [key(255, Some(1)), key(256, None), key(256, Some(2))];
+        postbox
+            .transaction(|tx| {
+                for key in &keys {
+                    tx.replace_tag_summary(key, 1, 10);
+                    tx.invalidate_tag_summary(key);
+                }
+                tx.confirm_custom_tag_summaries(&key(256, None));
+            })
+            .unwrap();
+        postbox
+            .read(|tables| {
+                let summaries = &tables.history.summaries;
+                let tags = [255, 256, 257].map(|thread| summaries.custom_tags(&key(thread, None)));
+                assert_eq!(tags, [vec![vec![1]], vec![vec![2]], vec![]]);
+                let pending = keys.each_ref().map(|key| summaries.invalidated(key).is_some());
+                assert_eq!(pending, [true, false, false]);
+            })
+            .unwrap();
     });
 }
 

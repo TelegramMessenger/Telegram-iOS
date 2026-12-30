@@ -178,7 +178,7 @@ impl TagSummaryTables {
     pub fn custom_tags(&self, key: &TagSummaryKey) -> Vec<Vec<u8>> {
         let start = summary_key(key);
         let mut tags = Vec::new();
-        self.value_box.range_keys(self.summaries, &start.predecessor(), &start.successor(), 0, |key| {
+        self.value_box.range_keys(self.summaries, &start, &start.successor(), 0, |key| {
             tags.extend(read_space(key).1);
             true
         });
@@ -235,7 +235,7 @@ impl TagSummaryTables {
 
     pub fn invalidated_with_custom_tags(&self, key: &TagSummaryKey) -> Vec<InvalidatedSummary> {
         let start = invalidated_key(key);
-        self.invalidated_range(&start.predecessor(), &start.successor())
+        self.invalidated(key).into_iter().chain(self.invalidated_range(&start, &start.successor())).collect()
     }
 
     pub fn invalidate(&self, key: &TagSummaryKey, changes: &mut TagSummaryChanges) {
