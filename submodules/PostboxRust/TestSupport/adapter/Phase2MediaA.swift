@@ -1153,6 +1153,7 @@ private func p2aSuspJournalHiddenInRoot() -> [Any] {
     let env = P2ASuspensionEnv("s28")
     defer { env.tearDown() }
     env.seed(env.secret)
+    p2aSettle(env.mediaBox)
     let visible = try! FileManager.default.contentsOfDirectory(at: env.dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]).map(\.lastPathComponent)
     return [visible.sorted(), env.journalNames().sorted()]
 }

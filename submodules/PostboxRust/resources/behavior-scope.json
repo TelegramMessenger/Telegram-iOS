@@ -641,7 +641,7 @@
     "TestSupport/adapter/Phase1Storage.swift": "3e451cd987174744689ad075344c2e00261327c5a42b6414c6de71b80c6410be",
     "TestSupport/adapter/Phase2HistoryMiscD.swift": "24511fddc5662654bc4caae2acefee294020b29d362093992815ef0ee08750b9",
     "TestSupport/adapter/Phase2IndexCountersC.swift": "ba7bf6e4818adea7dacec60ad5b98099edcdc2226d97456544e1b85b7f359829",
-    "TestSupport/adapter/Phase2MediaA.swift": "0d85692b650c7d1d81b80062b8e5d661445c013da0ff101525dac01905f99a78",
+    "TestSupport/adapter/Phase2MediaA.swift": "0df5cc78119f62fe7cf77c1fcecce22e8aa8be75e0ca33585ac4832d2446be0b",
     "TestSupport/adapter/Phase2MediaStorageB.swift": "fc90a5c8ea8744984ecef86dd7cec427ac85a420672f53e76e2422c6bc328a25",
     "TestSupport/adapter/Phase3Migrations.swift": "f36548c2961603071ec49968bb243d6663cb1457ed149bcb7a4b29174cb2d8ab",
     "TestSupport/adapter/Phase3PublicApi.swift": "afb3a230bd1a095bb6d11bdf3f09c4119b2fcb149aa249c9cd4a5e9396b1a456",
