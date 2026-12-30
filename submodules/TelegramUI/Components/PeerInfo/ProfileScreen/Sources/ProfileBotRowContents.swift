@@ -247,6 +247,13 @@ final class ProfileDisclosureRowContent: ProfileInfoRowCustomContent {
         }
         let valueMaxX = width - ProfileInfoCardView.horizontalInset - 18.0
 
+        let titleText = NSAttributedString(string: state.title, font: font, textColor: state.titleColor)
+        let titleSize = ProfileTintText.labelSize(titleText, width: width)
+        let titleX = state.icon == nil ? ProfileInfoCardView.horizontalInset : ProfileInfoRowView.wideIconTextX
+        let titleIconWidth = state.titleIcon.map { $0.size.width + 6.0 } ?? 0.0
+        let titleBadgeWidth = state.titleBadge.map { ceil(ProfileTintText.labelSize(NSAttributedString(string: $0.text, font: Font.medium(11.0), textColor: state.badgeTextColor), width: width).width) + 14.0 } ?? 0.0
+        let titleInsets = titleX + titleIconWidth + titleBadgeWidth + 8.0
+
         var valueMinX = valueMaxX
         self.valueLabel.isHidden = true
         self.badgeBackground.isHidden = true
@@ -286,8 +293,11 @@ final class ProfileDisclosureRowContent: ProfileInfoRowCustomContent {
         case let .text(text):
             self.valueLabel.isHidden = false
             let valueText = NSAttributedString(string: text, font: font, textColor: state.valueColor)
-            self.valueLabel.update(text: valueText, color: state.valueColor, transition: transition)
-            let size = ProfileTintText.labelSize(valueText, width: width)
+            // Leave room for the title, sharing the space equally when both strings are long.
+            let availableWidth = valueMaxX - titleInsets
+            let valueWidth = max(1.0, floor(availableWidth - min(titleSize.width, availableWidth * 0.5)))
+            self.valueLabel.update(text: valueText, color: state.valueColor, transition: transition, maxWidth: valueWidth)
+            let size = ProfileTintText.labelSize(valueText, width: valueWidth)
             let frame = CGRect(x: valueMaxX - ceil(size.width), y: floor((height - ceil(size.height)) / 2.0), width: ceil(size.width), height: ceil(size.height))
             self.valueLabel.frame = frame
             valueMinX = frame.minX
@@ -342,13 +352,8 @@ final class ProfileDisclosureRowContent: ProfileInfoRowCustomContent {
             }
         }
 
-        let titleText = NSAttributedString(string: state.title, font: font, textColor: state.titleColor)
-        let titleX = state.icon == nil ? ProfileInfoCardView.horizontalInset : ProfileInfoRowView.wideIconTextX
-        let titleIconWidth = state.titleIcon.map { $0.size.width + 6.0 } ?? 0.0
-        let titleBadgeWidth = state.titleBadge.map { ceil(ProfileTintText.labelSize(NSAttributedString(string: $0.text, font: Font.medium(11.0), textColor: state.badgeTextColor), width: width).width) + 14.0 } ?? 0.0
-        let titleWidth = max(1.0, valueMinX - 8.0 - titleX - titleIconWidth - titleBadgeWidth)
+        let titleWidth = max(1.0, valueMinX - titleInsets)
         self.titleLabel.update(text: titleText, color: state.titleColor, transition: transition, maxWidth: titleWidth)
-        let titleSize = ProfileTintText.labelSize(titleText, width: titleWidth)
         let titleFrame = CGRect(x: titleX, y: floor((height - ceil(titleSize.height)) / 2.0), width: min(titleWidth, ceil(titleSize.width)), height: ceil(titleSize.height))
         self.titleLabel.frame = titleFrame
         // Today's `additionalBadgeIcon`: 6 pt after the title, centred 1 pt low.
