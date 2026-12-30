@@ -66,6 +66,7 @@ pub struct LoadedHistory {
     sampled_ids: BTreeSet<MessageId>,
     shown_when_holed: BTreeSet<MessageId>,
     spaces_with_removals: BTreeSet<HistorySpace>,
+    outdated_spaces: BTreeSet<HistorySpace>,
 }
 
 fn space_of(id: MessageId) -> HistorySpace {
@@ -83,6 +84,7 @@ impl LoadedHistory {
             sampled_ids: BTreeSet::new(),
             shown_when_holed: BTreeSet::new(),
             spaces_with_removals: BTreeSet::new(),
+            outdated_spaces: BTreeSet::new(),
             input,
         };
         for space in history.input.spaces(tables) {
@@ -290,6 +292,9 @@ impl LoadedHistory {
         if position == outer && side.len() >= self.half_limit {
             return is_updated;
         }
+        if position == outer && self.spaces_with_removals.contains(&space) {
+            self.outdated_spaces.insert(space);
+        }
         side.insert(position, entry);
         if side.len() > self.half_limit {
             side.remove(if is_lower { 0 } else { side.len() - 1 });
@@ -325,6 +330,9 @@ impl LoadedHistory {
         }
         if self.input.has_positions && self.input.location.peers().len() > 1 {
             spaces.extend(self.spaces.keys());
+        }
+        for space in std::mem::take(&mut self.outdated_spaces) {
+            self.spaces.remove(&space);
         }
         for space in spaces {
             self.fill(tables, space);

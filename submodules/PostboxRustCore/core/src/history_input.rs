@@ -1,4 +1,3 @@
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
@@ -209,7 +208,8 @@ impl HistoryInput {
                 HoleSpace::Custom(..) => true,
             };
         let from = Start { is_inclusive: start.is_inclusive || completes_groups, ..start };
-        let indices = self.indices(tables, space, from, is_later, limit);
+        let past_edge = limit + usize::from(completes_groups && !start.is_inclusive);
+        let indices = self.indices(tables, space, from, is_later, past_edge);
         let mut messages: Vec<_> = indices.into_iter().filter_map(|index| tables.history.get(index)).collect();
         if !completes_groups {
             return messages;
@@ -223,9 +223,10 @@ impl HistoryInput {
         let count = messages.len();
         for step in 0..count {
             let position = if is_later { step } else { count - 1 - step };
-            complete_group(tables, &mut messages, position, is_later, limit, is_within);
+            complete_group(tables, &mut messages, position, is_later, past_edge, is_within);
         }
         messages.retain(is_within);
+        messages.truncate(limit);
         messages
     }
 }
@@ -261,11 +262,9 @@ fn complete_group(
             messages.push(message);
         }
     }
-    if is_later {
-        messages.sort_by_key(|message| message.index);
-        messages.drain(..messages.len().saturating_sub(limit));
-    } else {
-        messages.sort_by_key(|message| Reverse(message.index));
-        messages.truncate(limit);
+    messages.sort_by_key(|message| message.index);
+    if !is_later {
+        messages.reverse();
     }
+    messages.truncate(limit);
 }

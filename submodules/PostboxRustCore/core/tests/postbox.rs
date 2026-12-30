@@ -9,12 +9,13 @@ use postbox_core::chat_list_view::{ChatListItem, ChatListRequest, ChatListView};
 use postbox_core::entry_table::MasterClientView;
 use postbox_core::history_input::HistoryLocation;
 use postbox_core::history_view::{HistoryAnchor, HistoryRequest, HistoryView};
+use postbox_core::holes::HoleSpace;
 use postbox_core::host::{AttributeInfo, CachedPeerData, Host, MediaInfo, Peer, PeerName, Transliteration};
 use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::key::Key;
 use postbox_core::message::{flags, StoreMessage};
 use postbox_core::message_actions::MessageEvents;
-use postbox_core::postbox::{Error, Postbox, Tables};
+use postbox_core::postbox::{Error, Postbox, Tables, Transaction};
 use postbox_core::preferences::PreferencesTable;
 use postbox_core::read_states::ReadState;
 use postbox_core::seed::Seed;
@@ -336,5 +337,88 @@ fn deleted_messages_are_named_once() {
         postbox.transaction(|tx| tx.update_message(second, |_| Some(message(2, "new")))).unwrap();
         assert_eq!(told.take(), [vec![], vec![first], vec![]]);
         postbox.unwatch(watch);
+    });
+}
+
+type Window = (Vec<i32>, Option<i32>, Option<i32>);
+
+fn window(view: &HistoryView) -> Window {
+    let view = view.snapshot();
+    let number = |index: MessageIndex| index.id.id;
+    let shown = view.entries.iter().map(|entry| number(entry.index())).collect();
+    (shown, view.earlier.map(number), view.later.map(number))
+}
+
+fn chat_request(anchor: HistoryAnchor, limit: usize) -> HistoryRequest {
+    let location = HistoryLocation::Chat { peer: PeerId { namespace: 0, id: 7 }, thread: None };
+    HistoryRequest::new(location, anchor, limit)
+}
+
+fn album_request(anchor: HistoryAnchor, limit: usize) -> HistoryRequest {
+    let mut request = chat_request(anchor, limit);
+    request.space = HoleSpace::Tag(1);
+    request.completes_groups = true;
+    request
+}
+
+fn at(id: i32) -> HistoryAnchor {
+    HistoryAnchor::Index(message(id, "").index().unwrap())
+}
+
+fn window_after(postbox: &mut Postbox, request: HistoryRequest, change: impl FnOnce(&mut Transaction)) -> Window {
+    let shown = Rc::new(RefCell::new(Window::default()));
+    let (log, copy) = (shown.clone(), request.clone());
+    let watch = postbox
+        .watch(move |tables| HistoryView::new(tables, copy), move |view| *log.borrow_mut() = window(view))
+        .unwrap();
+    postbox.transaction(change).unwrap();
+    postbox.unwatch(watch);
+    let new = postbox.read(|tables| window(&HistoryView::new(tables, request))).unwrap();
+    assert_eq!(*shown.borrow(), new);
+    new
+}
+
+fn add_tagged(postbox: &mut Postbox, ids: std::ops::RangeInclusive<i32>, albums: impl Fn(i32) -> Option<i64>) {
+    let tagged = |id| {
+        let mut message = message(id, "");
+        message.data.tags = 1;
+        message.data.grouping_key = albums(id);
+        message
+    };
+    postbox.transaction(|tx| tx.add_messages(ids.map(tagged).collect()).len()).unwrap();
+}
+
+fn ids(range: std::ops::RangeInclusive<i32>) -> Vec<MessageId> {
+    range.map(|id| message(id, "").index().unwrap().id).collect()
+}
+
+#[test]
+fn a_commit_that_deletes_and_adds_leaves_no_gap_in_an_open_chat() {
+    with_postbox("gap", |postbox| {
+        add_tagged(postbox, 1..=20, |_| None);
+        let shown = window_after(postbox, chat_request(at(5), 6), |tx| {
+            tx.delete_messages(&ids(6..=7), |_| ());
+            tx.add_messages(vec![message(21, "")]);
+        });
+        assert_eq!(shown, (vec![1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13], None, Some(14)));
+    });
+}
+
+#[test]
+fn a_view_with_whole_albums_still_knows_of_earlier_messages_after_a_deletion() {
+    with_postbox("albums", |postbox| {
+        add_tagged(postbox, 1..=20, |_| None);
+        let request = album_request(HistoryAnchor::Latest, 4);
+        let shown = window_after(postbox, request, |tx| tx.delete_messages(&ids(17..=19), |_| ()));
+        assert_eq!(shown, (vec![14, 15, 16, 20], Some(13), None));
+    });
+}
+
+#[test]
+fn an_album_at_the_end_of_a_window_pushes_out_no_nearer_message() {
+    with_postbox("long-album", |postbox| {
+        add_tagged(postbox, 1..=20, |id| (8..=16).contains(&id).then_some(1));
+        let shown = postbox.read(|tables| window(&HistoryView::new(tables, album_request(at(5), 6)))).unwrap();
+        assert_eq!(shown, (vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], None, Some(12)));
     });
 }
