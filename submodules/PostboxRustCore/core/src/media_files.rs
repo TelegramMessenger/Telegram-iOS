@@ -242,14 +242,14 @@ impl MediaEncryption {
 
     pub fn copy_in(&self, source: &str, path: &str) -> io::Result<()> {
         match self.write_cipher() {
-            Some(cipher) => encrypt_file(source, path, &cipher),
+            Some(cipher) => encrypt_new(source, path, &cipher),
             None => copy_new(source, path),
         }
     }
 
     pub fn move_in(&self, source: &str, path: &str) -> io::Result<()> {
         match self.write_cipher() {
-            Some(cipher) => encrypt_file(source, path, &cipher).and_then(|()| fs::remove_file(source)),
+            Some(cipher) => encrypt_new(source, path, &cipher).and_then(|()| fs::remove_file(source)),
             None => move_new(source, path),
         }
     }
@@ -277,21 +277,28 @@ pub fn write_encrypted(mut data: Vec<u8>, path: &str, cipher: &MediaCipher, atom
 
 pub fn encrypt_file(source: &str, destination: &str, cipher: &MediaCipher) -> io::Result<()> {
     let source = File::open(source)?;
-    replace_file(destination, |file| {
-        let (header, keystream) = cipher.new_header();
-        file.write_all(&header)?;
-        let mut buffer = vec![0; CHUNK];
-        let mut offset = 0;
-        loop {
-            let count = read_full(&source, &mut buffer, offset)?;
-            encrypted(&keystream, &mut buffer[..count], offset)?;
-            file.write_all(&buffer[..count])?;
-            offset += count as u64;
-            if count < CHUNK {
-                return file.sync_all();
-            }
+    replace_file(destination, |file| copy_encrypted(&source, file, cipher))
+}
+
+fn encrypt_new(source: &str, destination: &str, cipher: &MediaCipher) -> io::Result<()> {
+    let source = File::open(source)?;
+    replace_data(destination, |file| copy_encrypted(&source, file, cipher))
+}
+
+fn copy_encrypted(source: &File, file: &mut File, cipher: &MediaCipher) -> io::Result<()> {
+    let (header, keystream) = cipher.new_header();
+    file.write_all(&header)?;
+    let mut buffer = vec![0; CHUNK];
+    let mut offset = 0;
+    loop {
+        let count = read_full(source, &mut buffer, offset)?;
+        encrypted(&keystream, &mut buffer[..count], offset)?;
+        file.write_all(&buffer[..count])?;
+        offset += count as u64;
+        if count < CHUNK {
+            return file.sync_all();
         }
-    })
+    }
 }
 
 pub fn write_marker(marker: &[u8], path: &str) -> io::Result<()> {

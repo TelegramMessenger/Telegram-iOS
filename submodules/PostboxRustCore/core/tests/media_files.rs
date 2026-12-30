@@ -30,3 +30,30 @@ fn two_writes_of_one_file_at_the_same_time_leave_a_whole_file() {
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 401);
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn two_encrypted_copies_at_the_same_time_leave_a_whole_file() {
+    let folder = env::temp_dir().join(format!("postbox-two-copies-{}", process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    let media = MediaEncryption::new(folder.join("configured"));
+    media.set_key_provider(Some(Arc::new(|| Some(MediaEncryptionKey { id: 1, key: [1; 32] }))));
+    media.set_encrypts_writes(true);
+    let source = folder.join("source");
+    let source = source.to_str().unwrap();
+    let data = vec![7; 3 << 20];
+    fs::write(source, &data).unwrap();
+    for round in 0..20 {
+        let path = folder.join(round.to_string());
+        let path = path.to_str().unwrap();
+        let start = Barrier::new(2);
+        let copy = || {
+            start.wait();
+            media.copy_in(source, path).unwrap();
+        };
+        thread::scope(|scope| [scope.spawn(copy), scope.spawn(copy)].map(|thread| thread.join().unwrap()));
+        let Opened::Reader(reader) = media.open(path) else { panic!("no file") };
+        assert!(reader.read_all().as_ref() == Some(&data));
+    }
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 22);
+    fs::remove_dir_all(folder).unwrap();
+}

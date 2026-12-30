@@ -30,11 +30,35 @@ fn request(media: &Arc<MediaBox>, id: &str) -> Request {
 }
 
 #[cfg(unix)]
+fn set_map_mode(folder: &str, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(format!("{folder}/a_partial.meta"), fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_download_is_complete_when_its_last_map_cannot_be_saved() {
+    with_media("last-map", |folder, media| {
+        let (statuses, status) = channel();
+        let _status = media.observe_status("a", None, move |status| statuses.send(status).unwrap());
+        let request = request(media, "a");
+        request.sink.send(Arrival::Size(20));
+        request.sink.send(Arrival::Data { offset: 0, data: vec![7; 10], is_last: false });
+        media.finish_writes();
+        set_map_mode(folder, 0);
+        request.sink.send(Arrival::Data { offset: 10, data: vec![7; 10], is_last: false });
+        assert!(request.finished.recv_timeout(PATIENCE).unwrap());
+        media.finish_writes();
+        set_map_mode(folder, 0o600);
+        assert_eq!(media.complete_path("a", None), Some(format!("{folder}/a")));
+        assert_eq!(media.read("a", 0..20), Some(vec![7; 20]));
+        assert_eq!(status.try_iter().last(), Some(Status::Local));
+    });
+}
+
+#[cfg(unix)]
 #[test]
 fn a_failed_download_goes_on_where_it_stopped() {
-    use std::fs::{set_permissions, Permissions};
-    use std::os::unix::fs::PermissionsExt;
-
     with_media("failed", |folder, media| {
         let _status = media.observe_status("a", None, |_| ());
         let first = request(media, "a");
@@ -42,14 +66,10 @@ fn a_failed_download_goes_on_where_it_stopped() {
         first.sink.send(Arrival::Size(3000));
         first.sink.send(Arrival::Data { offset: 0, data: vec![7; 2000], is_last: false });
         media.finish_writes();
-        let set_mode = |mode| {
-            let meta = format!("{folder}/a_partial.meta");
-            set_permissions(meta, Permissions::from_mode(mode)).unwrap();
-        };
-        set_mode(0);
+        set_map_mode(folder, 0);
         first.sink.send(Arrival::Data { offset: 2000, data: vec![7; 10], is_last: false });
         assert!(!first.finished.recv_timeout(PATIENCE).unwrap());
-        set_mode(0o600);
+        set_map_mode(folder, 0o600);
 
         let second = request(media, "a");
         assert_eq!(second.wanted.recv_timeout(PATIENCE).unwrap()[0].range.start, 2010);

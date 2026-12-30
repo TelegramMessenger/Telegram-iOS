@@ -349,6 +349,7 @@ impl Download {
         if fs::metadata(&paths.complete).is_ok() || !self.state.file.backs(map) {
             self.reload(media);
         }
+        self.state.is_complete = self.state.is_complete || self.state.file.complete().unwrap_or(false);
         for request in mem::take(&mut self.requests) {
             let is_stored = self.state.has(request.range());
             (request.finish)(is_stored);
