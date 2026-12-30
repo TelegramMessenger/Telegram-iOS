@@ -514,6 +514,18 @@ public final class Transaction {
         return self.postbox?.peerTable.get(id)
     }
     
+    /// Whether the chat list uses the peer read state instead of the topic summary.
+    public func chatListUsesPeerReadState(_ peer: Peer) -> Bool {
+        assert(!self.disposed)
+        guard let postbox = self.postbox else {
+            return false
+        }
+        if let cachedData = postbox.cachedPeerDataTable.get(peer.id), postbox.seedConfiguration.decodeDisplayPeerAsRegularChat(cachedData) {
+            return true
+        }
+        return !postbox.seedConfiguration.peerSummaryIsThreadBased(peer, peer.associatedPeerId.flatMap(postbox.peerTable.get)).value
+    }
+
     public func getPeerReadStates(_ id: PeerId) -> [(MessageId.Namespace, PeerReadState)]? {
         assert(!self.disposed)
         return self.postbox?.readStateTable.getCombinedState(id)?.states
