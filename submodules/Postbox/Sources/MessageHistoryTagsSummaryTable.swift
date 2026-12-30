@@ -178,7 +178,8 @@ class MessageHistoryTagsSummaryTable: Table {
         let peerKey = self.keyInternal(key: key, allowShared: false)
         let prefixLength = 4 + 8 + 4 + 8
         var result: [MemoryBuffer] = []
-        self.valueBox.range(self.table, start: peerKey.predecessor, end: peerKey.successor, keys: { key in
+        // Every custom tag extends this prefix. Starting earlier can include the preceding thread or namespace.
+        self.valueBox.range(self.table, start: peerKey, end: peerKey.successor, keys: { key in
             let testPeerId = key.getInt64(4)
             assert(PeerId(testPeerId) == peerId)
             let testNamespace = key.getInt32(4 + 8)
