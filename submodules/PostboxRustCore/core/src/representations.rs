@@ -5,6 +5,7 @@ use std::sync::{Arc, Weak};
 
 use crate::media_access::{Generations, MediaPermit};
 use crate::media_box::{Lifetime, MediaBox, MediaFile, MediaPaths, StoreError};
+use crate::media_files::link_or_copy;
 use crate::temporary_files::TemporaryFile;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -248,7 +249,7 @@ impl MediaBox {
                 fs::metadata(&paths.partial)?.len()
             }
             Part::Done => {
-                let _ = fs::hard_link(&paths.partial, &paths.complete);
+                let _ = link_or_copy(&paths.partial, &paths.complete);
                 fs::metadata(&paths.complete)?.len()
             }
             Part::Path(path) => {

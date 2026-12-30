@@ -90,6 +90,15 @@ pub(crate) fn copy_new(source: &str, destination: &str) -> io::Result<()> {
     copy_to_new(&File::open(source)?, destination)
 }
 
+pub(crate) fn link_or_copy(source: &str, destination: &str) -> io::Result<()> {
+    fs::hard_link(source, destination).or_else(|error| {
+        if fs::symlink_metadata(destination).is_ok() || error.kind() == ErrorKind::NotFound {
+            return Err(error);
+        }
+        replace_file(destination, |file| io::copy(&mut File::open(source)?, file).map(drop))
+    })
+}
+
 pub(crate) fn move_new(source: &str, destination: &str) -> io::Result<()> {
     if fs::symlink_metadata(destination).is_ok() {
         return Err(ErrorKind::AlreadyExists.into());

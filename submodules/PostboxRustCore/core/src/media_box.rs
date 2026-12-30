@@ -12,7 +12,7 @@ use crate::files::{file_name, original_name, FileInfo};
 use crate::media_access::{Generations, MediaAccess, MediaPermit};
 use crate::media_cleanup::{Cleaned, CleanupObserver, Folders, Limits, MediaCleanup, PURGE_JOURNAL_NAME};
 use crate::media_contents::MediaContents;
-use crate::media_files::{copy_new, move_new, MediaEncryption, Opened, CONFIGURED_MARKER_NAME};
+use crate::media_files::{copy_new, link_or_copy, move_new, MediaEncryption, Opened, CONFIGURED_MARKER_NAME};
 use crate::media_index::{MediaIndex, ResourceId};
 use crate::media_leftovers::remove_scratch_files;
 use crate::media_map::MediaMap;
@@ -297,7 +297,7 @@ impl MediaBox {
         let link = format!("{path}.{extension}");
         self.write(permit, &[&link], || {
             if fs::metadata(&link).is_err() {
-                let _ = fs::hard_link(path, &link);
+                let _ = link_or_copy(path, &link);
             }
             Ok(())
         })?;
@@ -383,9 +383,9 @@ impl MediaBox {
     }
 
     pub fn move_to(&self, source: &MediaPermit, target: &MediaPermit) -> Result<(), StoreError> {
-        self.between(source, target, |from, to| {
-            let _ = fs::hard_link(from, to);
-            fs::remove_file(from)
+        self.between(source, target, |from, to| match fs::hard_link(from, to).or_else(|_| move_new(from, to)) {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
+            _ => fs::remove_file(from),
         })
     }
 

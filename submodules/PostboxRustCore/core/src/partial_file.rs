@@ -8,7 +8,9 @@ use postbox_sqlite::volume::allow_holes;
 use crate::files::{private, write_all_at};
 use crate::media_box::MediaPaths;
 use crate::media_cipher::{MediaCipher, HEADER_LENGTH};
-use crate::media_files::{encrypted, replace_file, stage_file, MediaEncryption, MediaReader, Opened, CHUNK};
+use crate::media_files::{
+    encrypted, link_or_copy, replace_file, stage_file, MediaEncryption, MediaReader, Opened, CHUNK,
+};
 use crate::media_map::MediaMap;
 
 pub(crate) struct PartialFile {
@@ -154,8 +156,8 @@ impl PartialFile {
             return Ok(false);
         }
         self.file()?.file.sync_all()?;
-        match fs::hard_link(&self.paths.partial, &self.paths.complete) {
-            Err(error) if error.kind() != ErrorKind::AlreadyExists => Err(error),
+        match link_or_copy(&self.paths.partial, &self.paths.complete) {
+            Err(error) if fs::metadata(&self.paths.complete).is_err() => Err(error),
             _ => Ok(true),
         }
     }

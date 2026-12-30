@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 
 use crate::files::allowed_name;
+use crate::media_files::link_or_copy;
 
 type Linked = (String, String);
 
@@ -73,7 +74,7 @@ impl TemporaryFiles {
             return file;
         }
         let file = Arc::new(self.create(&mut state, Some(name)));
-        let _ = fs::hard_link(path, &file.path);
+        let _ = link_or_copy(path, &file.path);
         state.linked.retain(|_, file| file.strong_count() > 0);
         state.linked.insert(key, Arc::downgrade(&file));
         file
