@@ -693,7 +693,8 @@ impl HistoryTables {
             work.note(self.read_states.delete(peer, &chat_messages, |indices| self.incoming_among(indices)));
         }
         if self.has_text_index(peer) {
-            self.text_index.remove(removed.iter().map(|index| index.id));
+            let stored = removed.iter().filter(|index| self.exists(**index));
+            self.text_index.remove(stored.map(|index| index.id));
         }
         for run in self.removal_runs(removed) {
             let (mut rows, mut global_tags) = (Vec::new(), Vec::new());

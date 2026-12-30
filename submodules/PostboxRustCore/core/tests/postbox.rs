@@ -5,6 +5,8 @@ use std::{env, fs, process};
 use postbox_core::additional_chats::AdditionalChat;
 use postbox_core::chat_list::{ChatInclusion, ROOT_GROUP};
 use postbox_core::chat_list_view::{ChatListItem, ChatListRequest, ChatListView};
+use postbox_core::history_input::HistoryLocation;
+use postbox_core::history_view::{HistoryAnchor, HistoryRequest, HistoryView};
 use postbox_core::host::{AttributeInfo, CachedPeerData, Host, MediaInfo, Peer, Transliteration};
 use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::key::Key;
@@ -23,8 +25,8 @@ impl Host for TextOnly {
         unreachable!()
     }
 
-    fn tokens(&self, _text: &str, _transliteration: Transliteration) -> Vec<Key> {
-        unreachable!()
+    fn tokens(&self, text: &str, _transliteration: Transliteration) -> Vec<Key> {
+        text.split_whitespace().map(Key::from).collect()
     }
 
     fn peer(&self, _peer: &[u8]) -> Peer {
@@ -63,7 +65,7 @@ fn with_postbox(name: &str, check: impl FnOnce(&mut Postbox)) {
     let folder = env::temp_dir().join(format!("postbox-{name}-{}", process::id()));
     let options =
         Options { is_temporary: true, is_read_only: false, use_caches: true, remove_on_error: false, encryption: None };
-    let seed = Seed { chat_namespaces: [0].into(), ..Seed::default() };
+    let seed = Seed { chat_namespaces: [0].into(), text_index_namespaces: [0].into(), ..Seed::default() };
     let mut postbox = Postbox::open(folder.to_str().unwrap(), options, Rc::new(TextOnly), seed).ok().unwrap();
     check(&mut postbox);
     drop(postbox);
@@ -148,5 +150,55 @@ fn a_regular_chat_does_not_show_the_topic_of_its_last_message() {
         let [ChatListItem::Chat(row)] = view.items()[..] else { panic!("one chat") };
         assert_eq!(row.messages[0].stored.text, "in a topic");
         assert_eq!(row.top_thread, None);
+    });
+}
+
+#[test]
+fn an_own_message_that_was_scheduled_becomes_read() {
+    with_postbox("scheduled", |postbox| {
+        let peer = message(1, "").peer;
+        let with_flags = |id, flags| {
+            let mut message = message(id, "");
+            message.data.flags = flags;
+            message
+        };
+        let scheduled = flags::WAS_SCHEDULED | flags::COUNTED_AS_INCOMING;
+        postbox
+            .transaction(|tx| {
+                tx.add_messages(vec![
+                    with_flags(1, 0),
+                    with_flags(2, scheduled),
+                    with_flags(3, scheduled),
+                    with_flags(4, flags::INCOMING),
+                ]);
+                tx.reset_read_states(&[(peer, [(0, ReadState::ids(4, 2, 4, 0, false))].into())].into());
+            })
+            .unwrap();
+        let location = HistoryLocation::Chat { peer, thread: None };
+        let request = HistoryRequest::new(location, HistoryAnchor::Latest, 10);
+        let snapshot = postbox.read(|tables| HistoryView::new(tables, request).snapshot()).unwrap();
+        let read: Vec<_> = snapshot.entries.iter().map(|entry| entry.is_read).collect();
+        assert_eq!(read, [true, true, false, false]);
+    });
+}
+
+#[test]
+fn a_message_with_a_new_time_is_still_found() {
+    with_postbox("retimed", |postbox| {
+        for (id, flags) in [(1, 0), (2, flags::INCOMING)] {
+            let mut stored = message(id, "hello");
+            stored.data.flags = flags;
+            let index = stored.index().unwrap();
+            let later = StoreMessage { timestamp: 500 + id, ..stored.clone() };
+            let found = |postbox: &mut Postbox| {
+                postbox.transaction(|tx| tx.search_messages(Some(index.id.peer), "hello", None).len()).unwrap()
+            };
+            postbox.transaction(|tx| tx.add_messages(vec![stored]).len()).unwrap();
+            assert_eq!(found(postbox), 1);
+            postbox.transaction(|tx| tx.update_message(index.id, |_| Some(later))).unwrap();
+            assert_eq!(found(postbox), 1);
+            postbox.transaction(|tx| tx.delete_messages(&[index.id], |_| ())).unwrap();
+            assert_eq!(found(postbox), 0);
+        }
     });
 }

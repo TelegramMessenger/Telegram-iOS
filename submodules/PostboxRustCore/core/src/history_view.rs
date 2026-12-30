@@ -510,7 +510,7 @@ impl HistoryView {
         }
         let states = self.read_states.as_ref().and_then(|states| states.get(&entry.message.id().peer));
         states.is_some_and(|states| {
-            !flags::is_incoming(entry.message.stored.flags)
+            entry.message.stored.flags & flags::INCOMING == 0
                 && states
                     .get(&entry.message.id().namespace)
                     .is_some_and(|state| state.is_outgoing_read(entry.message.stored.index))
