@@ -70,6 +70,7 @@ The objects of the tests are stored as Swift stores them, so with `POSTBOX_BACKE
 - An encrypted file that replaces another one is written next to it under a name that ends in `.mbtmp`, which `MediaBox` cleans up after a crash. For small files Swift leaves the name to Foundation.
 - On a full disk `remove_types` and `remove_peers` still say which files to delete, as in Swift. Their entries stay in the index until `update_index` runs.
 - What `MediaBox` in Swift does either at once or in its queue is one function here. `later` runs it in the queue. The caller takes the permit first, so a file that is suspended before the job starts isn't written.
+- `remove`, `remove_stale_partials`, `open_downloads` and `finish_writes` wait for the queue, so they must not be called in it, that is in `later` or in an observer. In Swift they answer later.
 - `cachedResourceRepresentation` and `customResourceData` are one function, `representation`. A `Place` says where the result is kept. If the maker ends without a file, the observers are told that it is over. In Swift they get the unfinished file as a complete one, or nothing.
 - `fetchedResource` and `fetchedResourceData` are one function, `download`, with a range or without. It says whether the part is there, so a failed or suspended request for a part isn't reported as a finished one.
 - `download` doesn't record which message a file belongs to, the caller adds that to `index`. The size of the stored part is kept there without the caller.

@@ -3,7 +3,7 @@ mod common;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
-use postbox_core::downloads::{Arrival, ArrivalSink, DownloadWatch, Priority, Wanted};
+use postbox_core::downloads::{Arrival, ArrivalSink, DownloadWatch, Priority, Status, Wanted};
 use postbox_core::media_box::MediaBox;
 
 use common::{with_media, PATIENCE};
@@ -54,5 +54,25 @@ fn a_failed_download_goes_on_where_it_stopped() {
         second.sink.send(Arrival::Data { offset: 2010, data: vec![7; 990], is_last: false });
         assert!(second.finished.recv_timeout(PATIENCE).unwrap());
         assert_eq!(media.read("a", 0..3000), Some(vec![7; 3000]));
+    });
+}
+
+#[test]
+fn a_status_goes_on_after_the_end_of_the_download() {
+    with_media("status", |_, media| {
+        let (statuses, status) = channel();
+        let watch = media.observe_status("a", Some(4), move |status| statuses.send(status).unwrap());
+        for _ in 0..2 {
+            let download = request(media, "a");
+            download.sink.send(Arrival::Size(4));
+            download.sink.send(Arrival::Data { offset: 0, data: vec![7; 4], is_last: false });
+            assert!(download.finished.recv_timeout(PATIENCE).unwrap());
+            assert!(media.remove("a", true));
+        }
+        drop(watch);
+        media.finish_writes();
+        let [none, loading, local] = [Status::Remote(0.0), Status::Loading(0.0), Status::Local];
+        assert_eq!(status.iter().collect::<Vec<_>>(), [none, loading, local, none, loading, local, none]);
+        assert!(media.open_downloads().is_empty());
     });
 }

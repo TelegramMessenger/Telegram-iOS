@@ -503,10 +503,12 @@ impl MediaBox {
         notify: impl FnMut(Status) + Send + 'static,
     ) -> Option<DownloadWatch> {
         let mut notify = when_changed(notify);
+        let mut is_watching = false;
         self.observe_download(id, move |_, state| {
             state.is_none_or(|state| {
                 notify(state.status(size));
-                state.is_complete
+                let is_first = !mem::replace(&mut is_watching, true);
+                is_first && state.is_complete
             })
         })
     }
