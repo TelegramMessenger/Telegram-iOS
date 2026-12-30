@@ -35,7 +35,7 @@ extension ReplayContext {
                         }
 
                         if message.flags.contains(.Incoming) {
-                            if var data = transaction.getMessageHistoryThreadInfo(peerId: id.peerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self) {
+                            if var data = transaction.getMessageHistoryThreadInfo(peerId: id.peerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self), id.id >= data.maxKnownMessageId {
                                 var combinedMaxIncomingReadId = data.maxIncomingReadId
                                 if let maxId = readInboxCloudMessageIds[id.peerId] {
                                     combinedMaxIncomingReadId = max(combinedMaxIncomingReadId, maxId)
@@ -43,7 +43,7 @@ extension ReplayContext {
                                     combinedMaxIncomingReadId = max(combinedMaxIncomingReadId, maxIncomingReadId)
                                 }
 
-                                if combinedMaxIncomingReadId != 0 && id.id >= data.maxKnownMessageId {
+                                if combinedMaxIncomingReadId != 0 {
                                     data.maxKnownMessageId = id.id
                                     data.incomingUnreadCount += 1
 

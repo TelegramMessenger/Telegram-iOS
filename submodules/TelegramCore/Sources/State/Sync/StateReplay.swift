@@ -655,6 +655,7 @@ final class ReplayContext {
         self.synchronizeStoriesOfFeedPeers()
         self.applyStarsReactionsDefaultPrivacy()
         self.applyLiveTypingDraftUpdates()
+        self.validateParentReadStatesAfterTopicReads()
     }
 
     /// The replay's result: the final state and the events that the operations and `finalize` collected. Built last,

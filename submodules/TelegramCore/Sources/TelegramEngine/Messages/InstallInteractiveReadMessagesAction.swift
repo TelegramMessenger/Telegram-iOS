@@ -116,6 +116,8 @@ func _internal_installInteractiveReadMessagesAction(postbox: Postbox, stateManag
                                 if let _ = containingHole[.everywhere] {
                                 } else {
                                     data.incomingUnreadCount = 0
+                                    data.maxIncomingReadId = index.id.id
+                                    newCountIsZero = true
                                 }
                             }
                         }
@@ -130,9 +132,10 @@ func _internal_installInteractiveReadMessagesAction(postbox: Postbox, stateManag
                 
                 if newCountIsZero, let peer = transaction.getPeer(peerId), peer.isForumOrMonoForum {
                     var allTopicsAreRead = true
-                    for item in transaction.getMessageHistoryThreadIndex(peerId: peer.id, limit: 100) {
-                        guard let data = transaction.getMessageHistoryThreadInfo(peerId: index.id.peerId, threadId: item.threadId)?.data.get(MessageHistoryThreadData.self) else {
-                            continue
+                    for storedThreadId in transaction.setMessageHistoryThreads(peerId: peer.id) {
+                        guard let data = transaction.getMessageHistoryThreadInfo(peerId: peer.id, threadId: storedThreadId)?.data.get(MessageHistoryThreadData.self) else {
+                            allTopicsAreRead = false
+                            break
                         }
                         if data.incomingUnreadCount != 0 {
                             allTopicsAreRead = false

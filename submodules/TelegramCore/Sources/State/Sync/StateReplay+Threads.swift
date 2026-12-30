@@ -18,7 +18,16 @@ extension ReplayContext {
             } else {
                 updatedIncomingThreadReadStates[peerAndThreadId] = readMaxId
             }
-            if let channel = transaction.getPeer(peerAndThreadId.peerId) as? TelegramChannel, case .group = channel.info, (channel.flags.contains(.isForum) || channel.flags.contains(.isMonoforum)) {
+            let peer = transaction.getPeer(peerAndThreadId.peerId)
+            let hasThreadReadState: Bool
+            if let channel = peer as? TelegramChannel, case .group = channel.info, (channel.flags.contains(.isForum) || channel.flags.contains(.isMonoforum)) {
+                hasThreadReadState = true
+            } else if let user = peer as? TelegramUser, let botInfo = user.botInfo, botInfo.flags.contains(.hasForum) {
+                hasThreadReadState = true
+            } else {
+                hasThreadReadState = false
+            }
+            if hasThreadReadState {
                 let threadId = peerAndThreadId.threadId
                 if var data = transaction.getMessageHistoryThreadInfo(peerId: peerAndThreadId.peerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self) {
                     if readMaxId > data.maxIncomingReadId {
@@ -94,6 +103,23 @@ extension ReplayContext {
         }
     }
     
+    /// Remote topic reads cannot move the parent read mark: another topic may still be unread.
+    /// Validate the parent once per replay, using the same classification as the chat list.
+    func validateParentReadStatesAfterTopicReads() {
+        let peerIds = Set(updatedIncomingThreadReadStates.keys.map(\.peerId))
+        for peerId in peerIds {
+            guard let peer = transaction.getPeer(peerId), peer.isForumOrMonoForum else {
+                continue
+            }
+            guard transaction.chatListUsesPeerReadState(peer) else {
+                continue
+            }
+            if transaction.getIncomingReadStateSynchronizationOperation(peerId) == nil {
+                transaction.setNeedsIncomingReadStateSynchronization(peerId)
+            }
+        }
+    }
+
     func applyUpdatePinnedTopic(_ peerId: PeerId, _ threadId: Int64, _ isPinned: Bool) {
         var currentThreadIds = transaction.getPeerPinnedThreads(peerId: peerId)
         if isPinned {
