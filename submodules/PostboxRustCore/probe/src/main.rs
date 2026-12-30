@@ -19,6 +19,7 @@ mod global;
 mod groups;
 mod history;
 mod history_checks;
+mod history_gaps;
 mod history_volume;
 mod holdback;
 mod holes;
@@ -482,6 +483,8 @@ impl Probe {
             "global" => self.global(op),
             "groups" => self.groups(op),
             "history" => self.history(op),
+            "historyaudit" => self.history_audit(op),
+            "historygaps" => self.history_gaps(op),
             "holdback" => self.holdback(op),
             "holes" => self.holes(op),
             "interestedge" => self.interest(op),

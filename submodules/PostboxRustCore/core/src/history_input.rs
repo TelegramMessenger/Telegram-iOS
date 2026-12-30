@@ -223,7 +223,7 @@ impl HistoryInput {
         let count = messages.len();
         for step in 0..count {
             let position = if is_later { step } else { count - 1 - step };
-            complete_group(tables, &mut messages, position, is_later, past_edge, is_within);
+            complete_group(tables, &mut messages, position, is_later, limit, is_within);
         }
         messages.retain(is_within);
         messages.truncate(limit);
@@ -257,14 +257,17 @@ fn complete_group(
     let group = tables.history.group(message.index.id, GROUP_LIMIT).filter(|group| group.len() > 1);
     let Some(group) = group else { return };
     messages.remove(position);
-    for message in group.into_iter().filter(is_within) {
+    for message in group.into_iter().filter(&is_within) {
         if !messages.iter().any(|other| other.index.id == message.index.id) {
             messages.push(message);
         }
     }
     messages.sort_by_key(|message| message.index);
-    if !is_later {
+    let limit = limit + messages.iter().filter(|message| !is_within(message)).count();
+    if is_later {
+        messages.drain(..messages.len().saturating_sub(limit));
+    } else {
         messages.reverse();
+        messages.truncate(limit);
     }
-    messages.truncate(limit);
 }

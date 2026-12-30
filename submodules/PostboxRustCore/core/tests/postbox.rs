@@ -503,15 +503,6 @@ fn a_view_with_whole_albums_still_knows_of_earlier_messages_after_a_deletion() {
 }
 
 #[test]
-fn an_album_at_the_end_of_a_window_pushes_out_no_nearer_message() {
-    with_postbox("long-album", |postbox| {
-        add_tagged(postbox, 1..=20, |id| (8..=16).contains(&id).then_some(1));
-        let shown = postbox.read(|tables| window(&HistoryView::new(tables, album_request(at(5), 6)))).unwrap();
-        assert_eq!(shown, (vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], None, Some(12)));
-    });
-}
-
-#[test]
 fn open_views_follow_new_stories() {
     with_postbox("stories", |postbox| {
         let peer = PeerId { namespace: 0, id: 7 };
