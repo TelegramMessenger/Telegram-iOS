@@ -620,6 +620,15 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
         self.pendingItemNode?.2.dispose()
     }
     
+    override public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        // With no folders the story camera's edge overlaps the avatars. Let vertical drags scroll the list.
+        if let pan = self.panRecognizer, gestureRecognizer === pan, pan.currentAllowedDirections == [.rightEdge] {
+            let velocity = pan.velocity(in: pan.view)
+            return velocity.x > abs(velocity.y)
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         return false
     }
