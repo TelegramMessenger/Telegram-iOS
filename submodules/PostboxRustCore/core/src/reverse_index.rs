@@ -67,17 +67,13 @@ impl<T: Reference> ReverseIndexTable<T> {
         }
     }
 
-    fn cached(&self, key: &Key) -> Option<Vec<T>> {
-        self.cached.borrow().get(key).map(|entry| entry.references.clone())
-    }
-
     fn prefixed(&self, key: &Key) -> BTreeSet<T> {
-        let cached = self.cached(key);
-        let mut result = BTreeSet::new();
-        self.value_box.range(self.spec, &key.predecessor(), &key.successor(), 0, |_, value| {
-            match &cached {
-                Some(references) => result.extend(references),
-                None => result.extend(decode::<T>(value)),
+        let cached = self.cached.borrow();
+        let entries = cached.range::<Key, _>(key..).take_while(|(found, _)| key.is_prefix_of(found));
+        let mut result: BTreeSet<T> = entries.flat_map(|(_, entry)| entry.references.iter().copied()).collect();
+        self.value_box.range(self.spec, &key.predecessor(), &key.successor(), 0, |found, value| {
+            if key.is_prefix_of(found) && !cached.contains_key(found) {
+                result.extend(decode::<T>(value));
             }
             true
         });
@@ -87,7 +83,7 @@ impl<T: Reference> ReverseIndexTable<T> {
     pub fn matching(&self, namespace: Option<i32>, tokens: &[Key], union: bool) -> BTreeSet<T> {
         let mut result: Option<BTreeSet<T>> = None;
         for token in tokens {
-            if result.as_ref().is_some_and(BTreeSet::is_empty) {
+            if !union && result.as_ref().is_some_and(BTreeSet::is_empty) {
                 break;
             }
             let current = self.prefixed(&token_key(namespace, token));
@@ -102,9 +98,9 @@ impl<T: Reference> ReverseIndexTable<T> {
 
     pub fn exact(&self, namespace: Option<i32>, token: &Key) -> Vec<T> {
         let key = token_key(namespace, token);
-        match self.value_box.get(self.spec, &key) {
-            Some(value) => self.cached(&key).unwrap_or_else(|| decode(&value)),
-            None => Vec::new(),
+        match self.cached.borrow().get(&key) {
+            Some(entry) => entry.references.clone(),
+            None => self.value_box.get(self.spec, &key).map(|value| decode(&value)).unwrap_or_default(),
         }
     }
 

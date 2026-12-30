@@ -6,6 +6,7 @@ use std::{env, fs, process};
 use postbox_core::additional_chats::AdditionalChat;
 use postbox_core::chat_list::{ChatInclusion, ROOT_GROUP};
 use postbox_core::chat_list_view::{ChatListItem, ChatListRequest, ChatListView};
+use postbox_core::collections::{CollectionId, Item, ItemIndex, SearchQuery};
 use postbox_core::entry_table::MasterClientView;
 use postbox_core::history_input::HistoryLocation;
 use postbox_core::history_view::{HistoryAnchor, HistoryRequest, HistoryView};
@@ -37,8 +38,8 @@ impl Host for TextOnly {
         preferences.get(&mute_key()).is_none()
     }
 
-    fn collection_item_index_keys(&self, _item: &[u8]) -> Vec<Vec<u8>> {
-        unreachable!()
+    fn collection_item_index_keys(&self, item: &[u8]) -> Vec<Vec<u8>> {
+        vec![item.to_vec()]
     }
 
     fn tokens(&self, text: &str, _transliteration: Transliteration) -> Vec<Key> {
@@ -477,5 +478,42 @@ fn an_open_log_shows_what_a_new_one_shows() {
             tx.add_log_entry(first, 5, None, true, vec![3]);
         });
         assert_eq!(shown, [(2, vec![9]), (1, vec![2])]);
+    });
+}
+
+#[test]
+fn a_search_finds_words_by_their_beginning() {
+    with_postbox("words", |postbox| {
+        let words = |list: &[&str]| {
+            let item = |(id, word): (i32, &&str)| Item {
+                index: ItemIndex { index: id, id: i64::from(id) },
+                object: word.as_bytes().to_vec(),
+            };
+            let items = (0..).zip(list).map(item).collect::<Vec<_>>();
+            [(CollectionId { namespace: 0, id: 1 }, vec![1], items)]
+        };
+        let search = |tables: &Tables, query: SearchQuery| {
+            tables.collections.search(0, &query).into_iter().map(|item| item.object).collect::<Vec<_>>()
+        };
+        let one = |word: &str| SearchQuery::Matching(vec![word.into()]);
+        postbox
+            .transaction(|tx| {
+                tx.replace_collections(0, &words(&["cat", "cbz"]));
+                assert_eq!(search(tx.tables(), one("ca")), [b"cat"]);
+            })
+            .unwrap();
+        postbox
+            .read(|tables| {
+                assert!(search(tables, one("cc")).is_empty());
+                assert_eq!(search(tables, SearchQuery::Any(["cow", "cat"].map(Key::from).into())), [b"cat"]);
+            })
+            .unwrap();
+        postbox
+            .transaction(|tx| {
+                tx.replace_collections(0, &words(&["cat", "cbz", "ca"]));
+                assert_eq!(search(tx.tables(), one("ca")), [&b"cat"[..], b"ca"]);
+                assert_eq!(search(tx.tables(), SearchQuery::Exact("ca".into())), [b"ca"]);
+            })
+            .unwrap();
     });
 }
