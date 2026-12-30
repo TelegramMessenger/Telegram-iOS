@@ -158,10 +158,15 @@ final class InvalidatedMessageHistoryTagsSummaryTable: Table {
     func getIncludingCustomTags(peerId: PeerId, threadId: Int64?, tagMask: MessageTags, namespace: MessageId.Namespace) -> [InvalidatedMessageHistoryTagsSummaryEntry] {
         var entries: [InvalidatedMessageHistoryTagsSummaryEntry] = []
         
-        let peerKey = self.key(InvalidatedMessageHistoryTagsSummaryKey(peerId: peerId, namespace: namespace, tagMask: tagMask, threadId: threadId, customTag: nil))
+        // The range is exclusive. Read the untagged entry separately so we can start at its exact key.
+        let summaryKey = InvalidatedMessageHistoryTagsSummaryKey(peerId: peerId, namespace: namespace, tagMask: tagMask, threadId: threadId, customTag: nil)
+        if let entry = self.get(summaryKey) {
+            entries.append(entry)
+        }
+        let peerKey = self.key(summaryKey)
         self.valueBox.range(
             self.table,
-            start: peerKey.predecessor, end: peerKey.successor, values: { key, value in
+            start: peerKey, end: peerKey.successor, values: { key, value in
                 var version: Int32 = 0
                 value.read(&version, offset: 0, length: 4)
                 
