@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
 use std::{env, fs, process};
 
@@ -12,7 +13,7 @@ use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::key::Key;
 use postbox_core::message::{flags, StoreMessage};
 use postbox_core::message_actions::MessageEvents;
-use postbox_core::postbox::Postbox;
+use postbox_core::postbox::{Error, Postbox, Tables};
 use postbox_core::preferences::PreferencesTable;
 use postbox_core::read_states::ReadState;
 use postbox_core::seed::Seed;
@@ -79,12 +80,16 @@ fn message(id: i32, text: &str) -> StoreMessage {
     message
 }
 
-fn with_postbox(name: &str, check: impl FnOnce(&mut Postbox)) {
-    let folder = env::temp_dir().join(format!("postbox-{name}-{}", process::id()));
+fn open_postbox(folder: &Path) -> Postbox {
     let options =
         Options { is_temporary: true, is_read_only: false, use_caches: true, remove_on_error: false, encryption: None };
     let seed = Seed { chat_namespaces: [0].into(), text_index_namespaces: [0].into(), ..Seed::default() };
-    let mut postbox = Postbox::open(folder.to_str().unwrap(), options, Rc::new(TextOnly), seed).ok().unwrap();
+    Postbox::open(folder.to_str().unwrap(), options, Rc::new(TextOnly), seed).ok().unwrap()
+}
+
+fn with_postbox(name: &str, check: impl FnOnce(&mut Postbox)) {
+    let folder = env::temp_dir().join(format!("postbox-{name}-{}", process::id()));
+    let mut postbox = open_postbox(&folder);
     check(&mut postbox);
     drop(postbox);
     fs::remove_dir_all(folder).unwrap();
@@ -255,4 +260,35 @@ fn muting_all_chats_reaches_the_open_chat_list() {
         assert!(told.take().is_empty());
         postbox.unwatch(watch);
     });
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_of_a_failed_commit_stays_after_a_commit_of_another_process() {
+    let limited = "trap '' XFSZ; ulimit -f 1000; exec \"$0\" --exact --ignored a_large_transaction_fails";
+    let status = process::Command::new("sh").args(["-c", limited]).arg(env::current_exe().unwrap()).status();
+    assert!(status.unwrap().success());
+}
+
+#[test]
+#[ignore = "needs a limit on the size of files"]
+fn a_large_transaction_fails() {
+    let folder = env::temp_dir().join(format!("postbox-limited-{}", process::id()));
+    let open = || open_postbox(&folder);
+    let (mut app, mut extension) = (open(), open());
+    let [large, small] = [2, 3].map(Key::from_i64);
+    let store = |postbox: &mut Postbox, key: &Key, size: usize| {
+        postbox.transaction(|tx| tx.set_preferences_entry(key.clone(), Some(vec![0; size])))
+    };
+    let sizes = |postbox: &mut Postbox| {
+        let size = |tables: &Tables, key| tables.preferences.get(key).map(|value| value.len());
+        postbox.read(|tables| [size(tables, &large), size(tables, &small)]).unwrap()
+    };
+    store(&mut app, &large, 1).unwrap();
+    assert_eq!(sizes(&mut app), [Some(1), None]);
+    assert!(matches!(store(&mut app, &large, 2_000_000), Err(Error::Commit(_))));
+    store(&mut extension, &small, 1).unwrap();
+    assert_eq!(sizes(&mut app), [Some(1), Some(1)]);
+    drop((app, extension));
+    fs::remove_dir_all(folder).unwrap();
 }

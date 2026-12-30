@@ -228,6 +228,8 @@ impl<V: View, F: FnMut(&V)> Observed for Observer<V, F> {
 type Callback = Box<dyn FnOnce()>;
 type HoleWatch = Box<dyn FnMut(&WantedHoles)>;
 
+const UNKNOWN_STATE_VERSION: i64 = -1;
+
 pub struct Postbox {
     value_box: Rc<ValueBox>,
     tables: Tables,
@@ -390,7 +392,10 @@ impl Postbox {
             self.tables.reindex_unread_counters(&mut changes);
         }
         let updated = self.before_commit(&changes);
-        self.value_box.commit().map_err(|error| Error::Commit(error.code))?;
+        if let Err(error) = self.value_box.commit() {
+            self.transaction_state_version = UNKNOWN_STATE_VERSION;
+            return Err(Error::Commit(error.code));
+        }
         if let Some(updated) = updated {
             updated.into_iter().for_each(|index| self.views[index].1.notify());
             self.notify_hole_watches();
