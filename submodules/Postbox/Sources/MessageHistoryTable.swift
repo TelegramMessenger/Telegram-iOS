@@ -1282,7 +1282,8 @@ final class MessageHistoryTable: Table {
             assert(upper.groupInfo != nil)
             if lower.groupInfo != upper.groupInfo {
                 if let upperGroupInfo = upper.groupInfo {
-                    self.updateSameGroupInfosInNamespace(lowerBound: index, from: groupInfo, to: upperGroupInfo, updatedGroupInfos: &updatedGroupInfos)
+                    // The scan starts above the gap, so it must match the upper group's identity.
+                    self.updateSameGroupInfosInNamespace(lowerBound: index, from: upperGroupInfo, to: groupInfo, updatedGroupInfos: &updatedGroupInfos)
                 }
             }
         }

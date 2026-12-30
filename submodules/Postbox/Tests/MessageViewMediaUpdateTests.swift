@@ -134,12 +134,83 @@ final class MessageViewMediaUpdateTests: XCTestCase {
 
     // MARK: - Album view
 
+    private func additionalMessages(_ history: PostboxFixture.Recorder<MessageHistoryView>, count: Int) -> [Message] {
+        guard case let .message(_, messages)? = history.waitForValues(count: count).last?.additionalData.first else {
+            XCTFail("Missing message group in additional history data")
+            return []
+        }
+        return messages
+    }
+
+    func testMessageGroupViewFollowsAnAlbumThatArrivesAfterSubscription() {
+        let recorder = self.fixture.observe(.messageGroup(id: self.messageId(6)), as: MessageGroupView.self)
+        XCTAssertEqual(recorder.waitForValues(count: 1).last?.messages.count, 0)
+
+        for id: Int32 in [6, 7] {
+            self.fixture.transaction { transaction in
+                let media = FixtureMedia(id: MediaId(namespace: 0, id: Int64(id)))
+                let _ = transaction.addMessages([self.message(id, media: media, groupingKey: 88)], location: .Random)
+            }
+        }
+
+        XCTAssertEqual(recorder.waitForValues(count: 3).last?.messages.map { $0.id.id }, [6, 7])
+    }
+
+    func testMessageGroupViewUpdatesWhenAnotherMessageSplitsAndRejoinsTheAlbum() {
+        let left = self.fixture.observe(.messageGroup(id: self.messageId(4)), as: MessageGroupView.self)
+        let right = self.fixture.observe(.messageGroup(id: self.messageId(5)), as: MessageGroupView.self)
+        let history = self.fixture.observeHistory(peerId: self.messageId(4).peerId, additionalData: [.message(self.messageId(4))])
+        XCTAssertEqual(left.waitForValues(count: 1).last?.messages.map { $0.id.id }, [4, 5])
+        XCTAssertEqual(right.waitForValues(count: 1).last?.messages.map { $0.id.id }, [4, 5])
+        XCTAssertEqual(self.additionalMessages(history, count: 1).map { $0.id.id }, [4, 5])
+
+        // At the same timestamp as 4, id 6 sorts between the two photos.
+        self.fixture.transaction { transaction in
+            let middle = MessageHistoryTableFixture.storeMessage(id: self.messageId(6), timestamp: 1004)
+            let _ = transaction.addMessages([middle], location: .Random)
+        }
+
+        XCTAssertEqual(left.waitForValues(count: 2).last?.messages.map { $0.id.id }, [4])
+        XCTAssertEqual(right.waitForValues(count: 2).last?.messages.map { $0.id.id }, [5])
+        XCTAssertEqual(self.additionalMessages(history, count: 2).map { $0.id.id }, [4])
+
+        self.fixture.transaction { transaction in
+            transaction.deleteMessages([self.messageId(6)], forEachMedia: nil)
+        }
+        let messages = self.fixture.transaction { $0.getMessageGroup(self.messageId(4)) ?? [] } ?? []
+        XCTAssertEqual(messages.map { $0.id.id }, [4, 5])
+        XCTAssertNotNil(messages.first?.groupInfo)
+        XCTAssertEqual(messages.first?.groupInfo, messages.last?.groupInfo)
+        XCTAssertEqual(self.additionalMessages(history, count: 3).map { $0.id.id }, [4, 5])
+        XCTAssertEqual(left.waitForValues(count: 3).last?.messages.map { $0.id.id }, [4, 5])
+        XCTAssertEqual(right.waitForValues(count: 3).last?.messages.map { $0.id.id }, [4, 5])
+    }
+
+    func testMessageGroupViewFollowsAPendingMessageTimestampChange() {
+        let id = self.messageId(6)
+        self.fixture.transaction { transaction in
+            let pending = MessageHistoryTableFixture.storeMessage(id: id, timestamp: 1006, flags: [.Unsent])
+            let _ = transaction.addMessages([pending], location: .Random)
+        }
+        let recorder = self.fixture.observe(.messageGroup(id: id), as: MessageGroupView.self)
+        XCTAssertEqual(recorder.waitForValues(count: 1).last?.messages.first?.timestamp, 1006)
+
+        self.fixture.transaction { transaction in
+            transaction.offsetPendingMessagesTimestamps(lowerBound: self.messageId(5), excludeIds: [], timestamp: 2000)
+        }
+
+        XCTAssertEqual(recorder.waitForValues(count: 2).last?.messages.first?.timestamp, 2000)
+    }
+
     func testMessageGroupViewShowsAnUpdateToSharedMedia() {
         let recorder = self.fixture.observe(.messageGroup(id: self.messageId(4)), as: MessageGroupView.self)
+        let history = self.fixture.observeHistory(peerId: self.messageId(4).peerId, additionalData: [.message(self.messageId(4))])
+        XCTAssertEqual(self.additionalMessages(history, count: 1).map { self.label(of: $0) }, ["old", "old"])
         XCTAssertEqual(recorder.waitForValues(count: 1).last?.messages.map { self.label(of: $0) }, ["old", "old"])
 
         self.update(self.albumMediaId, to: "new")
 
         XCTAssertEqual(recorder.waitForValues(count: 2).last?.messages.map { self.label(of: $0) }, ["new", "new"])
+        XCTAssertEqual(self.additionalMessages(history, count: 2).map { self.label(of: $0) }, ["new", "new"])
     }
 }
