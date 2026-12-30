@@ -5,6 +5,7 @@ use crate::key::Key;
 use crate::peers::peer_key;
 use crate::postbox::{Changes, Tables, Transaction};
 use crate::value_box::{TableSpec, ValueBox};
+use crate::view::{assign, View};
 
 pub struct EntryTable {
     value_box: Rc<ValueBox>,
@@ -45,6 +46,13 @@ impl Transaction<'_> {
     pub fn set_account_state(&mut self, state: Vec<u8>) {
         self.tables.metadata.set_state(&state);
         self.changes.account_state = Some(state);
+    }
+
+    pub fn become_master_client(&mut self, id: i64) {
+        if self.tables.metadata.master_client_id() != id {
+            self.tables.metadata.set_master_client_id(id);
+            self.changes.master_client = Some(id);
+        }
     }
 
     pub fn set_chat_state(&mut self, peer: PeerId, state: &[u8]) {
@@ -118,6 +126,30 @@ impl AccountStateView {
             self.state.clone_from(&changes.account_state);
         }
         changes.account_state.is_some()
+    }
+}
+
+pub struct MasterClientView {
+    id: i64,
+}
+
+impl MasterClientView {
+    pub fn new(tables: &Tables) -> Self {
+        Self { id: tables.metadata.master_client_id() }
+    }
+
+    pub fn id(&self) -> i64 {
+        self.id
+    }
+}
+
+impl View for MasterClientView {
+    fn replay(&mut self, _tables: &Tables, changes: &Changes) -> bool {
+        changes.master_client.is_some_and(|id| assign(&mut self.id, id))
+    }
+
+    fn refresh(&mut self, tables: &Tables) -> bool {
+        assign(&mut self.id, tables.metadata.master_client_id())
     }
 }
 

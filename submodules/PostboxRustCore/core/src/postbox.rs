@@ -160,6 +160,7 @@ pub struct Changes {
     pub stories: StoryChanges,
     pub peers: PeerChanges,
     pub account_state: Option<Vec<u8>>,
+    pub master_client: Option<i64>,
     pub chat_states: BTreeSet<PeerId>,
     pub notices: Vec<PreferencesOperation>,
     pub messages: MessageChanges,
@@ -181,6 +182,7 @@ impl Changes {
             && self.stories.is_empty()
             && self.peers.is_empty()
             && self.account_state.is_none()
+            && self.master_client.is_none()
             && self.chat_states.is_empty()
             && self.notices.is_empty()
             && self.messages.is_empty()

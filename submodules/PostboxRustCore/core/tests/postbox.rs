@@ -6,6 +6,7 @@ use std::{env, fs, process};
 use postbox_core::additional_chats::AdditionalChat;
 use postbox_core::chat_list::{ChatInclusion, ROOT_GROUP};
 use postbox_core::chat_list_view::{ChatListItem, ChatListRequest, ChatListView};
+use postbox_core::entry_table::MasterClientView;
 use postbox_core::history_input::HistoryLocation;
 use postbox_core::history_view::{HistoryAnchor, HistoryRequest, HistoryView};
 use postbox_core::host::{AttributeInfo, CachedPeerData, Host, MediaInfo, Peer, PeerName, Transliteration};
@@ -290,5 +291,21 @@ fn a_large_transaction_fails() {
     store(&mut extension, &small, 1).unwrap();
     assert_eq!(sizes(&mut app), [Some(1), Some(1)]);
     drop((app, extension));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_master_client_hears_that_another_process_took_over() {
+    let folder = env::temp_dir().join(format!("postbox-master-{}", process::id()));
+    let (mut first, mut second) = (open_postbox(&folder), open_postbox(&folder));
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let log = told.clone();
+    first.watch(MasterClientView::new, move |view| log.borrow_mut().push(view.id())).unwrap();
+    first.transaction(|tx| tx.become_master_client(1)).unwrap();
+    first.transaction(|tx| tx.become_master_client(1)).unwrap();
+    second.transaction(|tx| tx.become_master_client(2)).unwrap();
+    first.read(|_| ()).unwrap();
+    assert_eq!(told.take(), [0, 1, 2]);
+    drop((first, second));
     fs::remove_dir_all(folder).unwrap();
 }
