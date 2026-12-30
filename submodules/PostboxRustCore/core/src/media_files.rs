@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use postbox_sqlite::volume::clone_file;
 
-use crate::files::{private, read_at, INVALID_ARGUMENT};
+use crate::files::{private, read_at, ALREADY_EXISTS, INVALID_ARGUMENT};
 use crate::media_cipher::{has_signature, Keystream, Marker, MediaCipher, HEADER_LENGTH};
 use crate::media_contents::random_name;
 use crate::metadata::MediaEncryptionKey;
@@ -72,6 +72,10 @@ fn new_file(path: &Path) -> io::Result<File> {
     private(&mut OpenOptions::new()).write(true).create(true).truncate(true).open(path)
 }
 
+fn check_is_new(path: &str) -> io::Result<()> {
+    fs::symlink_metadata(path).map_or(Ok(()), |_| Err(io::Error::from_raw_os_error(ALREADY_EXISTS)))
+}
+
 fn copy_to_new(mut source: &File, destination: &str) -> io::Result<()> {
     if !source.metadata()?.is_file() {
         return Err(io::Error::from_raw_os_error(INVALID_ARGUMENT));
@@ -79,12 +83,9 @@ fn copy_to_new(mut source: &File, destination: &str) -> io::Result<()> {
     if clone_file(source, destination) {
         return Ok(());
     }
-    let mut file = private(&mut OpenOptions::new()).write(true).create_new(true).open(destination)?;
-    let copied = source.rewind().and_then(|()| io::copy(&mut source, &mut file));
-    if copied.is_err() {
-        let _ = fs::remove_file(destination);
-    }
-    copied.map(drop)
+    check_is_new(destination)?;
+    source.rewind()?;
+    replace_data(destination, |file| io::copy(&mut source, file).map(drop))
 }
 
 pub(crate) fn copy_new(source: &str, destination: &str) -> io::Result<()> {
@@ -101,9 +102,7 @@ pub(crate) fn link_or_copy(source: &str, destination: &str) -> io::Result<()> {
 }
 
 pub(crate) fn move_new(source: &str, destination: &str) -> io::Result<()> {
-    if fs::symlink_metadata(destination).is_ok() {
-        return Err(ErrorKind::AlreadyExists.into());
-    }
+    check_is_new(destination)?;
     match fs::rename(source, destination) {
         Err(error) if error.kind() == ErrorKind::CrossesDevices => {
             copy_new(source, destination).and_then(|()| fs::remove_file(source))

@@ -11,6 +11,7 @@ use super::FileInfo;
 
 pub use std::os::unix::fs::symlink;
 
+pub const ALREADY_EXISTS: i32 = 17;
 pub const INVALID_ARGUMENT: i32 = 22;
 const PRIVATE_FILE: u32 = 0o600;
 const PRIVATE_FOLDER: u32 = 0o700;

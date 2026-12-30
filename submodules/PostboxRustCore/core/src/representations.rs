@@ -199,6 +199,11 @@ impl MediaBox {
         if !self.access.is_valid(&observer.permit) {
             return (observer.notify)(Event::Finished);
         }
+        let complete = self.place_paths(&place).complete;
+        let size = self.encryption().content_size(&complete).filter(|_| !contexts.contains_key(&place));
+        if let Some(size) = size {
+            return observer.update(self, &MediaFile { path: complete, size, is_complete: true });
+        }
         let create = || Context { token: Arc::default(), current: empty, observers: Vec::new(), making: None };
         let context = contexts.entry(place.clone()).or_insert_with(create);
         observer.update(self, &context.current);

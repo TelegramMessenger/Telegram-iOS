@@ -11,6 +11,7 @@ use postbox_sqlite::volume::file_information;
 
 use super::FileInfo;
 
+pub const ALREADY_EXISTS: i32 = 80;
 pub const INVALID_ARGUMENT: i32 = 87;
 const FORBIDDEN: &str = "\\:*?\"<>|";
 const REPLACEMENTS: u32 = 0xf000;
