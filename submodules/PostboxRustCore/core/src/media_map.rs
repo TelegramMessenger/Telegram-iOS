@@ -3,7 +3,8 @@ use std::io::{self, BufReader, ErrorKind, Read};
 use std::iter;
 use std::mem;
 use std::ops::Range;
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
+
+use crate::files::{private, write_all_at};
 
 const SIGNATURE: u32 = 0x7bac_1487;
 
@@ -75,8 +76,8 @@ impl MediaMap {
         let count = u32::try_from(self.ranges.len()).map_err(|_| invalid())?;
         let mut data = [SIGNATURE, checksum, count].map(u32::to_le_bytes).concat();
         data.extend(payload);
-        let file = OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(path)?;
-        file.write_all_at(&data, 0)
+        let file = private(&mut OpenOptions::new()).write(true).create(true).truncate(false).open(path)?;
+        write_all_at(&file, &data, 0)
     }
 
     pub fn ranges(&self) -> &[Range<i64>] {

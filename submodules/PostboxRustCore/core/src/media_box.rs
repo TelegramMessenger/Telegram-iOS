@@ -2,14 +2,13 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::ops::Range;
-use std::os::unix::ffi::OsStringExt;
-use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::downloads::{Download, Downloads};
+use crate::files::{file_name, original_name, FileInfo};
 use crate::media_access::{Generations, MediaAccess, MediaPermit};
 use crate::media_cleanup::{Cleaned, CleanupObserver, Folders, Limits, MediaCleanup, PURGE_JOURNAL_NAME};
 use crate::media_contents::MediaContents;
@@ -103,7 +102,7 @@ pub(crate) fn remove_all(worker: &IndexWorker, ids: Vec<ResourceId>) {
 
 impl CleanupObserver for IndexCleaner {
     fn finished(&mut self, cleaned: Cleaned) {
-        let paths = cleaned.cached_paths.into_iter().map(|path| path.into_os_string().into_vec());
+        let paths = cleaned.cached_paths.into_iter().map(|path| path.into_os_string().into_encoded_bytes());
         remove_all(&self.index, cleaned.resource_ids);
         remove_all(&self.cache_index, paths.collect());
     }
@@ -138,13 +137,13 @@ impl MediaPaths {
 
     fn remove_if_stale(&self, older_than: i64) -> bool {
         let meta_path = self.meta();
-        let is_old = |file: &fs::Metadata| file.is_file() && file.mtime() < older_than;
-        let meta = fs::symlink_metadata(&meta_path);
+        let is_old = |file: &FileInfo| file.is_file && file.modified.0 < older_than;
+        let meta = FileInfo::at(&meta_path);
         if meta.as_ref().is_ok_and(|meta| !is_old(meta)) {
             return false;
         }
-        match fs::symlink_metadata(&self.partial) {
-            Ok(partial) if is_old(&partial) && partial.len() == 0 && partial.nlink() == 1 => {
+        match FileInfo::at(&self.partial) {
+            Ok(partial) if is_old(&partial) && partial.size == 0 && partial.links == 1 => {
                 let _ = fs::remove_file(&self.partial);
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound && meta.is_ok() => {}
@@ -244,8 +243,8 @@ impl MediaBox {
     }
 
     pub fn paths(&self, id: &str) -> MediaPaths {
-        let complete = format!("{}/{id}", self.folder);
-        MediaPaths { partial: format!("{complete}_partial"), complete }
+        let path = |name: &str| format!("{}/{}", self.folder, file_name(name));
+        MediaPaths { complete: path(id), partial: path(&format!("{id}_partial")) }
     }
 
     pub fn representation_paths(&self, id: &str, name: &str, lifetime: Lifetime) -> MediaPaths {
@@ -253,8 +252,8 @@ impl MediaBox {
             Lifetime::General => "cache",
             Lifetime::Short => "short-cache",
         };
-        let path = |id_suffix| format!("{}/{folder}/{id}{id_suffix}:{name}", self.folder);
-        MediaPaths { complete: path(""), partial: path("_partial") }
+        let path = |id: &str| format!("{}/{folder}/{}", self.folder, file_name(&format!("{id}:{name}")));
+        MediaPaths { complete: path(id), partial: path(&format!("{id}_partial")) }
     }
 
     pub fn file(&self, id: &str) -> MediaFile {
@@ -465,7 +464,7 @@ impl MediaBox {
 
     pub fn remove_stale_partials(self: &Arc<Self>, older_than: i64) -> usize {
         let owner = |entry: fs::DirEntry| {
-            let name = entry.file_name().into_string().ok()?;
+            let name = original_name(entry.file_name())?;
             let id = name.strip_suffix(".meta").unwrap_or(&name).strip_suffix("_partial")?;
             (!id.is_empty()).then(|| id.to_owned())
         };

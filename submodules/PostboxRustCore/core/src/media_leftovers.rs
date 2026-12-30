@@ -1,9 +1,9 @@
 use std::fs::{self, DirEntry, File, ReadDir};
 use std::io::{self, ErrorKind};
-use std::os::unix::fs::MetadataExt;
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+use crate::files::FileInfo;
 use crate::media_cipher::{has_signature, Marker, HEADER_LENGTH, SIGNATURE_LENGTH};
 use crate::media_contents::{as_folder, MediaContents};
 use crate::media_files::{is_scratch_name, write_marker, MediaEncryption, CONFIGURED_MARKER_NAME};
@@ -70,15 +70,15 @@ impl Sweep {
         if entry.file_name().as_encoded_bytes().starts_with(b".") {
             return Ok(());
         }
-        let metadata = entry.metadata()?;
-        if !metadata.is_file() || self.changed_since.is_some_and(|since| metadata.ctime() < since) {
+        let info = FileInfo::at(entry.path())?;
+        if !info.is_file || self.changed_since.is_some_and(|since| info.changed.0 < since) {
             return Ok(());
         }
         match remove_if_unreadable(entry, encryption, volume) {
             Ok(Outcome::Removed) => self.removed += 1,
             Ok(Outcome::Kept) => {}
             Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Ok(Outcome::TryAgain) | Err(_) => self.watermark = self.watermark.min(metadata.ctime()),
+            Ok(Outcome::TryAgain) | Err(_) => self.watermark = self.watermark.min(info.changed.0),
         }
         Ok(())
     }
@@ -103,8 +103,8 @@ pub fn remove_scratch_files(media_folder: &str, older_than: i64) -> bool {
     let folders = ["", "/cache", "/short-cache"].map(|name| format!("{media_folder}{name}"));
     for entry in folders.iter().filter_map(|folder| fs::read_dir(folder).ok()).flatten().flatten() {
         let is_scratch = entry.file_name().to_str().is_some_and(is_scratch_name);
-        let is_old = |metadata: fs::Metadata| metadata.is_file() && metadata.mtime() < older_than;
-        if is_scratch && entry.metadata().is_ok_and(is_old) {
+        let is_old = |file: FileInfo| file.is_file && file.modified.0 < older_than;
+        if is_scratch && FileInfo::at(entry.path()).is_ok_and(is_old) {
             let _ = fs::remove_file(entry.path());
         }
     }

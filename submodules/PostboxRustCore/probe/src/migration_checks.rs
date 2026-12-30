@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use postbox_core::files::FileInfo;
 use postbox_core::media_box::Lifetime;
 use postbox_core::media_cipher::{Marker, MediaCipher};
 use postbox_core::media_files::{
@@ -235,8 +236,8 @@ fn needs_a_key(root: &str) -> Vec<Value> {
 }
 
 fn rows(files: &[LinkedNames]) -> Value {
-    let row = |LinkedNames { names, metadata, .. }: &LinkedNames, primary: &str| {
-        json!([names, metadata.dev(), metadata.ino(), metadata.len(), metadata.mtime(), metadata.mtime_nsec(), primary])
+    let row = |LinkedNames { names, info, .. }: &LinkedNames, primary: &str| {
+        json!([names, info.volume, info.id, info.size, info.modified.0, info.modified.1, primary])
     };
     files.iter().map(|file| row(file, file.primary_name())).collect()
 }
@@ -267,13 +268,13 @@ fn skips_internal_files(root: &str) -> Vec<Value> {
 fn listed(folder: &str) -> Vec<LinkedNames> {
     let mut files = Vec::<LinkedNames>::new();
     for name in names(folder) {
-        let metadata = fs::symlink_metadata(format!("{folder}/{name}")).expect("metadata");
-        if !metadata.is_file() || name.starts_with('.') || is_scratch_name(&name) || name.ends_with(".meta") {
+        let info = FileInfo::at(format!("{folder}/{name}")).expect("metadata");
+        if !info.is_file || name.starts_with('.') || is_scratch_name(&name) || name.ends_with(".meta") {
             continue;
         }
-        match files.iter_mut().find(|file| file.metadata.ino() == metadata.ino()) {
+        match files.iter_mut().find(|file| file.info.id == info.id) {
             Some(file) => file.names.push(name),
-            None => files.push(LinkedNames { folder: folder.to_owned(), names: vec![name], metadata }),
+            None => files.push(LinkedNames { folder: folder.to_owned(), names: vec![name], info }),
         }
     }
     files

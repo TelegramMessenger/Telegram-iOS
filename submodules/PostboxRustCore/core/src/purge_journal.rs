@@ -1,13 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::process;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use postbox_codec::json::Json;
 use postbox_sqlite::process::start_time;
 
+use crate::files::private;
 use crate::media_contents::random_name;
 use crate::media_files::replace_file;
 
@@ -101,7 +101,7 @@ impl PurgeJournal {
         let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = fs::create_dir_all(&self.folder);
         let lock_path = format!("{}/pending.lock", self.folder);
-        let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(lock_path);
+        let lock = private(&mut OpenOptions::new()).read(true).write(true).create(true).truncate(false).open(lock_path);
         let _ = lock.as_ref().map(File::lock);
         let (stored, is_damaged) = self.read();
         let mut entries = stored.clone();

@@ -1,9 +1,9 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::ops::Range;
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::sync::Arc;
 
+use crate::files::{private, write_all_at};
 use crate::media_box::MediaPaths;
 use crate::media_cipher::{MediaCipher, HEADER_LENGTH};
 use crate::media_files::{encrypted, replace_file, stage_file, MediaEncryption, MediaReader, Opened, CHUNK};
@@ -42,9 +42,9 @@ pub fn encrypt_partial_file(source: &str, meta: &str, destination: &str, cipher:
 impl MediaReader {
     fn write(&self, data: &mut [u8], offset: i64) -> io::Result<()> {
         let position = u64::try_from(offset).map_err(|_| ErrorKind::InvalidInput)?;
-        let Some(keystream) = &self.keystream else { return self.file.write_all_at(data, position) };
+        let Some(keystream) = &self.keystream else { return write_all_at(&self.file, data, position) };
         encrypted(keystream, data, position)?;
-        self.file.write_all_at(data, HEADER_LENGTH as u64 + position)
+        write_all_at(&self.file, data, HEADER_LENGTH as u64 + position)
     }
 
     fn holds(&self, data: &[u8], offset: i64) -> bool {
@@ -71,7 +71,7 @@ impl PartialFile {
 
     fn create(&self) -> io::Result<File> {
         let _ = fs::remove_file(&self.paths.partial);
-        OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&self.paths.partial)
+        private(&mut OpenOptions::new()).read(true).write(true).create_new(true).open(&self.paths.partial)
     }
 
     fn reader(&self, file: File) -> io::Result<MediaReader> {

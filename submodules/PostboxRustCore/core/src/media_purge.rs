@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 
+use crate::files::original_name;
 use crate::media_access::Generations;
 use crate::media_box::MediaBox;
 
@@ -35,7 +36,7 @@ fn find_leftovers(folder: &str, ids: &Generations) -> Leftovers {
     let folders: [(&str, FindOwner); 3] = [("", link_owner), ("cache", preview_owner), ("short-cache", preview_owner)];
     for (name, find_owner) in folders {
         for entry in fs::read_dir(format!("{folder}/{name}")).into_iter().flatten().flatten() {
-            if let Some(id) = entry.file_name().to_str().and_then(|name| find_owner(name, ids)) {
+            if let Some(id) = original_name(entry.file_name()).as_deref().and_then(|name| find_owner(name, ids)) {
                 leftovers.entry(id.to_owned()).or_default().push(entry.path());
             }
         }

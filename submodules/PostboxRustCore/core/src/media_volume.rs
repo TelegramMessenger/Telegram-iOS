@@ -1,12 +1,12 @@
-use std::fs::{self, DirEntry, File, Metadata, OpenOptions, ReadDir};
+use std::fs::{self, DirEntry, File, OpenOptions, ReadDir};
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use postbox_sqlite::{crypto, volume};
 
+use crate::files::FileInfo;
 use crate::media_contents::random_name;
 use crate::media_files::read_full;
 
@@ -56,18 +56,14 @@ pub struct SystemVolume;
 
 impl Volume for SystemVolume {}
 
-fn changed(metadata: &Metadata) -> (i64, i64) {
-    (metadata.ctime(), metadata.ctime_nsec())
-}
-
 fn renaming_updates_change_time(folder: &str) -> io::Result<bool> {
     let name = random_name()?;
     let paths = ["a", "b"].map(|end| PathBuf::from(format!("{folder}/.encryption-probe-{name}-{end}.mbtmp")));
     let updates = OpenOptions::new().write(true).create_new(true).open(&paths[0]).and_then(|file| {
-        let created = file.metadata()?;
+        let created = FileInfo::of(&file)?;
         let [first, second] = &paths;
         Ok(is_newer_after_renaming(first, second, &created)? || {
-            let next_second = UNIX_EPOCH + Duration::from_secs(created.ctime().unsigned_abs() + 1) + AFTER_THE_SECOND;
+            let next_second = UNIX_EPOCH + Duration::from_secs(created.changed.0.unsigned_abs() + 1) + AFTER_THE_SECOND;
             sleep(next_second.duration_since(SystemTime::now()).unwrap_or_default().min(LONGEST_WAIT));
             is_newer_after_renaming(second, first, &created)?
         })
@@ -78,12 +74,12 @@ fn renaming_updates_change_time(folder: &str) -> io::Result<bool> {
     updates
 }
 
-fn is_newer_after_renaming(source: &PathBuf, destination: &PathBuf, created: &Metadata) -> io::Result<bool> {
-    let before = fs::symlink_metadata(source)?;
+fn is_newer_after_renaming(source: &PathBuf, destination: &PathBuf, created: &FileInfo) -> io::Result<bool> {
+    let before = FileInfo::at(source)?;
     fs::rename(source, destination)?;
-    let after = fs::symlink_metadata(destination)?;
-    if [&before, &after].iter().any(|file| (file.dev(), file.ino()) != (created.dev(), created.ino())) {
+    let after = FileInfo::at(destination)?;
+    if [&before, &after].iter().any(|file| file.identity() != created.identity()) {
         return Err(io::ErrorKind::NotFound.into());
     }
-    Ok(changed(&after) > changed(&before))
+    Ok(after.changed > before.changed)
 }

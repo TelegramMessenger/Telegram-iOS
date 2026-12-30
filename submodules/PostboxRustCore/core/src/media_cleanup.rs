@@ -1,15 +1,15 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File, FileTimes};
+use std::ffi::OsStr;
+use std::fs::{self, FileTimes};
 use std::io::ErrorKind;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::files::{open_for_times, original_name, FileInfo};
 use crate::media_files::CONFIGURED_MARKER_NAME;
 use crate::media_index::ResourceId;
 
@@ -84,13 +84,12 @@ fn remove_file(path: &Path) -> bool {
 }
 
 impl FoundFiles {
-    fn add(&mut self, path: PathBuf, metadata: &fs::Metadata, is_symlink: bool) -> u64 {
-        let modified = clamped_time(metadata.mtime());
-        let identity = (metadata.dev(), metadata.ino());
-        let size = if is_symlink { 0 } else { metadata.len() };
+    fn add(&mut self, path: PathBuf, info: &FileInfo, is_symlink: bool) -> u64 {
+        let modified = clamped_time(info.modified.0);
+        let size = if is_symlink { 0 } else { info.size };
         let next = self.files.len();
-        if metadata.nlink() > 1 {
-            match self.linked.entry(identity) {
+        if info.links > 1 {
+            match self.linked.entry(info.identity()) {
                 Entry::Occupied(known) => {
                     self.files[*known.get()].paths.push(path);
                     return 0;
@@ -117,22 +116,24 @@ impl FoundFiles {
             if (scan.is_cancelled)() {
                 return scanned;
             }
-            let path = entry.path();
+            let mut path = folder.as_os_str().to_owned();
+            path.extend([OsStr::new("/"), &entry.file_name()]);
+            let path = PathBuf::from(path);
             if KEPT_NAMES.iter().any(|name| entry.file_name() == *name) {
                 continue;
             }
             let is_symlink = entry.file_type().is_ok_and(|kind| kind.is_symlink());
-            let Ok(metadata) = fs::metadata(&path) else { continue };
-            if metadata.is_dir() {
+            let Ok(info) = FileInfo::following(&path) else { continue };
+            if info.is_folder {
                 if scan.is_recursive && !is_symlink {
                     subfolders.push(path);
                 }
-            } else if metadata.mtime() < i64::from(scan.older_than) {
+            } else if info.modified.0 < i64::from(scan.older_than) {
                 if remove_file(&path) {
                     scanned.removed.push(path);
                 }
             } else {
-                scanned.size += self.add(path, &metadata, is_symlink);
+                scanned.size += self.add(path, &info, is_symlink);
             }
         }
         for subfolder in subfolders {
@@ -203,9 +204,9 @@ fn remove_over_limit(
                 cleaned.cached_paths.push(path);
                 continue;
             }
-            let name = path.file_name().unwrap_or_default().as_bytes();
-            let id = resource_id(name).to_vec();
-            if !name.ends_with(b"_partial.meta") && resource_ids.insert(id.clone()) {
+            let Some(name) = path.file_name().and_then(|name| original_name(name.to_owned())) else { continue };
+            let id = resource_id(name.as_bytes()).to_vec();
+            if !name.ends_with("_partial.meta") && resource_ids.insert(id.clone()) {
                 cleaned.resource_ids.push(id);
             }
         }
@@ -273,7 +274,7 @@ fn next_step(shared: &Shared) -> Option<Step> {
 fn touch(path: &Path) {
     let time = SystemTime::now();
     let times = FileTimes::new().set_accessed(time).set_modified(time);
-    let _ = File::open(path).and_then(|file| file.set_times(times));
+    let _ = open_for_times(path).and_then(|file| file.set_times(times));
 }
 
 impl MediaCleanup {

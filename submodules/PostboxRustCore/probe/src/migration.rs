@@ -355,7 +355,7 @@ pub fn partial_failures(root: &str) -> Vec<Value> {
 }
 
 fn row(file: &LinkedNames) -> Value {
-    json!([file.primary_name(), file.names, file.metadata.len()])
+    json!([file.primary_name(), file.names, file.info.size])
 }
 
 pub fn batches(root: &str) -> Vec<Value> {
@@ -423,10 +423,8 @@ pub fn groups(root: &str) -> Vec<Value> {
     symlink(path("solo"), path("symlink")).expect("link");
     let mut files = files_in(&folder, None);
     files.sort_by(|one, other| one.names.cmp(&other.names));
-    let inventory: Vec<_> = files
-        .iter()
-        .map(|file| json!([file.primary_name(), file.names, file.metadata.len(), file.owners(false)]))
-        .collect();
+    let inventory: Vec<_> =
+        files.iter().map(|file| json!([file.primary_name(), file.names, file.info.size, file.owners(false)])).collect();
     let quiet = scanned(&folder, Some(i64::MAX), usize::MAX);
     let first = scanned(&folder, None, 1);
     vec![

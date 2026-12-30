@@ -3,6 +3,8 @@ use std::fs;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 
+use crate::files::allowed_name;
+
 type Linked = (String, String);
 
 #[derive(Default)]
@@ -23,7 +25,7 @@ pub struct TemporaryFile {
 
 fn safe_file_name(name: &str) -> String {
     let name = name.strip_prefix("..").map_or_else(|| name.to_owned(), |rest| format!("__{rest}"));
-    name.replace('/', "_")
+    allowed_name(name.replace('/', "_"))
 }
 
 fn remove_other_launches(folder: &str, current: &str) {

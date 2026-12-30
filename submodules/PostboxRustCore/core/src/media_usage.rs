@@ -1,6 +1,5 @@
 use std::collections::HashSet;
-use std::fs::{self, DirEntry, Metadata};
-use std::os::unix::fs::MetadataExt;
+use std::fs::{self, DirEntry};
 use std::str;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Weak};
@@ -9,17 +8,17 @@ use std::time::Duration;
 
 use postbox_sqlite::volume::run_in_background;
 
+use crate::files::{original_name, FileInfo};
 use crate::media_box::{remove_all, update, MediaBox};
 use crate::media_files::is_scratch_name;
 use crate::media_index::MediaIndex;
 
 const BATCH: usize = 1000;
 const PAUSE: Duration = Duration::from_millis(400);
-const BLOCK_LENGTH: u64 = 512;
 
 enum StoredFile {
-    Complete(Metadata),
-    Partial(Metadata),
+    Complete(FileInfo),
+    Partial(FileInfo),
 }
 
 pub struct IndexUpdate {
@@ -34,7 +33,7 @@ struct Reindexing {
 
 fn stored_id(entry: &DirEntry) -> Option<String> {
     let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
-    let mut name = entry.file_name().into_string().ok().filter(|_| is_file)?;
+    let mut name = original_name(entry.file_name()).filter(|_| is_file)?;
     if name.starts_with('.') || is_scratch_name(&name) {
         return None;
     }
@@ -44,13 +43,13 @@ fn stored_id(entry: &DirEntry) -> Option<String> {
 }
 
 impl StoredFile {
-    fn metadata(&self) -> &Metadata {
-        let (Self::Complete(metadata) | Self::Partial(metadata)) = self;
-        metadata
+    fn info(&self) -> &FileInfo {
+        let (Self::Complete(info) | Self::Partial(info)) = self;
+        info
     }
 
     fn is_empty(&self) -> bool {
-        !self.metadata().is_file() || self.metadata().len() == 0
+        !self.info().is_file || self.info().size == 0
     }
 }
 
@@ -79,7 +78,7 @@ impl Reindexing {
             }
             let sizes = batch.into_iter().filter_map(|id| {
                 let file = media.stored_file(&id).filter(|file| !file.is_empty())?;
-                Some((id.into_bytes(), file.metadata().len() as i64))
+                Some((id.into_bytes(), file.info().size as i64))
             });
             let items: Vec<_> = sizes.collect();
             Self::ask(&media, move |index| index.add_unknown(&items, content_type).ok())?;
@@ -109,21 +108,21 @@ impl Reindexing {
 impl MediaBox {
     fn stored_file(&self, id: &str) -> Option<StoredFile> {
         let paths = self.paths(id);
-        let complete = fs::symlink_metadata(paths.complete).map(StoredFile::Complete);
-        complete.or_else(|_| fs::symlink_metadata(paths.partial).map(StoredFile::Partial)).ok()
+        let complete = FileInfo::at(paths.complete).map(StoredFile::Complete);
+        complete.or_else(|_| FileInfo::at(paths.partial).map(StoredFile::Partial)).ok()
     }
 
     pub fn space_used(&self, id: &str) -> u64 {
         match self.stored_file(id) {
             Some(file) if file.is_empty() => 0,
-            Some(StoredFile::Complete(file)) => file.len(),
-            Some(StoredFile::Partial(file)) => file.blocks() * BLOCK_LENGTH,
+            Some(StoredFile::Complete(file)) => file.size,
+            Some(StoredFile::Partial(file)) => file.allocated,
             None => 0,
         }
     }
 
     pub fn changed_at(&self, id: &str) -> Option<i64> {
-        self.stored_file(id).map(|file| file.metadata().mtime())
+        self.stored_file(id).map(|file| file.info().modified.0)
     }
 
     pub fn update_index(

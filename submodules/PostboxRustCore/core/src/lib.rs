@@ -18,6 +18,7 @@ mod counter_conversion;
 pub mod counters;
 pub mod downloads;
 pub mod entry_table;
+pub mod files;
 pub mod global_tag_view;
 pub mod history;
 mod history_counters;

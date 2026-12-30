@@ -1,24 +1,21 @@
 use std::collections::HashMap;
-use std::fs::{self, DirBuilder, Permissions};
-use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use std::{process, thread};
 
-use postbox_sqlite::process::{start_time, user_id};
+use postbox_sqlite::process::start_time;
 
+use crate::files::{allowed_name, private_folder, FileInfo};
 use crate::media_contents::{random_name, MediaContents};
 
-const PRIVATE_FOLDER: u32 = 0o700;
 const LONGEST_NAME: usize = 200;
 const SHORTENED_NAME: usize = 120;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Source {
-    device: u64,
-    inode: u64,
+    identity: (u64, u64),
     modified: (i64, i64),
     size: u64,
     file_name: String,
@@ -75,6 +72,7 @@ fn safe_file_name(name: &str) -> String {
         "" | "." | ".." => String::from("file"),
         name => name.strip_prefix('.').map_or_else(|| name.to_owned(), |rest| format!("_{rest}")),
     };
+    let name = allowed_name(name);
     if name.len() <= LONGEST_NAME {
         return name;
     }
@@ -85,18 +83,6 @@ fn safe_file_name(name: &str) -> String {
     } else {
         format!("{base}.{extension}")
     }
-}
-
-fn private_folder(path: &str) -> io::Result<()> {
-    let created = DirBuilder::new().mode(PRIVATE_FOLDER).create(path);
-    if created.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::AlreadyExists) {
-        let metadata = fs::symlink_metadata(path)?;
-        if !metadata.is_dir() || metadata.uid() != user_id() {
-            return created;
-        }
-        return fs::set_permissions(path, Permissions::from_mode(PRIVATE_FOLDER));
-    }
-    created
 }
 
 fn remove_folders(items: impl IntoIterator<Item = Item>) {
@@ -185,12 +171,11 @@ impl MediaLeases {
     }
 
     pub fn lease(&self, contents: &MediaContents, path: &str, file_name: &str) -> Option<MediaLease> {
-        let metadata = fs::metadata(path).ok().filter(fs::Metadata::is_file)?;
+        let info = FileInfo::following(path).ok().filter(|info| info.is_file)?;
         let source = Source {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-            modified: (metadata.mtime(), metadata.mtime_nsec()),
-            size: metadata.len(),
+            identity: info.identity(),
+            modified: info.modified,
+            size: info.size,
             file_name: safe_file_name(file_name),
         };
         let purges = {
@@ -218,7 +203,7 @@ impl MediaLeases {
         let is_decrypted = reader.is_encrypted();
         [&self.root, &self.process_folder].into_iter().try_for_each(|folder| private_folder(folder)).ok()?;
         let folder = format!("{}/{}", self.process_folder, random_name().ok()?);
-        DirBuilder::new().mode(PRIVATE_FOLDER).create(&folder).ok()?;
+        private_folder(&folder).ok()?;
         let path = format!("{folder}/{file_name}");
         let copied = if is_decrypted { reader.export(&path) } else { reader.copy_plain_file(&path) };
         let item = Item { folder, path, is_decrypted, leases: 0, remove_at: None };
@@ -236,8 +221,8 @@ impl MediaLeases {
 
     pub fn purge(&self, paths: &[&str]) {
         let files: Vec<_> =
-            paths.iter().filter_map(|path| fs::metadata(path).ok()).map(|file| (file.dev(), file.ino())).collect();
-        let is_purged = |source: &Source, _: &mut Item| files.contains(&(source.device, source.inode));
+            paths.iter().filter_map(|path| FileInfo::following(path).ok()).map(|file| file.identity()).collect();
+        let is_purged = |source: &Source, _: &mut Item| files.contains(&source.identity);
         let removed: Vec<_> = self.shared.state().items.extract_if(is_purged).map(|(_, item)| item).collect();
         remove_folders(removed);
     }

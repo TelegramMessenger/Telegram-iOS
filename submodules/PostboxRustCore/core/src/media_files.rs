@@ -1,11 +1,11 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Seek, Write};
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use postbox_sqlite::volume::clone_file;
 
+use crate::files::{private, read_at, INVALID_ARGUMENT};
 use crate::media_cipher::{has_signature, Keystream, Marker, MediaCipher, HEADER_LENGTH};
 use crate::metadata::MediaEncryptionKey;
 
@@ -13,7 +13,6 @@ pub const CONFIGURED_MARKER_NAME: &str = ".encryption-configured";
 pub const MIGRATED_MARKER_NAME: &str = ".encryption-migrated";
 const SCRATCH_SUFFIXES: [&str; 3] = [".mbtmp", ".mbcopy", ".mbrotate"];
 pub(crate) const CHUNK: usize = 1 << 20;
-const INVALID_ARGUMENT: i32 = 22;
 
 pub type KeyProvider = Arc<dyn Fn() -> Option<MediaEncryptionKey> + Send + Sync>;
 
@@ -47,7 +46,7 @@ pub struct MediaReader {
 pub(crate) fn read_full(file: &File, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
     let mut total = 0;
     while total < buffer.len() {
-        match file.read_at(&mut buffer[total..], offset + total as u64) {
+        match read_at(file, &mut buffer[total..], offset + total as u64) {
             Ok(0) => break,
             Ok(count) => total += count,
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
@@ -69,7 +68,7 @@ pub fn is_scratch_name(name: &str) -> bool {
 }
 
 fn new_file(path: &Path) -> io::Result<File> {
-    OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)
+    private(&mut OpenOptions::new()).write(true).create(true).truncate(true).open(path)
 }
 
 fn copy_to_new(mut source: &File, destination: &str) -> io::Result<()> {
@@ -79,7 +78,7 @@ fn copy_to_new(mut source: &File, destination: &str) -> io::Result<()> {
     if clone_file(source, destination) {
         return Ok(());
     }
-    let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(destination)?;
+    let mut file = private(&mut OpenOptions::new()).write(true).create_new(true).open(destination)?;
     let copied = source.rewind().and_then(|()| io::copy(&mut source, &mut file));
     if copied.is_err() {
         let _ = fs::remove_file(destination);

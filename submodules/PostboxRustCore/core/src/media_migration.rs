@@ -1,14 +1,14 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::fs::{self, Metadata};
+use std::fs;
 use std::io::{self, ErrorKind};
 use std::ops::ControlFlow;
-use std::os::unix::fs::MetadataExt;
 use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::Duration;
 
 use postbox_sqlite::volume::run_in_background;
 
+use crate::files::{file_name, original_name, FileInfo};
 use crate::media_box::MediaBox;
 use crate::media_cipher::MediaCipher;
 use crate::media_files::{
@@ -43,7 +43,7 @@ pub struct Migrated {
 pub struct LinkedNames {
     pub folder: String,
     pub names: Vec<String>,
-    pub metadata: Metadata,
+    pub info: FileInfo,
 }
 
 enum Outcome {
@@ -72,7 +72,7 @@ fn is_candidate(name: &str) -> bool {
 }
 
 pub fn share_device(folders: &[String]) -> bool {
-    let devices = folders.iter().map(|folder| fs::metadata(folder).map(|metadata| metadata.dev()));
+    let devices = folders.iter().map(|folder| FileInfo::following(folder).map(|folder| folder.volume));
     let mut known = devices.filter(|device| !device.as_ref().is_err_and(|error| error.kind() == ErrorKind::NotFound));
     let Some(first) = known.next() else { return true };
     first.is_ok_and(|first| known.all(|device| device.is_ok_and(|device| device == first)))
@@ -97,27 +97,24 @@ pub fn scan(
             is_complete = false;
             break;
         };
-        let Some(name) = entry.file_name().into_string().ok().filter(|name| is_candidate(name)) else { continue };
-        let metadata = match entry.metadata() {
-            Ok(metadata) => metadata,
+        let Some(name) = original_name(entry.file_name()).filter(|name| is_candidate(name)) else { continue };
+        let info = match FileInfo::at(entry.path()) {
+            Ok(info) => info,
             Err(error) => {
                 is_complete &= error.kind() == ErrorKind::NotFound;
                 continue;
             }
         };
-        if !metadata.is_file() {
+        if !info.is_file {
             continue;
         }
-        let key = (metadata.dev(), metadata.ino());
-        if changed_since.is_some_and(|since| metadata.ctime() < since) {
-            *unchanged += usize::from(metadata.nlink() == 1 || counted.insert(key));
+        let key = info.identity();
+        if changed_since.is_some_and(|since| info.changed.0 < since) {
+            *unchanged += usize::from(info.links == 1 || counted.insert(key));
             continue;
         }
-        let mut file = linked.remove(&key).unwrap_or_else(|| LinkedNames {
-            folder: folder.to_owned(),
-            names: Vec::new(),
-            metadata,
-        });
+        let mut file =
+            linked.remove(&key).unwrap_or_else(|| LinkedNames { folder: folder.to_owned(), names: Vec::new(), info });
         file.names.push(name);
         if file.has_every_name() {
             visit(file.sorted())?;
@@ -136,11 +133,11 @@ impl LinkedNames {
     }
 
     fn path(&self, name: &str) -> String {
-        format!("{}/{name}", self.folder)
+        format!("{}/{}", self.folder, file_name(name))
     }
 
     fn has_every_name(&self) -> bool {
-        self.names.len() as u64 >= self.metadata.nlink()
+        self.names.len() as u64 >= self.info.links
     }
 
     fn is_partial(&self) -> bool {
@@ -162,13 +159,10 @@ impl LinkedNames {
     }
 
     fn is_unchanged(&self) -> bool {
-        let state = |file: &Metadata| {
-            let id = (file.dev(), file.ino(), file.nlink());
-            (id, file.len(), file.mtime(), file.mtime_nsec())
-        };
-        let is_same = |file: Metadata| state(&file) == state(&self.metadata);
-        self.names.len() as u64 == self.metadata.nlink()
-            && self.names.iter().all(|name| fs::symlink_metadata(self.path(name)).is_ok_and(is_same))
+        let state = |file: &FileInfo| (file.identity(), file.links, file.size, file.modified);
+        let is_same = |file: FileInfo| state(&file) == state(&self.info);
+        self.names.len() as u64 == self.info.links
+            && self.names.iter().all(|name| FileInfo::at(self.path(name)).is_ok_and(is_same))
     }
 
     fn remove(&self) {
@@ -220,7 +214,7 @@ impl Migration<'_> {
 
     fn visit(&mut self, file: LinkedNames, are_previews: bool) -> ControlFlow<()> {
         let Some(media) = self.media.upgrade() else { return ControlFlow::Break(()) };
-        let changed = file.metadata.ctime();
+        let changed = file.info.changed.0;
         let outcome = self.convert(&media, file, are_previews);
         if !outcome.is_final() {
             self.watermark = self.watermark.min(changed);
@@ -247,7 +241,7 @@ impl Migration<'_> {
             }
         };
         let is_partial = file.is_partial();
-        let age = self.now - file.metadata.mtime();
+        let age = self.now - file.info.modified.0;
         let is_stale = is_partial && age > STALE_AGE;
         if is_unreadable || is_stale {
             let removed = if is_unreadable { Outcome::UnreadablePreview } else { Outcome::StalePartial };

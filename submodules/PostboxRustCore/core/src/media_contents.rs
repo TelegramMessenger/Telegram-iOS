@@ -1,11 +1,11 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{symlink, OpenOptionsExt};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use postbox_sqlite::crypto::fill_random;
 
+use crate::files::{normal_path, private, symlink, write_all_at};
 use crate::media_cipher::HEADER_LENGTH;
 use crate::media_files::{encrypt_file, encrypted, is_scratch_name, stage_file, MediaEncryption, MediaReader, Opened};
 
@@ -34,7 +34,8 @@ pub struct MediaCursor {
 pub struct MediaAppender(MediaReader);
 
 pub(crate) fn as_folder(path: &str) -> String {
-    format!("{}/", path.strip_suffix('/').unwrap_or(path))
+    let path = normal_path(path);
+    format!("{}/", path.strip_suffix('/').unwrap_or(&path))
 }
 
 pub(crate) fn random_name() -> io::Result<String> {
@@ -83,6 +84,7 @@ impl MediaContents {
     }
 
     pub fn encryption(&self, path: &str) -> Arc<MediaEncryption> {
+        let path = normal_path(path);
         let folders = self.folders();
         let matching = folders.iter().filter_map(|folder| {
             let lengths = folder.prefixes.iter().filter(|prefix| path.starts_with(*prefix)).map(String::len);
@@ -165,7 +167,8 @@ impl MediaContents {
 
 impl MediaEncryption {
     pub fn appender(&self, path: &str) -> Option<MediaAppender> {
-        let mut file = OpenOptions::new().read(true).append(true).create(true).mode(0o600).open(path).ok()?;
+        let mut file =
+            private(&mut OpenOptions::new()).read(true).write(true).create(true).truncate(false).open(path).ok()?;
         let cipher = self.write_cipher().filter(|_| file.metadata().is_ok_and(|metadata| metadata.len() == 0));
         if let Some(cipher) = cipher {
             if file.write_all(&cipher.new_header().0).is_err() {
@@ -232,7 +235,7 @@ impl MediaAppender {
         if let Some(keystream) = keystream {
             encrypted(keystream, &mut data, offset)?;
         }
-        let written = file.write_all(&data);
+        let written = write_all_at(file, &data, end);
         if written.is_err() {
             let _ = file.set_len(end);
         }

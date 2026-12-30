@@ -102,3 +102,46 @@ pub fn clone_file(source: &std::fs::File, destination: &str) -> bool {
 pub fn clone_file(_source: &std::fs::File, _destination: &str) -> bool {
     false
 }
+
+#[cfg(windows)]
+pub struct FileInformation {
+    pub volume: u32,
+    pub id: u64,
+    pub links: u32,
+    pub allocated: i64,
+    pub modified: i64,
+    pub changed: i64,
+}
+
+#[cfg(windows)]
+pub fn file_information(file: &std::fs::File) -> std::io::Result<FileInformation> {
+    use std::ffi::c_void;
+    use std::io;
+    use std::os::windows::io::AsRawHandle;
+
+    const TIMES: i32 = 0;
+    const SIZES: i32 = 1;
+
+    extern "system" {
+        fn GetFileInformationByHandle(file: *mut c_void, information: *mut [u32; 13]) -> i32;
+        fn GetFileInformationByHandleEx(file: *mut c_void, kind: i32, information: *mut c_void, length: u32) -> i32;
+    }
+
+    let handle = file.as_raw_handle();
+    let mut identity = [0; 13];
+    let mut times = [0_i64; 5];
+    let mut sizes = [0_i64; 3];
+    // SAFETY: the handle is open while `file` is borrowed, and each place has the size of the structure that is written.
+    let is_known = unsafe {
+        GetFileInformationByHandle(handle, &mut identity) != 0
+            && GetFileInformationByHandleEx(handle, TIMES, times.as_mut_ptr().cast(), size_of_val(&times) as u32) != 0
+            && GetFileInformationByHandleEx(handle, SIZES, sizes.as_mut_ptr().cast(), size_of_val(&sizes) as u32) != 0
+    };
+    if !is_known {
+        return Err(io::Error::last_os_error());
+    }
+    let [.., volume, _, _, links, high, low] = identity;
+    let [_, _, modified, changed, _] = times;
+    let [allocated, ..] = sizes;
+    Ok(FileInformation { volume, id: u64::from(high) << 32 | u64::from(low), links, allocated, modified, changed })
+}
