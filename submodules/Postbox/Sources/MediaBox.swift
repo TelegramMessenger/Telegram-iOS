@@ -2092,13 +2092,7 @@ public final class MediaBox {
                     
                     storageBox.addEmptyReferencesIfNotReferenced(ids: results.filter({ !MediaBoxEncryption.isInternalFileName($0) }).map { name -> (id: Data, size: Int64) in
                         let resourceId = MediaBox.idForFileName(name: name)
-                        let paths = self.storePathsForId(MediaResourceId(resourceId))
-                        var size: Int64 = 0
-                        if let value = fileSize(paths.complete) {
-                            size = value
-                        } else if let value = fileSize(paths.partial) {
-                            size = value
-                        }
+                        let size = self.resourceUsage(id: MediaResourceId(resourceId))
                         return (resourceId.data(using: .utf8)!, size)
                     }, contentType: otherResourceContentType, completion: { addedCount in
                         if addedCount != 0 {

@@ -23,7 +23,8 @@ public func fileSize(_ path: String, useTotalFileAllocatedSize: Bool = false) ->
         }
         
         if useTotalFileAllocatedSize {
-            return Int64(value.st_blocks) * Int64(value.st_blksize)
+            // st_blocks counts S_BLKSIZE units. st_blksize is the preferred I/O size.
+            return Int64(value.st_blocks) * Int64(S_BLKSIZE)
         }
         
         return value.st_size
