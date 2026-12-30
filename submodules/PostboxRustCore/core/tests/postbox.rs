@@ -15,13 +15,16 @@ use postbox_core::ids::{MessageId, MessageIndex, PeerId};
 use postbox_core::key::Key;
 use postbox_core::message::{flags, StoreMessage};
 use postbox_core::message_actions::MessageEvents;
+use postbox_core::operation_log::{LogEntryUpdate, MergedIndexUpdate, MergedLogView};
+use postbox_core::peer_views::PeerView;
 use postbox_core::postbox::{Error, Postbox, Tables, Transaction};
 use postbox_core::preferences::PreferencesTable;
 use postbox_core::read_states::ReadState;
 use postbox_core::seed::Seed;
+use postbox_core::stories::{StoryItem, StoryStatsView};
 use postbox_core::threads::ThreadInfo;
 use postbox_core::value_box::Options;
-use postbox_core::view::{CombinedPart, CombinedView, ViewKey};
+use postbox_core::view::{CombinedPart, CombinedView, View, ViewKey};
 
 fn mute_key() -> Key {
     Key::from_i64(1)
@@ -365,17 +368,24 @@ fn at(id: i32) -> HistoryAnchor {
     HistoryAnchor::Index(message(id, "").index().unwrap())
 }
 
-fn window_after(postbox: &mut Postbox, request: HistoryRequest, change: impl FnOnce(&mut Transaction)) -> Window {
-    let shown = Rc::new(RefCell::new(Window::default()));
-    let (log, copy) = (shown.clone(), request.clone());
-    let watch = postbox
-        .watch(move |tables| HistoryView::new(tables, copy), move |view| *log.borrow_mut() = window(view))
-        .unwrap();
+fn shown_after<V: View + 'static, T: std::fmt::Debug + PartialEq + 'static>(
+    postbox: &mut Postbox,
+    open: impl Fn(&Tables) -> V,
+    show: fn(&V) -> T,
+    change: impl FnOnce(&mut Transaction),
+) -> T {
+    let shown = Rc::new(RefCell::new(None));
+    let log = shown.clone();
+    let watch = postbox.watch(&open, move |view| *log.borrow_mut() = Some(show(view))).unwrap();
     postbox.transaction(change).unwrap();
     postbox.unwatch(watch);
-    let new = postbox.read(|tables| window(&HistoryView::new(tables, request))).unwrap();
-    assert_eq!(*shown.borrow(), new);
+    let new = postbox.read(|tables| show(&open(tables))).unwrap();
+    assert_eq!(shown.take().as_ref(), Some(&new));
     new
+}
+
+fn window_after(postbox: &mut Postbox, request: HistoryRequest, change: impl FnOnce(&mut Transaction)) -> Window {
+    shown_after(postbox, |tables| HistoryView::new(tables, request.clone()), window, change)
 }
 
 fn add_tagged(postbox: &mut Postbox, ids: std::ops::RangeInclusive<i32>, albums: impl Fn(i32) -> Option<i64>) {
@@ -420,5 +430,52 @@ fn an_album_at_the_end_of_a_window_pushes_out_no_nearer_message() {
         add_tagged(postbox, 1..=20, |id| (8..=16).contains(&id).then_some(1));
         let shown = postbox.read(|tables| window(&HistoryView::new(tables, album_request(at(5), 6)))).unwrap();
         assert_eq!(shown, (vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], None, Some(12)));
+    });
+}
+
+#[test]
+fn open_views_follow_new_stories() {
+    with_postbox("stories", |postbox| {
+        let peer = PeerId { namespace: 0, id: 7 };
+        let show = |view: &StoryStatsView| view.stats().values().map(|stats| stats.total).sum::<usize>();
+        let open = |tables: &Tables| StoryStatsView::new(&tables.stories, [peer].into());
+        let story =
+            StoryItem { id: 1, value: vec![1], expiration: None, is_close_friends: false, is_live_stream: false };
+        assert_eq!(shown_after(postbox, open, show, |tx| tx.set_inexact_top_story(peer, 1, false)), 1);
+        assert_eq!(shown_after(postbox, open, show, |tx| tx.clear_inexact_top_story(peer)), 0);
+        assert_eq!(shown_after(postbox, open, show, |tx| tx.replace_story_items(peer, &[story.clone(), story])), 1);
+        let show = |view: &PeerView| view.story_stats.map(|stats| stats.total);
+        let open = |tables: &Tables| PeerView::new(tables, peer);
+        assert_eq!(shown_after(postbox, open, show, |tx| tx.replace_story_items(peer, &[])), None);
+    });
+}
+
+#[test]
+fn an_open_log_shows_what_a_new_one_shows() {
+    with_postbox("log", |postbox| {
+        let [first, second] = [1, 2].map(|id| PeerId { namespace: 0, id });
+        let show = |view: &MergedLogView| {
+            view.entries().iter().map(|entry| (entry.peer.id, entry.contents.clone())).collect::<Vec<_>>()
+        };
+        let open = |tables: &Tables| MergedLogView::new(&tables.operation_log, 5, None, 2);
+        postbox
+            .transaction(|tx| {
+                for (peer, contents) in [(first, 0), (second, 1), (first, 2)] {
+                    tx.add_log_entry(peer, 5, None, true, vec![contents]);
+                }
+            })
+            .unwrap();
+        let shown = shown_after(postbox, open, show, |tx| {
+            tx.update_log_entry(second, 5, 0, |_| LogEntryUpdate {
+                merged_index: MergedIndexUpdate::Keep,
+                contents: Some(vec![9]),
+            });
+        });
+        assert_eq!(shown, [(1, vec![0]), (2, vec![9])]);
+        let shown = shown_after(postbox, open, show, |tx| {
+            tx.remove_log_entry(first, 5, 0);
+            tx.add_log_entry(first, 5, None, true, vec![3]);
+        });
+        assert_eq!(shown, [(2, vec![9]), (1, vec![2])]);
     });
 }

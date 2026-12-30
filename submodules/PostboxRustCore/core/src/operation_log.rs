@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::buffer::Reader;
@@ -6,6 +6,7 @@ use crate::host::Object;
 use crate::ids::PeerId;
 use crate::key::{Key, KeyBytes};
 use crate::value_box::{TableSpec, ValueBox};
+use crate::view::assign;
 
 const NEXT_LOCAL_INDEX: i8 = 0;
 const NEXT_MERGED_INDEX: i8 = 1;
@@ -19,11 +20,7 @@ pub struct LogEntry {
     pub contents: Object,
 }
 
-pub enum LogOperation {
-    Append(LogEntry),
-    Remove { tag: u8, peer: PeerId, merged: BTreeSet<i32> },
-    UpdateContents(LogEntry),
-}
+pub type LogChanges = BTreeMap<(u8, PeerId), bool>;
 
 pub enum MergedIndexUpdate {
     Keep,
@@ -112,7 +109,7 @@ impl OperationLogTables {
         local_index: Option<i32>,
         merged: bool,
         contents: Object,
-        operations: &mut Vec<LogOperation>,
+        changes: &mut LogChanges,
     ) {
         let local_index = local_index.unwrap_or_else(|| {
             let index = self.next_local_index(peer, tag);
@@ -123,7 +120,7 @@ impl OperationLogTables {
         let entry = LogEntry { peer, tag, local_index, merged_index, contents };
         self.write(&entry);
         if merged {
-            operations.push(LogOperation::Append(entry));
+            changes.entry((tag, peer)).or_default();
         }
     }
 
@@ -138,37 +135,33 @@ impl OperationLogTables {
         });
     }
 
-    fn remove_merged(&self, peer: PeerId, tag: u8, merged: BTreeSet<i32>, operations: &mut Vec<LogOperation>) {
-        if merged.is_empty() {
-            return;
+    fn remove_merged(&self, entry: &LogEntry, changes: &mut LogChanges) {
+        if let Some(index) = entry.merged_index {
+            self.value_box.remove(self.merged, &merged_key(entry.tag, index), false);
+            changes.insert((entry.tag, entry.peer), true);
         }
-        for index in &merged {
-            self.value_box.remove(self.merged, &merged_key(tag, *index), false);
-        }
-        operations.push(LogOperation::Remove { tag, peer, merged });
     }
 
-    fn remove_entries(&self, peer: PeerId, tag: u8, entries: &[LogEntry], operations: &mut Vec<LogOperation>) {
+    fn remove_entries(&self, peer: PeerId, tag: u8, entries: &[LogEntry], changes: &mut LogChanges) {
         for entry in entries {
             self.value_box.remove(self.entries, &entry_key(peer, tag, entry.local_index), false);
+            self.remove_merged(entry, changes);
         }
-        let merged = entries.iter().filter_map(|entry| entry.merged_index).collect();
-        self.remove_merged(peer, tag, merged, operations);
     }
 
-    pub fn remove(&self, peer: PeerId, tag: u8, local_index: i32, operations: &mut Vec<LogOperation>) -> bool {
+    pub fn remove(&self, peer: PeerId, tag: u8, local_index: i32, changes: &mut LogChanges) -> bool {
         let entry = self.entry(peer, tag, local_index);
-        self.remove_entries(peer, tag, entry.as_slice(), operations);
+        self.remove_entries(peer, tag, entry.as_slice(), changes);
         entry.is_some()
     }
 
-    pub fn remove_up_to(&self, peer: PeerId, tag: u8, maximum: i32, operations: &mut Vec<LogOperation>) {
+    pub fn remove_up_to(&self, peer: PeerId, tag: u8, maximum: i32, changes: &mut LogChanges) {
         let mut entries = Vec::new();
         self.entries(peer, tag, maximum, |entry| {
             entries.push(entry);
             true
         });
-        self.remove_entries(peer, tag, &entries, operations);
+        self.remove_entries(peer, tag, &entries, changes);
     }
 
     pub fn update(
@@ -177,7 +170,7 @@ impl OperationLogTables {
         tag: u8,
         local_index: i32,
         update: impl FnOnce(Option<&LogEntry>) -> LogEntryUpdate,
-        operations: &mut Vec<LogOperation>,
+        changes: &mut LogChanges,
     ) {
         let Some(mut entry) = self.entry(peer, tag, local_index) else {
             update(None);
@@ -192,17 +185,17 @@ impl OperationLogTables {
         match merged_index {
             MergedIndexUpdate::Keep => {
                 if replaced && previous.is_some() {
-                    operations.push(LogOperation::UpdateContents(entry.clone()));
+                    changes.entry((tag, peer)).or_default();
                 }
             }
             MergedIndexUpdate::Remove => {
+                self.remove_merged(&entry, changes);
                 entry.merged_index = None;
-                self.remove_merged(peer, tag, previous.into_iter().collect(), operations);
             }
             MergedIndexUpdate::Move => {
-                self.remove_merged(peer, tag, previous.into_iter().collect(), operations);
+                self.remove_merged(&entry, changes);
                 entry.merged_index = Some(self.add_merged(peer, tag, local_index));
-                operations.push(LogOperation::Append(entry.clone()));
+                changes.entry((tag, peer)).or_default();
             }
         }
         if replaced || entry.merged_index != previous {
@@ -210,9 +203,9 @@ impl OperationLogTables {
         }
     }
 
-    fn merged_entries(&self, tag: u8, peer: Option<PeerId>, from: i32, limit: usize) -> Vec<LogEntry> {
+    fn merged_entries(&self, tag: u8, peer: Option<PeerId>, limit: usize) -> Vec<LogEntry> {
         let mut rows = Vec::new();
-        let (start, end) = (merged_key(tag, (from - 1).max(0)), merged_key(tag, i32::MAX));
+        let (start, end) = (merged_key(tag, 0), merged_key(tag, i32::MAX));
         let row_limit = if peer.is_some() { 0 } else { limit as i64 };
         self.value_box.range(self.merged, &start, &end, row_limit, |key, value| {
             let mut reader = Reader::new(value);
@@ -234,15 +227,6 @@ impl OperationLogTables {
             })
             .collect()
     }
-
-    fn tail_index(&self, tag: u8) -> Option<i32> {
-        let mut result = None;
-        self.value_box.range_keys(self.merged, &merged_key(tag, i32::MAX), &merged_key(tag, 0), 1, |key| {
-            result = Some(key.i32_at(1));
-            false
-        });
-        result
-    }
 }
 
 pub struct MergedLogView {
@@ -250,79 +234,22 @@ pub struct MergedLogView {
     peer: Option<PeerId>,
     limit: usize,
     entries: Vec<LogEntry>,
-    tail: Option<i32>,
 }
 
 impl MergedLogView {
     pub fn new(tables: &OperationLogTables, tag: u8, peer: Option<PeerId>, limit: usize) -> Self {
-        Self { tag, peer, limit, entries: tables.merged_entries(tag, peer, 0, limit), tail: tables.tail_index(tag) }
+        Self { tag, peer, limit, entries: tables.merged_entries(tag, peer, limit) }
     }
 
     pub fn entries(&self) -> &[LogEntry] {
         &self.entries
     }
 
-    pub fn replay(&mut self, tables: &OperationLogTables, operations: &[LogOperation]) -> bool {
-        match self.peer {
-            Some(peer) => self.replay_filtered(tables, operations, peer),
-            None => self.replay_all(tables, operations),
-        }
-    }
-
-    fn replay_filtered(&mut self, tables: &OperationLogTables, operations: &[LogOperation], peer: PeerId) -> bool {
-        let updated = operations.iter().any(|operation| match operation {
-            LogOperation::Append(entry) | LogOperation::UpdateContents(entry) => {
-                (entry.tag, entry.peer) == (self.tag, peer)
-            }
-            LogOperation::Remove { tag, peer: other, .. } => (*tag, *other) == (self.tag, peer),
-        });
-        if updated {
-            self.entries = tables.merged_entries(self.tag, Some(peer), 0, self.limit);
-        }
-        updated
-    }
-
-    fn replay_all(&mut self, tables: &OperationLogTables, operations: &[LogOperation]) -> bool {
-        let (mut updated, mut lost_tail) = (false, false);
-        for operation in operations {
-            match operation {
-                LogOperation::Append(entry) if entry.tag == self.tag => {
-                    if self.tail.is_none() || self.entries.len() < self.limit {
-                        self.entries.push(entry.clone());
-                        updated = true;
-                    }
-                    self.tail = entry.merged_index;
-                }
-                LogOperation::UpdateContents(entry) if entry.tag == self.tag => {
-                    let current = self.entries.iter_mut().find(|current| current.local_index == entry.local_index);
-                    if let Some(current) = current {
-                        *current = entry.clone();
-                        updated = true;
-                    }
-                }
-                LogOperation::Remove { tag, merged, .. } if *tag == self.tag => {
-                    let removed = |index: Option<i32>| index.is_some_and(|index| merged.contains(&index));
-                    self.entries.retain(|entry| !removed(entry.merged_index));
-                    if removed(self.tail) {
-                        self.tail = None;
-                        lost_tail = true;
-                    }
-                    updated = true;
-                }
-                _ => {}
-            }
-        }
-        if !updated {
-            return false;
-        }
-        if lost_tail {
-            self.tail = tables.tail_index(self.tag);
-        }
-        let last = self.entries.last().and_then(|entry| entry.merged_index);
-        if self.entries.len() < self.limit && self.tail.is_some() && last < self.tail {
-            let remaining = self.limit - self.entries.len();
-            self.entries.extend(tables.merged_entries(self.tag, None, last.map_or(0, |last| last + 1), remaining));
-        }
-        true
+    pub fn replay(&mut self, tables: &OperationLogTables, changes: &LogChanges) -> bool {
+        let logs = changes
+            .iter()
+            .filter(|((tag, peer), _)| *tag == self.tag && self.peer.is_none_or(|filter| filter == *peer));
+        let Some(has_removals) = logs.map(|(_, has_removals)| *has_removals).max() else { return false };
+        assign(&mut self.entries, tables.merged_entries(self.tag, self.peer, self.limit)) | has_removals
     }
 }

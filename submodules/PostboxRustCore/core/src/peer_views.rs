@@ -228,12 +228,9 @@ impl PeerView {
     }
 
     fn replay_stories(&mut self, tables: &Tables, changes: &Changes) -> bool {
-        let changed: BTreeSet<PeerId> = changes.stories.peer_states.iter().copied().collect();
-        if changed.contains(&self.id) {
-            self.story_stats = tables.stories.stats(self.id);
-        }
+        let changed: BTreeSet<PeerId> = changes.stories.peers.iter().copied().collect();
+        let mut updated = changed.contains(&self.id) && assign(&mut self.story_stats, tables.stories.stats(self.id));
         let members = members(tables, self.cached_data.as_ref());
-        let mut updated = false;
         for id in changed.intersection(&members) {
             updated |= match tables.stories.stats(*id) {
                 Some(stats) => self.member_story_stats.insert(*id, stats) != Some(stats),

@@ -165,6 +165,7 @@ impl TopItem {
 pub struct StoryChanges {
     pub states: Vec<StoryStateKey>,
     pub peer_states: Vec<PeerId>,
+    pub peers: Vec<PeerId>,
     pub groups: Vec<StoryGroup>,
     pub items: Vec<PeerId>,
     pub stories: Vec<StoryId>,
@@ -173,7 +174,7 @@ pub struct StoryChanges {
 impl StoryChanges {
     pub fn is_empty(&self) -> bool {
         self.states.is_empty()
-            && self.peer_states.is_empty()
+            && self.peers.is_empty()
             && self.groups.is_empty()
             && self.items.is_empty()
             && self.stories.is_empty()
@@ -262,6 +263,7 @@ impl StoryTables {
     pub fn set_peer_state(&self, peer: PeerId, state: Option<&PeerStoryState>, changes: &mut StoryChanges) {
         self.put(self.peer_states, &peer_state_key(peer), state.map(PeerStoryState::write).as_deref());
         changes.peer_states.push(peer);
+        changes.peers.push(peer);
     }
 
     pub fn items(&self, peer: PeerId) -> Vec<StoryItem> {
@@ -293,7 +295,7 @@ impl StoryTables {
             is_exact: true,
             has_live_items: items.iter().any(|item| item.is_live_stream),
         };
-        self.set_top_item(peer, Some(&top));
+        self.set_top_item(peer, Some(&top), changes);
         for item in items {
             self.set_story(StoryId { peer, id: item.id }, &item.value, changes);
         }
@@ -354,15 +356,15 @@ impl StoryTables {
         })
     }
 
-    pub fn set_inexact_top_item(&self, peer: PeerId, id: i32, has_live_items: bool) {
+    pub fn set_inexact_top_item(&self, peer: PeerId, id: i32, has_live_items: bool, changes: &mut StoryChanges) {
         if self.top_item(peer).is_none_or(|top| top.id < id) {
-            self.set_top_item(peer, Some(&TopItem { id, is_exact: false, has_live_items }));
+            self.set_top_item(peer, Some(&TopItem { id, is_exact: false, has_live_items }), changes);
         }
     }
 
-    pub fn clear_inexact_top_item(&self, peer: PeerId) {
+    pub fn clear_inexact_top_item(&self, peer: PeerId, changes: &mut StoryChanges) {
         if self.top_item(peer).is_some_and(|top| !top.is_exact) {
-            self.set_top_item(peer, None);
+            self.set_top_item(peer, None, changes);
         }
     }
 
@@ -381,8 +383,9 @@ impl StoryTables {
         TopItem::read(&self.value_box.get(self.top_items, &Key::from_i64(peer.to_i64()))?)
     }
 
-    fn set_top_item(&self, peer: PeerId, item: Option<&TopItem>) {
+    fn set_top_item(&self, peer: PeerId, item: Option<&TopItem>, changes: &mut StoryChanges) {
         self.put(self.top_items, &Key::from_i64(peer.to_i64()), item.map(TopItem::write).as_deref());
+        changes.peers.push(peer);
     }
 
     fn put(&self, spec: TableSpec, key: &Key, value: Option<&[u8]>) {
@@ -520,7 +523,7 @@ impl StoryStatsView {
     }
 
     pub fn replay(&mut self, tables: &StoryTables, changes: &StoryChanges) -> bool {
-        let changed: BTreeSet<PeerId> = changes.peer_states.iter().copied().collect();
+        let changed: BTreeSet<PeerId> = changes.peers.iter().copied().collect();
         let mut updated = false;
         for peer in changed.intersection(&self.peers) {
             updated |= match tables.stats(*peer) {

@@ -18,7 +18,7 @@ use crate::key::Key;
 use crate::message_actions::MessageAction;
 use crate::metadata::{MediaEncryptionKey, MetadataTable};
 use crate::notification_settings::NotificationTableIds;
-use crate::operation_log::{LogEntry, LogEntryUpdate, LogOperation, OperationLogTables};
+use crate::operation_log::{LogChanges, LogEntry, LogEntryUpdate, OperationLogTables};
 use crate::ordered_list::{OrderedEntry, OrderedListTable, OrderedOperations};
 use crate::peers::{PeerChanges, PeerTableIds, PeerTables};
 use crate::preferences::{PreferencesOperation, PreferencesTable};
@@ -156,7 +156,7 @@ pub struct Changes {
     pub ordered_lists: OrderedOperations,
     pub cache_entries: BTreeSet<CacheEntryId>,
     pub collections: CollectionChanges,
-    pub operation_log: Vec<LogOperation>,
+    pub operation_log: LogChanges,
     pub stories: StoryChanges,
     pub peers: PeerChanges,
     pub account_state: Option<Vec<u8>>,
@@ -612,11 +612,11 @@ impl Transaction<'_> {
     }
 
     pub fn set_inexact_top_story(&mut self, peer: PeerId, id: i32, has_live_items: bool) {
-        self.tables.stories.set_inexact_top_item(peer, id, has_live_items);
+        self.tables.stories.set_inexact_top_item(peer, id, has_live_items, &mut self.changes.stories);
     }
 
     pub fn clear_inexact_top_story(&mut self, peer: PeerId) {
-        self.tables.stories.clear_inexact_top_item(peer);
+        self.tables.stories.clear_inexact_top_item(peer, &mut self.changes.stories);
     }
 
     pub fn update_peer(&mut self, id: PeerId, update: impl FnOnce(Option<&[u8]>) -> Option<Object>) {

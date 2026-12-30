@@ -86,7 +86,7 @@ pub(crate) fn updated_chats(tables: &Tables, changes: &Changes) -> BTreeSet<Peer
     chats.extend(changes.messages.counters.stats.keys().filter(|key| key.thread.is_none()).map(|key| key.peer));
     chats.extend(changes.threads.previous_summaries.keys());
     chats.extend(&changes.threads.peers);
-    chats.extend(&changes.stories.peer_states);
+    chats.extend(&changes.stories.peers);
     chats.extend(tables.history.failed.updated_peers());
     chats
 }
