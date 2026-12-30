@@ -331,7 +331,11 @@ impl ValueBox {
     }
 
     fn use_connection(&self, connection: Connection) -> Result<(), OpenFailure> {
-        self.prepare_connection(&connection)?;
+        if let Err(error) = self.prepare_connection(&connection) {
+            drop(connection);
+            self.remove_damaged_files(&error);
+            return Err(error.into());
+        }
         *self.connection.borrow_mut() = Some(connection);
         Ok(())
     }
@@ -448,7 +452,7 @@ impl ValueBox {
         Err(OpenFailure::Unavailable(sqlite::NOTADB))
     }
 
-    fn prepare_connection(&self, connection: &Connection) -> Result<(), OpenFailure> {
+    fn prepare_connection(&self, connection: &Connection) -> Result<(), sqlite::Error> {
         if !self.options.use_caches {
             connection.execute("PRAGMA cache_size=32")?;
         }
@@ -457,7 +461,7 @@ impl ValueBox {
         connection.execute("PRAGMA temp_store=MEMORY")?;
         if let Err(error) = connection.execute("PRAGMA journal_mode=WAL") {
             if !self.options.is_read_only {
-                return Err(error.into());
+                return Err(error);
             }
         }
         connection.execute("PRAGMA cipher_memory_security = OFF")?;
@@ -514,13 +518,17 @@ impl ValueBox {
         f(self.connection.borrow().as_ref().expect("the database is open"))
     }
 
-    fn fail(&self, error: sqlite::Error) -> ! {
+    fn remove_damaged_files(&self, error: &sqlite::Error) {
         if error.code == sqlite::CORRUPT && self.owns_files {
             remove_database_files(&self.database_path);
             if cfg!(windows) {
                 let _ = fs::write(format!("{}-corrupted", self.database_path), []);
             }
         }
+    }
+
+    fn fail(&self, error: sqlite::Error) -> ! {
+        self.remove_damaged_files(&error);
         panic!("{error}");
     }
 
