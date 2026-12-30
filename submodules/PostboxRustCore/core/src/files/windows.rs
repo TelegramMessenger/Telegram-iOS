@@ -1,9 +1,11 @@
 use std::borrow::Cow;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Read};
 use std::os::windows::fs::{symlink_dir, symlink_file, FileExt, OpenOptionsExt};
 use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use postbox_sqlite::volume::file_information;
 
@@ -17,6 +19,11 @@ const READ_ATTRIBUTES: u32 = 0x80;
 const WRITE_ATTRIBUTES: u32 = 0x100;
 const OPEN_FOLDERS: u32 = 0x0200_0000;
 const OPEN_LINKS: u32 = 0x0020_0000;
+const SHARE_DELETE: u32 = 4;
+const SHARING_VIOLATION: i32 = 32;
+const HOLD_TIMEOUT: Duration = Duration::from_secs(1);
+const HOLD_RETRY: Duration = Duration::from_millis(20);
+const FIRST_PAGE: u64 = 4096;
 const TICKS: i64 = 10_000_000;
 const SECONDS_BEFORE_1970: i64 = 11_644_473_600;
 
@@ -78,6 +85,38 @@ pub fn write_all_at(file: &File, mut data: &[u8], mut offset: u64) -> io::Result
 
 pub fn open_for_times(path: &Path) -> io::Result<File> {
     OpenOptions::new().access_mode(WRITE_ATTRIBUTES).custom_flags(OPEN_FOLDERS).open(path)
+}
+
+fn first_page(file: &File) -> io::Result<Vec<u8>> {
+    let mut page = Vec::new();
+    file.take(FIRST_PAGE).read_to_end(&mut page)?;
+    Ok(page)
+}
+
+fn hold(path: &str) -> io::Result<File> {
+    let start = Instant::now();
+    loop {
+        match OpenOptions::new().read(true).share_mode(SHARE_DELETE).open(path) {
+            Err(error) if error.raw_os_error() == Some(SHARING_VIOLATION) && start.elapsed() < HOLD_TIMEOUT => {
+                thread::sleep(HOLD_RETRY);
+            }
+            held => return held,
+        }
+    }
+}
+
+pub fn replace_open(new: &str, path: &str, close: impl FnOnce()) -> io::Result<()> {
+    let before = first_page(&File::open(path)?)?;
+    close();
+    let held = hold(path)?;
+    let has_journal = fs::metadata(format!("{path}-journal")).is_ok_and(|journal| journal.len() > 0);
+    if has_journal || first_page(&held)? != before {
+        return Err(io::Error::from_raw_os_error(SHARING_VIOLATION));
+    }
+    fs::rename(new, path).or_else(|_| {
+        drop(held);
+        fs::rename(new, path)
+    })
 }
 
 pub fn private_folder(path: &str) -> io::Result<()> {

@@ -9,6 +9,7 @@ use postbox_sqlite::{self as sqlite, Connection, Statement};
 use crate::reencryption::{self, OpenObserver, OwnerLock};
 
 pub const OPEN_FAILURE_WIPE_THRESHOLD: i64 = 3;
+const BUSY_SYSTEM: &[i32] = if cfg!(windows) { &[4, 32, 33, 1450, 1455] } else { &[23, 24] };
 pub(crate) const BUSY_TIMEOUT: i32 = 5_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -142,8 +143,8 @@ pub fn counts_as_open_failure(system_errno: i32) -> bool {
         return true;
     }
     let kind = io::Error::from_raw_os_error(system_errno).kind();
-    let descriptors = matches!(system_errno, 23 | 24);
-    !(descriptors || matches!(kind, PermissionDenied | OutOfMemory | StorageFull | WouldBlock | Interrupted))
+    !(BUSY_SYSTEM.contains(&system_errno)
+        || matches!(kind, PermissionDenied | OutOfMemory | StorageFull | WouldBlock | Interrupted))
 }
 
 pub fn consecutive_open_failures(database_path: &str) -> i64 {
@@ -173,7 +174,7 @@ pub(crate) fn remove_item(path: &str) {
 }
 
 pub fn remove_database_files(database_path: &str) {
-    for suffix in ["", "-shm", "-wal", "-open-failures"] {
+    for suffix in ["", "-shm", "-wal", "-open-failures", "-corrupted"] {
         remove_item(&format!("{database_path}{suffix}"));
     }
 }
@@ -301,8 +302,15 @@ impl ValueBox {
         let _ = fs::create_dir_all(&self.base_path);
         let path = &self.database_path;
         let needs_lock = self.owns_files
-            && self.options.encryption.as_ref().is_some_and(|e| e.force_if_not_set || e.previous.is_some());
+            && self
+                .options
+                .encryption
+                .as_ref()
+                .is_some_and(|e| cfg!(windows) || e.force_if_not_set || e.previous.is_some());
         let _lock = needs_lock.then(|| OwnerLock::wait(path));
+        if cfg!(windows) && self.owns_files && Path::new(&format!("{path}-corrupted")).exists() {
+            remove_database_files(path);
+        }
 
         let connection = match Connection::open(path, self.options.is_read_only) {
             Ok(connection) => connection,
@@ -509,6 +517,9 @@ impl ValueBox {
     fn fail(&self, error: sqlite::Error) -> ! {
         if error.code == sqlite::CORRUPT && self.owns_files {
             remove_database_files(&self.database_path);
+            if cfg!(windows) {
+                let _ = fs::write(format!("{}-corrupted", self.database_path), []);
+            }
         }
         panic!("{error}");
     }
@@ -1028,6 +1039,9 @@ impl ValueBox {
         assert!(!self.options.is_read_only, "a read-only connection cannot drop the database");
         self.close();
         remove_database_files(&self.database_path);
+        if Path::new(&self.database_path).exists() {
+            return Err(OpenFailure::Unavailable(sqlite::BUSY));
+        }
         self.connect(&mut ())?;
         self.tables.borrow_mut().clear();
         Ok(())

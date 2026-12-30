@@ -62,6 +62,10 @@ pub fn open_for_times(path: &Path) -> io::Result<File> {
     File::open(path)
 }
 
+pub fn replace_open(new: &str, path: &str, _: impl FnOnce()) -> io::Result<()> {
+    fs::rename(new, path)
+}
+
 pub fn private_folder(path: &str) -> io::Result<()> {
     let created = DirBuilder::new().mode(PRIVATE_FOLDER).create(path);
     if created.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::AlreadyExists) {

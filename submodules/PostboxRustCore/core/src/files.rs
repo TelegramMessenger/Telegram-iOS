@@ -6,7 +6,8 @@ mod system;
 mod system;
 
 pub(crate) use system::{
-    allowed_name, normal_path, original_name, private, private_folder, read_at, write_all_at, INVALID_ARGUMENT,
+    allowed_name, normal_path, original_name, private, private_folder, read_at, replace_open, write_all_at,
+    INVALID_ARGUMENT,
 };
 pub use system::{file_name, open_for_times, symlink};
 

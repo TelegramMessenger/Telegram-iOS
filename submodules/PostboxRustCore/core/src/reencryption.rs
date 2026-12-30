@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use postbox_sqlite::{self as sqlite, Connection};
 
+use crate::files::replace_open;
 use crate::key_probe::{probe_key, KeyState};
 use crate::value_box::{
     file_length, first_row, open_cipher, probe_schema, remove_item, CipherKey, Encryption, SchemaProbe, BUSY_TIMEOUT,
@@ -177,7 +178,7 @@ fn is_cold_journal(path: &str) -> bool {
 }
 
 fn synchronize(path: &Path) -> bool {
-    File::open(path).and_then(|file| file.sync_all()).is_ok()
+    File::options().read(true).write(cfg!(windows)).open(path).and_then(|file| file.sync_all()).is_ok()
 }
 
 struct Run<'a> {
@@ -263,7 +264,7 @@ impl Run<'_> {
         self.check(synchronize(Path::new(self.export_path)), "the export could not be synchronized")
     }
 
-    fn replace(&mut self) -> Result<(), Failure> {
+    fn replace(&mut self, source: &mut Option<Connection>) -> Result<(), Failure> {
         let journal = format!("{}-journal", self.database_path);
         let is_hot = Path::new(&journal).exists() && !is_cold_journal(&journal);
         self.check(!is_hot, "the database has a rollback journal")?;
@@ -275,7 +276,7 @@ impl Run<'_> {
             self.check(is_gone, &format!("{suffix} could not be removed"))?;
         }
         self.finish(Step::Renamed)?;
-        if let Err(error) = fs::rename(self.export_path, self.database_path) {
+        if let Err(error) = replace_open(self.export_path, self.database_path, || drop(source.take())) {
             let code = error.raw_os_error().unwrap_or(0);
             return self.check(false, &format!("rename failed with errno {code}"));
         }
@@ -310,12 +311,14 @@ pub fn reencrypt(
         step: Step::SourceOpened,
         left_wal: false,
     };
-    let result = run.lock(&source).and_then(|()| run.export(&source)).and_then(|()| run.replace());
+    let result = run.lock(&source).and_then(|()| run.export(&source));
+    let mut source = Some(source);
+    let result = result.and_then(|()| run.replace(&mut source));
     let left_wal = run.left_wal;
     if result.is_err() {
-        if left_wal {
+        if let Some(source) = source.as_ref().filter(|_| left_wal) {
             let _ = source.execute("PRAGMA locking_mode=NORMAL");
-            let _ = first_row(&source, "PRAGMA journal_mode=WAL");
+            let _ = first_row(source, "PRAGMA journal_mode=WAL");
         }
         drop(source);
         remove_item(&folder);
