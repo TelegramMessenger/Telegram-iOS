@@ -884,56 +884,10 @@ final class MutableMessageHistoryView: MutablePostboxView {
                     hasChanges = true
                 }
             case let .message(id, currentMessages):
-                let currentGroupingKey = currentMessages.first?.groupingKey
-                var currentIds = [id]
-                for message in currentMessages {
-                    if message.id != id {
-                        currentIds.append(message.id)
-                    }
-                }
-                
-                if let operations = transaction.currentOperationsByPeerId[id.peerId] {
-                    var updateMessage = false
-                    findOperation: for operation in operations {
-                        switch operation {
-                        case let .InsertMessage(message):
-                            if message.id == id || (currentGroupingKey != nil && message.groupingKey == currentGroupingKey) {
-                                updateMessage = true
-                                break findOperation
-                            }
-                        case let .Remove(indices):
-                            for (index, _, _) in indices {
-                                if currentIds.contains(index.id) {
-                                    updateMessage = true
-                                    break findOperation
-                                }
-                            }
-                        case let .UpdateEmbeddedMedia(index, _):
-                            if currentIds.contains(index.id) {
-                                updateMessage = true
-                                break findOperation
-                            }
-                        case let .UpdateGroupInfos(dict):
-                            for id in currentIds {
-                                if dict[id] != nil {
-                                    updateMessage = true
-                                    break findOperation
-                                }
-                            }
-                        case let .UpdateTimestamp(index, _):
-                            if currentIds.contains(index.id) {
-                                updateMessage = true
-                                break findOperation
-                            }
-                        case .UpdateReadState:
-                            break
-                        }
-                    }
-                    if updateMessage {
-                        let messages = postbox.getMessageGroup(at: id) ?? []
-                        updated[i] = .message(id, messages)
-                        hasChanges = true
-                    }
+                if MutableMessageGroupView.needsUpdate(id: id, messages: currentMessages, transaction: transaction) {
+                    let messages = postbox.getMessageGroup(at: id) ?? []
+                    updated[i] = .message(id, messages)
+                    hasChanges = true
                 }
             case let .peerChatState(peerId, _):
                 if transaction.currentUpdatedPeerChatStates.contains(peerId) {

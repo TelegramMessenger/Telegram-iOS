@@ -2,55 +2,54 @@ import Foundation
 
 final class MutableMessageGroupView: MutablePostboxView {
     fileprivate let id: MessageId
-    fileprivate let groupingKey: Int64?
     fileprivate var messages: [Message] = []
     
     init(postbox: PostboxImpl, id: MessageId) {
         self.id = id
         self.messages = postbox.getMessageGroup(at: id) ?? []
-        self.groupingKey = self.messages.first?.groupingKey
     }
     
-    func replay(postbox: PostboxImpl, transaction: PostboxTransaction) -> Bool {
-        var updated = false
-        if let operations = transaction.currentOperationsByPeerId[self.id.peerId] {
-            outer: for operation in operations {
+    static func needsUpdate(id: MessageId, messages: [Message], transaction: PostboxTransaction) -> Bool {
+        if let operations = transaction.currentOperationsByPeerId[id.peerId] {
+            let groupingKey = messages.first?.groupingKey
+            func contains(_ messageId: MessageId) -> Bool {
+                return messageId == id || messages.contains(where: { $0.id == messageId })
+            }
+
+            for operation in operations {
                 switch operation {
                 case let .InsertMessage(message):
-                    if let groupingKey = self.groupingKey, message.groupingKey == groupingKey {
-                        updated = true
-                        break outer
-                    } else if message.id == self.id {
-                        updated = true
-                        break outer
+                    if message.id == id || (groupingKey != nil && message.groupingKey == groupingKey) {
+                        return true
                     }
                 case let .Remove(indices):
-                    for index in indices {
-                        for message in self.messages {
-                            if index.0.id == message.id {
-                                updated = true
-                                break outer
-                            }
-                        }
+                    if indices.contains(where: { contains($0.0.id) }) {
+                        return true
                     }
-                case let .UpdateEmbeddedMedia(index, _):
-                    if self.messages.contains(where: { $0.id == index.id }) {
-                        updated = true
-                        break outer
+                case let .UpdateEmbeddedMedia(index, _), let .UpdateTimestamp(index, _):
+                    if contains(index.id) {
+                        return true
                     }
-                default:
+                case let .UpdateGroupInfos(infos):
+                    if infos[id] != nil || messages.contains(where: { infos[$0.id] != nil }) {
+                        return true
+                    }
+                    // A join only rewrites the other half, which now shares our group identity.
+                    if let groupInfo = messages.first?.groupInfo, infos.values.contains(groupInfo) {
+                        return true
+                    }
+                case .UpdateReadState:
                     break
                 }
             }
         }
-        // Media shared by several messages lives in a record of its own; updating it
-        // rewrites that record and reports the id here, with no history operation.
-        if !updated, self.messages.contains(where: { $0.referencesAnyMedia(in: transaction.updatedMedia) }) {
-            updated = true
-        }
-        if updated {
+        // Updating a shared media record does not produce a history operation.
+        return !transaction.updatedMedia.isEmpty && messages.contains(where: { $0.referencesAnyMedia(in: transaction.updatedMedia) })
+    }
+
+    func replay(postbox: PostboxImpl, transaction: PostboxTransaction) -> Bool {
+        if MutableMessageGroupView.needsUpdate(id: self.id, messages: self.messages, transaction: transaction) {
             self.messages = postbox.getMessageGroup(at: self.id) ?? []
-            
             return true
         } else {
             return false
