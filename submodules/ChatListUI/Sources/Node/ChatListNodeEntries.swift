@@ -648,6 +648,7 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
     
     var result: [ChatListNodeEntry] = []
     
+    let contacts = view.isLoading ? [] : contacts
     var hasContacts = false
     if !view.hasEarlier {
         var existingPeerIds = Set<EnginePeer.Id>()
