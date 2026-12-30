@@ -18,7 +18,34 @@ pub fn is_local(path: &str) -> bool {
     status == 0 && info[FLAGS_WORD] & LOCAL != 0
 }
 
-#[cfg(not(target_vendor = "apple"))]
+#[cfg(windows)]
+pub fn is_local(path: &str) -> bool {
+    const LONGEST_PATH: usize = 32_768;
+    const REMOVABLE: u32 = 2;
+    const FIXED: u32 = 3;
+    const IN_MEMORY: u32 = 6;
+
+    extern "system" {
+        fn GetVolumePathNameW(path: *const u16, volume: *mut u16, length: u32) -> i32;
+        fn GetDriveTypeW(volume: *const u16) -> u32;
+    }
+
+    if std::fs::metadata(path).is_err() {
+        return false;
+    }
+    let path: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    let mut volume = vec![0; LONGEST_PATH];
+    // SAFETY: both texts end in a zero, and `volume` is passed with its length.
+    let kind = unsafe {
+        if GetVolumePathNameW(path.as_ptr(), volume.as_mut_ptr(), LONGEST_PATH as u32) == 0 {
+            return false;
+        }
+        GetDriveTypeW(volume.as_ptr())
+    };
+    matches!(kind, REMOVABLE | FIXED | IN_MEMORY)
+}
+
+#[cfg(not(any(target_vendor = "apple", windows)))]
 pub fn is_local(path: &str) -> bool {
     std::fs::metadata(path).is_ok()
 }
@@ -37,7 +64,22 @@ pub fn run_in_background() {
     let _ = unsafe { pthread_set_qos_class_self_np(BACKGROUND, 0) };
 }
 
-#[cfg(not(target_vendor = "apple"))]
+#[cfg(windows)]
+pub fn run_in_background() {
+    use std::ffi::c_void;
+
+    const BEGIN_BACKGROUND_MODE: i32 = 0x1_0000;
+
+    extern "system" {
+        fn GetCurrentThread() -> *mut c_void;
+        fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32;
+    }
+
+    // SAFETY: the call changes the priority of its own thread.
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), BEGIN_BACKGROUND_MODE) };
+}
+
+#[cfg(not(any(target_vendor = "apple", windows)))]
 pub fn run_in_background() {}
 
 #[cfg(target_vendor = "apple")]

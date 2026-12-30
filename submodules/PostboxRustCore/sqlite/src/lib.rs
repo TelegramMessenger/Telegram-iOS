@@ -149,7 +149,7 @@ impl Connection {
     }
 
     pub fn open_immutable(path: &str) -> Result<Self, OpenError> {
-        let mut uri = String::from("file:");
+        let mut uri = String::from(if path.starts_with("//") { "file://" } else { "file:" });
         for byte in path.bytes() {
             if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
                 uri.push(byte.into());

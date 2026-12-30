@@ -13,7 +13,7 @@ There are no outside crates in `sqlite`, `codec` and `core`. `probe` uses `serde
 
 ## Checking
 
-On Linux the build links OpenSSL's `libcrypto`, on macOS CommonCrypto.
+On Linux the build links OpenSSL's `libcrypto`, on macOS CommonCrypto. On Windows SQLCipher gets its AES, HMAC and random bytes from the system's CNG, in `sqlite/src/crypto/windows.rs`. With MSVC the build needs `clang` and `llvm-ar`, which come with LLVM.
 
 ```sh
 cd submodules/PostboxRustCore && cargo build

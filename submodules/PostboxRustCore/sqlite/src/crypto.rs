@@ -110,7 +110,7 @@ mod library {
     }
 }
 
-#[cfg(not(target_vendor = "apple"))]
+#[cfg(not(any(target_vendor = "apple", windows)))]
 mod library {
     use std::ffi::{c_int, c_uchar, c_uint, c_void};
     use std::ptr;
@@ -232,6 +232,10 @@ mod library {
         }
     }
 }
+
+#[cfg(windows)]
+#[path = "crypto/windows.rs"]
+mod library;
 
 pub use library::{fill_random, hmac_sha256, md5};
 
