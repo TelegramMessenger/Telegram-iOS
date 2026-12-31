@@ -2649,75 +2649,90 @@ final class MessageHistoryTable: Table {
         }
     }
     
+    /// Skips an entry up to its forward info and returns the forward info's flags, `nil` for an entry that is no message.
+    private func skipToForwardInfo(value: ReadBuffer) -> Int8? {
+        guard self.extractIntermediateEntryIsMessage(value: value) else {
+            return nil
+        }
+        value.skip(4) // stableId
+        value.skip(4) // stableVersion
+
+        var dataFlagsValue: Int8 = 0
+        value.read(&dataFlagsValue, offset: 0, length: 1)
+        let dataFlags = MessageDataFlags(rawValue: dataFlagsValue)
+        if dataFlags.contains(.hasGloballyUniqueId) {
+            value.skip(8)
+        }
+        if dataFlags.contains(.hasGlobalTags) {
+            value.skip(4)
+        }
+        if dataFlags.contains(.hasGroupingKey) {
+            value.skip(8)
+        }
+        if dataFlags.contains(.hasGroupInfo) {
+            value.skip(4)
+        }
+        if dataFlags.contains(.hasLocalTags) {
+            value.skip(4)
+        }
+        if dataFlags.contains(.hasThreadId) {
+            value.skip(8)
+        }
+
+        value.skip(4) // flags
+        value.skip(4) // tags
+
+        var forwardInfoFlags: Int8 = 0
+        value.read(&forwardInfoFlags, offset: 0, length: 1)
+        return forwardInfoFlags
+    }
+
     private func extractIntermediateEntryAuthor(value: ReadBuffer) -> PeerId? {
-        var type: Int8 = 0
-        value.read(&type, offset: 0, length: 1)
-        if type == 0 {
-            value.skip(4) // stableId
-            value.skip(4) // stableVersion
+        guard let forwardInfoFlags = self.skipToForwardInfo(value: value) else {
+            return nil
+        }
+        if forwardInfoFlags != 0 {
+            value.skip(8) // forwardAuthorId
+            value.skip(4) // forwardDate
             
-            var hasGloballyUniqueId: Int8 = 0
-            value.read(&hasGloballyUniqueId, offset: 0, length: 1)
-            if hasGloballyUniqueId != 0 {
-                value.skip(8) // globallyUniqueId
+            if (forwardInfoFlags & (1 << 1)) != 0 {
+                value.skip(8) // forwardSourceIdValue
             }
             
-            value.skip(4) // flags
-            value.skip(4) // tags
-            
-            var forwardInfoFlags: Int8 = 0
-            value.read(&forwardInfoFlags, offset: 0, length: 1)
-            if forwardInfoFlags != 0 {
-                value.skip(8) // forwardAuthorId
-                value.skip(4) // forwardDate
-                
-                if (forwardInfoFlags & 2) != 0 {
-                    value.skip(8) // forwardSourceIdValue
-                }
-                
-                if (forwardInfoFlags & 4) != 0 {
-                    value.skip(8) // forwardSourceMessagePeerId
-                    value.skip(4) // forwardSourceMessageNamespace
-                    value.skip(4) // forwardSourceMessageIdId
-                }
+            if (forwardInfoFlags & (1 << 2)) != 0 {
+                value.skip(8) // forwardSourceMessagePeerId
+                value.skip(4) // forwardSourceMessageNamespace
+                value.skip(4) // forwardSourceMessageIdId
             }
             
-            var hasAuthor: Int8 = 0
-            value.read(&hasAuthor, offset: 0, length: 1)
-            if hasAuthor == 1 {
-                var varAuthorId: Int64 = 0
-                value.read(&varAuthorId, offset: 0, length: 8)
-                return PeerId(varAuthorId)
+            for stringFlag in [1 << 3, 1 << 4] as [Int8] where (forwardInfoFlags & stringFlag) != 0 { // authorSignature, psaType
+                var length: Int32 = 0
+                value.read(&length, offset: 0, length: 4)
+                value.skip(Int(length))
             }
+            
+            if (forwardInfoFlags & (1 << 5)) != 0 {
+                value.skip(4) // flags
+            }
+        }
+
+        var hasAuthor: Int8 = 0
+        value.read(&hasAuthor, offset: 0, length: 1)
+        if hasAuthor == 1 {
+            var varAuthorId: Int64 = 0
+            value.read(&varAuthorId, offset: 0, length: 8)
+            return PeerId(varAuthorId)
         }
         return nil
     }
     
     private func extractIntermediateEntryForwardAuthor(value: ReadBuffer) -> PeerId? {
-        var type: Int8 = 0
-        value.read(&type, offset: 0, length: 1)
-        if type == 0 {
-            value.skip(4) // stableId
-            value.skip(4) // stableVersion
-            
-            var hasGloballyUniqueId: Int8 = 0
-            value.read(&hasGloballyUniqueId, offset: 0, length: 1)
-            if hasGloballyUniqueId != 0 {
-                value.skip(8) // globallyUniqueId
-            }
-            
-            value.skip(4) // flags
-            value.skip(4) // tags
-            
-            var forwardInfoFlags: Int8 = 0
-            value.read(&forwardInfoFlags, offset: 0, length: 1)
-            if forwardInfoFlags != 0 {
-                var forwardAuthorId: Int64 = 0
-                value.read(&forwardAuthorId, offset: 0, length: 8)
-                return PeerId(forwardAuthorId)
-            }
+        guard let forwardInfoFlags = self.skipToForwardInfo(value: value), forwardInfoFlags != 0 else {
+            return nil
         }
-        return nil
+        var forwardAuthorId: Int64 = 0
+        value.read(&forwardAuthorId, offset: 0, length: 8)
+        return PeerId(forwardAuthorId)
     }
     
     private func readIntermediateEntry(_ key: ValueBoxKey, value: ReadBuffer) -> IntermediateMessageHistoryEntry {
