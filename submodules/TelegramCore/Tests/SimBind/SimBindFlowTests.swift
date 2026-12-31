@@ -32,7 +32,7 @@ final class SimBindFlowTests: SimBindContextTestCase {
         }
         context.withFlows(f)
         // The flows run on the context's queue: wait for this call, or a first look at the flow can still read it idle,
-        // which `waitForTheFlowToEnd` takes for an end.
+        // as if it had not been started.
         context.queueForTesting.sync {}
     }
 
@@ -471,11 +471,11 @@ final class SimBindFlowTests: SimBindContextTestCase {
         }
     }
 
-    /// A flow that has ended (neither checking nor waiting for the SMS).
+    /// A flow that has ended (neither checking nor waiting for the SMS). It starts on the context's queue, so it can still be idle here.
     func waitForTheFlowToEnd(file: StaticString = #filePath, line: UInt = #line) -> EngineSimBindFlowState? {
         self.waitForFlow({ flow in
             switch flow {
-            case .checking, .waitingForSms:
+            case .idle, .checking, .waitingForSms:
                 return false
             default:
                 return true

@@ -338,6 +338,8 @@ private final class StoryStatsPublicForwardsContextImpl {
                                                         return transaction.getPeer(id).flatMap(EnginePeer.init)
                                                     },
                                                     reactions: views.reactions,
+                                                    topReactors: views.topReactors,
+                                                    paidUnlocksCount: views.paidUnlocksCount,
                                                     hasList: views.hasList
                                                 )
                                             },
@@ -353,6 +355,9 @@ private final class StoryStatsPublicForwardsContextImpl {
                                             isEdited: item.isEdited,
                                             isMy: item.isMy,
                                             myReaction: item.myReaction,
+                                            paid: item.paid,
+                                            myPaidReactionCount: item.myPaidReactionCount,
+                                            myPaidReactionPrivacy: item.myPaidReactionPrivacy,
                                             forwardInfo: item.forwardInfo.flatMap { EngineStoryItem.ForwardInfo($0, transaction: transaction) },
                                             music: item.music.flatMap(EngineMedia.init),
                                             author: item.authorId.flatMap { transaction.getPeer($0).flatMap(EnginePeer.init) },

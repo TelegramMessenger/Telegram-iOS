@@ -975,6 +975,9 @@ struct OrderedHistoryViewEntries {
     private let anchor: HistoryViewAnchor
     private(set) var lowerOrAtAnchor: [MutableMessageHistoryEntry]
     private(set) var higherThanAnchor: [MutableMessageHistoryEntry]
+    /// `fixMonotony` ordered the arrays by id (a message dated out of order with its id): a binary search by index can
+    /// then miss an entry that is there, so a lookup by index falls back to a scan (#450).
+    private var isOrderedById = false
     
     private(set) var reverseAssociatedIndices: [MessageId: [MessageIndex]] = [:]
     
@@ -1239,6 +1242,7 @@ struct OrderedHistoryViewEntries {
         }
         if fix {
             //assertionFailure()
+            self.isOrderedById = true
             self.lowerOrAtAnchor.sort(by: { $0.index.id.id < $1.index.id.id })
             self.higherThanAnchor.sort(by: { $0.index.id.id < $1.index.id.id })
         }
@@ -1258,14 +1262,39 @@ struct OrderedHistoryViewEntries {
         #endif
     }
     
-    func find(index: MessageIndex) -> MutableMessageHistoryEntry? {
+    /// Where the entry with this index is: which array, and its position there.
+    private func position(of index: MessageIndex) -> (isLowerOrAtAnchor: Bool, position: Int)? {
         if let entryIndex = binarySearch(self.lowerOrAtAnchor, extract: { $0.index }, searchItem: index) {
-            return self.lowerOrAtAnchor[entryIndex]
+            return (true, entryIndex)
         } else if let entryIndex = binarySearch(self.higherThanAnchor, extract: { $0.index }, searchItem: index) {
-            return self.higherThanAnchor[entryIndex]
-        } else {
+            return (false, entryIndex)
+        } else if self.isOrderedById {
+            if let entryIndex = self.lowerOrAtAnchor.firstIndex(where: { $0.index == index }) {
+                return (true, entryIndex)
+            } else if let entryIndex = self.higherThanAnchor.firstIndex(where: { $0.index == index }) {
+                return (false, entryIndex)
+            }
+        }
+        return nil
+    }
+    
+    /// The index of the entry holding this message, whatever its timestamp, in a space ordered by id: only there can a
+    /// lookup by index miss it, and a copy of a message stored again at another index outlive its removal. Nil elsewhere.
+    func indexInSpaceOrderedById(ofMessageId id: MessageId) -> MessageIndex? {
+        guard self.isOrderedById else {
             return nil
         }
+        if let entry = self.lowerOrAtAnchor.first(where: { $0.index.id == id }) ?? self.higherThanAnchor.first(where: { $0.index.id == id }) {
+            return entry.index
+        }
+        return nil
+    }
+    
+    func find(index: MessageIndex) -> MutableMessageHistoryEntry? {
+        guard let (isLowerOrAtAnchor, entryIndex) = self.position(of: index) else {
+            return nil
+        }
+        return isLowerOrAtAnchor ? self.lowerOrAtAnchor[entryIndex] : self.higherThanAnchor[entryIndex]
     }
     
     func indicesForAssociatedMessageId(_ id: MessageId) -> [MessageIndex]? {
@@ -1294,12 +1323,15 @@ struct OrderedHistoryViewEntries {
     }
     
     mutating func update(index: MessageIndex, _ f: (MutableMessageHistoryEntry) -> MutableMessageHistoryEntry?) -> Bool {
-        if let entryIndex = binarySearch(self.lowerOrAtAnchor, extract: { $0.index }, searchItem: index) {
+        guard let (isLowerOrAtAnchor, entryIndex) = self.position(of: index) else {
+            return false
+        }
+        if isLowerOrAtAnchor {
             if let updated = f(self.lowerOrAtAnchor[entryIndex]) {
                 self.setLowerOrAtAnchorAtArrayIndex(entryIndex, to: updated)
                 return true
             }
-        } else if let entryIndex = binarySearch(self.higherThanAnchor, extract: { $0.index }, searchItem: index) {
+        } else {
             if let updated = f(self.higherThanAnchor[entryIndex]) {
                 self.setHigherThanAnchorAtArrayIndex(entryIndex, to: updated)
                 return true
@@ -1309,15 +1341,15 @@ struct OrderedHistoryViewEntries {
     }
     
     mutating func remove(index: MessageIndex) -> Bool {
-        if let entryIndex = binarySearch(self.lowerOrAtAnchor, extract: { $0.index }, searchItem: index) {
-            self.removeLowerOrAtAnchorAtArrayIndex(entryIndex)
-            return true
-        } else if let entryIndex = binarySearch(self.higherThanAnchor, extract: { $0.index }, searchItem: index) {
-            self.removeHigherThanAnchorAtArrayIndex(entryIndex)
-            return true
-        } else {
+        guard let (isLowerOrAtAnchor, entryIndex) = self.position(of: index) else {
             return false
         }
+        if isLowerOrAtAnchor {
+            self.removeLowerOrAtAnchorAtArrayIndex(entryIndex)
+        } else {
+            self.removeHigherThanAnchorAtArrayIndex(entryIndex)
+        }
+        return true
     }
 }
 
@@ -1818,22 +1850,36 @@ final class HistoryViewLoadedState {
     }
     
     func add(entry: MutableMessageHistoryEntry) -> Bool {
+        let space = PeerIdAndNamespace(peerId: entry.index.id.peerId, namespace: entry.index.id.namespace)
+        
+        var updated = false
+        
+        // The view holds each message once (#450): in a space ordered by id a lookup by index can miss, so a copy of this
+        // message at another index (stored again under a new timestamp, its removal missed) is stale and goes, also when
+        // the new one is ignored, and the space is refilled from the table at the next sample. A copy at this index is
+        // replaced in place, wherever the space's order put it.
+        if let existingIndex = self.orderedEntriesBySpace[space]?.indexInSpaceOrderedById(ofMessageId: entry.index.id) {
+            if existingIndex == entry.index {
+                assertionFailure("Inserting an existing index is not allowed")
+                let _ = self.orderedEntriesBySpace[space]!.update(index: existingIndex, { _ in entry })
+                return true
+            } else if self.remove(index: existingIndex) {
+                updated = true
+            }
+        }
+        
         if let ignoreMessagesInTimestampRange = self.ignoreMessagesInTimestampRange {
             if ignoreMessagesInTimestampRange.contains(entry.index.timestamp) {
-                return false
+                return updated
             }
         }
         if !self.ignoreMessageIds.isEmpty && self.ignoreMessageIds.contains(entry.index.id) {
-            return false
+            return updated
         }
-        
-        let space = PeerIdAndNamespace(peerId: entry.index.id.peerId, namespace: entry.index.id.namespace)
         
         if self.orderedEntriesBySpace[space] == nil {
             self.orderedEntriesBySpace[space] = OrderedHistoryViewEntries(spacePeerId: space.peerId, spaceNamespace: space.namespace, anchor: self.anchor, lowerOrAtAnchor: [], higherThanAnchor: [])
         }
-
-        var updated = false
         
         if let associatedIndices = self.orderedEntriesBySpace[space]!.indicesForAssociatedMessageId(entry.index.id) {
             for associatedIndex in associatedIndices {

@@ -1307,6 +1307,42 @@ public class Account {
 #endif
     var storyViewRefreshContext: StoryViewRefreshContext { self.stateManager.storyViewRefreshContext }
     let storyReactionReconciliationContext = StoryReactionReconciliationContext()
+    private let storyPurchaseContextValue = Atomic<StoryPurchaseContext?>(value: nil)
+    /// Made on first use, from any queue: a payment, or a screen that asks what is awaited.
+    var storyPurchaseContext: StoryPurchaseContext {
+        var context: StoryPurchaseContext!
+        _ = self.storyPurchaseContextValue.modify { current in
+            context = current ?? makeStoryPurchaseContext(account: self)
+            return context
+        }
+        return context
+    }
+    private let storyStealthPurchaseValue = Atomic<StoryStealthPurchase?>(value: nil)
+    /// Made on first use.
+    var storyStealthPurchase: StoryStealthPurchase {
+        var purchase: StoryStealthPurchase!
+        _ = self.storyStealthPurchaseValue.modify { current in
+            purchase = current ?? makeStoryStealthPurchase(queue: Queue.mainQueue(), postbox: self.postbox, network: self.network, stateManager: self.stateManager, starsSpent: { [weak stateManager = self.stateManager] stars in
+                stateManager?.starsContext?.add(balance: StarsAmount(value: -stars, nanos: 0), addTransaction: false)
+            })
+            return purchase
+        }
+        return purchase
+    }
+    private let storyStarsContextValue = Atomic<StoryStarsContext?>(value: nil)
+    /// Made on first use.
+    var storyStarsContext: StoryStarsContext {
+        var context: StoryStarsContext!
+        _ = self.storyStarsContextValue.modify { current in
+            context = current ?? StoryStarsContext(queue: Queue.mainQueue(), accountPeerId: self.peerId, postbox: self.postbox, network: self.network, stateManager: self.stateManager, commitDelay: 5.0, refresh: { [weak self] id in
+                if let self {
+                    let _ = _internal_refreshStories(account: self, peerId: id.peerId, ids: [id.id], skipDeleted: true).start()
+                }
+            })
+            return context
+        }
+        return context
+    }
     let deviceContactLocalIdentifierIndex = DeviceContactLocalIdentifierIndex()
     var storyReactionContext: StoryReactionContext { self.stateManager.storyReactionContext }
     var storyRefreshContext: StoryRefreshContext { self.stateManager.storyRefreshContext }

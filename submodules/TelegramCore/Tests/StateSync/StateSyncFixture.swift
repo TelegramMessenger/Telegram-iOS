@@ -324,7 +324,7 @@ final class StateSyncFixture {
     }
 
     /// `accessHash: nil` makes a channel no input channel can be built for (`apiInputChannel` returns nil).
-    static func makeChannel(id: PeerId, accessHash: Int64?, title: String, participationStatus: TelegramChannelParticipationStatus = .member, isBroadcast: Bool = true, adminRights: TelegramChatAdminRights? = nil) -> TelegramChannel {
+    static func makeChannel(id: PeerId, accessHash: Int64?, title: String, participationStatus: TelegramChannelParticipationStatus = .member, isBroadcast: Bool = true, adminRights: TelegramChatAdminRights? = nil, linkedMonoforumId: PeerId? = nil) -> TelegramChannel {
         let info: TelegramChannelInfo
         if isBroadcast {
             info = TelegramChannelInfo.broadcast(TelegramChannelBroadcastInfo(flags: []))
@@ -357,7 +357,7 @@ final class StateSyncFixture {
             subscriptionUntilDate: nil,
             verificationIconFileId: nil,
             sendPaidMessageStars: nil,
-            linkedMonoforumId: nil
+            linkedMonoforumId: linkedMonoforumId
         )
     }
 

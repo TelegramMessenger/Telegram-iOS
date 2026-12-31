@@ -143,6 +143,7 @@ func replayFinalState(
     removePossiblyDeliveredMessagesUniqueIds: [Int64: PeerId],
     policy: ReplayPolicy,
     storyReactionContext: StoryReactionContext? = nil,
+    storyStarsInFlight: StoryStarsInFlight? = nil,
     storyRefreshContext: StoryRefreshContext? = nil,
     storyViewRefreshContext: StoryViewRefreshContext? = nil
 ) -> AccountReplayedFinalState? {
@@ -152,7 +153,7 @@ func replayFinalState(
     }
 
     let prepass = ReplayPrepass.prepare(transaction: transaction, finalState: finalState)
-    let context = ReplayContext(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: encryptionProvider, transaction: transaction, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, policy: policy, prepass: prepass, storyReactionContext: storyReactionContext, storyRefreshContext: storyRefreshContext, storyViewRefreshContext: storyViewRefreshContext)
+    let context = ReplayContext(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: encryptionProvider, transaction: transaction, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, policy: policy, prepass: prepass, storyReactionContext: storyReactionContext, storyStarsInFlight: storyStarsInFlight, storyRefreshContext: storyRefreshContext, storyViewRefreshContext: storyViewRefreshContext)
     let operations = batchContentAndDeferStateOperations(finalState.state.operations)
     context.applyContentOperations(operations.content)
     context.applyStateAdvance(operations.stateAdvance)
@@ -192,6 +193,7 @@ final class ReplayContext {
     let policy: ReplayPolicy
     /// Input. The story replays consult the pending reactions and invalidate the story refreshes they supersede.
     let storyReactionContext: StoryReactionContext?
+    let storyStarsInFlight: StoryStarsInFlight?
     let storyRefreshContext: StoryRefreshContext?
     let storyViewRefreshContext: StoryViewRefreshContext?
 
@@ -354,7 +356,7 @@ final class ReplayContext {
     }
 
     /// Takes the replay's inputs and the prepass's results; every accumulator starts empty.
-    init(accountManager: AccountManager<TelegramAccountManagerTypes>, postbox: Postbox, accountPeerId: PeerId, mediaBox: MediaBox, encryptionProvider: EncryptionProvider, transaction: Transaction, finalState: AccountFinalState, removePossiblyDeliveredMessagesUniqueIds: [Int64: PeerId], policy: ReplayPolicy, prepass: ReplayPrepass, storyReactionContext: StoryReactionContext?, storyRefreshContext: StoryRefreshContext?, storyViewRefreshContext: StoryViewRefreshContext?) {
+    init(accountManager: AccountManager<TelegramAccountManagerTypes>, postbox: Postbox, accountPeerId: PeerId, mediaBox: MediaBox, encryptionProvider: EncryptionProvider, transaction: Transaction, finalState: AccountFinalState, removePossiblyDeliveredMessagesUniqueIds: [Int64: PeerId], policy: ReplayPolicy, prepass: ReplayPrepass, storyReactionContext: StoryReactionContext?, storyStarsInFlight: StoryStarsInFlight?, storyRefreshContext: StoryRefreshContext?, storyViewRefreshContext: StoryViewRefreshContext?) {
         self.accountManager = accountManager
         self.postbox = postbox
         self.accountPeerId = accountPeerId
@@ -365,6 +367,7 @@ final class ReplayContext {
         self.removePossiblyDeliveredMessagesUniqueIds = removePossiblyDeliveredMessagesUniqueIds
         self.policy = policy
         self.storyReactionContext = storyReactionContext
+        self.storyStarsInFlight = storyStarsInFlight
         self.storyRefreshContext = storyRefreshContext
         self.storyViewRefreshContext = storyViewRefreshContext
         self.peerActivityTimestamps = prepass.peerActivityTimestamps
@@ -574,6 +577,8 @@ final class ReplayContext {
                     self.applyUpdateStoryStealthMode(data)
                 case let .UpdateStorySentReaction(peerId, id, reaction):
                     self.applyUpdateStorySentReaction(peerId, id, reaction)
+                case let .UpdateStoryExtendedMedia(peerId, id, extendedMedia):
+                    self.applyUpdateStoryExtendedMedia(peerId, id, extendedMedia)
                 case let .UpdateNewAuthorization(isUnconfirmed, hash, date, device, location):
                     self.applyUpdateNewAuthorization(isUnconfirmed, hash, date, device, location)
                 case let .UpdateNewBotConnection(confirmed, botId, date, device, location):

@@ -70,7 +70,14 @@ public extension TelegramEngine {
         }
         
         public func fetchBotPaymentForm(source: BotPaymentInvoiceSource, themeParams: [String: Any]?) -> Signal<BotPaymentForm, BotPaymentFormRequestError> {
-            return _internal_fetchBotPaymentForm(accountPeerId: self.account.peerId, postbox: self.account.postbox, network: self.account.network, source: source, themeParams: themeParams)
+            let account = self.account
+            return _internal_fetchBotPaymentForm(accountPeerId: account.peerId, postbox: account.postbox, network: account.network, source: source, themeParams: themeParams)
+            |> `catch` { error -> Signal<BotPaymentForm, BotPaymentFormRequestError> in
+                if case .alreadyPaid = error, case let .story(peerId, id) = source {
+                    account.storyPurchaseContext.purchased(StoryId(peerId: peerId, id: id))
+                }
+                return .fail(error)
+            }
         }
         
         public func validateBotPaymentForm(saveInfo: Bool, source: BotPaymentInvoiceSource, formInfo: BotPaymentRequestedInfo) -> Signal<BotPaymentValidatedFormInfo, ValidateBotPaymentFormError> {

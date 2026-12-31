@@ -21,6 +21,7 @@ public enum BotPaymentInvoiceSource {
     case starGiftPrepaidUpgrade(peerId: EnginePeer.Id, hash: String)
     case starGiftDropOriginalDetails(reference: StarGiftReference)
     case starGiftAuctionBid(update: Bool, hideName: Bool, peerId: EnginePeer.Id?, giftId: Int64, bidAmount: Int64, text: String?, entities: [MessageTextEntity]?)
+    case story(peerId: EnginePeer.Id, id: Int32)
 }
 
 public struct BotPaymentInvoiceFields: OptionSet {
@@ -185,6 +186,7 @@ public enum BotPaymentFormRequestError {
     case disallowedStarGift
     case starGiftResellTooEarly(Int32)
     case starGiftUserLimit
+    case alreadyPaid
 }
 
 extension BotPaymentInvoice {
@@ -261,6 +263,11 @@ func _internal_parseInputInvoice(transaction: Transaction, source: BotPaymentInv
         return .inputInvoiceMessage(.init(peer: inputPeer, msgId: messageId.id))
     case let .slug(slug):
         return .inputInvoiceSlug(.init(slug: slug))
+    case let .story(peerId, id):
+        guard let inputPeer = transaction.getPeer(peerId).flatMap(apiInputPeer) else {
+            return nil
+        }
+        return .inputInvoiceStory(.init(peer: inputPeer, storyId: id))
     case let .premiumGiveaway(boostPeerId, additionalPeerIds, countries, onlyNewSubscribers, showWinners, prizeDescription, randomId, untilDate, currency, amount, option):
         guard let peer = transaction.getPeer(boostPeerId), let apiBoostPeer = apiInputPeer(peer) else {
             return nil
@@ -538,6 +545,8 @@ func _internal_fetchBotPaymentForm(accountPeerId: PeerId, postbox: Postbox, netw
         |> `catch` { error -> Signal<Api.payments.PaymentForm, BotPaymentFormRequestError> in
             if error.errorDescription == "NO_PAYMENT_NEEDED" {
                 return .fail(.noPaymentNeeded)
+            } else if error.errorDescription == "MEDIA_ALREADY_PAID" || error.errorDescription == "INVOICE_ALREADY_PAID" {
+                return .fail(.alreadyPaid)
             } else if error.errorDescription == "USER_DISALLOWED_STARGIFTS" {
                 return .fail(.disallowedStarGift)
             } else if error.errorDescription.hasPrefix("STARGIFT_RESELL_TOO_EARLY_") {
@@ -815,7 +824,7 @@ func _internal_sendBotPaymentForm(account: Account, formId: Int64, source: BotPa
                                                     receiptMessageId = id
                                                 }
                                             }
-                                        case .giftCode, .stars, .starsGift, .starsChatSubscription, .starGift, .starGiftUpgrade, .starGiftTransfer, .premiumGift, .starGiftResale, .starGiftPrepaidUpgrade, .starGiftDropOriginalDetails, .starGiftAuctionBid:
+                                        case .giftCode, .stars, .starsGift, .starsChatSubscription, .starGift, .starGiftUpgrade, .starGiftTransfer, .premiumGift, .starGiftResale, .starGiftPrepaidUpgrade, .starGiftDropOriginalDetails, .starGiftAuctionBid, .story:
                                             receiptMessageId = nil
                                         }
                                     }

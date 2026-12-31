@@ -69,13 +69,109 @@ public extension EngineStoryItem.ForwardInfo {
 
 public enum Stories {
     public final class Item: Codable, Equatable {
+        /// The price of a paid story, and whether this account can watch it.
+        public struct Paid: Codable, Equatable {
+            public enum State: Codable, Equatable {
+                public enum DecodingError: Error {
+                    case generic
+                }
+
+                private enum CodingKeys: String, CodingKey {
+                    case discriminator
+                    case width
+                    case height
+                    case videoDuration
+                }
+
+                /// Bought, or this account's own.
+                case unlocked
+                /// The item's media is a blurred preview of `dimensions`; a video's length comes with it.
+                case locked(dimensions: PixelDimensions?, videoDuration: Int32?)
+
+                public init(from decoder: Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+
+                    switch try container.decode(Int32.self, forKey: .discriminator) {
+                    case 0:
+                        self = .unlocked
+                    case 1:
+                        var dimensions: PixelDimensions?
+                        if let width = try container.decodeIfPresent(Int32.self, forKey: .width), let height = try container.decodeIfPresent(Int32.self, forKey: .height) {
+                            dimensions = PixelDimensions(width: width, height: height)
+                        }
+                        self = .locked(dimensions: dimensions, videoDuration: try container.decodeIfPresent(Int32.self, forKey: .videoDuration))
+                    default:
+                        throw DecodingError.generic
+                    }
+                }
+
+                public func encode(to encoder: Encoder) throws {
+                    var container = encoder.container(keyedBy: CodingKeys.self)
+
+                    switch self {
+                    case .unlocked:
+                        try container.encode(0 as Int32, forKey: .discriminator)
+                    case let .locked(dimensions, videoDuration):
+                        try container.encode(1 as Int32, forKey: .discriminator)
+                        try container.encodeIfPresent(dimensions?.width, forKey: .width)
+                        try container.encodeIfPresent(dimensions?.height, forKey: .height)
+                        try container.encodeIfPresent(videoDuration, forKey: .videoDuration)
+                    }
+                }
+            }
+
+            private enum CodingKeys: String, CodingKey {
+                case amount
+                case state
+            }
+
+            /// In Stars.
+            public var amount: Int64
+            public var state: State
+
+            public var isLocked: Bool {
+                if case .locked = self.state {
+                    return true
+                }
+                return false
+            }
+
+            public init(amount: Int64, state: State) {
+                self.amount = amount
+                self.state = state
+            }
+        }
+
         public struct Views: Codable, Equatable {
+            /// `ReactionsMessageAttribute.TopPeer` is stored by Postbox's own coding; the views are `Codable`.
+            private struct StoredTopReactor: Codable {
+                var peerId: Int64?
+                var count: Int32
+                var isTop: Bool
+                var isMy: Bool
+                var isAnonymous: Bool
+
+                init(_ value: ReactionsMessageAttribute.TopPeer) {
+                    self.peerId = value.peerId?.toInt64()
+                    self.count = value.count
+                    self.isTop = value.isTop
+                    self.isMy = value.isMy
+                    self.isAnonymous = value.isAnonymous
+                }
+
+                var value: ReactionsMessageAttribute.TopPeer {
+                    return ReactionsMessageAttribute.TopPeer(peerId: self.peerId.flatMap(PeerId.init), count: self.count, isTop: self.isTop, isMy: self.isMy, isAnonymous: self.isAnonymous)
+                }
+            }
+
             private enum CodingKeys: String, CodingKey {
                 case seenCount = "seenCount"
                 case reactedCount = "reactedCount"
                 case forwardCount = "forwardCount"
                 case seenPeerIds = "seenPeerIds"
                 case reactions = "reactions"
+                case topReactors = "topReactors"
+                case paidUnlocksCount = "paidUnlocksCount"
                 case hasList = "hasList"
             }
             
@@ -84,6 +180,10 @@ public enum Stories {
             public var forwardCount: Int
             public var seenPeerIds: [PeerId]
             public var reactions: [MessageReaction]
+            /// Who sent the most Stars, and this account when it sent any.
+            public var topReactors: [ReactionsMessageAttribute.TopPeer]
+            /// How many people have bought the story. Only its author and a channel's admins are told.
+            public var paidUnlocksCount: Int
             public var hasList: Bool
             
             public var isEmpty: Bool {
@@ -102,6 +202,12 @@ public enum Stories {
                 if !self.reactions.isEmpty {
                     return false
                 }
+                if !self.topReactors.isEmpty {
+                    return false
+                }
+                if self.paidUnlocksCount != 0 {
+                    return false
+                }
                 if self.hasList {
                     return false
                 }
@@ -109,12 +215,14 @@ public enum Stories {
                 return true
             }
             
-            public init(seenCount: Int, reactedCount: Int, forwardCount: Int, seenPeerIds: [PeerId], reactions: [MessageReaction], hasList: Bool) {
+            public init(seenCount: Int, reactedCount: Int, forwardCount: Int, seenPeerIds: [PeerId], reactions: [MessageReaction], topReactors: [ReactionsMessageAttribute.TopPeer], paidUnlocksCount: Int, hasList: Bool) {
                 self.seenCount = seenCount
                 self.reactedCount = reactedCount
                 self.forwardCount = forwardCount
                 self.seenPeerIds = seenPeerIds
                 self.reactions = reactions
+                self.topReactors = topReactors
+                self.paidUnlocksCount = paidUnlocksCount
                 self.hasList = hasList
             }
             
@@ -126,6 +234,8 @@ public enum Stories {
                 self.forwardCount = Int(try container.decodeIfPresent(Int32.self, forKey: .forwardCount) ?? 0)
                 self.seenPeerIds = try container.decode([Int64].self, forKey: .seenPeerIds).map(PeerId.init)
                 self.reactions = try container.decodeIfPresent([MessageReaction].self, forKey: .reactions) ?? []
+                self.topReactors = (try container.decodeIfPresent([StoredTopReactor].self, forKey: .topReactors) ?? []).map(\.value)
+                self.paidUnlocksCount = Int(try container.decodeIfPresent(Int32.self, forKey: .paidUnlocksCount) ?? 0)
                 self.hasList = try container.decodeIfPresent(Bool.self, forKey: .hasList) ?? true
             }
             
@@ -137,6 +247,8 @@ public enum Stories {
                 try container.encode(Int32(clamping: self.forwardCount), forKey: .forwardCount)
                 try container.encode(self.seenPeerIds.map { $0.toInt64() }, forKey: .seenPeerIds)
                 try container.encode(self.reactions, forKey: .reactions)
+                try container.encode(self.topReactors.map(StoredTopReactor.init), forKey: .topReactors)
+                try container.encode(Int32(clamping: self.paidUnlocksCount), forKey: .paidUnlocksCount)
                 try container.encode(self.hasList, forKey: .hasList)
             }
         }
@@ -261,6 +373,9 @@ public enum Stories {
             case isEdited
             case isMy
             case myReaction
+            case paid
+            case myPaidReactionCount
+            case myPaidReactionPrivacy
             case forwardInfo
             case music
             case authorId
@@ -287,6 +402,11 @@ public enum Stories {
         public let isEdited: Bool
         public let isMy: Bool
         public let myReaction: MessageReaction.Reaction?
+        public let paid: Paid?
+        /// The Stars this account sent to the story.
+        public let myPaidReactionCount: Int32
+        /// Whose name they show; nil when there are none, and when the server did not say.
+        public let myPaidReactionPrivacy: TelegramPaidReactionPrivacy?
         public let forwardInfo: ForwardInfo?
         public let music: TelegramMediaFile?
         public let authorId: PeerId?
@@ -317,6 +437,9 @@ public enum Stories {
             isEdited: Bool,
             isMy: Bool,
             myReaction: MessageReaction.Reaction?,
+            paid: Paid?,
+            myPaidReactionCount: Int32,
+            myPaidReactionPrivacy: TelegramPaidReactionPrivacy?,
             forwardInfo: ForwardInfo?,
             music: TelegramMediaFile?,
             authorId: PeerId?,
@@ -342,6 +465,9 @@ public enum Stories {
             self.isEdited = isEdited
             self.isMy = isMy
             self.myReaction = myReaction
+            self.paid = paid
+            self.myPaidReactionCount = myPaidReactionCount
+            self.myPaidReactionPrivacy = myPaidReactionPrivacy
             self.forwardInfo = forwardInfo
             self.music = music
             self.authorId = authorId
@@ -391,6 +517,10 @@ public enum Stories {
             self.isEdited = try container.decodeIfPresent(Bool.self, forKey: .isEdited) ?? false
             self.isMy = try container.decodeIfPresent(Bool.self, forKey: .isMy) ?? false
             self.myReaction = try container.decodeIfPresent(MessageReaction.Reaction.self, forKey: .myReaction)
+            // A state a later version stored must not take the whole story with it.
+            self.paid = try? container.decodeIfPresent(Paid.self, forKey: .paid)
+            self.myPaidReactionCount = try container.decodeIfPresent(Int32.self, forKey: .myPaidReactionCount) ?? 0
+            self.myPaidReactionPrivacy = try? container.decodeIfPresent(TelegramPaidReactionPrivacy.self, forKey: .myPaidReactionPrivacy)
             self.forwardInfo = try container.decodeIfPresent(ForwardInfo.self, forKey: .forwardInfo)
             
             if let musicData = try container.decodeIfPresent(Data.self, forKey: .music) {
@@ -440,6 +570,9 @@ public enum Stories {
             try container.encode(self.isEdited, forKey: .isEdited)
             try container.encode(self.isMy, forKey: .isMy)
             try container.encodeIfPresent(self.myReaction, forKey: .myReaction)
+            try container.encodeIfPresent(self.paid, forKey: .paid)
+            try container.encode(self.myPaidReactionCount, forKey: .myPaidReactionCount)
+            try container.encodeIfPresent(self.myPaidReactionPrivacy, forKey: .myPaidReactionPrivacy)
             try container.encodeIfPresent(self.forwardInfo, forKey: .forwardInfo)
             
             if let music = self.music {
@@ -518,6 +651,15 @@ public enum Stories {
                 return false
             }
             if lhs.myReaction != rhs.myReaction {
+                return false
+            }
+            if lhs.paid != rhs.paid {
+                return false
+            }
+            if lhs.myPaidReactionCount != rhs.myPaidReactionCount {
+                return false
+            }
+            if lhs.myPaidReactionPrivacy != rhs.myPaidReactionPrivacy {
                 return false
             }
             if lhs.forwardInfo != rhs.forwardInfo {
@@ -1086,7 +1228,8 @@ func _internal_uploadStory(
     forwardInfo: Stories.PendingForwardInfo?,
     folders: [Int64],
     music: TelegramMediaFile?,
-    uploadInfo: StoryUploadInfo? = nil
+    uploadInfo: StoryUploadInfo? = nil,
+    price: Int64?
 ) -> Signal<Int32, NoError> {
     let inputMedia = prepareUploadStoryContent(account: account, media: media)
     
@@ -1098,7 +1241,7 @@ func _internal_uploadStory(
             currentState = Stories.LocalState(items: [])
         }
         var stableId: Int32 = Int32.random(in: 2000000 ..< Int32.max)
-        while currentState.items.contains(where: { $0.stableId == stableId }) {
+        while currentState.items.contains(where: { $0.stableId == stableId }) || currentState.refused.contains(where: { $0.stableId == stableId }) {
             stableId = Int32.random(in: 2000000 ..< Int32.max)
         }
         currentState.items.append(Stories.PendingItem(
@@ -1118,7 +1261,8 @@ func _internal_uploadStory(
             forwardInfo: forwardInfo,
             folders: folders,
             music: music,
-            uploadInfo: uploadInfo
+            uploadInfo: uploadInfo,
+            price: price
         ))
         transaction.setLocalStoryState(state: CodableEntry(currentState))
         return stableId
@@ -1133,53 +1277,8 @@ func _internal_cancelStoryUpload(account: Account, stableId: Int32) {
         } else {
             currentState = Stories.LocalState(items: [])
         }
-        if let index = currentState.items.firstIndex(where: { $0.stableId == stableId }) {
-            let cancelledItem = currentState.items[index]
-            if let uploadInfo = cancelledItem.uploadInfo {
-                let groupingId = uploadInfo.groupingId
-                let total = uploadInfo.total - 1
-                
-                currentState.items.remove(at: index)
-                
-                for i in 0..<currentState.items.count {
-                    if let itemUploadInfo = currentState.items[i].uploadInfo, itemUploadInfo.groupingId == groupingId {
-                        let newIndex: Int32
-                        if itemUploadInfo.index > uploadInfo.index {
-                            newIndex = itemUploadInfo.index - 1
-                        } else {
-                            newIndex = itemUploadInfo.index
-                        }
-                        
-                        let updatedItem = Stories.PendingItem(
-                            target: currentState.items[i].target,
-                            stableId: currentState.items[i].stableId,
-                            timestamp: currentState.items[i].timestamp,
-                            media: currentState.items[i].media,
-                            mediaAreas: currentState.items[i].mediaAreas,
-                            text: currentState.items[i].text,
-                            entities: currentState.items[i].entities,
-                            embeddedStickers: currentState.items[i].embeddedStickers,
-                            pin: currentState.items[i].pin,
-                            privacy: currentState.items[i].privacy,
-                            isForwardingDisabled: currentState.items[i].isForwardingDisabled,
-                            period: currentState.items[i].period,
-                            randomId: currentState.items[i].randomId,
-                            forwardInfo: currentState.items[i].forwardInfo,
-                            folders: currentState.items[i].folders,
-                            music: currentState.items[i].music,
-                            uploadInfo: StoryUploadInfo(
-                                groupingId: groupingId,
-                                index: newIndex,
-                                total: total
-                            )
-                        )
-                        
-                        currentState.items[i] = updatedItem
-                    }
-                }
-            } else {
-                currentState.items.remove(at: index)
-            }
+        if currentState.items.contains(where: { $0.stableId == stableId }) {
+            currentState.cancel(stableId: stableId)
             transaction.setLocalStoryState(state: CodableEntry(currentState))
         }
     }).start()
@@ -1243,6 +1342,8 @@ func _internal_beginStoryLivestream(account: Account, peerId: EnginePeer.Id, rtm
                                                 return transaction.getPeer(id).flatMap(EnginePeer.init)
                                             },
                                             reactions: views.reactions,
+                                            topReactors: views.topReactors,
+                                            paidUnlocksCount: views.paidUnlocksCount,
                                             hasList: views.hasList
                                         )
                                     },
@@ -1258,6 +1359,9 @@ func _internal_beginStoryLivestream(account: Account, peerId: EnginePeer.Id, rtm
                                     isEdited: item.isEdited,
                                     isMy: item.isMy,
                                     myReaction: item.myReaction,
+                                    paid: item.paid,
+                                    myPaidReactionCount: item.myPaidReactionCount,
+                                    myPaidReactionPrivacy: item.myPaidReactionPrivacy,
                                     forwardInfo: item.forwardInfo.flatMap { EngineStoryItem.ForwardInfo($0, transaction: transaction) },
                                     music: item.music.flatMap(EngineMedia.init),
                                     author: item.authorId.flatMap { transaction.getPeer($0).flatMap(EnginePeer.init) },
@@ -1338,7 +1442,8 @@ func _internal_uploadStoryImpl(
     folders: [Int64],
     music: TelegramMediaFile?,
     randomId: Int64,
-    forwardInfo: Stories.PendingForwardInfo?
+    forwardInfo: Stories.PendingForwardInfo?,
+    price: Int64?
 ) -> Signal<PendingStoryUploadResult, NoError> {
     return postbox.transaction { transaction -> (Peer, Peer?)? in
         if let peer = transaction.getPeer(toPeerId) {
@@ -1442,7 +1547,7 @@ func _internal_uploadStoryImpl(
                         return network.request(Api.functions.stories.sendStory(
                             flags: flags,
                             peer: inputPeer,
-                            media: inputMedia,
+                            media: paidStoryInputMedia(inputMedia, price: price),
                             mediaAreas: inputMediaAreas,
                             caption: apiCaption,
                             entities: apiEntities,
@@ -1454,11 +1559,13 @@ func _internal_uploadStoryImpl(
                             albums: folders.isEmpty ? nil : folders.map(Int32.init(clamping:)),
                             music: apiMusic
                         ))
-                        |> map(Optional.init)
-                        |> `catch` { _ -> Signal<Api.Updates?, NoError> in
-                            return .single(nil)
+                        |> map { updates -> (updates: Api.Updates?, error: String?) in
+                            return (updates, nil)
                         }
-                        |> mapToSignal { updates -> Signal<PendingStoryUploadResult, NoError> in
+                        |> `catch` { error -> Signal<(updates: Api.Updates?, error: String?), NoError> in
+                            return .single((nil, error.errorDescription))
+                        }
+                        |> mapToSignal { updates, error -> Signal<PendingStoryUploadResult, NoError> in
                             return postbox.transaction { transaction -> PendingStoryUploadResult in
                                 var currentState: Stories.LocalState
                                 if let value = transaction.getLocalStoryState()?.get(Stories.LocalState.self) {
@@ -1466,8 +1573,8 @@ func _internal_uploadStoryImpl(
                                 } else {
                                     currentState = Stories.LocalState(items: [])
                                 }
-                                if let index = currentState.items.firstIndex(where: { $0.stableId == stableId }) {
-                                    currentState.items.remove(at: index)
+                                if currentState.items.contains(where: { $0.stableId == stableId }) {
+                                    currentState.finish(stableId: stableId, error: error)
                                     transaction.setLocalStoryState(state: CodableEntry(currentState))
                                 }
                                 
@@ -1504,6 +1611,9 @@ func _internal_uploadStoryImpl(
                                                             isEdited: item.isEdited,
                                                             isMy: item.isMy,
                                                             myReaction: item.myReaction,
+                                                            paid: item.paid,
+                                                            myPaidReactionCount: item.myPaidReactionCount,
+                                                            myPaidReactionPrivacy: item.myPaidReactionPrivacy,
                                                             forwardInfo: item.forwardInfo,
                                                             music: item.music,
                                                             authorId: fromId?.peerId,
@@ -1527,8 +1637,7 @@ func _internal_uploadStoryImpl(
                                                 }
                                                 
                                                 id = idValue
-                                                let parsedMedia = textMediaAndExpirationTimerFromApiMedia(media, toPeerId).media
-                                                if let parsedMedia = parsedMedia {
+                                                if let parsedMedia = parsedStoryMedia(media, peerId: toPeerId, storyId: idValue)?.media {
                                                     applyMediaResourceChanges(from: originalMedia, to: parsedMedia, postbox: postbox, force: originalMedia is TelegramMediaFile && parsedMedia is TelegramMediaFile)
                                                 }
                                             default:
@@ -1788,6 +1897,7 @@ func _internal_deleteBotPreviewsLanguage(account: Account, peerId: PeerId, langu
     }
 }
 
+/// A story with a price takes no new media: the server answers MEDIA_INVALID, wrapped as paid or not.
 func _internal_editStory(account: Account, peerId: PeerId, id: Int32, media: EngineStoryInputMedia?, mediaAreas: [MediaArea]?, text: String?, entities: [MessageTextEntity]?, privacy: EngineStoryPrivacy?) -> Signal<StoryUploadResult, NoError> {
     let contentSignal: Signal<PendingMessageUploadedContentResult?, NoError>
     let originalMedia: Media?
@@ -1887,8 +1997,7 @@ func _internal_editStory(account: Account, peerId: PeerId, id: Int32, media: Eng
                         switch story {
                         case let .storyItem(storyItemData) where storyItemData.id == id:
                             let media = storyItemData.media
-                            let parsedMedia = textMediaAndExpirationTimerFromApiMedia(media, peerId).media
-                            if let parsedMedia = parsedMedia, let originalMedia = originalMedia {
+                            if let parsedMedia = parsedStoryMedia(media, peerId: peerId, storyId: id)?.media, let originalMedia = originalMedia {
                                 applyMediaResourceChanges(from: originalMedia, to: parsedMedia, postbox: account.postbox, force: false, skipPreviews: updatingCoverTime)
                             }
                         default:
@@ -1954,6 +2063,9 @@ func _internal_editStoryPrivacy(account: Account, id: Int32, privacy: EngineStor
                         isEdited: item.isEdited,
                         isMy: item.isMy,
                         myReaction: item.myReaction,
+                        paid: item.paid,
+                        myPaidReactionCount: item.myPaidReactionCount,
+                        myPaidReactionPrivacy: item.myPaidReactionPrivacy,
                         forwardInfo: item.forwardInfo,
                         music: item.music,
                         authorId: item.authorId,
@@ -1987,6 +2099,9 @@ func _internal_editStoryPrivacy(account: Account, id: Int32, privacy: EngineStor
                         isEdited: item.isEdited,
                         isMy: item.isMy,
                         myReaction: item.myReaction,
+                        paid: item.paid,
+                        myPaidReactionCount: item.myPaidReactionCount,
+                        myPaidReactionPrivacy: item.myPaidReactionPrivacy,
                         forwardInfo: item.forwardInfo,
                         music: item.music,
                         authorId: item.authorId,
@@ -2197,6 +2312,9 @@ func _internal_updateStoriesArePinned(account: Account, peerId: PeerId, ids: [In
                         isEdited: item.isEdited,
                         isMy: item.isMy,
                         myReaction: item.myReaction,
+                        paid: item.paid,
+                        myPaidReactionCount: item.myPaidReactionCount,
+                        myPaidReactionPrivacy: item.myPaidReactionPrivacy,
                         forwardInfo: item.forwardInfo,
                         music: item.music,
                         authorId: item.authorId,
@@ -2320,6 +2438,13 @@ extension Stories.Item.Views {
                 forwardCount: Int(forwardsCount ?? 0),
                 seenPeerIds: seenPeerIds,
                 reactions: mappedReactions,
+                topReactors: (storyViewsData.topReactors ?? []).map { reactor in
+                    switch reactor {
+                    case let .messageReactor(data):
+                        return ReactionsMessageAttribute.TopPeer(peerId: data.peerId?.peerId, count: data.count, isTop: (data.flags & (1 << 0)) != 0, isMy: (data.flags & (1 << 1)) != 0, isAnonymous: (data.flags & (1 << 2)) != 0)
+                    }
+                },
+                paidUnlocksCount: Int(storyViewsData.paidUnlocksCount ?? 0),
                 hasList: hasList
             )
         }
@@ -2354,8 +2479,7 @@ extension Stories.StoredItem {
                 folderIds = albums.map(Int64.init)
             }
             
-            let parsedMedia = textMediaAndExpirationTimerFromApiMedia(media, peerId).media
-            if let parsedMedia = parsedMedia {
+            if let parsedMedia = parsedStoryMedia(media, peerId: peerId, storyId: id) {
                 var parsedPrivacy: Stories.Item.Privacy?
                 if let privacy = privacy {
                     var base: Stories.Item.Privacy.Base = .nobody
@@ -2423,6 +2547,10 @@ extension Stories.StoredItem {
                     mergedMyReaction = existingItem.myReaction
                 } else {
                     mergedMyReaction = sentReaction.flatMap(MessageReaction.Reaction.init(apiReaction:))
+                    // Stars have a field of their own; this one is the free reaction.
+                    if mergedMyReaction == .stars {
+                        mergedMyReaction = nil
+                    }
                 }
                 
                 var mergedIsMy: Bool
@@ -2439,17 +2567,17 @@ extension Stories.StoredItem {
                     mergedForwardInfo = forwardFrom.flatMap(Stories.Item.ForwardInfo.init(apiForwardInfo:))
                 }
                 
-                var parsedAlternativeMedia: [Media] = []
-                switch media {
-                case let .messageMediaDocument(messageMediaDocumentData):
-                    let altDocuments = messageMediaDocumentData.altDocuments
-                    if let altDocuments {
-                        parsedAlternativeMedia = altDocuments.compactMap { telegramMediaFileFromApiDocument($0, altDocuments: []) }
-                    }
-                default:
-                    break
+                let mergedMedia = storyMediaKeepingUnlocked(parsedMedia, existingItem: existingItem, storyId: StoryId(peerId: peerId, id: id), transaction: transaction)
+
+                let mergedMyPaidReactionCount: Int32
+                let mergedMyPaidReactionPrivacy: TelegramPaidReactionPrivacy?
+                if isMin, let existingItem = existingItem {
+                    mergedMyPaidReactionCount = existingItem.myPaidReactionCount
+                    mergedMyPaidReactionPrivacy = existingItem.myPaidReactionPrivacy
+                } else {
+                    mergedMyPaidReactionCount = storyItemData.sentPaidReactionCount ?? 0
+                    mergedMyPaidReactionPrivacy = storyItemData.sentPaidReactionPrivacy.map { TelegramPaidReactionPrivacy(apiPrivacy: $0) ?? .default }
                 }
-                
                 
                 var parsedMusic: TelegramMediaFile?
                 if let music {
@@ -2460,8 +2588,8 @@ extension Stories.StoredItem {
                     id: id,
                     timestamp: date,
                     expirationTimestamp: expireDate,
-                    media: parsedMedia,
-                    alternativeMediaList: parsedAlternativeMedia,
+                    media: mergedMedia.media,
+                    alternativeMediaList: mergedMedia.alternativeMediaList,
                     mediaAreas: mediaAreas?.compactMap(mediaAreaFromApiMediaArea) ?? [],
                     text: caption ?? "",
                     entities: entities.flatMap { entities in return messageTextEntitiesFromApiEntities(entities) } ?? [],
@@ -2477,6 +2605,9 @@ extension Stories.StoredItem {
                     isEdited: isEdited,
                     isMy: mergedIsMy,
                     myReaction: mergedMyReaction,
+                    paid: mergedMedia.paid,
+                    myPaidReactionCount: mergedMyPaidReactionCount,
+                    myPaidReactionPrivacy: mergedMyPaidReactionPrivacy,
                     forwardInfo: mergedForwardInfo,
                     music: parsedMusic,
                     authorId: fromId?.peerId,
@@ -2498,7 +2629,6 @@ extension Stories.StoredItem {
 }
 
 func _internal_getStoryById(accountPeerId: PeerId, postbox: Postbox, network: Network, peerId: EnginePeer.Id, id: Int32) -> Signal<EngineStoryItem?, NoError> {
-    let storyId = StoryId(peerId: peerId, id: id)
     return postbox.transaction { transaction -> Peer? in
         return transaction.getPeer(peerId)
     }
@@ -2516,61 +2646,82 @@ func _internal_getStoryById(accountPeerId: PeerId, postbox: Postbox, network: Ne
                 return .single(nil)
             }
             return postbox.transaction { transaction -> EngineStoryItem? in
-                switch result {
-                case let .stories(storiesData):
-                    let (stories, chats, users) = (storiesData.stories, storiesData.chats, storiesData.users)
-                    updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: AccumulatedPeers(transaction: transaction, chats: chats, users: users))
-
-                    if let storyItem = stories.first.flatMap({ Stories.StoredItem(apiStoryItem: $0, peerId: peerId, transaction: transaction) }) {
-                        if let entry = CodableEntry(storyItem) {
-                            transaction.setStory(id: storyId, value: entry)
-                        }
-                        if case let .item(item) = storyItem, let media = item.media {
-                            return EngineStoryItem(
-                                id: item.id,
-                                timestamp: item.timestamp,
-                                expirationTimestamp: item.expirationTimestamp,
-                                media: EngineMedia(media),
-                                alternativeMediaList: item.alternativeMediaList.map(EngineMedia.init),
-                                mediaAreas: item.mediaAreas,
-                                text: item.text,
-                                entities: item.entities,
-                                views: item.views.flatMap { views in
-                                    return EngineStoryItem.Views(
-                                        seenCount: views.seenCount,
-                                        reactedCount: views.reactedCount,
-                                        forwardCount: views.forwardCount,
-                                        seenPeers: views.seenPeerIds.compactMap { id -> EnginePeer? in
-                                            return transaction.getPeer(id).flatMap(EnginePeer.init)
-                                        },
-                                        reactions: views.reactions,
-                                        hasList: views.hasList
-                                    )
-                                },
-                                privacy: item.privacy.flatMap(EngineStoryPrivacy.init),
-                                isPinned: item.isPinned,
-                                isExpired: item.isExpired,
-                                isPublic: item.isPublic,
-                                isPending: false,
-                                isCloseFriends: item.isCloseFriends,
-                                isContacts: item.isContacts,
-                                isSelectedContacts: item.isSelectedContacts,
-                                isForwardingDisabled: item.isForwardingDisabled,
-                                isEdited: item.isEdited,
-                                isMy: item.isMy,
-                                myReaction: item.myReaction,
-                                forwardInfo: item.forwardInfo.flatMap { EngineStoryItem.ForwardInfo($0, transaction: transaction) },
-                                music: item.music.flatMap(EngineMedia.init),
-                                author: item.authorId.flatMap { transaction.getPeer($0).flatMap(EnginePeer.init) },
-                                folderIds: item.folderIds
-                            )
-                        }
-                    }
-                    return nil
-                }
+                return _internal_storeStories(result, accountPeerId: accountPeerId, peerId: peerId, transaction: transaction).first
             }
         }
     }
+}
+
+/// Stores the stories of `peerId` an answer brought, and returns those that have their media.
+func _internal_storeStories(_ result: Api.stories.Stories, accountPeerId: PeerId, peerId: PeerId, transaction: Transaction) -> [EngineStoryItem] {
+    switch result {
+    case let .stories(storiesData):
+        updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: AccumulatedPeers(transaction: transaction, chats: storiesData.chats, users: storiesData.users))
+        
+        var items: [EngineStoryItem] = []
+        for apiStory in storiesData.stories {
+            guard let storyItem = Stories.StoredItem(apiStoryItem: apiStory, peerId: peerId, transaction: transaction) else {
+                continue
+            }
+            if let entry = CodableEntry(storyItem) {
+                transaction.setStory(id: StoryId(peerId: peerId, id: storyItem.id), value: entry)
+            }
+            if case let .item(item) = storyItem, let engineItem = _internal_engineStoryItem(item, transaction: transaction) {
+                items.append(engineItem)
+            }
+        }
+        return items
+    }
+}
+
+/// A stored story as the screens take it. Nil without its media.
+func _internal_engineStoryItem(_ item: Stories.Item, transaction: Transaction) -> EngineStoryItem? {
+    guard let media = item.media else {
+        return nil
+    }
+    return EngineStoryItem(
+        id: item.id,
+        timestamp: item.timestamp,
+        expirationTimestamp: item.expirationTimestamp,
+        media: EngineMedia(media),
+        alternativeMediaList: item.alternativeMediaList.map(EngineMedia.init),
+        mediaAreas: item.mediaAreas,
+        text: item.text,
+        entities: item.entities,
+        views: item.views.flatMap { views in
+            return EngineStoryItem.Views(
+                seenCount: views.seenCount,
+                reactedCount: views.reactedCount,
+                forwardCount: views.forwardCount,
+                seenPeers: views.seenPeerIds.compactMap { id -> EnginePeer? in
+                    return transaction.getPeer(id).flatMap(EnginePeer.init)
+                },
+                reactions: views.reactions,
+                topReactors: views.topReactors,
+                paidUnlocksCount: views.paidUnlocksCount,
+                hasList: views.hasList
+            )
+        },
+        privacy: item.privacy.flatMap(EngineStoryPrivacy.init),
+        isPinned: item.isPinned,
+        isExpired: item.isExpired,
+        isPublic: item.isPublic,
+        isPending: false,
+        isCloseFriends: item.isCloseFriends,
+        isContacts: item.isContacts,
+        isSelectedContacts: item.isSelectedContacts,
+        isForwardingDisabled: item.isForwardingDisabled,
+        isEdited: item.isEdited,
+        isMy: item.isMy,
+        myReaction: item.myReaction,
+        paid: item.paid,
+        myPaidReactionCount: item.myPaidReactionCount,
+        myPaidReactionPrivacy: item.myPaidReactionPrivacy,
+        forwardInfo: item.forwardInfo.flatMap { EngineStoryItem.ForwardInfo($0, transaction: transaction) },
+        music: item.music.flatMap(EngineMedia.init),
+        author: item.authorId.flatMap { transaction.getPeer($0).flatMap(EnginePeer.init) },
+        folderIds: item.folderIds
+    )
 }
 
 private final class StoryResolutionContextRegistry {
@@ -3105,6 +3256,7 @@ func _internal_refreshStories(account: Account, peerId: PeerId, ids: [Int32], sk
     let network = account.network
     let accountPeerId = account.peerId
     let storyReactionContext = account.storyReactionContext
+    let storyStarsInFlight = account.stateManager.storyStarsInFlight
     let context = account.storyRefreshContext
     let viewContext = account.storyViewRefreshContext
     let stateManager: AccountStateManager = account.stateManager
@@ -3174,7 +3326,7 @@ func _internal_refreshStories(account: Account, peerId: PeerId, ids: [Int32], sk
                             }
                             let acceptsViews = viewContext.contains(peerId: peerId, id: id, request: viewRequest)
                             let viewsOverride: Stories.Item.Views?? = acceptsViews ? nil : accepted[id]?.views.map { .some($0) }
-                            let applied = _internal_applyStoryUpdate(transaction: transaction, peerId: peerId, story: story, storyReactionContext: storyReactionContext, addToActive: false, viewsOverride: viewsOverride)
+                            let applied = _internal_applyStoryUpdate(transaction: transaction, peerId: peerId, story: story, storyReactionContext: storyReactionContext, storyStarsInFlight: storyStarsInFlight, addToActive: false, viewsOverride: viewsOverride)
                             if !applied.isEmpty && _internal_storyUpdatesViews(story) { _ = viewContext.take(Set([id]), for: viewRequest) }
                             if !applied.isEmpty { _internal_invalidateStoryResolution(postbox: postbox, peerId: peerId, ids: [id]) }
                             updates.append(contentsOf: applied)
@@ -3313,47 +3465,6 @@ func _internal_setStoryConfigurationState(transaction: Transaction, state: Stori
     transaction.setPreferencesEntry(key: PreferencesKeys.storiesConfiguration, value: PreferencesEntry(state))
 }
 
-func _internal_enableStoryStealthMode(account: Account) -> Signal<Never, NoError> {
-    var flags: Int32 = 0
-    flags |= 1 << 0
-    flags |= 1 << 1
-    return account.network.request(Api.functions.stories.activateStealthMode(flags: flags))
-    |> map(Optional.init)
-    |> `catch` { _ -> Signal<Api.Updates?, NoError> in
-        return .single(nil)
-    }
-    |> mapToSignal { result -> Signal<Never, NoError> in
-        if let result = result {
-            account.stateManager.addUpdates(result)
-        }
-        
-        return account.postbox.transaction { transaction in
-            let appConfig = transaction.getPreferencesEntry(key: PreferencesKeys.appConfiguration)?.get(AppConfiguration.self) ?? .defaultValue
-            
-            if let data = appConfig.data {
-                if let futurePeriod = data["stories_stealth_future_period"] as? Double, let cooldownPeriod = data["stories_stealth_cooldown_period"] as? Double {
-                    
-                    var futurePeriodInt32: Int32
-                    futurePeriodInt32 = Int32(futurePeriod)
-                    var cooldownPeriodInt32: Int32
-                    cooldownPeriodInt32 = Int32(cooldownPeriod)
-                    
-                    #if DEBUG && false
-                    futurePeriodInt32 = 30
-                    cooldownPeriodInt32 = 60
-                    #endif
-                    
-                    var config = _internal_getStoryConfigurationState(transaction: transaction)
-                    config.stealthModeState.activeUntilTimestamp = Int32(Date().timeIntervalSince1970) + futurePeriodInt32
-                    config.stealthModeState.cooldownUntilTimestamp = Int32(Date().timeIntervalSince1970) + cooldownPeriodInt32
-                    _internal_setStoryConfigurationState(transaction: transaction, state: config, force: true)
-                }
-            }
-        }
-        |> ignoreValues
-    }
-}
-
 public func _internal_getStoryNotificationWasDisplayed(transaction: Transaction, id: StoryId) -> Bool {
     let key = ValueBoxKey(length: 8 + 4)
     key.setInt64(0, value: id.peerId.toInt64())
@@ -3397,7 +3508,7 @@ func _internal_updateStoryViewsForMyReaction(isChannel: Bool, views: Stories.Ite
         increment = 1
     }
 
-    var views = views ?? Stories.Item.Views(seenCount: 0, reactedCount: 0, forwardCount: 0, seenPeerIds: [], reactions: [], hasList: false)
+    var views = views ?? Stories.Item.Views(seenCount: 0, reactedCount: 0, forwardCount: 0, seenPeerIds: [], reactions: [], topReactors: [], paidUnlocksCount: 0, hasList: false)
     if previousReaction == nil && reaction != nil {
         if views.reactedCount < Int.max { views.reactedCount = max(0, views.reactedCount) + 1 }
     } else if previousReaction != nil && previousReaction != .stars && reaction == nil {
@@ -3612,6 +3723,9 @@ func _internal_storyWithReaction(_ item: Stories.Item, isChannel: Bool, reaction
         isEdited: item.isEdited,
         isMy: item.isMy,
         myReaction: reaction,
+        paid: item.paid,
+        myPaidReactionCount: item.myPaidReactionCount,
+        myPaidReactionPrivacy: item.myPaidReactionPrivacy,
         forwardInfo: item.forwardInfo,
         music: item.music,
         authorId: item.authorId,
@@ -3630,7 +3744,7 @@ func _internal_storyUpdatesViews(_ story: Api.StoryItem) -> Bool {
     }
 }
 
-func _internal_applyStoryUpdate(transaction: Transaction, peerId: PeerId, story: Api.StoryItem, storyReactionContext: StoryReactionContext?, addToActive: Bool = true, viewsOverride: Stories.Item.Views?? = nil) -> [InternalStoryUpdate] {
+func _internal_applyStoryUpdate(transaction: Transaction, peerId: PeerId, story: Api.StoryItem, storyReactionContext: StoryReactionContext?, storyStarsInFlight: StoryStarsInFlight?, addToActive: Bool = true, viewsOverride: Stories.Item.Views?? = nil) -> [InternalStoryUpdate] {
     let originalEntries = transaction.getStoryItems(peerId: peerId)
     let storyId = StoryId(peerId: peerId, id: story.id)
     if case .storyItemDeleted = story {
@@ -3662,6 +3776,9 @@ func _internal_applyStoryUpdate(transaction: Transaction, peerId: PeerId, story:
             let views = _internal_updateStoryViewsForMyReaction(isChannel: isChannel, views: current.views, previousReaction: current.myReaction, reaction: reaction)
             if item.myReaction != reaction || item.views != views { storyReactionContext.requireRefresh(for: storyId) }
             storedItem = .item(_internal_storyWithReaction(item, isChannel: isChannel, reaction: reaction, views: .some(views)))
+        }
+        if let storyStarsInFlight, case let .item(item) = storedItem {
+            storedItem = .item(storyStarsInFlight.keepingStoredStars(item, storyId: storyId, stored: previousItem))
         }
     case .placeholder:
         if previousItem != nil { return [] }
@@ -3838,124 +3955,3 @@ func _internal_setStoryReaction(account: Account, peerId: EnginePeer.Id, id: Int
     }
 }
 
-func _internal_sendStoryStars(account: Account, peerId: EnginePeer.Id, id: Int32, count: Int) -> Signal<Never, NoError> {
-    guard id > 0, let countValue = Int32(exactly: count), countValue > 0 else { return .complete() }
-    return account.postbox.transaction { transaction -> (Stories.StoredItem?, Api.InputPeer?) in
-        guard let peer = transaction.getPeer(peerId) else {
-            return (nil, nil)
-        }
-        guard let inputPeer = apiInputPeer(peer) else {
-            return (nil, nil)
-        }
-        
-        var updatedItemValue: Stories.StoredItem?
-        
-        let updateViews: (Stories.Item.Views?, MessageReaction.Reaction?) -> Stories.Item.Views? = { views, previousReaction in
-            return _internal_updateStoryViewsForMyReaction(isChannel: peerId.namespace == Namespaces.Peer.CloudChannel, views: views, previousReaction: previousReaction, reaction: .stars, addedCount: count)
-        }
-        
-        var currentItems = transaction.getStoryItems(peerId: peerId)
-        var didUpdateItems = false
-        for i in 0 ..< currentItems.count {
-            if currentItems[i].id == id {
-                if case let .item(item) = currentItems[i].value.get(Stories.StoredItem.self), item.id == id {
-                    let updatedItem: Stories.StoredItem = .item(Stories.Item(
-                        id: item.id,
-                        timestamp: item.timestamp,
-                        expirationTimestamp: item.expirationTimestamp,
-                        media: item.media,
-                        alternativeMediaList: item.alternativeMediaList,
-                        mediaAreas: item.mediaAreas,
-                        text: item.text,
-                        entities: item.entities,
-                        views: updateViews(item.views, item.myReaction),
-                        privacy: item.privacy,
-                        isPinned: item.isPinned,
-                        isExpired: item.isExpired,
-                        isPublic: item.isPublic,
-                        isCloseFriends: item.isCloseFriends,
-                        isContacts: item.isContacts,
-                        isSelectedContacts: item.isSelectedContacts,
-                        isForwardingDisabled: item.isForwardingDisabled,
-                        isEdited: item.isEdited,
-                        isMy: item.isMy,
-                        myReaction: .stars,
-                        forwardInfo: item.forwardInfo,
-                        music: item.music,
-                        authorId: item.authorId,
-                        folderIds: item.folderIds
-                    ))
-                    if let entry = CodableEntry(updatedItem) {
-                        updatedItemValue = updatedItem
-                        didUpdateItems = true
-                        currentItems[i] = StoryItemsTableEntry(value: entry, id: updatedItem.id, expirationTimestamp: updatedItem.expirationTimestamp, isCloseFriends: updatedItem.isCloseFriends, isLiveStream: updatedItem.isLiveStream)
-                    }
-                }
-            }
-        }
-        if didUpdateItems { transaction.setStoryItems(peerId: peerId, items: currentItems) }
-        
-        if let current = transaction.getStory(id: StoryId(peerId: peerId, id: id))?.get(Stories.StoredItem.self), case let .item(item) = current, item.id == id {
-            let updatedItem: Stories.StoredItem = .item(Stories.Item(
-                id: item.id,
-                timestamp: item.timestamp,
-                expirationTimestamp: item.expirationTimestamp,
-                media: item.media,
-                alternativeMediaList: item.alternativeMediaList,
-                mediaAreas: item.mediaAreas,
-                text: item.text,
-                entities: item.entities,
-                views: updateViews(item.views, item.myReaction),
-                privacy: item.privacy,
-                isPinned: item.isPinned,
-                isExpired: item.isExpired,
-                isPublic: item.isPublic,
-                isCloseFriends: item.isCloseFriends,
-                isContacts: item.isContacts,
-                isSelectedContacts: item.isSelectedContacts,
-                isForwardingDisabled: item.isForwardingDisabled,
-                isEdited: item.isEdited,
-                isMy: item.isMy,
-                myReaction: .stars,
-                forwardInfo: item.forwardInfo,
-                music: item.music,
-                authorId: item.authorId,
-                folderIds: item.folderIds
-            ))
-            if let entry = CodableEntry(updatedItem) {
-                updatedItemValue = updatedItem
-                transaction.setStory(id: StoryId(peerId: peerId, id: id), value: entry)
-            }
-        }
-        
-        return (updatedItemValue, inputPeer)
-    }
-    |> mapToSignal { storyItem, inputPeer -> Signal<Never, NoError> in
-        guard let inputPeer else {
-            return .complete()
-        }
-        
-        if let storyItem {
-            account.stateManager.injectStoryUpdates(updates: [InternalStoryUpdate.added(peerId: peerId, item: storyItem)])
-        }
-        account.stateManager.injectStoryUpdates(updates: [InternalStoryUpdate.updateMyReaction(peerId: peerId, id: id, reaction: .stars)])
-        
-        let _ = inputPeer
-        
-        //TODO:release
-        return .complete()
-        
-        /*return account.network.request(Api.functions.stories.sendReaction(flags: 0, peer: inputPeer, storyId: id, reaction: .reactionPaid))
-        |> map(Optional.init)
-        |> `catch` { _ -> Signal<Api.Updates?, NoError> in
-            return .single(nil)
-        }
-        |> mapToSignal { updates -> Signal<Never, NoError> in
-            if let updates = updates {
-                account.stateManager.addUpdates(updates)
-            }
-            
-            return .complete()
-        }*/
-    }
-}

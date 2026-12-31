@@ -629,7 +629,7 @@ private final class StarsContextImpl {
         var transactions = state.transactions
         if addTransaction {
             let count =  CurrencyAmount(amount: balance, currency: self.ton ? .ton : .stars)
-            transactions.insert(.init(flags: [.isLocal], id: "\(arc4random())", count: count, date: Int32(Date().timeIntervalSince1970), peer: .appStore, title: nil, description: nil, photo: nil, transactionDate: nil, transactionUrl: nil, paidMessageId: nil, giveawayMessageId: nil, media: [], subscriptionPeriod: nil, starGift: nil, floodskipNumber: nil, starrefCommissionPermille: nil, starrefPeerId: nil, starrefAmount: nil, paidMessageCount: nil, premiumGiftMonths: nil, adsProceedsFromDate: nil, adsProceedsToDate: nil), at: 0)
+            transactions.insert(.init(flags: [.isLocal], id: "\(arc4random())", count: count, date: Int32(Date().timeIntervalSince1970), peer: .appStore, title: nil, description: nil, photo: nil, transactionDate: nil, transactionUrl: nil, paidMessageId: nil, giveawayMessageId: nil, media: [], subscriptionPeriod: nil, starGift: nil, floodskipNumber: nil, starrefCommissionPermille: nil, starrefPeerId: nil, starrefAmount: nil, paidMessageCount: nil, premiumGiftMonths: nil, adsProceedsFromDate: nil, adsProceedsToDate: nil, storyId: nil), at: 0)
         }
         self.updateState(StarsContext.State(flags: [.isPendingBalance], balance: max(StarsAmount(value: 0, nanos: 0), state.balance + balance), subscriptions: state.subscriptions, canLoadMoreSubscriptions: state.canLoadMoreSubscriptions, transactions: transactions, canLoadMoreTransactions: state.canLoadMoreTransactions, isLoading: state.isLoading))
     }
@@ -662,8 +662,23 @@ private final class StarsContextImpl {
     }
 }
 
-private extension StarsContext.State.Transaction {
+/// The media a transaction paid for. Layer 240 wraps each in `MessageExtendedMedia`, for messages and stories alike; one
+/// the server only previews has nothing to show here.
+func starsTransactionMedia(_ extendedMedia: [Api.MessageExtendedMedia]?, peerId: PeerId) -> [Media] {
+    return (extendedMedia ?? []).compactMap { item in
+        if case let .full(media) = TelegramExtendedMedia(apiExtendedMedia: item, peerId: peerId) {
+            return media
+        }
+        return nil
+    }
+}
+
+extension StarsContext.State.Transaction {
     init?(apiTransaction: Api.StarsTransaction, peerId: EnginePeer.Id?, transaction: Transaction) {
+        self.init(apiTransaction: apiTransaction, peerId: peerId, getPeer: { transaction.getPeer($0).flatMap(EnginePeer.init) })
+    }
+
+    init?(apiTransaction: Api.StarsTransaction, peerId: EnginePeer.Id?, getPeer: (EnginePeer.Id) -> EnginePeer?) {
         switch apiTransaction {
         case let .starsTransaction(starsTransactionData):
             let (apiFlags, id, stars, date, transactionPeer, title, description, photo, transactionDate, transactionUrl, _, messageId, extendedMedia, subscriptionPeriod, giveawayPostId, starGift, floodskipNumber, starrefCommissionPermille, starrefPeer, starrefAmount, paidMessageCount, premiumGiftMonths, adsProceedsFromDate, adsProceedsToDate) = (starsTransactionData.flags, starsTransactionData.id, starsTransactionData.amount, starsTransactionData.date, starsTransactionData.peer, starsTransactionData.title, starsTransactionData.description, starsTransactionData.photo, starsTransactionData.transactionDate, starsTransactionData.transactionUrl, starsTransactionData.botPayload, starsTransactionData.msgId, starsTransactionData.extendedMedia, starsTransactionData.subscriptionPeriod, starsTransactionData.giveawayPostId, starsTransactionData.stargift, starsTransactionData.floodskipNumber, starsTransactionData.starrefCommissionPermille, starsTransactionData.starrefPeer, starsTransactionData.starrefAmount, starsTransactionData.paidMessages, starsTransactionData.premiumGiftMonths, starsTransactionData.adsProceedsFromDate, starsTransactionData.adsProceedsToDate)
@@ -688,10 +703,10 @@ private extension StarsContext.State.Transaction {
                 parsedPeer = .unsupported
             case let .starsTransactionPeer(starsTransactionPeerData):
                 let apiPeer = starsTransactionPeerData.peer
-                guard let peer = transaction.getPeer(apiPeer.peerId) else {
+                guard let peer = getPeer(apiPeer.peerId) else {
                     return nil
                 }
-                parsedPeer = .peer(EnginePeer(peer))
+                parsedPeer = .peer(peer)
                 if let messageId {
                     if let peerId {
                         paidMessageId = MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: messageId)
@@ -751,12 +766,9 @@ private extension StarsContext.State.Transaction {
                 flags.insert(.isStarGiftOffer)
             }
             
-            let media = (extendedMedia ?? []).compactMap { item -> Media? in
-                guard case let .messageExtendedMedia(full) = item else { return nil }
-                return textMediaAndExpirationTimerFromApiMedia(full.media, PeerId(0)).media
-            }
+            let media = starsTransactionMedia(extendedMedia, peerId: PeerId(0))
                         
-            self.init(flags: flags, id: id, count: CurrencyAmount(apiAmount: stars), date: date, peer: parsedPeer, title: title, description: description, photo: photo.flatMap(TelegramMediaWebFile.init), transactionDate: transactionDate, transactionUrl: transactionUrl, paidMessageId: paidMessageId, giveawayMessageId: giveawayMessageId, media: media, subscriptionPeriod: subscriptionPeriod, starGift: starGift.flatMap { StarGift(apiStarGift: $0) }, floodskipNumber: floodskipNumber, starrefCommissionPermille: starrefCommissionPermille, starrefPeerId: starrefPeer?.peerId, starrefAmount: starrefAmount.flatMap(StarsAmount.init(apiAmount:)), paidMessageCount: paidMessageCount, premiumGiftMonths: premiumGiftMonths, adsProceedsFromDate: adsProceedsFromDate, adsProceedsToDate: adsProceedsToDate)
+            self.init(flags: flags, id: id, count: CurrencyAmount(apiAmount: stars), date: date, peer: parsedPeer, title: title, description: description, photo: photo.flatMap(TelegramMediaWebFile.init), transactionDate: transactionDate, transactionUrl: transactionUrl, paidMessageId: paidMessageId, giveawayMessageId: giveawayMessageId, media: media, subscriptionPeriod: subscriptionPeriod, starGift: starGift.flatMap { StarGift(apiStarGift: $0) }, floodskipNumber: floodskipNumber, starrefCommissionPermille: starrefCommissionPermille, starrefPeerId: starrefPeer?.peerId, starrefAmount: starrefAmount.flatMap(StarsAmount.init(apiAmount:)), paidMessageCount: paidMessageCount, premiumGiftMonths: premiumGiftMonths, adsProceedsFromDate: adsProceedsFromDate, adsProceedsToDate: adsProceedsToDate, storyId: starsTransactionData.storyId)
         }
     }
 }
@@ -849,6 +861,8 @@ public final class StarsContext {
             public let premiumGiftMonths: Int32?
             public let adsProceedsFromDate: Int32?
             public let adsProceedsToDate: Int32?
+            /// The story the Stars were paid for; its author is `peer`.
+            public let storyId: Int32?
             
             public init(
                 flags: Flags,
@@ -873,7 +887,8 @@ public final class StarsContext {
                 paidMessageCount: Int32?,
                 premiumGiftMonths: Int32?,
                 adsProceedsFromDate: Int32?,
-                adsProceedsToDate: Int32?
+                adsProceedsToDate: Int32?,
+                storyId: Int32?
             ) {
                 self.flags = flags
                 self.id = id
@@ -898,6 +913,7 @@ public final class StarsContext {
                 self.premiumGiftMonths = premiumGiftMonths
                 self.adsProceedsFromDate = adsProceedsFromDate
                 self.adsProceedsToDate = adsProceedsToDate
+                self.storyId = storyId
             }
             
             public static func == (lhs: Transaction, rhs: Transaction) -> Bool {
@@ -968,6 +984,9 @@ public final class StarsContext {
                     return false
                 }
                 if lhs.adsProceedsToDate != rhs.adsProceedsToDate {
+                    return false
+                }
+                if lhs.storyId != rhs.storyId {
                     return false
                 }
                 return true
@@ -1605,6 +1624,9 @@ func _internal_sendStarsPaymentForm(account: Account, formId: Int64, source: Bot
             switch result {
                 case let .paymentResult(paymentResultData):
                     let updates = paymentResultData.updates
+                    if case let .story(peerId, id) = source {
+                        account.storyPurchaseContext.purchased(StoryId(peerId: peerId, id: id))
+                    }
                     account.stateManager.addUpdates(updates)
                 
                     switch source {
@@ -1654,7 +1676,7 @@ func _internal_sendStarsPaymentForm(account: Account, formId: Int64, source: Bot
                                                     receiptMessageId = id
                                                 }
                                             }
-                                        case .giftCode, .stars, .starsGift, .starsChatSubscription, .starGift, .starGiftUpgrade, .starGiftTransfer, .premiumGift, .starGiftResale, .starGiftPrepaidUpgrade, .starGiftDropOriginalDetails, .starGiftAuctionBid:
+                                        case .giftCode, .stars, .starsGift, .starsChatSubscription, .starGift, .starGiftUpgrade, .starGiftTransfer, .premiumGift, .starGiftResale, .starGiftPrepaidUpgrade, .starGiftDropOriginalDetails, .starGiftAuctionBid, .story:
                                             receiptMessageId = nil
                                         }
                                     } else if case let .starGiftUnique(gift, _, _, savedToProfile, canExportDate, transferStars, isRefunded, _, peerId, _, savedId, _, canTransferDate, canResaleDate, dropOriginalDetailsStars, _, _, canCraftAt, _, text, entities, nameHidden) = action.action, case let .Id(messageId) = message.id {
@@ -1707,9 +1729,10 @@ func _internal_sendStarsPaymentForm(account: Account, formId: Int64, source: Bot
                 return .fail(.precheckoutFailed)
             } else if error.errorDescription == "PAYMENT_FAILED" {
                 return .fail(.paymentFailed)
-            } else if error.errorDescription == "INVOICE_ALREADY_PAID" {
-                return .fail(.alreadyPaid)
-            } else if error.errorDescription == "MEDIA_ALREADY_PAID" {
+            } else if error.errorDescription == "INVOICE_ALREADY_PAID" || error.errorDescription == "MEDIA_ALREADY_PAID" {
+                if case let .story(peerId, id) = source {
+                    account.storyPurchaseContext.purchased(StoryId(peerId: peerId, id: id))
+                }
                 return .fail(.alreadyPaid)
             } else if error.errorDescription == "STARGIFT_USAGE_LIMITED" {
                 return .fail(.starGiftOutOfStock)

@@ -492,6 +492,8 @@ struct UpdateInterpreter {
                 self.applyStoriesStealthMode(updateStoriesStealthModeData)
             case let .updateSentStoryReaction(updateSentStoryReactionData):
                 self.applySentStoryReaction(updateSentStoryReactionData)
+            case let .updateStoryExtendedMedia(updateStoryExtendedMediaData):
+                self.applyStoryExtendedMedia(updateStoryExtendedMediaData)
             case let .updateNewAuthorization(updateNewAuthorizationData):
                 self.applyNewAuthorization(updateNewAuthorizationData)
             case let .updateNewBotConnection(updateNewBotConnectionData):

@@ -43,39 +43,7 @@ extension UpdateInterpreter {
     }
     
     mutating func applyPaidReactionPrivacy(_ updatePaidReactionPrivacyData: Api.Update.Cons_updatePaidReactionPrivacy) {
-        let mappedPrivacy: TelegramPaidReactionPrivacy
-        switch updatePaidReactionPrivacyData.private {
-        case .paidReactionPrivacyDefault:
-            mappedPrivacy = .default
-        case .paidReactionPrivacyAnonymous:
-            mappedPrivacy = .anonymous
-        case let .paidReactionPrivacyPeer(paidReactionPrivacyPeerData):
-            let peer = paidReactionPrivacyPeerData.peer
-            let peerId: PeerId
-            switch peer {
-            case let .inputPeerChannel(inputPeerChannelData):
-                let channelId = inputPeerChannelData.channelId
-                peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(channelId))
-            case let .inputPeerChannelFromMessage(inputPeerChannelFromMessageData):
-                let channelId = inputPeerChannelFromMessageData.channelId
-                peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(channelId))
-            case let .inputPeerChat(inputPeerChatData):
-                let chatId = inputPeerChatData.chatId
-                peerId = PeerId(namespace: Namespaces.Peer.CloudGroup, id: PeerId.Id._internalFromInt64Value(chatId))
-            case .inputPeerEmpty:
-                peerId = accountPeerId
-            case .inputPeerSelf:
-                peerId = accountPeerId
-            case let .inputPeerUser(inputPeerUserData):
-                let userId = inputPeerUserData.userId
-                peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(userId))
-            case let .inputPeerUserFromMessage(inputPeerUserFromMessageData):
-                let userId = inputPeerUserFromMessageData.userId
-                peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(userId))
-            }
-            mappedPrivacy = .peer(peerId)
-        }
-        updatedState.updateStarsReactionsDefaultPrivacy(privacy: mappedPrivacy)
+        updatedState.updateStarsReactionsDefaultPrivacy(privacy: TelegramPaidReactionPrivacy(apiPrivacy: updatePaidReactionPrivacyData.private) ?? .peer(accountPeerId))
     }
     
     mutating func applyMonoForumNoPaidException(_ updateMonoForumNoPaidExceptionData: Api.Update.Cons_updateMonoForumNoPaidException) {

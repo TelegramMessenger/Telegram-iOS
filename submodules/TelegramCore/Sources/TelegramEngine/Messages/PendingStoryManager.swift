@@ -115,6 +115,7 @@ public extension Stories {
             case folders
             case music
             case uploadInfo
+            case price
         }
         
         public let target: PendingTarget
@@ -134,6 +135,8 @@ public extension Stories {
         public let folders: [Int64]
         public let music: TelegramMediaFile?
         public let uploadInfo: StoryUploadInfo?
+        /// In Stars; nil for a free story.
+        public let price: Int64?
         
         public init(
             target: PendingTarget,
@@ -152,7 +155,8 @@ public extension Stories {
             forwardInfo: PendingForwardInfo?,
             folders: [Int64],
             music: TelegramMediaFile?,
-            uploadInfo: StoryUploadInfo?
+            uploadInfo: StoryUploadInfo?,
+            price: Int64?
         ) {
             self.target = target
             self.stableId = stableId
@@ -171,6 +175,7 @@ public extension Stories {
             self.folders = folders
             self.music = music
             self.uploadInfo = uploadInfo
+            self.price = price
         }
         
         public init(from decoder: Decoder) throws {
@@ -208,6 +213,7 @@ public extension Stories {
             }
             
             self.uploadInfo = try container.decodeIfPresent(StoryUploadInfo.self, forKey: .uploadInfo)
+            self.price = try container.decodeIfPresent(Int64.self, forKey: .price)
         }
         
         public func encode(to encoder: Encoder) throws {
@@ -245,6 +251,7 @@ public extension Stories {
             
             try container.encode(self.folders, forKey: .folders)
             try container.encodeIfPresent(self.uploadInfo, forKey: .uploadInfo)
+            try container.encodeIfPresent(self.price, forKey: .price)
         }
         
         public static func ==(lhs: PendingItem, rhs: PendingItem) -> Bool {
@@ -293,17 +300,100 @@ public extension Stories {
             if lhs.uploadInfo != rhs.uploadInfo {
                 return false
             }
+            if lhs.price != rhs.price {
+                return false
+            }
             return true
         }
     }
     
+    /// A paid story the server did not take. It is out of the queue, and what was made is in the drafts until the author
+    /// is told (`TelegramEngine.Messages.refusedPaidStories`).
+    struct RefusedItem: Codable, Equatable {
+        public let stableId: Int32
+        public let price: Int64
+        /// The server's error.
+        public let error: String
+        
+        public init(stableId: Int32, price: Int64, error: String) {
+            self.stableId = stableId
+            self.price = price
+            self.error = error
+        }
+    }
+    
     struct LocalState: Equatable, Codable {
+        private enum CodingKeys: CodingKey {
+            case items
+            case refused
+        }
+        
         public var items: [PendingItem]
+        public var refused: [RefusedItem]
         
         public init(
             items: [PendingItem]
         ) {
             self.items = items
+            self.refused = []
+        }
+        
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            
+            self.items = try container.decode([PendingItem].self, forKey: .items)
+            self.refused = try container.decodeIfPresent([RefusedItem].self, forKey: .refused) ?? []
+        }
+        
+        /// An upload the server answered, with its error when it was refused. A refused paid story is kept in the same
+        /// write that ends its upload, so nothing between the two can lose it.
+        mutating func finish(stableId: Int32, error: String?) {
+            guard let index = self.items.firstIndex(where: { $0.stableId == stableId }) else {
+                return
+            }
+            let item = self.items.remove(at: index)
+            if let error, let price = item.price {
+                self.refused.append(RefusedItem(stableId: stableId, price: price, error: error))
+            }
+        }
+        
+        /// Takes an upload out of the queue; the rest of its group closes up.
+        mutating func cancel(stableId: Int32) {
+            guard let index = self.items.firstIndex(where: { $0.stableId == stableId }) else {
+                return
+            }
+            guard let uploadInfo = self.items.remove(at: index).uploadInfo else {
+                return
+            }
+            self.items = self.items.map { item in
+                guard let itemUploadInfo = item.uploadInfo, itemUploadInfo.groupingId == uploadInfo.groupingId else {
+                    return item
+                }
+                return PendingItem(
+                    target: item.target,
+                    stableId: item.stableId,
+                    timestamp: item.timestamp,
+                    media: item.media,
+                    mediaAreas: item.mediaAreas,
+                    text: item.text,
+                    entities: item.entities,
+                    embeddedStickers: item.embeddedStickers,
+                    pin: item.pin,
+                    privacy: item.privacy,
+                    isForwardingDisabled: item.isForwardingDisabled,
+                    period: item.period,
+                    randomId: item.randomId,
+                    forwardInfo: item.forwardInfo,
+                    folders: item.folders,
+                    music: item.music,
+                    uploadInfo: StoryUploadInfo(
+                        groupingId: uploadInfo.groupingId,
+                        index: itemUploadInfo.index > uploadInfo.index ? itemUploadInfo.index - 1 : itemUploadInfo.index,
+                        total: uploadInfo.total - 1
+                    ),
+                    price: item.price
+                )
+            }
         }
     }
 }
@@ -538,7 +628,7 @@ final class PendingStoryManager {
                         let partTotalProgress = 1.0 / Float(uploadInfo.total)
                         pendingItemContext.progress = Float(uploadInfo.index) * partTotalProgress
                     }
-                    pendingItemContext.disposable = (_internal_uploadStoryImpl(postbox: self.postbox, network: self.network, accountPeerId: self.accountPeerId, stateManager: self.stateManager, messageMediaPreuploadManager: self.messageMediaPreuploadManager, revalidationContext: self.revalidationContext, auxiliaryMethods: self.auxiliaryMethods, toPeerId: toPeerId, stableId: stableId, media: firstItem.media, mediaAreas: firstItem.mediaAreas, text: firstItem.text, entities: firstItem.entities, embeddedStickers: firstItem.embeddedStickers, pin: firstItem.pin, privacy: firstItem.privacy, isForwardingDisabled: firstItem.isForwardingDisabled, period: Int(firstItem.period), folders: firstItem.folders, music: firstItem.music, randomId: firstItem.randomId, forwardInfo: firstItem.forwardInfo)
+                    pendingItemContext.disposable = (_internal_uploadStoryImpl(postbox: self.postbox, network: self.network, accountPeerId: self.accountPeerId, stateManager: self.stateManager, messageMediaPreuploadManager: self.messageMediaPreuploadManager, revalidationContext: self.revalidationContext, auxiliaryMethods: self.auxiliaryMethods, toPeerId: toPeerId, stableId: stableId, media: firstItem.media, mediaAreas: firstItem.mediaAreas, text: firstItem.text, entities: firstItem.entities, embeddedStickers: firstItem.embeddedStickers, pin: firstItem.pin, privacy: firstItem.privacy, isForwardingDisabled: firstItem.isForwardingDisabled, period: Int(firstItem.period), folders: firstItem.folders, music: firstItem.music, randomId: firstItem.randomId, forwardInfo: firstItem.forwardInfo, price: firstItem.price)
                     |> deliverOn(self.queue)).start(next: { [weak self] event in
                         guard let `self` = self else {
                             return

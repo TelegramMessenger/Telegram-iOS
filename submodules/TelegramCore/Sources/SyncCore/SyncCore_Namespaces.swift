@@ -47,6 +47,8 @@ public struct Namespaces {
         public static let LocalWebpage: Int32 = 13
         public static let LocalPoll: Int32 = 14
         public static let CloudPoll: Int32 = 15
+        /// The blurred preview of a paid story this account has not bought (`lockedStoryMediaId`).
+        public static let LockedStoryPreview: Int32 = 16
     }
     
     public struct Peer {
@@ -137,6 +139,7 @@ public struct Namespaces {
         public static let cachedPeerStoryListHeads: Int8 = 27
         public static let displayedStoryNotifications: Int8 = 28
         public static let storySendAsPeerIds: Int8 = 29
+        public static let cachedResaleGiftsCatalogs: Int8 = 30
         public static let cachedChannelBoosts: Int8 = 31
         public static let displayedMessageNotifications: Int8 = 32
         public static let recommendedChannels: Int8 = 33
@@ -366,6 +369,7 @@ private enum PreferencesKeyValues: Int32 {
     case simBindLineage = 59
     case simBindDiagnostics = 60
     case leftOutArchive = 61
+    case storiesAwaitingUnlock = 62
 }
 
 public func applicationSpecificPreferencesKey(_ value: Int32) -> ValueBoxKey {
@@ -711,6 +715,12 @@ public struct PreferencesKeys {
     public static let simBindDiagnostics: ValueBoxKey = {
         let key = ValueBoxKey(length: 4)
         key.setInt32(0, value: PreferencesKeyValues.simBindDiagnostics.rawValue)
+        return key
+    }()
+    /// The stories paid for whose media has not come yet (`StoryPurchaseContext`).
+    static let storiesAwaitingUnlock: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: PreferencesKeyValues.storiesAwaitingUnlock.rawValue)
         return key
     }()
     /// `AiComposeChatStyle`: a chat's AI composer style, as the server last reported it (layer 234).

@@ -50,7 +50,7 @@ enum TruthApi {
     /// expires far in the future: the world's dates are in 2023, and an expiry the app compared with the wall clock would
     /// make a seed depend on the day it runs; the world ends a story itself (`TruthStory.expired`).
     static func storyItem(_ story: TruthStory) -> Api.StoryItem {
-        return .storyItem(.init(flags: 1 << 7, id: story.id, date: story.date, fromId: nil, fwdFrom: nil, expireDate: Int32.max - 1, caption: nil, entities: nil, media: .messageMediaUnsupported, mediaAreas: nil, privacy: nil, views: nil, sentReaction: nil, albums: nil, music: nil, sentPaidReactionCount: nil))
+        return .storyItem(.init(flags: 1 << 7, id: story.id, date: story.date, fromId: nil, fwdFrom: nil, expireDate: Int32.max - 1, caption: nil, entities: nil, media: .messageMediaUnsupported, mediaAreas: nil, privacy: nil, views: nil, sentReaction: nil, albums: nil, music: nil, sentPaidReactionCount: nil, sentPaidReactionPrivacy: nil))
     }
 
     static func chats(_ world: TruthWorld) -> [Api.Chat] {

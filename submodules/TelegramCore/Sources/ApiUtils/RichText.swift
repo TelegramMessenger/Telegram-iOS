@@ -94,6 +94,8 @@ extension RichText {
         }
     }
 
+    /// The text as the server takes it: in every input (a message sent or edited, a reply's quote, a page for AI
+    /// compose and translation), not in what it returns.
     func apiRichText() -> Api.RichText {
         switch self {
         case .empty:
@@ -115,7 +117,20 @@ extension RichText {
         case let .email(text, email):
             return .textEmail(Api.RichText.Cons_textEmail(text: text.apiRichText(), email: email))
         case let .concat(values):
-            return .textConcat(Api.RichText.Cons_textConcat(texts: values.map { $0.apiRichText() }))
+            var texts: [Api.RichText] = []
+            for value in values {
+                let text = value.apiRichText()
+                if case .concat = value {
+                    texts.append(text)
+                } else if case let .textConcat(parts) = text {
+                    // A kind sent as the text it wraps (a server-detected entity, the app's own mark) leaves that text's
+                    // parts in its place, not a concat in a concat.
+                    texts.append(contentsOf: parts.texts)
+                } else {
+                    texts.append(text)
+                }
+            }
+            return .textConcat(Api.RichText.Cons_textConcat(texts: texts))
         case let .`subscript`(value):
             return .textSubscript(Api.RichText.Cons_textSubscript(text: value.apiRichText()))
         case let .superscript(value):
@@ -132,27 +147,16 @@ extension RichText {
             return .textMath(Api.RichText.Cons_textMath(source: latex))
         case let .textCustomEmoji(fileId, alt):
             return .textCustomEmoji(Api.RichText.Cons_textCustomEmoji(documentId: fileId, alt: alt))
-        case let .textAutoEmail(text):
-            return .textAutoEmail(Api.RichText.Cons_textAutoEmail(text: text.apiRichText()))
-        case let .textAutoPhone(text):
-            return .textAutoPhone(Api.RichText.Cons_textAutoPhone(text: text.apiRichText()))
-        case let .textAutoUrl(text):
-            return .textAutoUrl(Api.RichText.Cons_textAutoUrl(text: text.apiRichText()))
-        case let .textBankCard(text):
-            return .textBankCard(Api.RichText.Cons_textBankCard(text: text.apiRichText()))
-        case let .textTonAddress(text):
-            return .textTonAddress(Api.RichText.Cons_textTonAddress(text: text.apiRichText()))
+        case let .textAutoEmail(text), let .textAutoPhone(text), let .textAutoUrl(text), let .textBankCard(text), let .textTonAddress(text), let .textBotCommand(text), let .textCashtag(text), let .textHashtag(text), let .textMention(text):
+            // The server returns the entities it detects as these kinds and refuses them in any input (400
+            // RICH_MESSAGE_RICH_TEXT_INVALID, confirmed by the server's developers; issue #455, a checklist ticked in an
+            // article with a link, whose edit sends the page it received): they go as their text, and the server
+            // detects them again. What the user made (a link with its own address, a mention of a user by id, a date)
+            // goes as it is.
+            return text.apiRichText()
         case let .textCustom(text, _):
             // The app's own mark: the server gets the text.
             return text.apiRichText()
-        case let .textBotCommand(text):
-            return .textBotCommand(Api.RichText.Cons_textBotCommand(text: text.apiRichText()))
-        case let .textCashtag(text):
-            return .textCashtag(Api.RichText.Cons_textCashtag(text: text.apiRichText()))
-        case let .textHashtag(text):
-            return .textHashtag(Api.RichText.Cons_textHashtag(text: text.apiRichText()))
-        case let .textMention(text):
-            return .textMention(Api.RichText.Cons_textMention(text: text.apiRichText()))
         case let .textMentionName(text, peerId):
             return .textMentionName(Api.RichText.Cons_textMentionName(text: text.apiRichText(), userId: peerId))
         case let .textSpoiler(text):

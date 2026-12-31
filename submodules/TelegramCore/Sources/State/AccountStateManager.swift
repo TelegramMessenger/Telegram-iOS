@@ -361,13 +361,14 @@ public final class AccountStateManager {
         
         let messagesRemovedContext: MessagesRemovedContext
         let storyReactionContext: StoryReactionContext
+        let storyStarsInFlight: StoryStarsInFlight
         let storyRefreshContext: StoryRefreshContext
         let storyViewRefreshContext: StoryViewRefreshContext
 
         /// What every replay of this account's final states needs (seam 5, `FinalStateReplayer.applyReplay`). Built
         /// from the constants above, so it is the same value whenever and wherever it is read.
         var replayer: FinalStateReplayer {
-            return FinalStateReplayer(accountManager: self.accountManager, postbox: self.postbox, accountPeerId: self.accountPeerId, encryptionProvider: self.network.encryptionProvider, auxiliaryMethods: self.auxiliaryMethods, messagesRemovedContext: self.messagesRemovedContext, storyReactionContext: self.storyReactionContext, storyRefreshContext: self.storyRefreshContext, storyViewRefreshContext: self.storyViewRefreshContext)
+            return FinalStateReplayer(accountManager: self.accountManager, postbox: self.postbox, accountPeerId: self.accountPeerId, encryptionProvider: self.network.encryptionProvider, auxiliaryMethods: self.auxiliaryMethods, messagesRemovedContext: self.messagesRemovedContext, storyReactionContext: self.storyReactionContext, storyStarsInFlight: self.storyStarsInFlight, storyRefreshContext: self.storyRefreshContext, storyViewRefreshContext: self.storyViewRefreshContext)
         }
         
         fileprivate var storyUpdatesPipe: ValuePipe<[InternalStoryUpdate]> {
@@ -458,6 +459,7 @@ public final class AccountStateManager {
             isPremiumUpdated: (() -> Void)?,
             messagesRemovedContext: MessagesRemovedContext,
             storyReactionContext: StoryReactionContext,
+            storyStarsInFlight: StoryStarsInFlight,
             storyRefreshContext: StoryRefreshContext,
             storyViewRefreshContext: StoryViewRefreshContext,
             syncCoreVariant: LeanSyncCoreVariant,
@@ -485,6 +487,7 @@ public final class AccountStateManager {
             self.ignoresShortSentMessages = ignoresShortSentMessages
             self.messagesRemovedContext = messagesRemovedContext
             self.storyReactionContext = storyReactionContext
+            self.storyStarsInFlight = storyStarsInFlight
             self.storyRefreshContext = storyRefreshContext
             self.storyViewRefreshContext = storyViewRefreshContext
             self.eventHub = AccountStateEventHub(
@@ -1489,6 +1492,7 @@ public final class AccountStateManager {
         }
     }
     let storyReactionContext = StoryReactionContext()
+    let storyStarsInFlight = StoryStarsInFlight()
     let storyRefreshContext = StoryRefreshContext()
     let storyViewRefreshContext = StoryViewRefreshContext()
 
@@ -1534,6 +1538,7 @@ public final class AccountStateManager {
         let messagesRemovedContext = self.messagesRemovedContext
         let refsSkeletons = self.refsSkeletons
         let storyReactionContext = self.storyReactionContext
+        let storyStarsInFlight = self.storyStarsInFlight
         let storyRefreshContext = self.storyRefreshContext
         let storyViewRefreshContext = self.storyViewRefreshContext
         
@@ -1562,6 +1567,7 @@ public final class AccountStateManager {
                 },
                 messagesRemovedContext: messagesRemovedContext,
                 storyReactionContext: storyReactionContext,
+                storyStarsInFlight: storyStarsInFlight,
                 storyRefreshContext: storyRefreshContext,
                 storyViewRefreshContext: storyViewRefreshContext,
                 syncCoreVariant: syncCoreVariant,

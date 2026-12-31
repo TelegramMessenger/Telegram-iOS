@@ -2214,6 +2214,59 @@ func giftsEntryId(peerId: EnginePeer.Id, collectionId: Int32?) -> ItemCacheEntry
     return ItemCacheEntryId(collectionId: Namespaces.CachedItemCollection.cachedProfileGifts, key: cacheKey)
 }
 
+/// The flags of a `payments.getSavedStarGifts` request. The server filters by what it leaves out. "On sale for TON" is
+/// not among its filters (the bit that was, 12, names another field since layer 240): it asks for the unique gifts, the
+/// only ones that can be on sale, and `savedStarGiftsOnSalePage` keeps the listed ones.
+func savedStarGiftsRequestFlags(filter: ProfileGiftsContext.Filters, sorting: ProfileGiftsContext.Sorting, hasCollection: Bool) -> Int32 {
+    var flags: Int32 = 0
+    if hasCollection {
+        flags |= (1 << 6)
+    }
+    if case .value = sorting {
+        flags |= (1 << 5)
+    }
+    if filter.contains(.peerColor) {
+        flags |= (1 << 9)
+        return flags
+    }
+    let onlyUnique = filter.contains(.onTonSale)
+    if !filter.contains(.hidden) {
+        flags |= (1 << 0)
+    }
+    if !filter.contains(.displayed) {
+        flags |= (1 << 1)
+    }
+    if onlyUnique || !filter.contains(.unlimited) {
+        flags |= (1 << 2)
+    }
+    if onlyUnique || !filter.contains(.limitedUpgradable) {
+        flags |= (1 << 7)
+    }
+    if onlyUnique || !filter.contains(.limitedNonUpgradable) {
+        flags |= (1 << 8)
+    }
+    if !onlyUnique && !filter.contains(.unique) {
+        flags |= (1 << 4)
+    }
+    return flags
+}
+
+/// One page of the "on sale for TON" filter: the listed gifts of a page of unique ones, and the count to show (the
+/// server's, less what this page left out, until the last page tells the real one). A page without a listed gift before
+/// the last one continues at once: an empty list would read as "nothing on sale", and nothing on screen could ask for more.
+func savedStarGiftsOnSalePage(_ gifts: [ProfileGiftsContext.State.StarGift], loadedBefore: Int, serverCount: Int32, nextOffset: String?) -> (gifts: [ProfileGiftsContext.State.StarGift], count: Int32, continuesAtOnce: Bool) {
+    let listed = gifts.filter { gift in
+        if case let .unique(uniqueGift) = gift.gift {
+            return uniqueGift.isListedOnchain
+        }
+        return false
+    }
+    guard nextOffset != nil, serverCount != 0 else {
+        return (listed, Int32(loadedBefore + listed.count), false)
+    }
+    return (listed, max(0, serverCount - Int32(gifts.count - listed.count)), listed.isEmpty)
+}
+
 private let confirmedProfileGiftUpdates = ValuePipe<(account: Account, peerId: PeerId, reference: StarGiftReference, gift: StarGift.UniqueGift)>()
 
 private final class ProfileGiftsContextImpl {
@@ -2382,35 +2435,7 @@ private final class ProfileGiftsContextImpl {
             guard let inputPeer else {
                 return .single(([], 0, nil, nil))
             }
-            var flags: Int32 = 0
-            if let _ = collectionId {
-                flags |= (1 << 6)
-            }
-            if case .value = sorting {
-                flags |= (1 << 5)
-            }
-            if filter.contains(.peerColor) {
-                flags |= (1 << 9)
-            } else {
-                if !filter.contains(.hidden) {
-                    flags |= (1 << 0)
-                }
-                if !filter.contains(.displayed) {
-                    flags |= (1 << 1)
-                }
-                if !filter.contains(.unlimited) {
-                    flags |= (1 << 2)
-                }
-                if !filter.contains(.limitedUpgradable) {
-                    flags |= (1 << 7)
-                }
-                if !filter.contains(.limitedNonUpgradable) {
-                    flags |= (1 << 8)
-                }
-                if !filter.contains(.unique) {
-                    flags |= (1 << 4)
-                }
-            }
+            let flags = savedStarGiftsRequestFlags(filter: filter, sorting: sorting, hasCollection: collectionId != nil)
             return network.request(Api.functions.payments.getSavedStarGifts(flags: flags, giftIds: nil, attributes: nil, peer: inputPeer, collectionId: collectionId, offset: initialNextOffset ?? "", limit: limit))
             |> map(Optional.init)
             |> `catch` { _ -> Signal<Api.payments.SavedStarGifts?, NoError> in
@@ -2448,9 +2473,17 @@ private final class ProfileGiftsContextImpl {
             guard let self, self.loadGeneration == loadGeneration else {
                 return
             }
-            let gifts = self.applyingConfirmedGiftUpdates(to: receivedGifts, listedOnly: filter.contains(.onTonSale))
+            var gifts = self.applyingConfirmedGiftUpdates(to: receivedGifts)
             self.confirmedGiftUpdatesDuringLoad.removeAll()
-            let count = max(0, receivedCount - Int32(receivedGifts.count - gifts.count))
+            var count = receivedCount
+            var continuesAtOnce = false
+            if filter.contains(.onTonSale) {
+                let loadedBefore = initialNextOffset == nil || reload ? 0 : self.filteredGifts.count
+                let page = savedStarGiftsOnSalePage(gifts, loadedBefore: loadedBefore, serverCount: receivedCount, nextOffset: nextOffset)
+                gifts = page.gifts
+                count = page.count
+                continuesAtOnce = page.continuesAtOnce
+            }
             if isFiltered {
                 if initialNextOffset == nil || reload {
                     self.filteredGifts = gifts
@@ -2460,7 +2493,12 @@ private final class ProfileGiftsContextImpl {
                 
                 let updatedCount = filter.contains(.onTonSale) ? Int32(self.filteredGifts.count) : max(Int32(self.filteredGifts.count), count)
                 self.filteredCount = updatedCount
-                self.filteredDataState = .ready(canLoadMore: nextOffset != nil && (filter.contains(.onTonSale) || updatedCount > self.filteredGifts.count), nextOffset: nextOffset)
+                self.filteredDataState = .ready(canLoadMore: count != 0 && updatedCount > self.filteredGifts.count && nextOffset != nil, nextOffset: nextOffset)
+                if continuesAtOnce, case .ready(true, _) = self.filteredDataState {
+                    self.notificationsEnabled = notificationsEnabled
+                    self.loadMore()
+                    return
+                }
             } else {
                 self.unfilteredDataStateBeforeLoad = nil
                 if initialNextOffset == nil || reload {
@@ -2957,12 +2995,10 @@ private final class ProfileGiftsContextImpl {
         }
     }
     
-    private func applyingConfirmedGiftUpdates(to gifts: [ProfileGiftsContext.State.StarGift], listedOnly: Bool = false) -> [ProfileGiftsContext.State.StarGift] {
-        guard listedOnly || !self.confirmedGiftUpdatesDuringLoad.isEmpty else { return gifts }
-        return gifts.compactMap { item in
-            guard case let .unique(original) = item.gift else { return listedOnly ? nil : item }
-            let updated = self.confirmedGiftUpdatesDuringLoad[original.id] ?? original
-            guard !listedOnly || updated.isListedOnchain else { return nil }
+    private func applyingConfirmedGiftUpdates(to gifts: [ProfileGiftsContext.State.StarGift]) -> [ProfileGiftsContext.State.StarGift] {
+        guard !self.confirmedGiftUpdatesDuringLoad.isEmpty else { return gifts }
+        return gifts.map { item in
+            guard case let .unique(original) = item.gift, let updated = self.confirmedGiftUpdatesDuringLoad[original.id] else { return item }
             return item.withGift(.unique(updated))
         }
     }
@@ -4667,6 +4703,32 @@ public extension StarGift.UniqueGift {
     }
 }
 
+/// Adds a page of resale lots to the ones already listed, and returns how many were new. Pages are asked by offset while
+/// the market moves, so one can repeat lots already listed (seen under a backdrop filter, #461). The market's grid has one
+/// cell per slug: a lot listed twice left its first slot blank and jumped to the second one while scrolling. A repeated lot
+/// keeps its place and takes the newer copy, whose price may have changed.
+func mergeResaleGiftsPage(_ page: [StarGift], into gifts: inout [StarGift]) -> Int {
+    var indexBySlug: [String: Int] = [:]
+    for (index, gift) in gifts.enumerated() {
+        if case let .unique(uniqueGift) = gift {
+            indexBySlug[uniqueGift.slug] = index
+        }
+    }
+    var addedCount = 0
+    for gift in page {
+        if case let .unique(uniqueGift) = gift {
+            if let index = indexBySlug[uniqueGift.slug] {
+                gifts[index] = gift
+                continue
+            }
+            indexBySlug[uniqueGift.slug] = gifts.count
+        }
+        gifts.append(gift)
+        addedCount += 1
+    }
+    return addedCount
+}
+
 private final class ResaleGiftsContextImpl {
     private let queue: Queue
     private let account: Account
@@ -4685,9 +4747,12 @@ private final class ResaleGiftsContextImpl {
     private var currencyFilter: ResaleGiftsContext.CurrencyFilter = []
     
     private var gifts: [StarGift] = []
+    /// The current request's attribute catalog (see `ResaleGiftsCatalogKey`) and the current selection's counters,
+    /// which the catalog's hash does not cover.
     private var attributes: [StarGift.UniqueGift.Attribute] = []
     private var attributeCount: [ResaleGiftsContext.Attribute: Int32] = [:]
-    private var attributesHash: Int64?
+    /// The catalogs read or received so far; the item cache keeps them across screens and launches.
+    private var catalogs: [ResaleGiftsCatalogKey: ResaleGiftsCatalog] = [:]
  
     private var consumedOffsets = Set<String>()
     /// The lots bought or removed from this list. The server keeps returning a lot bought from the wallet until the
@@ -4754,7 +4819,8 @@ private final class ResaleGiftsContextImpl {
         let onchainFixedSalesOnly = self.onchainFixedSalesOnly
         let ownListingsExcluded = self.ownListingsExcluded
         let filterAttributes = self.filterAttributes
-        let currentAttributesHash = self.attributesHash
+        let catalogKey = ResaleGiftsCatalogKey(source: source, giftIds: giftIds, query: query, sorting: sorting)
+        let knownCatalog = self.catalogs[catalogKey]
         
         let dataState = self.dataState
 
@@ -4810,9 +4876,22 @@ private final class ResaleGiftsContextImpl {
                 }
             }
                         
-            let attributesHash = currentAttributesHash ?? 0
             flags |= (1 << 0)
             
+            // The hash is the stored catalog's, for this method and collection: the merged method's catalog is one
+            // for every request, the old method's one per collection (the server's rules, 2026-12).
+            let storedCatalog: Signal<ResaleGiftsCatalog?, NoError>
+            if let knownCatalog {
+                storedCatalog = .single(knownCatalog)
+            } else {
+                storedCatalog = postbox.transaction { transaction -> ResaleGiftsCatalog? in
+                    return transaction.retrieveItemCacheEntry(id: resaleGiftsCatalogEntryId(catalogKey))?.get(ResaleGiftsCatalog.self)
+                }
+            }
+            
+            let signal = storedCatalog
+            |> mapToSignal { storedCatalog -> Signal<([StarGift], ResaleGiftsCatalog?, [ResaleGiftsContext.Attribute: Int32]?, Int32, String?, Int32?, Bool), NoError> in
+            let attributesHash = storedCatalog?.hash ?? 0
             let request: Signal<Api.payments.ResaleStarGifts, MTRpcError>
             switch source {
             case let .collection(giftId):
@@ -4825,7 +4904,7 @@ private final class ResaleGiftsContextImpl {
                 request = network.request(Api.functions.payments.getResaleStarGifts(flags: flags & ~(1 << 4), attributesHash: attributesHash, giftId: giftId, attributes: apiAttributes, offset: offset, limit: 36))
                 |> afterNext { result in
                     if case let .resaleStarGifts(data) = result {
-                        Logger.shared.log("ResaleGiftsContext", "market collection offset=\(offset.isEmpty ? "-" : "next") sorting=\(sorting) -> count=\(data.count) gifts=\(data.gifts.count) unlisted=\(data.unlistedCount.flatMap { "\($0)" } ?? "-")")
+                        Logger.shared.log("ResaleGiftsContext", "market collection offset=\(offset.isEmpty ? "-" : "next") sorting=\(sorting) hash=\(attributesHash != 0 ? "stored" : "0") -> count=\(data.count) gifts=\(data.gifts.count) attributes=\(data.attributes.flatMap { "\($0.count)" } ?? "-") counters=\(data.counters != nil) unlisted=\(data.unlistedCount.flatMap { "\($0)" } ?? "-")")
                     }
                 }
             case .market:
@@ -4837,7 +4916,7 @@ private final class ResaleGiftsContextImpl {
                 request = network.request(Api.functions.payments.getResaleStarGiftsMerged(flags: flags, attributesHash: attributesHash, giftIds: giftIds, attributes: apiAttributes, query: query, offset: offset, limit: 36))
                 |> afterNext { result in
                     if case let .resaleStarGifts(data) = result {
-                        Logger.shared.log("ResaleGiftsContext", "market giftIds=\(giftIds.count) query=\(query != nil) offset=\(offset.isEmpty ? "-" : "next") sorting=\(sorting) -> count=\(data.count) gifts=\(data.gifts.count) unlisted=\(data.unlistedCount.flatMap { "\($0)" } ?? "-")")
+                        Logger.shared.log("ResaleGiftsContext", "market giftIds=\(giftIds.count) query=\(query != nil) offset=\(offset.isEmpty ? "-" : "next") sorting=\(sorting) hash=\(attributesHash != 0 ? "stored" : "0") -> count=\(data.count) gifts=\(data.gifts.count) attributes=\(data.attributes.flatMap { "\($0.count)" } ?? "-") counters=\(data.counters != nil) unlisted=\(data.unlistedCount.flatMap { "\($0)" } ?? "-")")
                     }
                 }
                 |> `catch` { error -> Signal<Api.payments.ResaleStarGifts, MTRpcError> in
@@ -4845,24 +4924,28 @@ private final class ResaleGiftsContextImpl {
                     return .fail(error)
                 }
             }
-            let signal = request
+            return request
             |> map(Optional.init)
             |> `catch` { _ -> Signal<Api.payments.ResaleStarGifts?, NoError> in
                 return .single(nil)
             }
-            |> mapToSignal { result -> Signal<([StarGift], [StarGift.UniqueGift.Attribute]?, [ResaleGiftsContext.Attribute: Int32]?, Int64?, Int32, String?, Int32?), NoError> in
+            |> mapToSignal { result -> Signal<([StarGift], ResaleGiftsCatalog?, [ResaleGiftsContext.Attribute: Int32]?, Int32, String?, Int32?, Bool), NoError> in
                 guard let result else {
-                    return .single(([], nil, nil, nil, 0, nil, nil))
+                    return .single(([], storedCatalog, nil, 0, nil, nil, true))
                 }
-                return postbox.transaction { transaction -> ([StarGift], [StarGift.UniqueGift.Attribute]?, [ResaleGiftsContext.Attribute: Int32]?, Int64?, Int32, String?, Int32?) in
+                return postbox.transaction { transaction -> ([StarGift], ResaleGiftsCatalog?, [ResaleGiftsContext.Attribute: Int32]?, Int32, String?, Int32?, Bool) in
                     switch result {
                     case let .resaleStarGifts(resaleStarGiftsData):
                         let (_, count, gifts, nextOffset, attributes, attributesHash, chats, counters, users) = (resaleStarGiftsData.flags, resaleStarGiftsData.count, resaleStarGiftsData.gifts, resaleStarGiftsData.nextOffset, resaleStarGiftsData.attributes, resaleStarGiftsData.attributesHash, resaleStarGiftsData.chats, resaleStarGiftsData.counters, resaleStarGiftsData.users)
-                        let _ = attributesHash
-
-                        var resultAttributes: [StarGift.UniqueGift.Attribute]?
-                        if let attributes {
-                            resultAttributes = attributes.compactMap { StarGift.UniqueGift.Attribute(apiAttribute: $0) }
+                        // Attributes come only when the catalog changed (flags.1, with its hash): they replace the
+                        // stored catalog whole. Absent or empty, the stored one stands.
+                        var catalog = storedCatalog
+                        if let attributes, let attributesHash, !(attributes.isEmpty && storedCatalog != nil) {
+                            let updatedCatalog = ResaleGiftsCatalog(attributes: attributes.compactMap { StarGift.UniqueGift.Attribute(apiAttribute: $0) }, hash: attributesHash)
+                            catalog = updatedCatalog
+                            if let entry = CodableEntry(updatedCatalog) {
+                                transaction.putItemCacheEntry(id: resaleGiftsCatalogEntryId(catalogKey), entry: entry)
+                            }
                         }
                         
                         var attributeCount: [ResaleGiftsContext.Attribute: Int32]?
@@ -4927,15 +5010,23 @@ private final class ResaleGiftsContextImpl {
                             mappedGifts.append(mappedGift)
                         }
 
-                        return (mappedGifts, resultAttributes, attributeCount, attributesHash, count, nextOffset, resaleStarGiftsData.unlistedCount)
+                        return (mappedGifts, catalog, attributeCount, count, nextOffset, resaleStarGiftsData.unlistedCount, false)
                     }
                 }
             }
+            }
         
             self.disposable.set((signal
-            |> deliverOn(self.queue)).start(next: { [weak self] (gifts, attributes, attributeCount, attributesHash, count, nextOffset, unlistedCount) in
+            |> deliverOn(self.queue)).start(next: { [weak self] (gifts, catalog, attributeCount, count, nextOffset, unlistedCount, failed) in
                 guard let self else {
                     return 
+                }
+                if failed, filterAttributes.contains(where: { if case .model = $0 { return true } else { return false } }), self.filterAttributes == filterAttributes {
+                    self.filterAttributes.removeAll(where: { if case .model = $0 { return true } else { return false } })
+                    self.dataState = .ready(canLoadMore: true, nextOffset: nil)
+                    self.gifts = []
+                    self.loadMore(skipLoadingUpdate: true)
+                    return
                 }
                 var gifts = gifts
                 if !self.removedSlugs.isEmpty {
@@ -4946,11 +5037,14 @@ private final class ResaleGiftsContextImpl {
                         return false
                     })
                 }
+                let addedCount: Int
                 if initialNextOffset == nil {
-                    self.gifts = gifts
+                    var firstPage: [StarGift] = []
+                    addedCount = mergeResaleGiftsPage(gifts, into: &firstPage)
+                    self.gifts = firstPage
                     self.unlistedCount = unlistedCount
                 } else {
-                    self.gifts.append(contentsOf: gifts)
+                    addedCount = mergeResaleGiftsPage(gifts, into: &self.gifts)
                     if let unlistedCount {
                         self.unlistedCount = unlistedCount
                     }
@@ -4958,11 +5052,15 @@ private final class ResaleGiftsContextImpl {
                 let updatedCount = max(Int32(self.gifts.count), count)
                 self.count = updatedCount
                 
-                if let attributes, let attributeCount, let attributesHash {
-                    self.attributes = attributes
+                // Counters are the current selection's (currencies, filters), sent apart from the catalog.
+                if let attributeCount {
                     self.attributeCount = attributeCount
-                    self.attributesHash = attributesHash
-                    if case .market = self.source, self.reconcileFilterAttributes() {
+                }
+                if let catalog {
+                    let catalogChanged = self.catalogs[catalogKey] != catalog
+                    self.catalogs[catalogKey] = catalog
+                    self.attributes = catalog.attributes
+                    if catalogChanged, case .market = self.source, self.reconcileFilterAttributes() {
                         // A reload under the reconciled filters is in flight: this answer's paging and empty
                         // state are stale, and writing them would show "no results" or page past its first page.
                         return
@@ -4972,7 +5070,7 @@ private final class ResaleGiftsContextImpl {
                 let canLoadMore = count > self.gifts.count && nextOffset.map { !$0.isEmpty && !self.consumedOffsets.contains($0) } == true
                 self.dataState = .ready(canLoadMore: canLoadMore, nextOffset: nextOffset)
 
-                if gifts.isEmpty && canLoadMore {
+                if addedCount == 0 && canLoadMore {
                     self.loadMore(skipLoadingUpdate: true)
                 } else {
                     self.pushState()
@@ -5057,7 +5155,6 @@ private final class ResaleGiftsContextImpl {
             return
         }
         self.currencyFilter = filter
-        self.attributesHash = nil
         self.attributeCount = [:]
         self.gifts = []
         self.count = nil
@@ -5070,10 +5167,7 @@ private final class ResaleGiftsContextImpl {
             return
         }
         self.giftIds = giftIds
-        if giftIds.count != 1 {
-            // A model belongs to one collection: the server ignores model filters across several.
-            self.filterAttributes.removeAll(where: { if case .model = $0 { return true } else { return false } })
-        }
+        self.filterAttributes.removeAll(where: { if case .model = $0 { return true } else { return false } })
         self.resetForMarketRequestChange()
     }
     
@@ -5087,8 +5181,8 @@ private final class ResaleGiftsContextImpl {
     }
     
     private func resetForMarketRequestChange() {
-        self.attributesHash = nil
-        self.attributes = []
+        // The catalog stays (the merged one is every request's); the counters are the old selection's.
+        self.attributes = self.catalogs[ResaleGiftsCatalogKey(source: self.source, giftIds: self.giftIds, query: self.query, sorting: self.sorting)]?.attributes ?? []
         self.attributeCount = [:]
         self.gifts = []
         self.count = nil
@@ -5332,7 +5426,7 @@ public final class ResaleGiftsContext {
         }
     }
 
-    /// The market's collections; empty is every collection. Model filters stay only for exactly one.
+    /// The market's collections; empty is every collection. Any change drops the model filters (a model is one collection's).
     public func updateGiftIds(_ giftIds: [Int64]) {
         self.impl.with { impl in
             impl.updateGiftIds(giftIds)
@@ -5393,6 +5487,54 @@ public final class ResaleGiftsContext {
             state = impl._state
         }
         return state
+    }
+}
+
+/// Which attribute catalog a resale request reads: `getResaleStarGiftsMerged` has one for every request,
+/// `getResaleStarGifts` one per collection. The key follows the method `ResaleGiftsContextImpl.loadMore` calls.
+private enum ResaleGiftsCatalogKey: Hashable {
+    case merged
+    case collection(Int64)
+
+    init(source: ResaleGiftsContext.Source, giftIds: [Int64], query: String?, sorting: ResaleGiftsContext.Sorting) {
+        switch source {
+        case let .collection(giftId):
+            self = .collection(giftId)
+        case .market:
+            if giftIds.count == 1 && query == nil && sorting != .valueDescending {
+                self = .collection(giftIds[0])
+            } else {
+                self = .merged
+            }
+        }
+    }
+}
+
+private func resaleGiftsCatalogEntryId(_ key: ResaleGiftsCatalogKey) -> ItemCacheEntryId {
+    let cacheKey = ValueBoxKey(length: 9)
+    switch key {
+    case .merged:
+        cacheKey.setUInt8(0, value: 0)
+        cacheKey.setInt64(1, value: 0)
+    case let .collection(giftId):
+        cacheKey.setUInt8(0, value: 1)
+        cacheKey.setInt64(1, value: giftId)
+    }
+    return ItemCacheEntryId(collectionId: Namespaces.CachedItemCollection.cachedResaleGiftsCatalogs, key: cacheKey)
+}
+
+/// A resale request's attribute catalog with the hash the server sent for it.
+private final class ResaleGiftsCatalog: Codable, Equatable {
+    let attributes: [StarGift.UniqueGift.Attribute]
+    let hash: Int64
+
+    init(attributes: [StarGift.UniqueGift.Attribute], hash: Int64) {
+        self.attributes = attributes
+        self.hash = hash
+    }
+
+    static func ==(lhs: ResaleGiftsCatalog, rhs: ResaleGiftsCatalog) -> Bool {
+        return lhs.hash == rhs.hash && lhs.attributes == rhs.attributes
     }
 }
 

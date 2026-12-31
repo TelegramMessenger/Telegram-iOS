@@ -137,6 +137,13 @@ func messageContentToUpload(accountPeerId: PeerId, network: Network, postbox: Po
 }
 
 func messageContentToUpload(accountPeerId: PeerId, network: Network, postbox: Postbox, auxiliaryMethods: AccountAuxiliaryMethods, transformOutgoingMessageMedia: TransformOutgoingMessageMedia?, messageMediaPreuploadManager: MessageMediaPreuploadManager, revalidationContext: MediaReferenceRevalidationContext, forceReupload: Bool, isGrouped: Bool, passFetchProgress: Bool, forceNoBigParts: Bool, peerId: PeerId, messageId: MessageId?, attributes: [MessageAttribute], text: String, media: [Media], mediaReference: AnyMediaReference? = nil) -> MessageContentToUpload {
+    // A rich message's link preview is not sent as media (#456): a webpage goes as `inputMediaWebPage` through
+    // `messages.sendMedia`, which has no `rich_message`, so the article was lost (empty text, 400 MESSAGE_EMPTY).
+    // A rich message goes through `messages.sendMessage`, which takes no media: the preview is the server's, placed
+    // by `invert_media` (`WebpagePreviewMessageAttribute.leadingPreview`). This also sends a message stored with
+    // the webpage by an earlier build when it is resent.
+    let media = attributes.contains(where: { $0 is RichTextMessageAttribute }) ? media.filter { !($0 is TelegramMediaWebpage) } : media
+
     var contextResult: OutgoingChatContextResultMessageAttribute?
     var autoremoveMessageAttribute: AutoremoveTimeoutMessageAttribute?
     var autoclearMessageAttribute: AutoclearTimeoutMessageAttribute?

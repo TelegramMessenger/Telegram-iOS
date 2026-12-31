@@ -3074,12 +3074,15 @@ videoJitterTiming:(OngoingGroupCallVideoJitterTiming)videoJitterTiming {
 }
 
 - (void)requestVideo:(OngoingCallThreadLocalContextVideoCapturer * _Nullable)videoCapturer completion:(void (^ _Nonnull)(NSString * _Nonnull, uint32_t))completion {
+    // The camera runs for as long as a capturer is held: the one that the call was made with has to go too.
+    _videoCapturer = videoCapturer;
     if (_instance) {
         _instance->setVideoCapture([videoCapturer getInterface]);
     }
 }
 
 - (void)disableVideo:(void (^ _Nonnull)(NSString * _Nonnull, uint32_t))completion {
+    _videoCapturer = nil;
     if (_instance) {
         _instance->setVideoCapture(nullptr);
     }

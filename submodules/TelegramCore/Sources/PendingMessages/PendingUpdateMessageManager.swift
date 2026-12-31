@@ -21,11 +21,13 @@ struct PendingUpdateMessageRequest {
 private final class PendingUpdateMessageContext {
     var value: ChatUpdatingMessageMedia
     let disposable: Disposable
+    let publishesFailure: Bool
     private var completion: ((PendingUpdateMessageResult) -> Void)?
     
-    init(value: ChatUpdatingMessageMedia, disposable: Disposable, completion: ((PendingUpdateMessageResult) -> Void)?) {
+    init(value: ChatUpdatingMessageMedia, disposable: Disposable, publishesFailure: Bool, completion: ((PendingUpdateMessageResult) -> Void)?) {
         self.value = value
         self.disposable = disposable
+        self.publishesFailure = publishesFailure
         self.completion = completion
     }
 
@@ -86,12 +88,12 @@ final class PendingUpdateMessageManagerImpl {
         }
     }
     
-    func add(messageId: MessageId, text: String, media: RequestEditMessageMedia, entities: TextEntitiesMessageAttribute?, richText: RichTextMessageAttribute?, inlineStickers: [MediaId: Media], webpagePreviewAttribute: WebpagePreviewMessageAttribute?, invertMediaAttribute: InvertMediaMessageAttribute?, disableUrlPreview: Bool, completion: ((PendingUpdateMessageResult) -> Void)? = nil) {
+    func add(messageId: MessageId, text: String, media: RequestEditMessageMedia, entities: TextEntitiesMessageAttribute?, richText: RichTextMessageAttribute?, inlineStickers: [MediaId: Media], webpagePreviewAttribute: WebpagePreviewMessageAttribute?, invertMediaAttribute: InvertMediaMessageAttribute?, disableUrlPreview: Bool, publishesFailure: Bool = true, completion: ((PendingUpdateMessageResult) -> Void)? = nil) {
         let previous = self.contexts.removeValue(forKey: messageId)
         previous?.disposable.dispose()
         
         let disposable = MetaDisposable()
-        let context = PendingUpdateMessageContext(value: ChatUpdatingMessageMedia(text: text, entities: entities, disableUrlPreview: disableUrlPreview, media: media, invertMediaAttribute: invertMediaAttribute, richText: richText, progress: 0.0), disposable: disposable, completion: completion)
+        let context = PendingUpdateMessageContext(value: ChatUpdatingMessageMedia(text: text, entities: entities, disableUrlPreview: disableUrlPreview, media: media, invertMediaAttribute: invertMediaAttribute, richText: richText, progress: 0.0), disposable: disposable, publishesFailure: publishesFailure, completion: completion)
         self.contexts[messageId] = context
         // Publish the optimistic value immediately. Otherwise it only becomes visible on the first
         // `.progress`/`.done` event from `requestEditMessage` — which, for a media-bearing rich edit,
@@ -130,7 +132,9 @@ final class PendingUpdateMessageManagerImpl {
                 strongSelf.contexts.removeValue(forKey: messageId)
                 context.disposable.dispose()
                 strongSelf.updateValues()
-                strongSelf.errorsPipe.putNext((messageId, error))
+                if context.publishesFailure {
+                    strongSelf.errorsPipe.putNext((messageId, error))
+                }
                 context.complete(.failed(error))
             }
         }, completed: { [weak self, weak context] in
@@ -206,9 +210,11 @@ public final class PendingUpdateMessageManager {
         }
     }
     
-    public func add(messageId: MessageId, text: String, media: RequestEditMessageMedia, entities: TextEntitiesMessageAttribute?, richText: RichTextMessageAttribute?, inlineStickers: [MediaId: Media], webpagePreviewAttribute: WebpagePreviewMessageAttribute? = nil, invertMediaAttribute: InvertMediaMessageAttribute? = nil, disableUrlPreview: Bool = false, completion: @escaping (PendingUpdateMessageResult) -> Void) {
+    /// `publishesFailure`: whether a failure also goes on `errors`, which every chat screen shows as its "can't edit"
+    /// alert; false when `completion` reports it.
+    public func add(messageId: MessageId, text: String, media: RequestEditMessageMedia, entities: TextEntitiesMessageAttribute?, richText: RichTextMessageAttribute?, inlineStickers: [MediaId: Media], webpagePreviewAttribute: WebpagePreviewMessageAttribute? = nil, invertMediaAttribute: InvertMediaMessageAttribute? = nil, disableUrlPreview: Bool = false, publishesFailure: Bool = true, completion: @escaping (PendingUpdateMessageResult) -> Void) {
         self.impl.with { impl in
-            impl.add(messageId: messageId, text: text, media: media, entities: entities, richText: richText, inlineStickers: inlineStickers, webpagePreviewAttribute: webpagePreviewAttribute, invertMediaAttribute: invertMediaAttribute, disableUrlPreview: disableUrlPreview, completion: completion)
+            impl.add(messageId: messageId, text: text, media: media, entities: entities, richText: richText, inlineStickers: inlineStickers, webpagePreviewAttribute: webpagePreviewAttribute, invertMediaAttribute: invertMediaAttribute, disableUrlPreview: disableUrlPreview, publishesFailure: publishesFailure, completion: completion)
         }
     }
 

@@ -508,7 +508,10 @@ updateBotProfileWidget#8ecbfbed flags:# bot_id:long widget:flags.0?BotProfileWid
 updateReadFeed#74585fb1 flags:# filter_id:int max_position:FeedPosition unread_count:flags.0?int unread_muted_count:flags.0?int = Update;
 updateSimBindState#c5adbac5 state:account.SimBindState = Update;
 updateForYouSettings#b61725ae settings:FeedSettings = Update;
+updateDeleteMessagesUpTo#a1e909fc flags:# peer:Peer top_msg_id:flags.0?int max_id:int pts:int pts_count:int = Update;
 updateAgentSettings#ba97db77 settings:agent.Settings = Update;
+updateMasks#942ba29d = Update;
+updateStoryExtendedMedia#b6401092 peer:Peer story_id:int extended_media:Vector<MessageExtendedMedia> = Update;
 
 updates.state#a56c2a3e pts:int qts:int date:int seq:int unread_count:int = updates.State;
 
@@ -1616,6 +1619,7 @@ inputInvoiceStarGiftPrepaidUpgrade#9a0b48b8 peer:InputPeer hash:string = InputIn
 inputInvoicePremiumAuthCode#3e77f614 purpose:InputStorePaymentPurpose = InputInvoice;
 inputInvoiceStarGiftDropOriginalDetails#923d8d1 stargift:InputSavedStarGift = InputInvoice;
 inputInvoiceStarGiftAuctionBid#1ecafa10 flags:# hide_name:flags.0?true update_bid:flags.2?true peer:flags.3?InputPeer gift_id:long bid_amount:long message:flags.1?TextWithEntities = InputInvoice;
+inputInvoiceStory#7b87d61 peer:InputPeer story_id:int = InputInvoice;
 
 payments.exportedInvoice#aed0cbd9 url:string = payments.ExportedInvoice;
 
@@ -1744,18 +1748,18 @@ messagePeerVote#b6cc2d5c peer:Peer option:bytes date:int = MessagePeerVote;
 messagePeerVoteInputOption#74cda504 peer:Peer date:int = MessagePeerVote;
 messagePeerVoteMultiple#4628f6e6 peer:Peer options:Vector<bytes> date:int = MessagePeerVote;
 
-storyViews#1f68f201 flags:# has_viewers:flags.1?true views_count:int forwards_count:flags.2?int reactions:flags.3?Vector<ReactionCount> reactions_count:flags.4?int top_reactors:flags.5?Vector<MessageReactor> recent_viewers:flags.0?Vector<long> = StoryViews;
+storyViews#505b3e75 flags:# has_viewers:flags.1?true views_count:int forwards_count:flags.2?int reactions:flags.3?Vector<ReactionCount> reactions_count:flags.4?int top_reactors:flags.5?Vector<MessageReactor> paid_unlocks_count:flags.6?int recent_viewers:flags.0?Vector<long> = StoryViews;
 
 storyItemDeleted#51e6ee4f id:int = StoryItem;
 storyItemSkipped#ffadc913 flags:# close_friends:flags.8?true live:flags.9?true id:int date:int expire_date:int = StoryItem;
-storyItem#53a1f8f1 flags:# pinned:flags.5?true public:flags.7?true close_friends:flags.8?true min:flags.9?true noforwards:flags.10?true edited:flags.11?true contacts:flags.12?true selected_contacts:flags.13?true out:flags.16?true id:int date:int from_id:flags.18?Peer fwd_from:flags.17?StoryFwdHeader expire_date:int caption:flags.0?string entities:flags.1?Vector<MessageEntity> media:MessageMedia media_areas:flags.14?Vector<MediaArea> privacy:flags.2?Vector<PrivacyRule> views:flags.3?StoryViews sent_reaction:flags.15?Reaction albums:flags.19?Vector<int> music:flags.20?Document sent_paid_reaction_count:flags.21?int = StoryItem;
+storyItem#e2ecc6cd flags:# pinned:flags.5?true public:flags.7?true close_friends:flags.8?true min:flags.9?true noforwards:flags.10?true edited:flags.11?true contacts:flags.12?true selected_contacts:flags.13?true out:flags.16?true id:int date:int from_id:flags.18?Peer fwd_from:flags.17?StoryFwdHeader expire_date:int caption:flags.0?string entities:flags.1?Vector<MessageEntity> media:MessageMedia media_areas:flags.14?Vector<MediaArea> privacy:flags.2?Vector<PrivacyRule> views:flags.3?StoryViews sent_reaction:flags.15?Reaction albums:flags.19?Vector<int> music:flags.20?Document sent_paid_reaction_count:flags.21?int sent_paid_reaction_privacy:flags.22?PaidReactionPrivacy = StoryItem;
 
 stories.allStoriesNotModified#1158fe3e flags:# state:string stealth_mode:StoriesStealthMode = stories.AllStories;
 stories.allStories#6efc5e81 flags:# has_more:flags.0?true count:int state:string peer_stories:Vector<PeerStories> chats:Vector<Chat> users:Vector<User> stealth_mode:StoriesStealthMode = stories.AllStories;
 
 stories.stories#63c3dd0a flags:# count:int stories:Vector<StoryItem> pinned_to_top:flags.0?Vector<int> chats:Vector<Chat> users:Vector<User> = stories.Stories;
 
-storyView#b0bdeac5 flags:# blocked:flags.0?true blocked_my_stories_from:flags.1?true user_id:long date:int reaction:flags.2?Reaction = StoryView;
+storyView#0f15bfc1 flags:# blocked:flags.0?true blocked_my_stories_from:flags.1?true paid_unlocked:flags.4?true user_id:long date:int reaction:flags.2?Reaction paid_reaction_count:flags.3?long = StoryView;
 storyViewPublicForward#9083670b flags:# blocked:flags.0?true blocked_my_stories_from:flags.1?true message:Message = StoryView;
 storyViewPublicRepost#bd74cf49 flags:# blocked:flags.0?true blocked_my_stories_from:flags.1?true peer_id:Peer story:StoryItem = StoryView;
 
@@ -2503,7 +2507,6 @@ videoMessageTrackEvent#bf7291fb flags:# instant:flags.0?true pts:long data:Video
 videoMessageDisplayMetadata#d42e08eb events:Vector<VideoMessageTrackEvent> = VideoMessageDisplayMetadata;
 
 transcriptionTimestamp#c1032f2 offset:int time_ms:int = TranscriptionTimestamp;
-updateDeleteMessagesUpTo#a1e909fc flags:# peer:Peer top_msg_id:flags.0?int max_id:int pts:int pts_count:int = Update;
 
 agentModel#d5d43c2a flags:# effort_supported:flags.2?true id:string name:string description:flags.0?string icon_emoji_id:flags.1?long = agent.Model;
 
@@ -2520,11 +2523,6 @@ agent.settings#41ff3dd7 flags:# effort_supported:flags.4?true keys:Vector<agent.
 
 fragment.assignUsernameResultAssigned#5097fa34 = fragment.AssignUsernameResult;
 fragment.assignUsernameResultWallet#f70de2b1 nft_address:string payload:bytes amount:long = fragment.AssignUsernameResult;
-
-mapIndex#5d6f1e18 index:Document style:Document glyphs:Document = MapIndex;
-translationModel#aed80331 flags:# lang:Vector<string> file:Document input_file:flags.0?Document output_file:flags.1?Document version:int = TranslationModel;
-inputInvoiceStory#7b87d61 peer:InputPeer story_id:int = InputInvoice;
-updateStoryExtendedMedia#b6401092 peer:Peer story_id:int extended_media:Vector<MessageExtendedMedia> = Update;
 
 payments.unlistedStarGifts#ff089caa flags:# count:int gifts:Vector<StarGift> next_offset:flags.0?string chats:Vector<Chat> users:Vector<User> = payments.UnlistedStarGifts;
 
@@ -2548,14 +2546,22 @@ simBindPromptBind#6c329f87 = SimBindPrompt;
 account.simBindChallenge#7a0a14f5 token:string expires:int numbers:Vector<string> = account.SimBindChallenge;
 
 account.simBindNonce#e051a698 nonce:string expires:int = account.SimBindNonce;
-updateMasks#942ba29d = Update;
+
 mask#768ca5e4 id:long access_hash:long slug:string title:string preview:Document variants:Vector<MaskVariant> hash:long = Mask;
+
 maskVariant#653bcb25 id:long platform:string document:Document = MaskVariant;
+
 maskModel#5d061899 name:string document:Document = MaskModel;
+
 inputMaskID#c122b1d8 id:long access_hash:long = InputMask;
 inputMaskSlug#cb7f6415 slug:string = InputMask;
+
 masks.masksNotModified#d2540d0a = masks.Masks;
 masks.masks#98975cfc hash:long masks:Vector<Mask> = masks.Masks;
+
+mapIndex#5d6f1e18 index:Document style:Document glyphs:Document = MapIndex;
+
+translationModel#aed80331 flags:# lang:Vector<string> file:Document input_file:flags.0?Document output_file:flags.1?Document version:int = TranslationModel;
 
 ---functions---
 
@@ -2740,12 +2746,6 @@ account.reportSimStatus#22875ffe status:InputSimStatus = Updates;
 account.requestSimBindNative#508ffc04 = account.SimBindNonce;
 account.confirmSimBindNative#7ae5536d nonce:string status:InputSimStatus = Updates;
 account.reportSimState#3e968b8 flags:# sim_present:flags.0?true sim_changed:flags.1?true sim:flags.2?InputSimInfo = Updates;
-masks.getMask#74c9fab8 mask:InputMask = Mask;
-masks.getInstalledMasks#837a2925 hash:long = masks.Masks;
-masks.installMask#7178145f mask:InputMask = Bool;
-masks.uninstallMask#54e5f1d9 mask:InputMask = Bool;
-masks.reorderMasks#3de1c74b order:Vector<long> = Bool;
-masks.getModels#13f6a493 platform:string = Vector<MaskModel>;
 
 users.getUsers#d91a548 id:Vector<InputUser> = Vector<User>;
 users.getFullUser#b60f5918 id:InputUser = users.UserFull;
@@ -3063,9 +3063,6 @@ messages.getVoipModels#208de40b version:int = Vector<VoipModel>;
 messages.getMapIndex#b6a54610 version:int = MapIndex;
 messages.getMapPacks#e05bab8a version:int roots:Vector<long> = Vector<Document>;
 messages.getTranslationModels#90e0d5e9 version:int = Vector<TranslationModel>;
-stories.sendPaidReaction#16418259 flags:# peer:InputPeer story_id:int count:int random_id:long private:flags.0?PaidReactionPrivacy = Updates;
-stories.togglePaidReactionPrivacy#ca5b9ddf peer:InputPeer story_id:int private:PaidReactionPrivacy = Bool;
-stories.getExtendedMedia#72c11203 peer:InputPeer story_id:int = Updates;
 
 updates.getState#edd4882a = updates.State;
 updates.getDifference#19c2f763 flags:# pts:int pts_limit:flags.1?int pts_total_limit:flags.0?int date:int qts:int qts_limit:flags.2?int = updates.Difference;
@@ -3402,11 +3399,11 @@ stories.getStoriesByID#5774ca74 peer:InputPeer id:Vector<int> = stories.Stories;
 stories.toggleAllStoriesHidden#7c2557c4 hidden:Bool = Bool;
 stories.readStories#a556dac8 peer:InputPeer max_id:int = Vector<int>;
 stories.incrementStoryViews#b2028afb peer:InputPeer id:Vector<int> = Bool;
-stories.getStoryViewsList#7ed23c57 flags:# just_contacts:flags.0?true reactions_first:flags.2?true forwards_first:flags.3?true peer:InputPeer q:flags.1?string id:int offset:string limit:int = stories.StoryViewsList;
+stories.getStoryViewsList#7ed23c57 flags:# just_contacts:flags.0?true reactions_first:flags.2?true forwards_first:flags.3?true unlocks_first:flags.4?true newest_first:flags.5?true peer:InputPeer q:flags.1?string id:int offset:string limit:int = stories.StoryViewsList;
 stories.getStoriesViews#28e16cc8 peer:InputPeer id:Vector<int> = stories.StoryViews;
 stories.exportStoryLink#7b8def20 peer:InputPeer id:int = ExportedStoryLink;
 stories.report#19d8eb45 peer:InputPeer id:Vector<int> option:bytes message:string = ReportResult;
-stories.activateStealthMode#57bbd166 flags:# past:flags.0?true future:flags.1?true = Updates;
+stories.activateStealthMode#f56bc5d3 flags:# past:flags.0?true future:flags.1?true allow_paid_stars:flags.2?long random_id:flags.3?long = Updates;
 stories.sendReaction#7fd736b2 flags:# add_to_recent:flags.0?true peer:InputPeer story_id:int reaction:Reaction = Updates;
 stories.getPeerStories#2c4ada50 peer:InputPeer = stories.PeerStories;
 stories.getAllReadPeerStories#9b5ae7f9 = Updates;
@@ -3423,6 +3420,9 @@ stories.deleteAlbum#8d3456d0 peer:InputPeer album_id:int = Bool;
 stories.getAlbums#25b3eac7 peer:InputPeer hash:long = stories.Albums;
 stories.getAlbumStories#ac806d61 peer:InputPeer album_id:int offset:int limit:int = stories.Stories;
 stories.startLive#d069ccde flags:# pinned:flags.2?true noforwards:flags.4?true rtmp_stream:flags.5?true peer:InputPeer caption:flags.0?string entities:flags.1?Vector<MessageEntity> privacy_rules:Vector<InputPrivacyRule> random_id:long messages_enabled:flags.6?Bool send_paid_messages_stars:flags.7?long = Updates;
+stories.sendPaidReaction#16418259 flags:# peer:InputPeer story_id:int count:int random_id:long private:flags.0?PaidReactionPrivacy = Updates;
+stories.togglePaidReactionPrivacy#ca5b9ddf peer:InputPeer story_id:int private:PaidReactionPrivacy = Bool;
+stories.getExtendedMedia#72c11203 peer:InputPeer story_id:int = Updates;
 
 premium.getBoostsList#60f67660 flags:# gifts:flags.0?true peer:InputPeer offset:string limit:int = premium.BoostsList;
 premium.getMyBoosts#be77b4a = premium.MyBoosts;
@@ -3526,3 +3526,10 @@ agent.setEffort#78f1d2c7 effort:string = agent.Settings;
 agent.connect#ff2471ec provider:string key:string = agent.Settings;
 agent.disconnect#9abcf719 provider:string = agent.Settings;
 agent.setActiveProvider#bcb25188 provider:string = agent.Settings;
+
+masks.getMask#74c9fab8 mask:InputMask = Mask;
+masks.getInstalledMasks#837a2925 hash:long = masks.Masks;
+masks.installMask#7178145f mask:InputMask = Bool;
+masks.uninstallMask#54e5f1d9 mask:InputMask = Bool;
+masks.reorderMasks#3de1c74b order:Vector<long> = Bool;
+masks.getModels#13f6a493 platform:string = Vector<MaskModel>;

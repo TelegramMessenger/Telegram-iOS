@@ -22,9 +22,9 @@ final class StoryUpdateEventTests: StateSyncTestCase {
             flags |= 1 << 16
         }
         let views: Api.StoryViews? = viewsCount.map { count -> Api.StoryViews in
-            return .storyViews(.init(flags: 0, viewsCount: count, forwardsCount: nil, reactions: nil, reactionsCount: nil, topReactors: nil, recentViewers: nil))
+            return .storyViews(.init(flags: 0, viewsCount: count, forwardsCount: nil, reactions: nil, reactionsCount: nil, topReactors: nil, paidUnlocksCount: nil, recentViewers: nil))
         }
-        return .storyItem(.init(flags: flags, id: id, date: self.baseDate, fromId: nil, fwdFrom: nil, expireDate: self.baseDate + 86400, caption: nil, entities: nil, media: .messageMediaUnsupported, mediaAreas: nil, privacy: nil, views: views, sentReaction: nil, albums: nil, music: nil, sentPaidReactionCount: nil))
+        return .storyItem(.init(flags: flags, id: id, date: self.baseDate, fromId: nil, fwdFrom: nil, expireDate: self.baseDate + 86400, caption: nil, entities: nil, media: .messageMediaUnsupported, mediaAreas: nil, privacy: nil, views: views, sentReaction: nil, albums: nil, music: nil, sentPaidReactionCount: nil, sentPaidReactionPrivacy: nil))
     }
 
     /// A date group (no pts), as the server pushes `updateStory`.

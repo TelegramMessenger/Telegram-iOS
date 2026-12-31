@@ -23,7 +23,6 @@ package_group(
         "//submodules/PhotoResources",
         "//submodules/PremiumUI",
         "//submodules/ShareItems",
-        "//submodules/StatisticsUI",
         "//submodules/StickerResources",
         "//submodules/TelegramAnimatedStickerNode",
         "//submodules/TelegramCallsUI",

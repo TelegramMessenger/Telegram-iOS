@@ -17,8 +17,8 @@ public final class EngineStoryViewListContext {
         case repostsFirst
         case reactionsFirst
         case recentFirst
+        case unlocksFirst
     }
-    
     
     public enum Item: Equatable {
         public final class View: Equatable {
@@ -27,19 +27,44 @@ public final class EngineStoryViewListContext {
             public let storyStats: PeerStoryStats?
             public let reaction: MessageReaction.Reaction?
             public let reactionFile: TelegramMediaFile?
+            /// The Stars the viewer sent, when their privacy lets the author see it; 0 without any.
+            public let paidReactionCount: Int64
+            /// The viewer bought this paid story. False for those who see it for free: its author and a channel's admins.
+            public let isPaidUnlocked: Bool
             
             public init(
                 peer: EnginePeer,
                 timestamp: Int32,
                 storyStats: PeerStoryStats?,
                 reaction: MessageReaction.Reaction?,
-                reactionFile: TelegramMediaFile?
+                reactionFile: TelegramMediaFile?,
+                paidReactionCount: Int64,
+                isPaidUnlocked: Bool
             ) {
                 self.peer = peer
                 self.timestamp = timestamp
                 self.storyStats = storyStats
                 self.reaction = reaction
                 self.reactionFile = reactionFile
+                self.paidReactionCount = paidReactionCount
+                self.isPaidUnlocked = isPaidUnlocked
+            }
+            
+            convenience init(apiStoryView view: Api.StoryView.Cons_storyView, peer: EnginePeer, transaction: Transaction) {
+                let reaction = view.reaction.flatMap(MessageReaction.Reaction.init(apiReaction:))
+                var reactionFile: TelegramMediaFile?
+                if case let .custom(fileId) = reaction {
+                    reactionFile = transaction.getMedia(MediaId(namespace: Namespaces.Media.CloudFile, id: fileId)) as? TelegramMediaFile
+                }
+                self.init(
+                    peer: peer,
+                    timestamp: view.date,
+                    storyStats: transaction.getPeerStoryStats(peerId: peer.id),
+                    reaction: reaction,
+                    reactionFile: reactionFile,
+                    paidReactionCount: view.paidReactionCount ?? 0,
+                    isPaidUnlocked: (view.flags & (1 << 4)) != 0
+                )
             }
             
             public static func ==(lhs: View, rhs: View) -> Bool {
@@ -56,6 +81,12 @@ public final class EngineStoryViewListContext {
                     return false
                 }
                 if lhs.reactionFile?.fileId != rhs.reactionFile?.fileId {
+                    return false
+                }
+                if lhs.paidReactionCount != rhs.paidReactionCount {
+                    return false
+                }
+                if lhs.isPaidUnlocked != rhs.isPaidUnlocked {
                     return false
                 }
                 return true
@@ -144,6 +175,24 @@ public final class EngineStoryViewListContext {
             }
         }
         
+        public var paidReactionCount: Int64 {
+            switch self {
+            case let .view(view):
+                return view.paidReactionCount
+            case .repost, .forward:
+                return 0
+            }
+        }
+        
+        public var isPaidUnlocked: Bool {
+            switch self {
+            case let .view(view):
+                return view.isPaidUnlocked
+            case .repost, .forward:
+                return false
+            }
+        }
+        
         public var story: EngineStoryItem? {
             switch self {
             case .view:
@@ -214,6 +263,44 @@ public final class EngineStoryViewListContext {
         }
     }
     
+    // The orders of a list that is all here. A longer one comes in the server's order, so these are its groups, each by date.
+    
+    /// Viewers before reposts and forwards: who sent Stars, then who reacted, then the rest.
+    static func reactionsFirst(_ items: [Item]) -> [Item] {
+        return items.sorted(by: { lhs, rhs in
+            if (lhs.story == nil) != (rhs.story == nil) {
+                return lhs.story == nil
+            }
+            if (lhs.message == nil) != (rhs.message == nil) {
+                return lhs.message == nil
+            }
+            if (lhs.paidReactionCount == 0) != (rhs.paidReactionCount == 0) {
+                return lhs.paidReactionCount != 0
+            }
+            // Among those who sent Stars a reaction does not count.
+            if lhs.paidReactionCount == 0 && (lhs.reaction == nil) != (rhs.reaction == nil) {
+                return lhs.reaction != nil
+            }
+            if lhs.timestamp != rhs.timestamp {
+                return lhs.timestamp > rhs.timestamp
+            }
+            return lhs.peer.id < rhs.peer.id
+        })
+    }
+    
+    /// Who bought the story, then the rest.
+    static func unlocksFirst(_ items: [Item]) -> [Item] {
+        return items.sorted(by: { lhs, rhs in
+            if lhs.isPaidUnlocked != rhs.isPaidUnlocked {
+                return lhs.isPaidUnlocked
+            }
+            if lhs.timestamp != rhs.timestamp {
+                return lhs.timestamp > rhs.timestamp
+            }
+            return lhs.peer.id < rhs.peer.id
+        })
+    }
+    
     private final class Impl {
         struct NextOffset: Equatable {
             var value: String
@@ -245,6 +332,8 @@ public final class EngineStoryViewListContext {
         let statePromise = Promise<InternalState>()
         
         private var parentSource: Impl?
+        /// How many of the parent's items were here when it was last asked for more.
+        private var parentItemCount: Int = -1
         var isLoadingMore: Bool = false
         
         init(queue: Queue, account: Account, peerId: EnginePeer.Id, storyId: Int32, views: EngineStoryItem.Views, listMode: ListMode, sortMode: SortMode, searchQuery: String?, parentSource: Impl?) {
@@ -258,11 +347,6 @@ public final class EngineStoryViewListContext {
             
             if let parentSource = parentSource, (parentSource.listMode == .everyone || parentSource.listMode == listMode), let parentState = parentSource.state, parentState.totalCount <= 100 {
                 self.parentSource = parentSource
-                
-                let matchesMode = parentSource.listMode == listMode
-                if parentState.items.count < 100 && !matchesMode {
-                    parentSource.loadMore()
-                }
                 
                 self.disposable.set((parentSource.statePromise.get()
                 |> mapToSignal { state -> Signal<InternalState, NoError> in
@@ -293,11 +377,6 @@ public final class EngineStoryViewListContext {
                     return needUpdate
                     |> mapToSignal { _ -> Signal<InternalState, NoError> in
                         return account.postbox.transaction { transaction -> InternalState in
-                            /*if state.canLoadMore && !matchesMode {
-                                return InternalState(
-                                    totalCount: listMode == .everyone ? state.totalCount : 100, totalReactedCount: state.totalReactedCount, items: [], canLoadMore: true, nextOffset: state.nextOffset)
-                            }*/
-                            
                             var items: [Item] = []
                             switch listMode {
                             case .everyone:
@@ -328,21 +407,9 @@ public final class EngineStoryViewListContext {
                                     return lhs.peer.id < rhs.peer.id
                                 })
                             case .reactionsFirst:
-                                items.sort(by: { lhs, rhs in
-                                    if (lhs.story == nil) != (rhs.story == nil) {
-                                        return lhs.story == nil
-                                    }
-                                    if (lhs.message == nil) != (rhs.message == nil) {
-                                        return lhs.message == nil
-                                    }
-                                    if (lhs.reaction == nil) != (rhs.reaction == nil) {
-                                        return lhs.reaction != nil
-                                    }
-                                    if lhs.timestamp != rhs.timestamp {
-                                        return lhs.timestamp > rhs.timestamp
-                                    }
-                                    return lhs.peer.id < rhs.peer.id
-                                })
+                                items = EngineStoryViewListContext.reactionsFirst(items)
+                            case .unlocksFirst:
+                                items = EngineStoryViewListContext.unlocksFirst(items)
                             case .recentFirst:
                                 items.sort(by: { lhs, rhs in
                                     if lhs.timestamp != rhs.timestamp {
@@ -381,6 +448,7 @@ public final class EngineStoryViewListContext {
                         return
                     }
                     self.updateInternalState(state: state)
+                    self.loadAllOfParent()
                 }))
             } else {
                 let initialState = State(totalCount: listMode == .everyone ? views.seenCount : 100, totalReactedCount: views.reactedCount, items: [], loadMoreToken: LoadMoreToken(value: ""))
@@ -399,6 +467,18 @@ public final class EngineStoryViewListContext {
             
             self.disposable.dispose()
             self.storyStatsDisposable.dispose()
+        }
+        
+        /// A list put in order, filtered or searched on the device needs all of its parent: whoever belongs at its top may be
+        /// on the parent's last page. A page without anyone new ends it.
+        private func loadAllOfParent() {
+            guard let parentSource = self.parentSource, let parentState = parentSource.state else {
+                return
+            }
+            if parentState.canLoadMore && parentState.items.count > self.parentItemCount {
+                self.parentItemCount = parentState.items.count
+                parentSource.loadMore()
+            }
         }
         
         func loadMore() {
@@ -450,7 +530,12 @@ public final class EngineStoryViewListContext {
                     switch sortMode {
                     case .reactionsFirst:
                         flags |= (1 << 2)
-                    case .recentFirst, .repostsFirst:
+                    case .unlocksFirst:
+                        flags |= (1 << 4)
+                    case .recentFirst:
+                        // Without it the buyers of a paid story come first.
+                        flags |= (1 << 5)
+                    case .repostsFirst:
                         break
                     }
                     if searchQuery != nil {
@@ -474,7 +559,7 @@ public final class EngineStoryViewListContext {
                                 for view in views {
                                     switch view {
                                     case let .storyView(storyViewData):
-                                        let (flags, userId, date, reaction) = (storyViewData.flags, storyViewData.userId, storyViewData.date, storyViewData.reaction)
+                                        let (flags, userId) = (storyViewData.flags, storyViewData.userId)
                                         let isBlocked = (flags & (1 << 0)) != 0
                                         let isBlockedFromStories = (flags & (1 << 1)) != 0
 
@@ -495,23 +580,7 @@ public final class EngineStoryViewListContext {
                                             return previousData.withUpdatedIsBlocked(isBlocked).withUpdatedFlags(updatedFlags)
                                         })
                                         if let peer = transaction.getPeer(peerId) {
-                                            let parsedReaction = reaction.flatMap(MessageReaction.Reaction.init(apiReaction:))
-                                            items.append(.view(Item.View(
-                                                peer: EnginePeer(peer),
-                                                timestamp: date,
-                                                storyStats: transaction.getPeerStoryStats(peerId: peerId),
-                                                reaction: parsedReaction,
-                                                reactionFile: parsedReaction.flatMap { reaction -> TelegramMediaFile? in
-                                                    switch reaction {
-                                                    case .builtin:
-                                                        return nil
-                                                    case let .custom(fileId):
-                                                        return transaction.getMedia(MediaId(namespace: Namespaces.Media.CloudFile, id: fileId)) as? TelegramMediaFile
-                                                    case .stars:
-                                                        return nil
-                                                    }
-                                                }
-                                            )))
+                                            items.append(.view(Item.View(apiStoryView: storyViewData, peer: EnginePeer(peer), transaction: transaction)))
                                         }
                                     case let .storyViewPublicForward(storyViewPublicForwardData):
                                         let (flags, message) = (storyViewPublicForwardData.flags, storyViewPublicForwardData.message)
@@ -547,6 +616,8 @@ public final class EngineStoryViewListContext {
                                                                     return transaction.getPeer(id).flatMap(EnginePeer.init)
                                                                 },
                                                                 reactions: views.reactions,
+                                                                topReactors: views.topReactors,
+                                                                paidUnlocksCount: views.paidUnlocksCount,
                                                                 hasList: views.hasList
                                                             )
                                                         },
@@ -562,6 +633,9 @@ public final class EngineStoryViewListContext {
                                                         isEdited: item.isEdited,
                                                         isMy: item.isMy,
                                                         myReaction: item.myReaction,
+                                                        paid: item.paid,
+                                                        myPaidReactionCount: item.myPaidReactionCount,
+                                                        myPaidReactionPrivacy: item.myPaidReactionPrivacy,
                                                         forwardInfo: item.forwardInfo.flatMap { EngineStoryItem.ForwardInfo($0, transaction: transaction) },
                                                         music: item.music.flatMap(EngineMedia.init),
                                                         author: item.authorId.flatMap { transaction.getPeer($0).flatMap(EnginePeer.init) },
@@ -591,6 +665,8 @@ public final class EngineStoryViewListContext {
                                                 forwardCount: Int(forwardsCount),
                                                 seenPeerIds: currentViews.seenPeerIds,
                                                 reactions: currentViews.reactions,
+                                                topReactors: currentViews.topReactors,
+                                                paidUnlocksCount: currentViews.paidUnlocksCount,
                                                 hasList: currentViews.hasList
                                             ),
                                             privacy: item.privacy,
@@ -604,6 +680,9 @@ public final class EngineStoryViewListContext {
                                             isEdited: item.isEdited,
                                             isMy: item.isMy,
                                             myReaction: item.myReaction,
+                                            paid: item.paid,
+                                            myPaidReactionCount: item.myPaidReactionCount,
+                                            myPaidReactionPrivacy: item.myPaidReactionPrivacy,
                                             forwardInfo: item.forwardInfo,
                                             music: item.music,
                                             authorId: item.authorId,
@@ -633,6 +712,8 @@ public final class EngineStoryViewListContext {
                                                         forwardCount: Int(forwardsCount),
                                                         seenPeerIds: currentViews.seenPeerIds,
                                                         reactions: currentViews.reactions,
+                                                        topReactors: currentViews.topReactors,
+                                                        paidUnlocksCount: currentViews.paidUnlocksCount,
                                                         hasList: currentViews.hasList
                                                     ),
                                                     privacy: item.privacy,
@@ -646,6 +727,9 @@ public final class EngineStoryViewListContext {
                                                     isEdited: item.isEdited,
                                                     isMy: item.isMy,
                                                     myReaction: item.myReaction,
+                                                    paid: item.paid,
+                                                    myPaidReactionCount: item.myPaidReactionCount,
+                                                    myPaidReactionPrivacy: item.myPaidReactionPrivacy,
                                                     forwardInfo: item.forwardInfo,
                                                     music: item.music,
                                                     authorId: item.authorId,
@@ -718,7 +802,9 @@ public final class EngineStoryViewListContext {
                                                     timestamp: date,
                                                     storyStats: transaction.getPeerStoryStats(peerId: peer.id),
                                                     reaction: parsedReaction,
-                                                    reactionFile: reactionFile
+                                                    reactionFile: reactionFile,
+                                                    paidReactionCount: 0,
+                                                    isPaidUnlocked: false
                                                 )))
                                             }
                                         }
@@ -754,6 +840,8 @@ public final class EngineStoryViewListContext {
                                                                     return transaction.getPeer(id).flatMap(EnginePeer.init)
                                                                 },
                                                                 reactions: views.reactions,
+                                                                topReactors: views.topReactors,
+                                                                paidUnlocksCount: views.paidUnlocksCount,
                                                                 hasList: views.hasList
                                                             )
                                                         },
@@ -769,6 +857,9 @@ public final class EngineStoryViewListContext {
                                                         isEdited: item.isEdited,
                                                         isMy: item.isMy,
                                                         myReaction: item.myReaction,
+                                                        paid: item.paid,
+                                                        myPaidReactionCount: item.myPaidReactionCount,
+                                                        myPaidReactionPrivacy: item.myPaidReactionPrivacy,
                                                         forwardInfo: item.forwardInfo.flatMap { EngineStoryItem.ForwardInfo($0, transaction: transaction) },
                                                         music: item.music.flatMap(EngineMedia.init),
                                                         author: item.authorId.flatMap { transaction.getPeer($0).flatMap(EnginePeer.init) },
@@ -819,14 +910,7 @@ public final class EngineStoryViewListContext {
                 currentState.items.append(item)
             }
             
-            var allReactedCount = 0
-            for item in currentState.items {
-                if case let .view(view) = item, view.reaction != nil {
-                    allReactedCount += 1
-                } else {
-                    break
-                }
-            }
+            let allReactedCount = currentState.items.filter({ $0.reaction != nil }).count
             
             if state.canLoadMore {
                 currentState.totalCount = max(state.totalCount, currentState.items.count)
@@ -863,7 +947,9 @@ public final class EngineStoryViewListContext {
                             timestamp: view.timestamp,
                             storyStats: value,
                             reaction: view.reaction,
-                            reactionFile: view.reactionFile
+                            reactionFile: view.reactionFile,
+                            paidReactionCount: view.paidReactionCount,
+                            isPaidUnlocked: view.isPaidUnlocked
                         ))
                     }
                 }

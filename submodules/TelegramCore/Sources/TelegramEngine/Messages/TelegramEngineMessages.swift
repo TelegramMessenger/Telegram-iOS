@@ -1975,6 +1975,10 @@ public extension TelegramEngine {
                                 if account.storyViewRefreshContext.contains(peerId: peerId, id: $0.key, request: request) { account.storyReactionContext.requireRefresh(for: storyId) }
                                 return false
                             }
+                            guard !account.stateManager.storyStarsInFlight.contains(storyId) else {
+                                account.stateManager.storyStarsInFlight.requireRefresh(storyId)
+                                return false
+                            }
                             return true
                         }
                         let accepted = account.storyViewRefreshContext.take(eligible, for: request)
@@ -2012,8 +2016,8 @@ public extension TelegramEngine {
             }
         }
         
-        public func uploadStory(target: Stories.PendingTarget, media: EngineStoryInputMedia, mediaAreas: [MediaArea], text: String, entities: [MessageTextEntity], pin: Bool, privacy: EngineStoryPrivacy, isForwardingDisabled: Bool, period: Int, randomId: Int64, forwardInfo: Stories.PendingForwardInfo?, folders: [Int64],  music: TelegramMediaFile?, uploadInfo: StoryUploadInfo? = nil) -> Signal<Int32, NoError> {
-            return _internal_uploadStory(account: self.account, target: target, media: media, mediaAreas: mediaAreas, text: text, entities: entities, pin: pin, privacy: privacy, isForwardingDisabled: isForwardingDisabled, period: period, randomId: randomId, forwardInfo: forwardInfo, folders: folders, music: music, uploadInfo: uploadInfo)
+        public func uploadStory(target: Stories.PendingTarget, media: EngineStoryInputMedia, mediaAreas: [MediaArea], text: String, entities: [MessageTextEntity], pin: Bool, privacy: EngineStoryPrivacy, isForwardingDisabled: Bool, period: Int, randomId: Int64, forwardInfo: Stories.PendingForwardInfo?, folders: [Int64],  music: TelegramMediaFile?, uploadInfo: StoryUploadInfo? = nil, price: Int64?) -> Signal<Int32, NoError> {
+            return _internal_uploadStory(account: self.account, target: target, media: media, mediaAreas: mediaAreas, text: text, entities: entities, pin: pin, privacy: privacy, isForwardingDisabled: isForwardingDisabled, period: period, randomId: randomId, forwardInfo: forwardInfo, folders: folders, music: music, uploadInfo: uploadInfo, price: price)
         }
         
         public func beginStoryLivestream(peerId: EnginePeer.Id, rtmp: Bool, privacy: EngineStoryPrivacy, isForwardingDisabled: Bool, messagesEnabled: Bool, sendPaidMessageStars: Int64?) -> Signal<EngineStoryItem?, NoError> {
@@ -2067,6 +2071,15 @@ public extension TelegramEngine {
             return _internal_editStory(account: self.account, peerId: peerId, id: id, media: media, mediaAreas: mediaAreas, text: text, entities: entities, privacy: privacy)
         }
         
+        /// The paid stories the server refused; each stays until it is removed.
+        public func refusedPaidStories() -> Signal<[Stories.RefusedItem], NoError> {
+            return _internal_refusedPaidStories(account: self.account)
+        }
+        
+        public func removeRefusedPaidStory(stableId: Int32) -> Signal<Never, NoError> {
+            return _internal_removeRefusedPaidStory(account: self.account, stableId: stableId)
+        }
+        
         public func editStoryPrivacy(id: Int32, privacy: EngineStoryPrivacy) -> Signal<Never, EditStoryPrivacyError> {
             return _internal_editStoryPrivacy(account: self.account, id: id, privacy: privacy)
         }
@@ -2099,8 +2112,19 @@ public extension TelegramEngine {
             return _internal_exportStoryLink(account: self.account, peerId: peerId, id: id)
         }
         
-        public func enableStoryStealthMode() -> Signal<Never, NoError> {
-            return _internal_enableStoryStealthMode(account: self.account)
+        /// Turns Stealth Mode on for free. Completes only when the server says that it is on.
+        public func enableStoryStealthMode() -> Signal<Never, StoryStealthModeError> {
+            return _internal_enableStoryStealthMode(postbox: self.account.postbox, network: self.account.network, stateManager: self.account.stateManager)
+        }
+
+        /// Buys more minutes for `stars`, or joins the purchase that is running. It goes on when the signal is dropped.
+        public func buyStoryStealthMode(stars: Int64) -> Signal<Never, StoryStealthModeError> {
+            return self.account.storyStealthPurchase.buy(stars: stars)
+        }
+
+        /// The answer to the purchase that is running: an error, or nil for a success. Completes at once when none runs.
+        public func runningStoryStealthModePurchase() -> Signal<StoryStealthModeError?, NoError> {
+            return self.account.storyStealthPurchase.running()
         }
         
         public func setStoryReaction(peerId: EnginePeer.Id, id: Int32, reaction: MessageReaction.Reaction?) -> Signal<Never, NoError> {
@@ -2111,12 +2135,56 @@ public extension TelegramEngine {
             return _internal_setStoryReaction(account: self.account, peerId: peerId, id: id, reaction: reaction, knownPreviousReaction: .some(previousReaction))
         }
 
-        public func sendStoryStars(peerId: EnginePeer.Id, id: Int32, count: Int) -> Signal<Never, NoError> {
-            return _internal_sendStoryStars(account: self.account, peerId: peerId, id: id, count: count)
+        /// Gives Stars to a story. They are sent a few seconds after the last ones, and until then `undoStoryStars` takes
+        /// them back. Returns how many were added, fewer than `count` at the most one request can send. `privacy` is nil
+        /// unless the viewer chose one. Main queue, as the calls below.
+        public func addStoryStars(peerId: EnginePeer.Id, id: Int32, count: Int, privacy: TelegramPaidReactionPrivacy?) -> Int {
+            return Int(self.account.storyStarsContext.add(StoryId(peerId: peerId, id: id), count: Int32(clamping: count), privacy: privacy))
+        }
+        
+        /// Returns false when there is nothing to take back: the Stars are being sent, or were sent.
+        public func undoStoryStars(peerId: EnginePeer.Id, id: Int32) -> Bool {
+            return self.account.storyStarsContext.undo(StoryId(peerId: peerId, id: id))
+        }
+        
+        /// Sends the story's Stars now.
+        public func commitStoryStars(peerId: EnginePeer.Id, id: Int32) {
+            self.account.storyStarsContext.commit(StoryId(peerId: peerId, id: id))
+        }
+        
+        /// Sends every story's Stars now; completes when nothing is being sent.
+        public func commitAllStoryStars() -> Signal<Never, NoError> {
+            return self.account.storyStarsContext.commitAll()
+        }
+        
+        /// The Stars the story's counts do not have yet; nil until some were given.
+        public func pendingStoryStars(peerId: EnginePeer.Id, id: Int32) -> Signal<PendingStoryStars?, NoError> {
+            return self.account.storyStarsContext.pending(StoryId(peerId: peerId, id: id))
+        }
+        
+        /// The stories whose Stars the server refused.
+        public func storyStarsFailures() -> Signal<EngineStoryId, NoError> {
+            return self.account.storyStarsContext.failures
+        }
+        
+        /// Changes whose name this account's Stars to the story show, and makes that the default. `hasSent`: the story
+        /// already has Stars from this account. Main queue.
+        public func updateStoryStarsPrivacy(peerId: EnginePeer.Id, id: Int32, privacy: TelegramPaidReactionPrivacy, hasSent: Bool) -> Signal<Never, NoError> {
+            return self.account.storyStarsContext.updatePrivacy(StoryId(peerId: peerId, id: id), privacy, hasSent: hasSent)
+        }
+        
+        /// The stories this account paid for whose media is still on its way. They are not for sale again.
+        public func storiesAwaitingUnlock() -> Signal<Set<EngineStoryId>, NoError> {
+            return self.account.storyPurchaseContext.awaiting
         }
         
         public func getStory(peerId: EnginePeer.Id, id: Int32) -> Signal<EngineStoryItem?, NoError> {
             return _internal_getStoryById(accountPeerId: self.account.peerId, postbox: self.account.postbox, network: self.account.network, peerId: peerId, id: id)
+        }
+        
+        /// The stories a list of Star transactions names. Main queue.
+        public func transactionStories() -> TransactionStoriesContext {
+            return TransactionStoriesContext(queue: .mainQueue(), accountPeerId: self.account.peerId, postbox: self.account.postbox, network: self.account.network)
         }
         
         public func deleteBotPreviews(peerId: EnginePeer.Id, language: String?, media: [Media]) -> Signal<Never, NoError> {

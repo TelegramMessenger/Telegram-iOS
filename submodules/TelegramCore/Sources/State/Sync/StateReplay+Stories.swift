@@ -13,7 +13,7 @@ extension ReplayContext {
         if _internal_storyUpdatesViews(story) {
             storyViewRefreshContext?.invalidate(peerId: peerId, ids: [story.id])
         }
-        storyUpdates.append(contentsOf: _internal_applyStoryUpdate(transaction: transaction, peerId: peerId, story: story, storyReactionContext: storyReactionContext))
+        storyUpdates.append(contentsOf: _internal_applyStoryUpdate(transaction: transaction, peerId: peerId, story: story, storyReactionContext: storyReactionContext, storyStarsInFlight: storyStarsInFlight))
     }
     
     func applyUpdateReadStories(_ peerId: PeerId, _ maxId: Int32) {
@@ -48,5 +48,15 @@ extension ReplayContext {
         }
         _ = _internal_applyStoryReaction(transaction: transaction, peerId: peerId, id: id, reaction: updatedReaction)
         storyUpdates.append(.updateMyReaction(peerId: peerId, id: id, reaction: updatedReaction))
+    }
+    
+    /// A bought story's media. A story refresh in flight may have asked before the purchase, so its answer is not used.
+    func applyUpdateStoryExtendedMedia(_ peerId: PeerId, _ id: Int32, _ extendedMedia: [Api.MessageExtendedMedia]) {
+        guard let update = _internal_applyStoryExtendedMedia(transaction: transaction, peerId: peerId, id: id, extendedMedia: extendedMedia) else {
+            return
+        }
+        _internal_invalidateStoryResolution(postbox: postbox, peerId: peerId, ids: [id])
+        storyRefreshContext?.invalidate(peerId: peerId, ids: [id])
+        storyUpdates.append(update)
     }
 }

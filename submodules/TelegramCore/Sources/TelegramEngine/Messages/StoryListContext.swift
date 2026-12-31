@@ -13,6 +13,12 @@ enum InternalStoryUpdate {
     case updateAlbumOrder(peerId: PeerId, albumId: Int64)
     case updateViews(peerId: PeerId, views: [Int32: Stories.Item.Views])
     case updateMyReaction(peerId: PeerId, id: Int32, reaction: MessageReaction.Reaction?)
+    /// A paid story this account can watch from now on. Applies to an item a list already has; it adds none.
+    case unlocked(peerId: PeerId, id: Int32, media: Media, alternativeMediaList: [Media])
+    /// The server accepted Stars from this account. `storedCount` is this account's count in the stored story with them.
+    case updateMyPaidReaction(peerId: PeerId, id: Int32, stars: StoryStarsSent, storedCount: Int32?)
+    /// This account's Stars show another name from now on.
+    case updateMyPaidReactionPrivacy(peerId: PeerId, id: Int32, privacy: TelegramPaidReactionPrivacy)
 }
 
 enum InternalBotPreviewUpdate {
@@ -27,14 +33,19 @@ public final class EngineStoryItem: Equatable {
         public var forwardCount: Int
         public let seenPeers: [EnginePeer]
         public let reactions: [MessageReaction]
+        public let topReactors: [ReactionsMessageAttribute.TopPeer]
+        /// How many people have bought the story. Only its author and a channel's admins are told.
+        public let paidUnlocksCount: Int
         public let hasList: Bool
         
-        public init(seenCount: Int, reactedCount: Int, forwardCount: Int, seenPeers: [EnginePeer], reactions: [MessageReaction], hasList: Bool) {
+        public init(seenCount: Int, reactedCount: Int, forwardCount: Int, seenPeers: [EnginePeer], reactions: [MessageReaction], topReactors: [ReactionsMessageAttribute.TopPeer], paidUnlocksCount: Int, hasList: Bool) {
             self.seenCount = seenCount
             self.reactedCount = reactedCount
             self.forwardCount = forwardCount
             self.seenPeers = seenPeers
             self.reactions = reactions
+            self.topReactors = topReactors
+            self.paidUnlocksCount = paidUnlocksCount
             self.hasList = hasList
         }
         
@@ -52,6 +63,12 @@ public final class EngineStoryItem: Equatable {
                 return false
             }
             if lhs.reactions != rhs.reactions {
+                return false
+            }
+            if lhs.topReactors != rhs.topReactors {
+                return false
+            }
+            if lhs.paidUnlocksCount != rhs.paidUnlocksCount {
                 return false
             }
             if lhs.hasList != rhs.hasList {
@@ -87,6 +104,11 @@ public final class EngineStoryItem: Equatable {
     public let isEdited: Bool
     public let isMy: Bool
     public let myReaction: MessageReaction.Reaction?
+    public let paid: Stories.Item.Paid?
+    /// The Stars this account sent to the story.
+    public let myPaidReactionCount: Int32
+    /// Whose name they show; nil when there are none, and when the server did not say.
+    public let myPaidReactionPrivacy: TelegramPaidReactionPrivacy?
     public let forwardInfo: ForwardInfo?
     public let music: EngineMedia?
     public let author: EnginePeer?
@@ -114,6 +136,9 @@ public final class EngineStoryItem: Equatable {
         isEdited: Bool,
         isMy: Bool,
         myReaction: MessageReaction.Reaction?,
+        paid: Stories.Item.Paid?,
+        myPaidReactionCount: Int32,
+        myPaidReactionPrivacy: TelegramPaidReactionPrivacy?,
         forwardInfo: ForwardInfo?,
         music: EngineMedia?,
         author: EnginePeer?,
@@ -140,6 +165,9 @@ public final class EngineStoryItem: Equatable {
         self.isEdited = isEdited
         self.isMy = isMy
         self.myReaction = myReaction
+        self.paid = paid
+        self.myPaidReactionCount = myPaidReactionCount
+        self.myPaidReactionPrivacy = myPaidReactionPrivacy
         self.forwardInfo = forwardInfo
         self.music = music
         self.author = author
@@ -210,6 +238,15 @@ public final class EngineStoryItem: Equatable {
         if lhs.myReaction != rhs.myReaction {
             return false
         }
+        if lhs.paid != rhs.paid {
+            return false
+        }
+        if lhs.myPaidReactionCount != rhs.myPaidReactionCount {
+            return false
+        }
+        if lhs.myPaidReactionPrivacy != rhs.myPaidReactionPrivacy {
+            return false
+        }
         if lhs.forwardInfo != rhs.forwardInfo {
             return false
         }
@@ -255,6 +292,8 @@ public extension EngineStoryItem {
                     forwardCount: views.forwardCount,
                     seenPeerIds: views.seenPeers.map(\.id),
                     reactions: views.reactions,
+                    topReactors: views.topReactors,
+                    paidUnlocksCount: views.paidUnlocksCount,
                     hasList: views.hasList
                 )
             },
@@ -274,6 +313,9 @@ public extension EngineStoryItem {
             isEdited: self.isEdited,
             isMy: self.isMy,
             myReaction: self.myReaction,
+            paid: self.paid,
+            myPaidReactionCount: self.myPaidReactionCount,
+            myPaidReactionPrivacy: self.myPaidReactionPrivacy,
             forwardInfo: self.forwardInfo?.storedForwardInfo,
             music: self.music?._asMedia() as? TelegramMediaFile,
             authorId: self.author?.id,
@@ -570,7 +612,7 @@ public final class StorySubscriptionsContext {
     }
 }
 
-private final class CachedPeerStoryListHead: Codable {
+final class CachedPeerStoryListHead: Codable {
     let items: [Stories.StoredItem]
     let pinnedIds: [Int32]
     let totalCount: Int32
@@ -932,6 +974,9 @@ private func _internal_storyWithFolderIds(_ item: Stories.Item, folderIds: [Int6
         isEdited: item.isEdited,
         isMy: item.isMy,
         myReaction: item.myReaction,
+        paid: item.paid,
+        myPaidReactionCount: item.myPaidReactionCount,
+        myPaidReactionPrivacy: item.myPaidReactionPrivacy,
         forwardInfo: item.forwardInfo,
         music: item.music,
         authorId: item.authorId,
@@ -962,10 +1007,55 @@ private func _internal_engineStoryWithFolderIds(_ item: EngineStoryItem, folderI
         isEdited: item.isEdited,
         isMy: item.isMy,
         myReaction: item.myReaction,
+        paid: item.paid,
+        myPaidReactionCount: item.myPaidReactionCount,
+        myPaidReactionPrivacy: item.myPaidReactionPrivacy,
         forwardInfo: item.forwardInfo,
         music: item.music,
         author: item.author,
         folderIds: folderIds
+    )
+}
+
+/// The item with a bought story's media, or nil when there is nothing to change: a free story, or one that has it already.
+func _internal_engineStoryUnlocked(_ item: EngineStoryItem, media: Media, alternativeMediaList: [Media]) -> EngineStoryItem? {
+    guard let paid = item.paid else {
+        return nil
+    }
+    let updatedMedia = EngineMedia(media)
+    let updatedAlternativeMediaList = alternativeMediaList.map(EngineMedia.init)
+    if !paid.isLocked && item.media == updatedMedia && item.alternativeMediaList == updatedAlternativeMediaList {
+        return nil
+    }
+    return EngineStoryItem(
+        id: item.id,
+        timestamp: item.timestamp,
+        expirationTimestamp: item.expirationTimestamp,
+        media: updatedMedia,
+        alternativeMediaList: updatedAlternativeMediaList,
+        mediaAreas: item.mediaAreas,
+        text: item.text,
+        entities: item.entities,
+        views: item.views,
+        privacy: item.privacy,
+        isPinned: item.isPinned,
+        isExpired: item.isExpired,
+        isPublic: item.isPublic,
+        isPending: item.isPending,
+        isCloseFriends: item.isCloseFriends,
+        isContacts: item.isContacts,
+        isSelectedContacts: item.isSelectedContacts,
+        isForwardingDisabled: item.isForwardingDisabled,
+        isEdited: item.isEdited,
+        isMy: item.isMy,
+        myReaction: item.myReaction,
+        paid: Stories.Item.Paid(amount: paid.amount, state: .unlocked),
+        myPaidReactionCount: item.myPaidReactionCount,
+        myPaidReactionPrivacy: item.myPaidReactionPrivacy,
+        forwardInfo: item.forwardInfo,
+        music: item.music,
+        author: item.author,
+        folderIds: item.folderIds
     )
 }
 
@@ -991,6 +1081,9 @@ private func _internal_storyWithViews(_ item: Stories.Item, views: Stories.Item.
         isEdited: item.isEdited,
         isMy: item.isMy,
         myReaction: item.myReaction,
+        paid: item.paid,
+        myPaidReactionCount: item.myPaidReactionCount,
+        myPaidReactionPrivacy: item.myPaidReactionPrivacy,
         forwardInfo: item.forwardInfo,
         music: item.music,
         authorId: item.authorId,
@@ -1021,6 +1114,9 @@ private func _internal_engineStoryWithViews(_ item: EngineStoryItem, views: Engi
         isEdited: item.isEdited,
         isMy: item.isMy,
         myReaction: item.myReaction,
+        paid: item.paid,
+        myPaidReactionCount: item.myPaidReactionCount,
+        myPaidReactionPrivacy: item.myPaidReactionPrivacy,
         forwardInfo: item.forwardInfo,
         music: item.music,
         author: item.author,
@@ -1040,7 +1136,7 @@ private func _internal_engineStoryWithReaction(_ item: EngineStoryItem, isChanne
         text: item.text,
         entities: item.entities,
         views: views.map { value in
-            EngineStoryItem.Views(seenCount: value.seenCount, reactedCount: value.reactedCount, forwardCount: value.forwardCount, seenPeers: item.views?.seenPeers ?? [], reactions: value.reactions, hasList: value.hasList)
+            EngineStoryItem.Views(seenCount: value.seenCount, reactedCount: value.reactedCount, forwardCount: value.forwardCount, seenPeers: item.views?.seenPeers ?? [], reactions: value.reactions, topReactors: value.topReactors, paidUnlocksCount: value.paidUnlocksCount, hasList: value.hasList)
         },
         privacy: item.privacy,
         isPinned: item.isPinned,
@@ -1054,6 +1150,9 @@ private func _internal_engineStoryWithReaction(_ item: EngineStoryItem, isChanne
         isEdited: item.isEdited,
         isMy: item.isMy,
         myReaction: reaction,
+        paid: item.paid,
+        myPaidReactionCount: item.myPaidReactionCount,
+        myPaidReactionPrivacy: item.myPaidReactionPrivacy,
         forwardInfo: item.forwardInfo,
         music: item.music,
         author: item.author,
@@ -1228,7 +1327,7 @@ func _internal_applyStoryViews(transaction: Transaction, peerId: PeerId, views: 
 }
 
 private func _internal_mappedStoryViews(_ views: Stories.Item.Views, peers: [PeerId: Peer]) -> EngineStoryItem.Views {
-    return EngineStoryItem.Views(seenCount: views.seenCount, reactedCount: views.reactedCount, forwardCount: views.forwardCount, seenPeers: views.seenPeerIds.compactMap { peers[$0].flatMap(EnginePeer.init) }, reactions: views.reactions, hasList: views.hasList)
+    return EngineStoryItem.Views(seenCount: views.seenCount, reactedCount: views.reactedCount, forwardCount: views.forwardCount, seenPeers: views.seenPeerIds.compactMap { peers[$0].flatMap(EnginePeer.init) }, reactions: views.reactions, topReactors: views.topReactors, paidUnlocksCount: views.paidUnlocksCount, hasList: views.hasList)
 }
 
 private func _internal_reorderStoryFolderItems(account: Account, peerId: PeerId, id: Int64, itemIds: [Int32]) -> Signal<Bool, NoError> {
@@ -1490,6 +1589,8 @@ public final class PeerStoryListContext: StoryListContext {
                                         return transaction.getPeer(id).flatMap(EnginePeer.init)
                                     },
                                     reactions: views.reactions,
+                                    topReactors: views.topReactors,
+                                    paidUnlocksCount: views.paidUnlocksCount,
                                     hasList: views.hasList
                                 )
                             },
@@ -1505,6 +1606,9 @@ public final class PeerStoryListContext: StoryListContext {
                             isEdited: item.isEdited,
                             isMy: item.isMy,
                             myReaction: item.myReaction,
+                            paid: item.paid,
+                            myPaidReactionCount: item.myPaidReactionCount,
+                            myPaidReactionPrivacy: item.myPaidReactionPrivacy,
                             forwardInfo: item.forwardInfo.flatMap { EngineStoryItem.ForwardInfo($0, transaction: transaction) },
                             music: item.music.flatMap(EngineMedia.init),
                             author: item.authorId.flatMap { transaction.getPeer($0).flatMap(EnginePeer.init) },
@@ -1699,6 +1803,8 @@ public final class PeerStoryListContext: StoryListContext {
                                                         return transaction.getPeer(id).flatMap(EnginePeer.init)
                                                     },
                                                     reactions: views.reactions,
+                                                    topReactors: views.topReactors,
+                                                    paidUnlocksCount: views.paidUnlocksCount,
                                                     hasList: views.hasList
                                                 )
                                             },
@@ -1714,6 +1820,9 @@ public final class PeerStoryListContext: StoryListContext {
                                             isEdited: item.isEdited,
                                             isMy: item.isMy,
                                             myReaction: item.myReaction,
+                                            paid: item.paid,
+                                            myPaidReactionCount: item.myPaidReactionCount,
+                                            myPaidReactionPrivacy: item.myPaidReactionPrivacy,
                                             forwardInfo: item.forwardInfo.flatMap { EngineStoryItem.ForwardInfo($0, transaction: transaction) },
                                             music: item.music.flatMap(EngineMedia.init),
                                             author: item.authorId.flatMap { transaction.getPeer($0).flatMap(EnginePeer.init) },
@@ -1845,7 +1954,7 @@ public final class PeerStoryListContext: StoryListContext {
             |> filter { updates in
                 return updates.contains { update in
                     switch update {
-                    case let .added(peerId, _), let .deleted(peerId, _), let .updateAlbumMembership(peerId, _, _, _), let .updateViews(peerId, _), let .updateMyReaction(peerId, _, _):
+                    case let .added(peerId, _), let .deleted(peerId, _), let .updateAlbumMembership(peerId, _, _, _), let .updateViews(peerId, _), let .updateMyReaction(peerId, _, _), let .unlocked(peerId, _, _, _), let .updateMyPaidReaction(peerId, _, _, _), let .updateMyPaidReactionPrivacy(peerId, _, _):
                         return peerId == selfPeerId
                     case let .updatePinnedToTopList(peerId, _):
                         return peerId == selfPeerId && !isArchived
@@ -1974,6 +2083,8 @@ public final class PeerStoryListContext: StoryListContext {
                                             return peers[id].flatMap(EnginePeer.init)
                                         },
                                         reactions: views.reactions,
+                                        topReactors: views.topReactors,
+                                        paidUnlocksCount: views.paidUnlocksCount,
                                         hasList: views.hasList
                                     )
                                 },
@@ -1989,6 +2100,9 @@ public final class PeerStoryListContext: StoryListContext {
                                 isEdited: item.isEdited,
                                 isMy: item.isMy,
                                 myReaction: item.myReaction,
+                                paid: item.paid,
+                                myPaidReactionCount: item.myPaidReactionCount,
+                                myPaidReactionPrivacy: item.myPaidReactionPrivacy,
                                 forwardInfo: item.forwardInfo.flatMap { EngineStoryItem.ForwardInfo($0, peers: peers) },
                                 music: item.music.flatMap(EngineMedia.init),
                                 author: item.authorId.flatMap { peers[$0].flatMap(EnginePeer.init) },
@@ -2007,6 +2121,30 @@ public final class PeerStoryListContext: StoryListContext {
                                 let item = state.items[index]
                                 guard item.id == StoryId(peerId: peerId, id: id), item.storyItem.id == id, item.storyItem.myReaction != reaction else { continue }
                                 state.items[index] = State.Item(id: item.id, storyItem: _internal_engineStoryWithReaction(item.storyItem, isChannel: peerId.namespace == Namespaces.Peer.CloudChannel, reaction: reaction), peer: item.peer)
+                                changed = true
+                            }
+                        case let .unlocked(peerId, id, media, alternativeMediaList):
+                            guard peerId == self.peerId else { continue }
+                            for index in state.items.indices {
+                                let item = state.items[index]
+                                guard item.id == StoryId(peerId: peerId, id: id), let unlocked = _internal_engineStoryUnlocked(item.storyItem, media: media, alternativeMediaList: alternativeMediaList) else { continue }
+                                state.items[index] = State.Item(id: item.id, storyItem: unlocked, peer: item.peer)
+                                changed = true
+                            }
+                        case let .updateMyPaidReaction(peerId, id, stars, storedCount):
+                            guard peerId == self.peerId else { continue }
+                            for index in state.items.indices {
+                                let item = state.items[index]
+                                guard item.id == StoryId(peerId: peerId, id: id), item.storyItem.id == id, let updated = _internal_engineStoryWithStars(item.storyItem, isChannel: peerId.namespace == Namespaces.Peer.CloudChannel, stars: stars, storedCount: storedCount) else { continue }
+                                state.items[index] = State.Item(id: item.id, storyItem: updated, peer: item.peer)
+                                changed = true
+                            }
+                        case let .updateMyPaidReactionPrivacy(peerId, id, privacy):
+                            guard peerId == self.peerId else { continue }
+                            for index in state.items.indices {
+                                let item = state.items[index]
+                                guard item.id == StoryId(peerId: peerId, id: id), item.storyItem.id == id, let updated = _internal_engineStoryWithStarsPrivacy(item.storyItem, privacy: privacy) else { continue }
+                                state.items[index] = State.Item(id: item.id, storyItem: updated, peer: item.peer)
                                 changed = true
                             }
                         case let .updateViews(peerId, views):
@@ -2373,6 +2511,8 @@ public final class PeerStoryListContext: StoryListContext {
                                         return transaction.getPeer(id).flatMap(EnginePeer.init)
                                     },
                                     reactions: views.reactions,
+                                    topReactors: views.topReactors,
+                                    paidUnlocksCount: views.paidUnlocksCount,
                                     hasList: views.hasList
                                 )
                             },
@@ -2388,6 +2528,9 @@ public final class PeerStoryListContext: StoryListContext {
                             isEdited: item.isEdited,
                             isMy: item.isMy,
                             myReaction: item.myReaction,
+                            paid: item.paid,
+                            myPaidReactionCount: item.myPaidReactionCount,
+                            myPaidReactionPrivacy: item.myPaidReactionPrivacy,
                             forwardInfo: item.forwardInfo.flatMap { EngineStoryItem.ForwardInfo($0, transaction: transaction) },
                             music: item.music.flatMap(EngineMedia.init),
                             author: item.authorId.flatMap { transaction.getPeer($0).flatMap(EnginePeer.init) },
@@ -2565,6 +2708,8 @@ public final class SearchStoryListContext: StoryListContext {
                                                         return transaction.getPeer(id).flatMap(EnginePeer.init)
                                                     },
                                                     reactions: views.reactions,
+                                                    topReactors: views.topReactors,
+                                                    paidUnlocksCount: views.paidUnlocksCount,
                                                     hasList: views.hasList
                                                 )
                                             },
@@ -2580,6 +2725,9 @@ public final class SearchStoryListContext: StoryListContext {
                                             isEdited: item.isEdited,
                                             isMy: item.isMy,
                                             myReaction: item.myReaction,
+                                            paid: item.paid,
+                                            myPaidReactionCount: item.myPaidReactionCount,
+                                            myPaidReactionPrivacy: item.myPaidReactionPrivacy,
                                             forwardInfo: item.forwardInfo.flatMap { EngineStoryItem.ForwardInfo($0, transaction: transaction) },
                                             music: item.music.flatMap(EngineMedia.init),
                                             author: item.authorId.flatMap { transaction.getPeer($0).flatMap(EnginePeer.init) },
@@ -2650,7 +2798,7 @@ public final class SearchStoryListContext: StoryListContext {
                 let updates = updates.filter { update in
                     let peerId: PeerId
                     switch update {
-                    case let .added(id, _), let .deleted(id, _), let .updateViews(id, _), let .updateMyReaction(id, _, _): peerId = id
+                    case let .added(id, _), let .deleted(id, _), let .updateViews(id, _), let .updateMyReaction(id, _, _), let .unlocked(id, _, _, _), let .updateMyPaidReaction(id, _, _, _), let .updateMyPaidReactionPrivacy(id, _, _): peerId = id
                     default: return false
                     }
                     if case let .hashtag(targetPeerId?, _) = source { return peerId == targetPeerId }
@@ -2736,6 +2884,8 @@ public final class SearchStoryListContext: StoryListContext {
                                                 return peers[id].flatMap(EnginePeer.init)
                                             },
                                             reactions: views.reactions,
+                                            topReactors: views.topReactors,
+                                            paidUnlocksCount: views.paidUnlocksCount,
                                             hasList: views.hasList
                                         )
                                     },
@@ -2751,6 +2901,9 @@ public final class SearchStoryListContext: StoryListContext {
                                     isEdited: item.isEdited,
                                     isMy: item.isMy,
                                     myReaction: item.myReaction,
+                                    paid: item.paid,
+                                    myPaidReactionCount: item.myPaidReactionCount,
+                                    myPaidReactionPrivacy: item.myPaidReactionPrivacy,
                                     forwardInfo: item.forwardInfo.flatMap { EngineStoryItem.ForwardInfo($0, peers: peers) },
                                     music: item.music.flatMap(EngineMedia.init),
                                     author: item.authorId.flatMap { peers[$0].flatMap(EnginePeer.init) },
@@ -2768,6 +2921,36 @@ public final class SearchStoryListContext: StoryListContext {
                         let item = state.items[index]
                         guard item.id == StoryId(peerId: peerId, id: id), item.storyItem.id == id, item.storyItem.myReaction != reaction else { continue }
                         state.items[index] = State.Item(id: item.id, storyItem: _internal_engineStoryWithReaction(item.storyItem, isChannel: peerId.namespace == Namespaces.Peer.CloudChannel, reaction: reaction), peer: item.peer)
+                        changed = true
+                    }
+                    if changed { finalUpdatedState = state }
+                case let .unlocked(peerId, id, media, alternativeMediaList):
+                    var state = finalUpdatedState ?? initial
+                    var changed = false
+                    for index in state.items.indices {
+                        let item = state.items[index]
+                        guard item.id == StoryId(peerId: peerId, id: id), let unlocked = _internal_engineStoryUnlocked(item.storyItem, media: media, alternativeMediaList: alternativeMediaList) else { continue }
+                        state.items[index] = State.Item(id: item.id, storyItem: unlocked, peer: item.peer)
+                        changed = true
+                    }
+                    if changed { finalUpdatedState = state }
+                case let .updateMyPaidReaction(peerId, id, stars, storedCount):
+                    var state = finalUpdatedState ?? initial
+                    var changed = false
+                    for index in state.items.indices {
+                        let item = state.items[index]
+                        guard item.id == StoryId(peerId: peerId, id: id), item.storyItem.id == id, let updated = _internal_engineStoryWithStars(item.storyItem, isChannel: peerId.namespace == Namespaces.Peer.CloudChannel, stars: stars, storedCount: storedCount) else { continue }
+                        state.items[index] = State.Item(id: item.id, storyItem: updated, peer: item.peer)
+                        changed = true
+                    }
+                    if changed { finalUpdatedState = state }
+                case let .updateMyPaidReactionPrivacy(peerId, id, privacy):
+                    var state = finalUpdatedState ?? initial
+                    var changed = false
+                    for index in state.items.indices {
+                        let item = state.items[index]
+                        guard item.id == StoryId(peerId: peerId, id: id), item.storyItem.id == id, let updated = _internal_engineStoryWithStarsPrivacy(item.storyItem, privacy: privacy) else { continue }
+                        state.items[index] = State.Item(id: item.id, storyItem: updated, peer: item.peer)
                         changed = true
                     }
                     if changed { finalUpdatedState = state }
@@ -2890,6 +3073,8 @@ public final class PeerExpiringStoryListContext {
                                                     return transaction.getPeer(id).flatMap(EnginePeer.init)
                                                 },
                                                 reactions: views.reactions,
+                                                topReactors: views.topReactors,
+                                                paidUnlocksCount: views.paidUnlocksCount,
                                                 hasList: views.hasList
                                             )
                                         },
@@ -2905,6 +3090,9 @@ public final class PeerExpiringStoryListContext {
                                         isEdited: item.isEdited,
                                         isMy: item.isMy,
                                         myReaction: item.myReaction,
+                                        paid: item.paid,
+                                        myPaidReactionCount: item.myPaidReactionCount,
+                                        myPaidReactionPrivacy: item.myPaidReactionPrivacy,
                                         forwardInfo: item.forwardInfo.flatMap { EngineStoryItem.ForwardInfo($0, transaction: transaction) },
                                         music: item.music.flatMap(EngineMedia.init),
                                         author: item.authorId.flatMap { transaction.getPeer($0).flatMap(EnginePeer.init) },
@@ -3141,6 +3329,7 @@ public func _internal_pollPeerStories(postbox: Postbox, network: Network, accoun
 /// retried (`SyncCoreOutboxAttempt`).
 func pollPeerStories(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, peerReference: PeerReference?, stateManager: AccountStateManager?, retryingTransientErrors: Bool, once: SyncCoreOutboxAttempt?) -> Signal<Never, NoError> {
     let storyReactionContext = stateManager?.storyReactionContext
+    let storyStarsInFlight = stateManager?.storyStarsInFlight
     let fullContext = stateManager?.storyRefreshContext
     let viewContext = stateManager?.storyViewRefreshContext
     return Signal { [weak stateManager] subscriber in
@@ -3201,7 +3390,7 @@ func pollPeerStories(postbox: Postbox, network: Network, accountPeerId: PeerId, 
                                     fullContext?.invalidate(peerId: peerId, ids: [story.id])
                                     viewContext?.invalidate(peerId: peerId, ids: [story.id])
                                     _internal_invalidateStoryResolution(postbox: postbox, peerId: peerId, ids: [story.id], invalidatePeerPoll: false)
-                                    updates.append(contentsOf: _internal_applyStoryUpdate(transaction: transaction, peerId: peerId, story: story, storyReactionContext: storyReactionContext, addToActive: false))
+                                    updates.append(contentsOf: _internal_applyStoryUpdate(transaction: transaction, peerId: peerId, story: story, storyReactionContext: storyReactionContext, storyStarsInFlight: storyStarsInFlight, addToActive: false))
                                     continue
                                 } else if let parsed = Stories.StoredItem(apiStoryItem: story, existingItem: existingItem, peerId: peerId, transaction: transaction) {
                                     if case .placeholder = parsed, let existingItem {
@@ -3221,6 +3410,9 @@ func pollPeerStories(postbox: Postbox, network: Network, accountPeerId: PeerId, 
                                         if item.myReaction != reaction || item.views != views { storyReactionContext.requireRefresh(for: storyId) }
                                         storedItem = .item(_internal_storyWithReaction(item, isChannel: isChannel, reaction: reaction, views: .some(views)))
                                     }
+                                }
+                                if case let .item(item) = storedItem, let storyStarsInFlight {
+                                    storedItem = .item(storyStarsInFlight.keepingStoredStars(item, storyId: StoryId(peerId: peerId, id: story.id), stored: existingItem))
                                 }
                                 if let storedItem, let codedEntry = CodableEntry(storedItem) {
                                     entries.append(StoryItemsTableEntry(value: codedEntry, id: storedItem.id, expirationTimestamp: storedItem.expirationTimestamp, isCloseFriends: storedItem.isCloseFriends, isLiveStream: storedItem.isLiveStream))
@@ -3437,6 +3629,9 @@ public final class BotPreviewStoryListContext: StoryListContext {
                                         isEdited: false,
                                         isMy: false,
                                         myReaction: nil,
+                                        paid: nil,
+                                        myPaidReactionCount: 0,
+                                        myPaidReactionPrivacy: nil,
                                         forwardInfo: nil,
                                         music: nil,
                                         author: nil,
@@ -3488,6 +3683,9 @@ public final class BotPreviewStoryListContext: StoryListContext {
                                     isEdited: false,
                                     isMy: false,
                                     myReaction: nil,
+                                    paid: nil,
+                                    myPaidReactionCount: 0,
+                                    myPaidReactionPrivacy: nil,
                                     forwardInfo: nil,
                                     music: nil,
                                     author: nil,
@@ -3602,6 +3800,9 @@ public final class BotPreviewStoryListContext: StoryListContext {
                                 isEdited: false,
                                 isMy: false,
                                 myReaction: nil,
+                                paid: nil,
+                                myPaidReactionCount: 0,
+                                myPaidReactionPrivacy: nil,
                                 forwardInfo: nil,
                                 music: nil,
                                 author: nil,
@@ -3681,6 +3882,9 @@ public final class BotPreviewStoryListContext: StoryListContext {
                                     isEdited: false,
                                     isMy: false,
                                     myReaction: nil,
+                                    paid: nil,
+                                    myPaidReactionCount: 0,
+                                    myPaidReactionPrivacy: nil,
                                     forwardInfo: nil,
                                     music: nil,
                                     author: nil,
@@ -3746,6 +3950,9 @@ public final class BotPreviewStoryListContext: StoryListContext {
                                     isEdited: false,
                                     isMy: false,
                                     myReaction: nil,
+                                    paid: nil,
+                                    myPaidReactionCount: 0,
+                                    myPaidReactionPrivacy: nil,
                                     forwardInfo: nil,
                                     music: nil,
                                     author: nil,

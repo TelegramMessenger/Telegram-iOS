@@ -61,9 +61,9 @@ final class PendingUpdateMessageResultTests: XCTestCase {
             }
         }
 
-        func add(_ text: String, completion: ((PendingUpdateMessageResult) -> Void)? = nil) {
+        func add(_ text: String, publishesFailure: Bool = true, completion: ((PendingUpdateMessageResult) -> Void)? = nil) {
             queue.sync {
-                manager!.add(messageId: messageId, text: text, media: .keep, entities: nil, richText: nil, inlineStickers: [:], webpagePreviewAttribute: nil, invertMediaAttribute: nil, disableUrlPreview: true, completion: { [weak self] result in
+                manager!.add(messageId: messageId, text: text, media: .keep, entities: nil, richText: nil, inlineStickers: [:], webpagePreviewAttribute: nil, invertMediaAttribute: nil, disableUrlPreview: true, publishesFailure: publishesFailure, completion: { [weak self] result in
                     guard let self else { return }
                     let value: String
                     switch result {
@@ -149,6 +149,25 @@ final class PendingUpdateMessageResultTests: XCTestCase {
         XCTAssertEqual(fixture.results, ["failed:failed"])
         XCTAssertTrue(fixture.snapshots.last?.isEmpty == true)
         XCTAssertEqual(fixture.sources[0].disposalCount, 1)
+    }
+
+    /// A checklist's checkbox toggled in a chat reports its own failure: every chat screen's "can't edit" alert listens
+    /// to `errors` (issue #455).
+    func testFailureNotPublishedReachesOnlyItsCompletion() {
+        let fixture = Fixture()
+        var reportedError: RequestEditMessageError?
+        fixture.add("failed", publishesFailure: false, completion: { result in
+            if case let .failed(error) = result { reportedError = error }
+        })
+        fixture.emit {
+            fixture.sources[0].error?(.generic)
+        }
+        guard case .generic? = reportedError else {
+            return XCTFail("The completion must receive the request error")
+        }
+        XCTAssertTrue(fixture.errors.isEmpty)
+        XCTAssertEqual(fixture.results, ["failed:failed"])
+        XCTAssertTrue(fixture.snapshots.last?.isEmpty == true)
     }
 
     func testCancellationAndManagerDestructionAreDistinctFromAcceptance() {

@@ -1,5 +1,6 @@
 import Foundation
 internal import TelegramApi
+import NetworkPrimitives
 import Postbox
 import SwiftSignalKit
 
@@ -137,18 +138,29 @@ func _internal_reinstateNoPaidMessagesException(account: Account, scopePeerId: P
     }
 }
 
-func _internal_updateChannelPaidMessagesStars(account: Account, peerId: PeerId, stars: StarsAmount?, broadcastMessagesAllowed: Bool) -> Signal<Never, NoError> {
-    return account.postbox.transaction { transaction -> Signal<Never, NoError> in
-        guard let peer = transaction.getPeer(peerId), let inputChannel = apiInputChannel(peer) else {
-            return .complete()
+func _internal_updateChannelPaidMessagesStars(account: Account, peerId: PeerId, stars: StarsAmount?, broadcastMessagesAllowed: Bool) -> Signal<Never, UpdateChatSettingError> {
+    return updatePaidMessagesPrice(postbox: account.postbox, peerId: peerId, stars: stars, broadcastMessagesAllowed: broadcastMessagesAllowed, send: { flags, inputChannel, stars in
+        return account.network.request(Api.functions.channels.updatePaidMessagesPrice(flags: flags, channel: inputChannel, sendPaidMessagesStars: stars))
+    }, addUpdates: { updates in
+        account.stateManager.addUpdates(updates)
+    }, refetch: {
+        account.viewTracker.forceUpdateCachedPeerData(peerId: peerId)
+    })
+}
+
+/// A channel's own copy is written before the answer, and stays when the server refuses: Post Suggestions shows what it asked for.
+func updatePaidMessagesPrice(postbox: Postbox, peerId: PeerId, stars: StarsAmount?, broadcastMessagesAllowed: Bool, send: @escaping (Int32, Api.InputChannel, Int64) -> Signal<Api.Updates, MTRpcError>, addUpdates: @escaping (Api.Updates) -> Void, refetch: @escaping () -> Void) -> Signal<Never, UpdateChatSettingError> {
+    var flags: Int32 = 0
+    var stars = stars
+    if broadcastMessagesAllowed {
+        flags |= (1 << 0)
+        if stars == nil {
+            stars = StarsAmount(value: 0, nanos: 0)
         }
-        var flags: Int32 = 0
-        var stars = stars
-        if broadcastMessagesAllowed {
-            flags |= (1 << 0)
-            if stars == nil {
-                stars = StarsAmount(value: 0, nanos: 0)
-            }
+    }
+    return updateChatSetting(postbox: postbox, peerId: peerId, input: { [flags, stars] transaction, peer -> (Int32, Api.InputChannel, Int64)? in
+        guard let inputChannel = apiInputChannel(peer) else {
+            return nil
         }
         
         if let channel = peer as? TelegramChannel, case let .broadcast(broadcastInfo) = channel.info {
@@ -172,22 +184,8 @@ func _internal_updateChannelPaidMessagesStars(account: Account, peerId: PeerId, 
                 })
             }
         }
-        
-        return account.network.request(Api.functions.channels.updatePaidMessagesPrice(flags: flags, channel: inputChannel, sendPaidMessagesStars: stars?.value ?? 0))
-        |> map(Optional.init)
-        |> `catch` { _ -> Signal<Api.Updates?, NoError> in
-            return .single(nil)
-        }
-        |> mapToSignal { result -> Signal<Never, NoError> in
-            guard let result = result else {
-                return .complete()
-            }
-            account.stateManager.addUpdates(result)
-            
-            return .complete()
-        }
-    }
-    |> switchToLatest
+        return (flags, inputChannel, stars?.value ?? 0)
+    }, send: send, addUpdates: addUpdates, refetch: refetch)
 }
 
 public final class PostponeSendPaidMessageAction: PendingMessageActionData {

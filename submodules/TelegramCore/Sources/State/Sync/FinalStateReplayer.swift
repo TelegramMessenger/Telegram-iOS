@@ -14,6 +14,7 @@ struct FinalStateReplayer {
     let auxiliaryMethods: AccountAuxiliaryMethods
     let messagesRemovedContext: MessagesRemovedContext
     var storyReactionContext: StoryReactionContext? = nil
+    var storyStarsInFlight: StoryStarsInFlight? = nil
     var storyRefreshContext: StoryRefreshContext? = nil
     var storyViewRefreshContext: StoryViewRefreshContext? = nil
 
@@ -34,7 +35,7 @@ struct FinalStateReplayer {
         FinalStateReplayer.replayPolicyObserverForTesting?(policy)
         #endif
         let startTime = CFAbsoluteTimeGetCurrent()
-        let result = replayFinalState(accountManager: self.accountManager, postbox: self.postbox, accountPeerId: self.accountPeerId, mediaBox: self.postbox.mediaBox, encryptionProvider: self.encryptionProvider, transaction: transaction, auxiliaryMethods: self.auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, policy: policy, storyReactionContext: self.storyReactionContext, storyRefreshContext: self.storyRefreshContext, storyViewRefreshContext: self.storyViewRefreshContext)
+        let result = replayFinalState(accountManager: self.accountManager, postbox: self.postbox, accountPeerId: self.accountPeerId, mediaBox: self.postbox.mediaBox, encryptionProvider: self.encryptionProvider, transaction: transaction, auxiliaryMethods: self.auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, policy: policy, storyReactionContext: self.storyReactionContext, storyStarsInFlight: self.storyStarsInFlight, storyRefreshContext: self.storyRefreshContext, storyViewRefreshContext: self.storyViewRefreshContext)
         let deltaTime = CFAbsoluteTimeGetCurrent() - startTime
         if deltaTime > 1.0 {
             Logger.shared.log("State", "replayFinalState took \(deltaTime)s")

@@ -201,70 +201,56 @@ private func updateChannelMemberBannedRights<E>(postbox: Postbox, accountPeerId:
     }
 }
 
-func _internal_updateDefaultChannelMemberBannedRights(account: Account, peerId: PeerId, rights: TelegramChatBannedRights) -> Signal<Never, NoError> {
-    return account.postbox.transaction { transaction -> Signal<Never, NoError> in
-        guard let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer), let _ = transaction.getPeer(account.peerId) else {
-            return .complete()
-        }
-        return account.network.request(Api.functions.messages.editChatDefaultBannedRights(peer: inputPeer, bannedRights: rights.apiBannedRights))
-        |> map(Optional.init)
-        |> `catch` { _ -> Signal<Api.Updates?, NoError> in
-            return .single(nil)
-        }
-        |> mapToSignal { result -> Signal<Never, NoError> in
-            guard let result = result else {
-                return .complete()
-            }
-            account.stateManager.addUpdates(result)
-            return account.postbox.transaction { transaction -> Void in
-                guard let peer = transaction.getPeer(peerId) else {
-                    return
-                }
-                if let peer = peer as? TelegramGroup {
-                    updatePeersCustom(transaction: transaction, peers: [peer.updateDefaultBannedRights(rights, version: peer.version)], update: { _, updated in
-                        return updated
-                    })
-                } else if let peer = peer as? TelegramChannel {
-                    updatePeersCustom(transaction: transaction, peers: [peer.withUpdatedDefaultBannedRights(rights)], update: { _, updated in
-                        return updated
-                    })
-                } else if let peer = peer as? TelegramCommunity {
-                    updatePeersCustom(transaction: transaction, peers: [peer.withUpdatedDefaultBannedRights(rights)], update: { _, updated in
-                        return updated
-                    })
-                }
-            }
-            |> ignoreValues
-        }
-    }
-    |> switchToLatest
+func _internal_updateDefaultChannelMemberBannedRights(account: Account, peerId: PeerId, rights: TelegramChatBannedRights) -> Signal<Never, UpdateChatSettingError> {
+    return updateDefaultBannedRights(postbox: account.postbox, peerId: peerId, rights: rights, send: { inputPeer, bannedRights in
+        return account.network.request(Api.functions.messages.editChatDefaultBannedRights(peer: inputPeer, bannedRights: bannedRights))
+    }, addUpdates: { updates in
+        account.stateManager.addUpdates(updates)
+    })
 }
 
-func _internal_updateChannelBoostsToUnlockRestrictions(account: Account, peerId: PeerId, boosts: Int32) -> Signal<Never, NoError> {
-    return account.postbox.transaction { transaction -> Signal<Never, NoError> in
-        guard let peer = transaction.getPeer(peerId), let inputChannel = apiInputChannel(peer) else {
-            return .complete()
+func updateDefaultBannedRights(postbox: Postbox, peerId: PeerId, rights: TelegramChatBannedRights, send: @escaping (Api.InputPeer, Api.ChatBannedRights) -> Signal<Api.Updates, MTRpcError>, addUpdates: @escaping (Api.Updates) -> Void) -> Signal<Never, UpdateChatSettingError> {
+    return updateChatSetting(postbox: postbox, peerId: peerId, input: { _, peer in
+        return apiInputPeer(peer)
+    }, send: { inputPeer in
+        return send(inputPeer, rights.apiBannedRights)
+    }, addUpdates: addUpdates, store: { transaction in
+        guard let peer = transaction.getPeer(peerId) else {
+            return
         }
+        if let peer = peer as? TelegramGroup {
+            updatePeersCustom(transaction: transaction, peers: [peer.updateDefaultBannedRights(rights, version: peer.version)], update: { _, updated in
+                return updated
+            })
+        } else if let peer = peer as? TelegramChannel {
+            updatePeersCustom(transaction: transaction, peers: [peer.withUpdatedDefaultBannedRights(rights)], update: { _, updated in
+                return updated
+            })
+        } else if let peer = peer as? TelegramCommunity {
+            updatePeersCustom(transaction: transaction, peers: [peer.withUpdatedDefaultBannedRights(rights)], update: { _, updated in
+                return updated
+            })
+        }
+    })
+}
+
+func _internal_updateChannelBoostsToUnlockRestrictions(account: Account, peerId: PeerId, boosts: Int32) -> Signal<Never, UpdateChatSettingError> {
+    return updateBoostsToUnlockRestrictions(postbox: account.postbox, peerId: peerId, boosts: boosts, send: { inputChannel in
         return account.network.request(Api.functions.channels.setBoostsToUnblockRestrictions(channel: inputChannel, boosts: boosts))
-        |> map(Optional.init)
-        |> `catch` { _ -> Signal<Api.Updates?, NoError> in
-            return .single(nil)
-        }
-        |> mapToSignal { result -> Signal<Never, NoError> in
-            guard let result = result else {
-                return .complete()
+    }, addUpdates: { updates in
+        account.stateManager.addUpdates(updates)
+    })
+}
+
+func updateBoostsToUnlockRestrictions(postbox: Postbox, peerId: PeerId, boosts: Int32, send: @escaping (Api.InputChannel) -> Signal<Api.Updates, MTRpcError>, addUpdates: @escaping (Api.Updates) -> Void) -> Signal<Never, UpdateChatSettingError> {
+    return updateChatSetting(postbox: postbox, peerId: peerId, input: { _, peer in
+        return apiInputChannel(peer)
+    }, send: send, addUpdates: addUpdates, store: { transaction in
+        transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, cachedData in
+            if let cachedData = cachedData as? CachedChannelData {
+                return cachedData.withUpdatedBoostsToUnrestrict(boosts)
             }
-            account.stateManager.addUpdates(result)
-            return account.postbox.transaction { transaction -> Void in
-                transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, cachedData in
-                    if let cachedData = cachedData as? CachedChannelData {
-                        return cachedData.withUpdatedBoostsToUnrestrict(boosts)
-                    }
-                    return cachedData
-                })
-            }
-            |> ignoreValues
-        }
-    }
-    |> switchToLatest
+            return cachedData
+        })
+    })
 }
