@@ -1,0 +1,57 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::ids::PeerId;
+use crate::read_states::ReadState;
+
+pub type HoleTags = BTreeMap<i32, BTreeMap<i32, BTreeSet<u32>>>;
+type ThreadHoles = Box<dyn Fn(i32, Option<i64>) -> Vec<i32>>;
+
+pub struct Seed {
+    pub global_id_namespaces: BTreeSet<(i32, i32)>,
+    pub text_index_namespaces: BTreeSet<i32>,
+    pub summary_tags: u32,
+    pub chat_namespaces: BTreeSet<i32>,
+    pub default_read_states: BTreeMap<i32, ReadState>,
+    pub counter_namespace: i32,
+    pub counter_pending_reads: BTreeMap<u32, i32>,
+    pub tagged_counters: BTreeMap<i32, u32>,
+    pub holes: HoleTags,
+    pub upgraded_holes: HoleTags,
+    pub thread_holes: ThreadHoles,
+}
+
+impl Default for Seed {
+    fn default() -> Self {
+        Self {
+            global_id_namespaces: BTreeSet::new(),
+            text_index_namespaces: BTreeSet::new(),
+            summary_tags: 0,
+            chat_namespaces: BTreeSet::new(),
+            default_read_states: BTreeMap::new(),
+            counter_namespace: 0,
+            counter_pending_reads: BTreeMap::new(),
+            tagged_counters: BTreeMap::new(),
+            holes: HoleTags::new(),
+            upgraded_holes: HoleTags::new(),
+            thread_holes: Box::new(|_, _| Vec::new()),
+        }
+    }
+}
+
+impl Seed {
+    pub fn has_global_ids(&self, peer: PeerId, namespace: i32) -> bool {
+        self.global_id_namespaces.contains(&(peer.namespace, namespace))
+    }
+
+    pub fn hole_tags(&self, peer: PeerId, namespace: i32) -> impl Iterator<Item = u32> + '_ {
+        self.holes.get(&peer.namespace).and_then(|tags| tags.get(&namespace)).into_iter().flatten().copied()
+    }
+
+    pub fn thread_hole_namespaces(&self, peer: PeerId, thread: Option<i64>) -> Vec<i32> {
+        (self.thread_holes)(peer.namespace, thread)
+    }
+
+    pub fn has_thread_holes(&self, peer: PeerId, thread: Option<i64>, namespace: i32) -> bool {
+        self.thread_hole_namespaces(peer, thread).contains(&namespace)
+    }
+}
