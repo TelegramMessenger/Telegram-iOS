@@ -1,0 +1,12 @@
+[package]
+name = "postbox-probe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+postbox-codec = { path = "../codec" }
+postbox-core = { path = "../core" }
+postbox-sqlite = { path = "../sqlite" }
+serde_json = "1"
