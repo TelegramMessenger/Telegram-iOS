@@ -1,0 +1,47 @@
+# Postbox in Rust
+
+Postbox in Rust, moved part by part. Nothing in the app uses it yet. It is checked as a candidate of [`PostboxRust`](../PostboxRust).
+
+| Crate | Contents |
+|---|---|
+| `sqlite` | Bindings to the SQLCipher in `submodules/sqlcipher`. The only crate with `unsafe` |
+| `codec` | How values, table keys and stored messages become bytes. It has its own [README](codec/README.md) |
+| `core` | `value_box`: tables, ranges, full text search, transactions, opening with a key. `reencryption`: changing the key of a file, the owner's lock. `key_probe`: which key opens a file, without changing it. `postbox`: transactions and watches. `preferences`, `ordered_list`, `unordered_list`, `item_cache`, `collections`, `stories` and `operation_log`: the tables with these names and their views. `peers`, `peer_names` and `notification_settings`: peers, cached data, presences, contacts, their search and settings. `peer_views`: the views on them. `entry_table`: chat states, notices and the keychain. `history`: messages, with `message_index`, `message_ids`, `message_lists`, `media`, `text_index`, `deleted_messages` and `pending_actions` under it. `holes` and `history_holes`: the parts of a history that aren't loaded yet, and clearing a history. `message_tags`: messages by global and local tag. `tag_summaries`: how many messages have a tag, `tag_views`: the views on these counts. `read_states`: what is read and how much is unread, and the queue of changes for the server. `counters`: unread mentions, reactions and poll votes. `rendered_message`: a message with its peers, media, stories and the messages it answers. `message_views`: the views on one message, several messages, an album and a local tag. `global_tag_view`: a page of the messages with a global tag |
+| `probe` | The program that the suite runs |
+
+There are no outside crates in `sqlite`, `codec` and `core`. `probe` uses `serde_json`, as the suite does.
+
+## Checking
+
+On Linux the build links OpenSSL's `libcrypto`, on macOS CommonCrypto.
+
+```sh
+cd submodules/PostboxRustCore && cargo build
+cd ../PostboxRust
+POSTBOX_BACKEND=candidate POSTBOX_CANDIDATE="$PWD/../PostboxRustCore/target/debug/postbox-probe" \
+    cargo test --locked --test conformance
+```
+
+5,029 tests of the suite pass on Linux. A full run takes about five minutes, because two tests wait for a lock that long. For an operation it doesn't have the probe stops with "unsupported operation", and the test fails. In the parts that are done:
+
+- all of `storage_matrix`, `list_matrix`, `preference_matrix`, `story_matrix`, `list_boundaries`, `lists`, `story_boundaries`, `stories`, `peer_matrix`, `peers`, `message_matrix`, `message_boundaries`, `messages`, `groups`, `references`, `ops`, `queue_matrix`, `queue_boundaries`, `hole_matrix`, `hole_boundaries`, `unread_matrix`, `storage_review`, `queries`, `sqlnext`, `walnext`, `snapshotnext`, `durability`, `recovery`, `storegaps`, `storeaudit`, `database_checks`, `portable_wal` and the preference tests in `conformance.rs` pass;
+- in `peer_boundaries`, `peeraudit`, `peergaps` and `states` the tests that need no messages, chat list, drafts or imported contacts pass;
+- in `tags`, `tagextra`, `tagaudit`, `taglast` and `global` the tests that need no history view, chat list or second process pass, except `taglast::custom_tag_summaries_…`, see below;
+- in `holes` and `unread` the tests that need no chat list, topics or history view pass;
+- all of `counters` passes, in `convert` the tests that don't convert old counts, in `ranges` the ones that delete by author or clear a history;
+- 11 in `phase1_storage` look at the text of Swift's log and at functions that only its adapter calls;
+- `storage::value_box_key_comparison_and_binary_operations` is about `ValueBoxKey`.
+
+The 555 tests of `codec` need its own program, see its README.
+
+## Differences from Swift
+
+- An open that fails returns an `OpenFailure`. Swift returns `nil` or stops the process, depending on the kind of client. What is deleted, and when, is the same.
+- `begin` returns SQLite's error instead of stopping the process.
+- The caller supplies the free space of the disk through `OpenObserver::available_space`. Without it the space check before a key change is skipped.
+- `Key` has only what the tables here need. It isn't a replacement for `ValueBoxKey`.
+- A failed `BEGIN` or `COMMIT` and a schema version that isn't supported yet come back as an `Error` from `transaction` and `open`. Swift stops the process.
+- Encoded values are plain bytes. The app supplies what depends on their type through `Host`.
+- Custom tags with a count in a whole chat (`getCustomTags` without a topic) include the tags of its topics, as in Swift after a commit. In Swift the ones changed in the current transaction are left out until it commits.
+- Databases of older schema versions aren't upgraded yet: `open` returns `UnsupportedSchema`.
+- Messages don't change topics or the chat list yet, and their time attributes aren't indexed.
