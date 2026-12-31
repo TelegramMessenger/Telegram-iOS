@@ -1,0 +1,178 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::history::MessageOperation;
+use crate::ids::{MessageId, PeerId};
+use crate::message_tags::LocalTagOperation;
+use crate::postbox::{Changes, Tables};
+use crate::rendered_message::Message;
+
+fn operations(changes: &Changes, peer: PeerId) -> impl Iterator<Item = &MessageOperation> {
+    changes.messages.operations.get(&peer).into_iter().flatten()
+}
+
+pub struct MessageView {
+    id: MessageId,
+    stable_id: Option<u32>,
+    message: Option<Message>,
+}
+
+impl MessageView {
+    pub fn new(tables: &Tables, id: MessageId) -> Self {
+        let message = tables.message(id);
+        Self { id, stable_id: message.as_ref().map(|message| message.stored.stable_id), message }
+    }
+
+    pub fn message(&self) -> Option<&Message> {
+        self.message.as_ref()
+    }
+
+    pub fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
+        let mut is_updated = false;
+        let mut has_new_media = false;
+        for operation in operations(changes, self.id.peer) {
+            match operation {
+                MessageOperation::Remove(removed) => {
+                    let shown = self.message.as_ref().map(|message| message.stored.index);
+                    if removed.iter().any(|message| Some(message.index) == shown) {
+                        self.message = None;
+                        (is_updated, has_new_media) = (true, false);
+                    }
+                }
+                MessageOperation::Insert(message) => {
+                    if message.index.id == self.id || Some(message.stable_id) == self.stable_id {
+                        self.stable_id = Some(message.stable_id);
+                        self.message = Some(tables.render(message.as_ref().clone()));
+                        (is_updated, has_new_media) = (true, false);
+                    }
+                }
+                MessageOperation::UpdateEmbeddedMedia(index, _) => {
+                    has_new_media |= self.message.as_ref().is_some_and(|message| message.id() == index.id);
+                }
+                _ => {}
+            }
+        }
+        let Some(message) = &self.message else { return is_updated };
+        if has_new_media || tables.has_updated_media(message, &changes.messages.media) {
+            if let Some(message) = tables.message(message.id()) {
+                self.message = Some(message);
+                return true;
+            }
+        }
+        is_updated
+    }
+}
+
+pub struct MessagesView {
+    ids: BTreeSet<MessageId>,
+    messages: BTreeMap<MessageId, Message>,
+}
+
+impl MessagesView {
+    pub fn new(tables: &Tables, ids: BTreeSet<MessageId>) -> Self {
+        let messages = ids.iter().filter_map(|id| Some((*id, tables.message(*id)?))).collect();
+        Self { ids, messages }
+    }
+
+    pub fn messages(&self) -> &BTreeMap<MessageId, Message> {
+        &self.messages
+    }
+
+    pub fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
+        let mut updated = BTreeSet::new();
+        let peers: BTreeSet<_> = self.ids.iter().map(|id| id.peer).collect();
+        for operation in peers.into_iter().flat_map(|peer| operations(changes, peer)) {
+            match operation {
+                MessageOperation::Insert(message) => updated.extend([message.index.id]),
+                MessageOperation::Remove(messages) => updated.extend(messages.iter().map(|message| message.index.id)),
+                MessageOperation::UpdateEmbeddedMedia(index, _) => updated.extend([index.id]),
+                _ => {}
+            }
+        }
+        updated.retain(|id| self.ids.contains(id));
+        let messages = self.messages.iter();
+        let with_media = messages.filter(|(_, message)| tables.has_updated_media(message, &changes.messages.media));
+        updated.extend(with_media.map(|(id, _)| *id));
+        for id in &updated {
+            match tables.message(*id) {
+                Some(message) => self.messages.insert(*id, message),
+                None => self.messages.remove(id),
+            };
+        }
+        !updated.is_empty()
+    }
+}
+
+pub struct MessageGroupView {
+    id: MessageId,
+    grouping_key: Option<i64>,
+    messages: Vec<Message>,
+}
+
+impl MessageGroupView {
+    pub fn new(tables: &Tables, id: MessageId) -> Self {
+        let messages = tables.message_group(id).unwrap_or_default();
+        Self { id, grouping_key: messages.first().and_then(|message| message.stored.grouping_key), messages }
+    }
+
+    pub fn messages(&self) -> &[Message] {
+        &self.messages
+    }
+
+    fn is_affected_by(&self, operation: &MessageOperation) -> bool {
+        let is_shown = |id: MessageId| self.messages.iter().any(|message| message.id() == id);
+        match operation {
+            MessageOperation::Insert(message) => {
+                message.index.id == self.id || self.grouping_key.is_some() && message.grouping_key == self.grouping_key
+            }
+            MessageOperation::Remove(messages) => messages.iter().any(|message| is_shown(message.index.id)),
+            MessageOperation::UpdateEmbeddedMedia(index, _) => is_shown(index.id),
+            _ => false,
+        }
+    }
+
+    pub fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
+        let media = &changes.messages.media;
+        let is_affected = operations(changes, self.id.peer).any(|operation| self.is_affected_by(operation))
+            || self.messages.iter().any(|message| tables.has_updated_media(message, media));
+        if is_affected {
+            self.messages = tables.message_group(self.id).unwrap_or_default();
+        }
+        is_affected
+    }
+}
+
+pub struct LocalTagView {
+    tag: u32,
+    messages: BTreeMap<MessageId, Message>,
+}
+
+impl LocalTagView {
+    pub fn new(tables: &Tables, tag: u32) -> Self {
+        let ids = tables.history.local_tags.get(tag).into_iter();
+        Self { tag, messages: ids.filter_map(|id| Some((id, tables.message(id)?))).collect() }
+    }
+
+    pub fn messages(&self) -> &BTreeMap<MessageId, Message> {
+        &self.messages
+    }
+
+    pub fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
+        let mut is_updated = false;
+        for operation in &changes.messages.local_tags {
+            let is_message_updated = match operation {
+                LocalTagOperation::Insert(tag, id) if *tag == self.tag => tables.message(*id).is_some_and(|message| {
+                    self.messages.insert(*id, message);
+                    true
+                }),
+                LocalTagOperation::Remove(tag, id) if *tag == self.tag => self.messages.remove(id).is_some(),
+                LocalTagOperation::Update(tag, id) if *tag == self.tag => {
+                    let shown = self.messages.get_mut(id).zip(tables.message(*id));
+                    shown.map(|(shown, message)| *shown = message).is_some()
+                }
+                _ => false,
+            };
+            is_updated |= is_message_updated;
+        }
+        is_updated
+    }
+}
