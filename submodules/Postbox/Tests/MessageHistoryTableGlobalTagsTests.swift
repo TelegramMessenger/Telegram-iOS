@@ -116,6 +116,29 @@ final class MessageHistoryTableGlobalTagsTests: XCTestCase {
         XCTAssertEqual(self.fixture.globalTagIndices(self.calls).map { $0.timestamp }, [5000])
     }
 
+    func testGlobalTagPagesKeepBothNeighboursOutsideTheRequestedWindow() {
+        let ids: [Int32] = [1, 2, 3, 4, 5, 6]
+        self.fixture.addMessages(ids.map { self.message($0, text: "call", globalTags: self.calls) })
+        // fillGlobalTagHole leaves one hole before the calls.
+        let indices = [MessageIndex.absoluteLowerBound()] + ids.map {
+            MessageIndex(id: self.messageId($0), timestamp: 1000 + $0)
+        }
+        self.fixture.transaction { table, _ in
+            for (position, anchor) in (indices + [.absoluteUpperBound()]).enumerated() {
+                for count in 1 ... (indices.count + 1) {
+                    let page = table.entriesAround(globalTagMask: self.calls, index: anchor, count: count)
+                    // Centre on the anchor, sliding back to fill the page near the newest call.
+                    let start = max(0, min(position - count / 2, indices.count - count))
+                    let end = min(start + count, indices.count)
+                    let context = "position \(position), count \(count)"
+                    XCTAssertEqual(page.entries.map { $0.index }, Array(indices[start ..< end]), context)
+                    XCTAssertEqual(page.lower, start > 0 ? indices[start - 1] : nil, context)
+                    XCTAssertEqual(page.upper, end < indices.count ? indices[end] : nil, context)
+                }
+            }
+        }
+    }
+
     func testUpdatingAnUntaggedMessageReportsNothing() {
         self.fixture.addMessages([self.message(4, text: "hello", globalTags: [])])
 

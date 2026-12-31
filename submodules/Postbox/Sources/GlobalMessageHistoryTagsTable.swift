@@ -160,17 +160,18 @@ class GlobalMessageHistoryTagsTable: Table {
             upperEntries.removeLast()
         }
         
-        if lowerEntries.count != 0 && lowerEntries.count + upperEntries.count < count {
-            var additionalLowerEntries: [GlobalMessageHistoryTagsTableEntry] = []
-            self.valueBox.range(self.table, start: self.key(tagMask, index: lowerEntries.last!.index), end: self.lowerBound(tagMask), values: { key, value in
-                additionalLowerEntries.append(parseEntry(key: key, value: value))
+        let lowerCount = count - upperEntries.count
+        if let nextLower = lower, lowerEntries.count < lowerCount {
+            // The previous boundary now belongs to the page. Read one extra row for its replacement.
+            lowerEntries.append(nextLower)
+            lower = nil
+            self.valueBox.range(self.table, start: self.key(tagMask, index: nextLower.index), end: self.lowerBound(tagMask), values: { key, value in
+                lowerEntries.append(parseEntry(key: key, value: value))
                 return true
-            }, limit: count - lowerEntries.count - upperEntries.count + 1)
-            if additionalLowerEntries.count >= count - lowerEntries.count + upperEntries.count + 1 {
-                lower = additionalLowerEntries.last
-                additionalLowerEntries.removeLast()
+            }, limit: lowerCount - lowerEntries.count + 1)
+            if lowerEntries.count > lowerCount {
+                lower = lowerEntries.removeLast()
             }
-            lowerEntries.append(contentsOf: additionalLowerEntries)
         }
         
         var entries: [GlobalMessageHistoryTagsTableEntry] = []
