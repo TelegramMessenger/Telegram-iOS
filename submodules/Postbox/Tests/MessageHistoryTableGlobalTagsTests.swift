@@ -179,3 +179,33 @@ final class MessageHistoryTableGlobalTagsTests: XCTestCase {
         XCTAssertTrue(self.fixture.globalTagIndices(self.calls).isEmpty)
     }
 }
+
+final class GlobalMessageTagsViewTests: XCTestCase {
+    func testDeletingAnEntirePageKeepsTheNextOlderCallAvailable() {
+        let fixture = PostboxFixture(name: "GlobalMessageTagsViewTests")
+        defer { fixture.close() }
+        let calls = GlobalMessageTags(rawValue: 1)
+        func id(_ value: Int32) -> MessageId {
+            return MessageHistoryTableFixture.messageId(peer: 300, id: value)
+        }
+        fixture.transaction { transaction in
+            let messages = (1 ... 9).map { value in
+                MessageHistoryTableFixture.storeMessage(id: id(value), timestamp: 100 + value, globalTags: calls)
+            }
+            transaction.replaceGlobalMessageTagsHole(globalTags: calls, index: .absoluteUpperBound(), with: nil, messages: messages)
+        }
+        let key = PostboxViewKey.globalMessageTags(globalTag: calls, position: .absoluteUpperBound(), count: 4, groupingPredicate: nil)
+        let pages = fixture.observe(key, as: GlobalMessageTagsView.self)
+        let initial = pages.waitForValues(count: 1).last
+        XCTAssertEqual(initial?.entries.map { $0.index.id }, [6, 7, 8, 9].map(id))
+        XCTAssertEqual(initial?.earlier?.id, id(5))
+
+        fixture.transaction { $0.deleteMessages([6, 7, 8, 9].map(id), forEachMedia: nil) }
+        XCTAssertEqual(pages.values.last?.entries.map { $0.index.id }, [2, 3, 4, 5].map(id))
+        XCTAssertEqual(pages.values.last?.earlier?.id, id(1))
+
+        fixture.transaction { $0.deleteMessages([id(5)], forEachMedia: nil) }
+        XCTAssertEqual(pages.values.last?.entries.map { $0.index.id }, [1, 2, 3, 4].map(id))
+        XCTAssertNil(pages.values.last?.earlier)
+    }
+}
