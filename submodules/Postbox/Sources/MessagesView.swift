@@ -31,7 +31,7 @@ final class MutableMessagesView: MutablePostboxView {
                                     updatedIds.insert(index.0.id)
                                 }
                             }
-                        case let .UpdateEmbeddedMedia(index, _):
+                        case let .UpdateEmbeddedMedia(index, _), let .UpdateTimestamp(index, _):
                             if self.ids.contains(index.id) {
                                 updatedIds.insert(index.id)
                             }
