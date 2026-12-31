@@ -17,7 +17,9 @@ final class MutableTopChatMessageView: MutablePostboxView {
     func replay(postbox: PostboxImpl, transaction: PostboxTransaction) -> Bool {
         var updated = false
         for peerId in self.peerIds {
-            if transaction.currentOperationsByPeerId[peerId] != nil {
+            // Updating a shared media record does not produce a history operation.
+            if transaction.currentOperationsByPeerId[peerId] != nil
+                || (!transaction.updatedMedia.isEmpty && self.messages[peerId]?.referencesAnyMedia(in: transaction.updatedMedia) == true) {
                 if let index = postbox.chatListIndexTable.get(peerId: peerId).topMessageIndex {
                     self.messages[peerId] = postbox.getMessage(index.id)
                 } else {
