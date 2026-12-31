@@ -1,0 +1,8 @@
+[package]
+name = "postbox-sqlite"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+build = "build.rs"
+links = "postbox_sqlcipher"
