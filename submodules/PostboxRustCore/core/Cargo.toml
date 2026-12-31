@@ -1,0 +1,10 @@
+[package]
+name = "postbox-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+postbox-codec = { path = "../codec" }
+postbox-sqlite = { path = "../sqlite" }
