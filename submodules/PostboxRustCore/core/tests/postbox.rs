@@ -1,0 +1,129 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::{env, fs, process};
+
+use postbox_core::additional_chats::AdditionalChat;
+use postbox_core::host::{AttributeInfo, CachedPeerData, Host, MediaInfo, Peer, Transliteration};
+use postbox_core::ids::{MessageId, MessageIndex, PeerId};
+use postbox_core::key::Key;
+use postbox_core::message::{flags, StoreMessage};
+use postbox_core::message_actions::MessageEvents;
+use postbox_core::postbox::Postbox;
+use postbox_core::read_states::ReadState;
+use postbox_core::seed::Seed;
+use postbox_core::value_box::Options;
+
+struct TextOnly;
+
+impl Host for TextOnly {
+    fn collection_item_index_keys(&self, _item: &[u8]) -> Vec<Vec<u8>> {
+        unreachable!()
+    }
+
+    fn tokens(&self, _text: &str, _transliteration: Transliteration) -> Vec<Key> {
+        unreachable!()
+    }
+
+    fn peer(&self, _peer: &[u8]) -> Peer {
+        unreachable!()
+    }
+
+    fn cached_peer_data(&self, _data: &[u8]) -> CachedPeerData {
+        unreachable!()
+    }
+
+    fn notification_reset_timestamp(&self, _settings: &[u8]) -> Option<i32> {
+        unreachable!()
+    }
+
+    fn attribute(&self, _attribute: &[u8]) -> AttributeInfo {
+        unreachable!()
+    }
+
+    fn media(&self, _media: &[u8]) -> MediaInfo {
+        unreachable!()
+    }
+
+    fn additional_chat(&self, _item: &[u8]) -> AdditionalChat {
+        unreachable!()
+    }
+}
+
+fn message(id: i32, text: &str) -> StoreMessage {
+    let peer = PeerId { namespace: 0, id: 7 };
+    let mut message = StoreMessage::new(MessageId { peer, namespace: 0, id }, 100 + id);
+    message.data.text = text.to_owned();
+    message
+}
+
+fn with_postbox(name: &str, check: impl FnOnce(&mut Postbox)) {
+    let folder = env::temp_dir().join(format!("postbox-{name}-{}", process::id()));
+    let options =
+        Options { is_temporary: true, is_read_only: false, use_caches: true, remove_on_error: false, encryption: None };
+    let mut postbox =
+        Postbox::open(folder.to_str().unwrap(), options, Rc::new(TextOnly), Seed::default()).ok().unwrap();
+    check(&mut postbox);
+    drop(postbox);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn an_action_changes_new_messages_in_the_same_transaction() {
+    with_postbox("actions", check_actions);
+}
+
+fn check_actions(postbox: &mut Postbox) {
+    let peer = message(1, "").peer;
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let log = calls.clone();
+    let action = postbox.on_messages(peer, MessageEvents::StoredOrUpdated, move |tx, messages| {
+        log.borrow_mut().push(messages.iter().map(|message| message.data.text.clone()).collect::<Vec<_>>());
+        for unseen in messages.iter().filter(|message| message.data.text == "unseen") {
+            let id = unseen.index().unwrap().id;
+            tx.update_message(id, |_| Some(message(id.id, "seen")));
+        }
+    });
+    let texts = |postbox: &mut Postbox, id: i32| {
+        postbox
+            .transaction(|tx| {
+                tx.add_messages(vec![message(id, "unseen"), message(id + 1, "plain")]);
+                let text = |id| tx.message(message(id, "").index().unwrap().id).unwrap().text;
+                [text(id), text(id + 1)]
+            })
+            .unwrap()
+    };
+    assert_eq!(texts(postbox, 1), ["seen", "plain"]);
+    assert_eq!(calls.take(), [vec!["unseen", "plain"], vec!["seen"]]);
+    postbox.unwatch(action);
+    assert_eq!(texts(postbox, 3), ["unseen", "plain"]);
+    assert!(calls.take().is_empty());
+}
+
+#[test]
+fn reading_a_chat_reads_the_earlier_messages_of_its_other_namespaces() {
+    with_postbox("reading", |postbox| {
+        let [read, earlier, later] = [(0, 1, 100), (1, 1, 90), (1, 2, 110)].map(|(namespace, id, timestamp)| {
+            let id = MessageId { namespace, ..message(id, "").index().unwrap().id };
+            MessageIndex { id, timestamp }
+        });
+        let unread = |postbox: &mut Postbox| {
+            let states = postbox.read(|tables| tables.history.read_states.get(read.id.peer)).unwrap().unwrap();
+            states.values().map(|state| state.count).collect::<Vec<_>>()
+        };
+        postbox
+            .transaction(|tx| {
+                let incoming = |index: MessageIndex| {
+                    let mut message = StoreMessage::new(index.id, index.timestamp);
+                    message.data.flags = flags::INCOMING;
+                    message
+                };
+                tx.add_messages([read, earlier, later].map(incoming).into());
+                let states = [(0, ReadState::ids(0, 0, 1, 1, false)), (1, ReadState::ids(0, 0, 2, 2, false))];
+                tx.reset_read_states(&[(read.id.peer, states.into())].into());
+            })
+            .unwrap();
+        assert_eq!(unread(postbox), [1, 2]);
+        postbox.transaction(|tx| tx.read_interactively(read)).unwrap();
+        assert_eq!(unread(postbox), [0, 1]);
+    });
+}
