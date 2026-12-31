@@ -628,7 +628,7 @@
     "TestSupport/adapter/Openedge.swift": "ca887b6b1690e948bb4baf494b898ea7d7d11b3e821bf0563edd0e5c42b44c57",
     "TestSupport/adapter/Ops.swift": "a8228f2122b04c7344d7dc957feae8eb9a21335fd8836a5babbddeb732c96e7e",
     "TestSupport/adapter/Pages.swift": "036c2a480b2c955f4b1426f5026bab14510fba2915726bfe8cd3a3c9b6c30de5",
-    "TestSupport/adapter/Partial.swift": "8cadd30de610ba0b470687debb62b2caebcb2c81effb6a22d736ee5d8b148227",
+    "TestSupport/adapter/Partial.swift": "478cb9807510c68057295824535d7bda19dd0e00c038708c4eead829f249b5b2",
     "TestSupport/adapter/PartialNext.swift": "6359e378cc5f47ae28e629428747fa2cfa6387910f749e2df11916a10eff681c",
     "TestSupport/adapter/PeerGuards.swift": "94ee1213c5eafed2afd3c0d6bf17eeb97beb04231fb422513f2a3bee87eb19c4",
     "TestSupport/adapter/Peeraudit.swift": "ea160f8b2791eb14a7e89237cb60c072e81acc5dc3156d770bfdd3fd079a93b9",

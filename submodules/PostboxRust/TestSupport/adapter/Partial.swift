@@ -37,7 +37,7 @@ private final class PartialProbeSession {
         self.queue = queue
         manager = MediaBoxFileManager(queue: queue)
         complete = root + "/data"
-        part = root + "/incomplete"
+        part = complete + "_partial"
         meta = part + ".meta"
         if mode != "plain" {
             let value: UInt8 = mode == "wrong" ? 12 : 11
