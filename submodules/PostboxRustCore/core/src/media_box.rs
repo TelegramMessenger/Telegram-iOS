@@ -1,0 +1,344 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io;
+use std::ops::Range;
+use std::os::unix::ffi::OsStringExt;
+use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
+
+use crate::media_access::{MediaAccess, MediaPermit};
+use crate::media_cleanup::{Cleaned, CleanupObserver, Folders, Limits, MediaCleanup};
+use crate::media_contents::MediaContents;
+use crate::media_files::{copy_new, MediaEncryption, Opened, CONFIGURED_MARKER_NAME};
+use crate::media_index::{MediaIndex, ResourceId};
+use crate::media_map::MediaMap;
+use crate::worker::Worker;
+
+const CLEANUP_DELAY: Duration = Duration::from_secs(10);
+const STALE_BATCH: usize = 64;
+
+pub type IndexWorker = Worker<Option<MediaIndex>>;
+
+#[derive(Debug)]
+pub enum StoreError {
+    Suspended,
+    Failed(io::Error),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaPaths {
+    pub complete: String,
+    pub partial: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaFile {
+    pub path: String,
+    pub size: u64,
+    pub is_complete: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lifetime {
+    General,
+    Short,
+}
+
+pub struct KeptMedia {
+    _holder: Arc<()>,
+}
+
+pub struct MediaBox {
+    folder: String,
+    encryption: Arc<MediaEncryption>,
+    access: MediaAccess,
+    kept: Mutex<HashMap<String, Weak<()>>>,
+    files: Worker<()>,
+    index: Arc<IndexWorker>,
+    cache_index: Arc<IndexWorker>,
+    cleanup: MediaCleanup,
+}
+
+struct IndexCleaner {
+    index: Arc<IndexWorker>,
+    cache_index: Arc<IndexWorker>,
+}
+
+fn update(worker: &IndexWorker, change: impl FnOnce(&mut MediaIndex) + Send + 'static) {
+    worker.later(|index| {
+        if let Some(index) = index {
+            change(index);
+        }
+    });
+}
+
+fn remove_all(worker: &IndexWorker, ids: Vec<ResourceId>) {
+    if !ids.is_empty() {
+        update(worker, move |index| drop(index.remove(&ids)));
+    }
+}
+
+impl CleanupObserver for IndexCleaner {
+    fn finished(&mut self, cleaned: Cleaned) {
+        let paths = cleaned.cached_paths.into_iter().map(|path| path.into_os_string().into_vec());
+        remove_all(&self.index, cleaned.resource_ids);
+        remove_all(&self.cache_index, paths.collect());
+    }
+}
+
+impl MediaPaths {
+    pub fn meta(&self) -> String {
+        format!("{}.meta", self.partial)
+    }
+
+    fn remove(&self) {
+        for path in [&self.complete, &self.partial, &self.meta()] {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    fn remove_if_stale(&self, older_than: i64) -> bool {
+        let meta_path = self.meta();
+        let is_old = |file: &fs::Metadata| file.is_file() && file.mtime() < older_than;
+        let meta = fs::symlink_metadata(&meta_path);
+        if meta.as_ref().is_ok_and(|meta| !is_old(meta)) {
+            return false;
+        }
+        match fs::symlink_metadata(&self.partial) {
+            Ok(partial) if is_old(&partial) && partial.len() == 0 && partial.nlink() == 1 => {
+                let _ = fs::remove_file(&self.partial);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound && meta.is_ok() => {}
+            Ok(_) | Err(_) => return false,
+        }
+        let _ = fs::remove_file(meta_path);
+        true
+    }
+}
+
+impl MediaBox {
+    pub fn new(folder: &str, is_owner: bool, contents: &MediaContents) -> Arc<Self> {
+        let path = |name: &str| format!("{folder}/{name}");
+        for name in ["cache", "short-cache"] {
+            let _ = fs::create_dir_all(path(name));
+        }
+        let encryption = Arc::new(MediaEncryption::new(path(CONFIGURED_MARKER_NAME).into()));
+        contents.protect(folder, &encryption);
+        let open_index = |name| {
+            let path = path(name);
+            Arc::new(Worker::start(move || MediaIndex::open(&path, is_owner).ok()))
+        };
+        let (index, cache_index) = (open_index("storage"), open_index("cache-storage"));
+        let folders = Folders {
+            caches: vec![path("cache").into(), path("animation-cache").into()],
+            short_lived: vec![path("short-cache").into()],
+            resources: folder.into(),
+        };
+        let cleaner = IndexCleaner { index: index.clone(), cache_index: cache_index.clone() };
+        Arc::new(Self {
+            folder: folder.to_owned(),
+            encryption,
+            access: MediaAccess::default(),
+            kept: Mutex::default(),
+            files: Worker::start(|| ()),
+            index,
+            cache_index,
+            cleanup: MediaCleanup::new(folders, CLEANUP_DELAY, cleaner),
+        })
+    }
+
+    pub fn encryption(&self) -> &Arc<MediaEncryption> {
+        &self.encryption
+    }
+
+    pub fn index(&self) -> &IndexWorker {
+        &self.index
+    }
+
+    pub fn cache_index(&self) -> &IndexWorker {
+        &self.cache_index
+    }
+
+    pub fn set_limits(&self, limits: Limits) {
+        self.cleanup.set_limits(limits);
+    }
+
+    pub fn later(self: &Arc<Self>, work: impl FnOnce(&Self) + Send + 'static) {
+        let media = self.clone();
+        self.files.later(move |()| work(&media));
+    }
+
+    pub fn finish_writes(&self) {
+        self.files.wait(|()| ());
+    }
+
+    pub fn paths(&self, id: &str) -> MediaPaths {
+        let complete = format!("{}/{id}", self.folder);
+        MediaPaths { partial: format!("{complete}_partial"), complete }
+    }
+
+    pub fn representation_path(&self, id: &str, name: &str, lifetime: Lifetime) -> String {
+        let folder = match lifetime {
+            Lifetime::General => "cache",
+            Lifetime::Short => "short-cache",
+        };
+        format!("{}/{folder}/{id}:{name}", self.folder)
+    }
+
+    pub fn file(&self, id: &str) -> MediaFile {
+        let MediaPaths { complete, partial } = self.paths(id);
+        if let Some(size) = self.encryption.content_size(&complete) {
+            self.cleanup.touch([PathBuf::from(&complete)]);
+            return MediaFile { path: complete, size, is_complete: true };
+        }
+        let size = self.encryption.content_size(&partial).unwrap_or(0);
+        MediaFile { path: partial, size, is_complete: false }
+    }
+
+    pub fn read(&self, id: &str, range: Range<i64>) -> Option<Vec<u8>> {
+        let MediaFile { path, is_complete, .. } = self.file(id);
+        let range = match is_complete {
+            true => range,
+            false => MediaMap::read(&self.paths(id).meta()).ok()?.stored_part(range)?,
+        };
+        match self.encryption.open(&path) {
+            Opened::Reader(reader) => reader.read_part(range.start, range.end.saturating_sub(range.start)),
+            Opened::Missing | Opened::Unavailable => None,
+        }
+    }
+
+    pub fn complete_path(&self, id: &str, extension: Option<&str>) -> Option<String> {
+        let path = self.paths(id).complete;
+        fs::metadata(&path).ok()?;
+        self.cleanup.touch([PathBuf::from(&path)]);
+        let Some(extension) = extension else { return Some(path) };
+        let link = format!("{path}.{extension}");
+        self.access.write_now(id, &[&link], || {
+            if fs::metadata(&link).is_err() {
+                let _ = fs::hard_link(&path, &link);
+            }
+        })?;
+        Some(link)
+    }
+
+    pub fn permit(&self, id: &str) -> Result<MediaPermit, StoreError> {
+        self.access.permit(id).ok_or(StoreError::Suspended)
+    }
+
+    pub fn is_suspended(&self, id: &str) -> bool {
+        self.access.is_suspended(id)
+    }
+
+    pub fn suspend<'a>(&self, ids: impl IntoIterator<Item = &'a str>) {
+        self.access.suspend(ids);
+    }
+
+    pub fn resume(&self, id: &str) {
+        self.access.resume(id);
+    }
+
+    fn write<T>(
+        &self,
+        permit: &MediaPermit,
+        paths: &[&str],
+        write: impl FnOnce() -> io::Result<T>,
+    ) -> Result<T, StoreError> {
+        let written = self.access.write(permit, paths, write).ok_or(StoreError::Suspended)?;
+        written.map_err(StoreError::Failed)
+    }
+
+    pub fn store(&self, permit: &MediaPermit, data: Vec<u8>) -> Result<(), StoreError> {
+        let path = self.paths(permit.id()).complete;
+        self.write(permit, &[], || self.encryption.write(data, &path))
+    }
+
+    fn between(
+        &self,
+        source: &MediaPermit,
+        target: &MediaPermit,
+        transfer: impl Fn(&str, &str) -> io::Result<()>,
+    ) -> Result<(), StoreError> {
+        if source.id() == target.id() {
+            return Ok(());
+        }
+        let (from, to) = (self.paths(source.id()), self.paths(target.id()));
+        let transfer_all = || {
+            let _ = transfer(&from.partial, &to.partial);
+            let _ = transfer(&from.complete, &to.complete);
+            Ok(())
+        };
+        let written = self.access.write(source, &[], || self.write(target, &[], transfer_all));
+        written.ok_or(StoreError::Suspended)?
+    }
+
+    pub fn copy_to(&self, source: &MediaPermit, target: &MediaPermit) -> Result<(), StoreError> {
+        self.between(source, target, copy_new)
+    }
+
+    pub fn move_to(&self, source: &MediaPermit, target: &MediaPermit) -> Result<(), StoreError> {
+        self.between(source, target, |from, to| {
+            let _ = fs::hard_link(from, to);
+            fs::remove_file(from)
+        })
+    }
+
+    pub fn store_representation(
+        &self,
+        permit: &MediaPermit,
+        name: &str,
+        lifetime: Lifetime,
+        data: Vec<u8>,
+    ) -> Result<String, StoreError> {
+        let path = self.representation_path(permit.id(), name, lifetime);
+        self.write(permit, &[&path], || {
+            let (id, size) = (path.clone().into_bytes(), data.len() as i64);
+            self.encryption.overwrite(data, &path)?;
+            update(&self.cache_index, move |index| drop(index.set_size(&id, size)));
+            Ok(())
+        })?;
+        Ok(path)
+    }
+
+    fn kept(&self) -> MutexGuard<'_, HashMap<String, Weak<()>>> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn keep(&self, id: &str) -> KeptMedia {
+        let mut kept = self.kept();
+        let holder = kept.get(id).and_then(Weak::upgrade).unwrap_or_default();
+        kept.retain(|_, holder| holder.strong_count() > 0);
+        kept.insert(id.to_owned(), Arc::downgrade(&holder));
+        KeptMedia { _holder: holder }
+    }
+
+    fn is_kept(&self, id: &str) -> bool {
+        self.kept().get(id).is_some_and(|holder| holder.strong_count() > 0)
+    }
+
+    pub fn remove(&self, id: &str, includes_kept: bool) -> bool {
+        let is_removable = includes_kept || !self.is_kept(id);
+        if is_removable {
+            self.paths(id).remove();
+        }
+        is_removable
+    }
+
+    pub fn remove_stale_partials(self: &Arc<Self>, older_than: i64) -> usize {
+        let owner = |entry: fs::DirEntry| {
+            let name = entry.file_name().into_string().ok()?;
+            let id = name.strip_suffix(".meta").unwrap_or(&name).strip_suffix("_partial")?;
+            (!id.is_empty()).then(|| id.to_owned())
+        };
+        let entries = fs::read_dir(&self.folder).into_iter().flatten().flatten();
+        let ids: HashSet<_> = entries.filter_map(owner).collect();
+        let ids: Vec<_> = ids.into_iter().collect();
+        let remove = |batch: &[String]| {
+            let (media, batch) = (self.clone(), batch.to_vec());
+            let is_removed = move |id: &&String| !media.is_kept(id) && media.paths(id).remove_if_stale(older_than);
+            self.files.wait(move |()| batch.iter().filter(is_removed).count())
+        };
+        ids.chunks(STALE_BATCH).filter_map(remove).sum()
+    }
+}
