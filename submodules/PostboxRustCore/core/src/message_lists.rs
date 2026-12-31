@@ -1,0 +1,149 @@
+use std::rc::Rc;
+
+use crate::ids::{MessageId, MessageIndex, PeerId};
+use crate::key::{Key, KeyBytes};
+use crate::value_box::{TableSpec, ValueBox};
+
+#[derive(Debug, Clone, Copy)]
+pub struct Start {
+    pub index: Option<MessageIndex>,
+    pub is_inclusive: bool,
+}
+
+impl Start {
+    pub const EDGE: Self = Self { index: None, is_inclusive: false };
+
+    pub const fn at(index: MessageIndex) -> Self {
+        Self { index: Some(index), is_inclusive: true }
+    }
+
+    pub const fn after(index: MessageIndex) -> Self {
+        Self { index: Some(index), is_inclusive: false }
+    }
+}
+
+#[derive(Clone)]
+pub struct MessageList {
+    value_box: Rc<ValueBox>,
+    spec: TableSpec,
+    prefix: Key,
+    peer: PeerId,
+    namespace: i32,
+}
+
+pub fn read_index(peer: PeerId, key: &[u8]) -> MessageIndex {
+    let end = key.len();
+    MessageIndex {
+        id: MessageId { peer, namespace: key.i32_at(end - 12), id: key.i32_at(end - 4) },
+        timestamp: key.i32_at(end - 8),
+    }
+}
+
+impl MessageList {
+    pub fn new(value_box: &Rc<ValueBox>, spec: TableSpec, space: Key, peer: PeerId, namespace: i32) -> Self {
+        Self { value_box: value_box.clone(), spec, prefix: space.with_i32(namespace), peer, namespace }
+    }
+
+    pub fn peer(&self) -> PeerId {
+        self.peer
+    }
+
+    pub fn namespace(&self) -> i32 {
+        self.namespace
+    }
+
+    pub fn key(&self, index: MessageIndex) -> Key {
+        self.prefix.clone().with_i32(index.timestamp).with_i32(index.id.id)
+    }
+
+    pub fn add(&self, index: MessageIndex) {
+        self.value_box.set(self.spec, &self.key(index), &[]);
+    }
+
+    pub fn remove(&self, index: MessageIndex) {
+        self.value_box.remove(self.spec, &self.key(index), false);
+    }
+
+    pub fn contains(&self, index: MessageIndex) -> bool {
+        self.value_box.exists(self.spec, &self.key(index))
+    }
+
+    fn indices(&self, start: &Key, end: &Key, limit: usize) -> Vec<MessageIndex> {
+        let mut indices = Vec::new();
+        self.value_box.range_keys(self.spec, start, end, limit as i64, |key| {
+            indices.push(read_index(self.peer, key));
+            true
+        });
+        indices
+    }
+
+    pub fn earlier(&self, start: Start, minimum: Option<MessageIndex>, limit: usize) -> Vec<MessageIndex> {
+        let from = match start.index.map(|index| self.key(index)) {
+            Some(key) if start.is_inclusive => key.successor(),
+            Some(key) => key,
+            None => self.prefix.successor(),
+        };
+        self.indices(&from, &minimum.map_or_else(|| self.prefix.clone(), |index| self.key(index)), limit)
+    }
+
+    pub fn later(&self, start: Start, limit: usize) -> Vec<MessageIndex> {
+        let from = match start.index.map(|index| self.key(index)) {
+            Some(key) if start.is_inclusive => key.predecessor(),
+            Some(key) => key,
+            None => self.prefix.clone(),
+        };
+        self.indices(&from, &self.prefix.successor(), limit)
+    }
+
+    pub fn latest(&self) -> Option<MessageIndex> {
+        self.earlier(Start::EDGE, None, 1).pop()
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct MessageListIds {
+    pub history: i32,
+    pub tags: i32,
+    pub threads: i32,
+    pub thread_tags: i32,
+}
+
+pub struct MessageLists {
+    value_box: Rc<ValueBox>,
+    history: TableSpec,
+    tags: TableSpec,
+    threads: TableSpec,
+    thread_tags: TableSpec,
+}
+
+impl MessageLists {
+    pub fn new(value_box: Rc<ValueBox>, ids: MessageListIds) -> Self {
+        Self {
+            value_box,
+            history: TableSpec::binary(ids.history),
+            tags: TableSpec::compact(ids.tags),
+            threads: TableSpec::compact(ids.threads),
+            thread_tags: TableSpec::compact(ids.thread_tags),
+        }
+    }
+
+    fn list(&self, spec: TableSpec, space: Key, peer: PeerId, namespace: i32) -> MessageList {
+        MessageList::new(&self.value_box, spec, space, peer, namespace)
+    }
+
+    pub fn history(&self, peer: PeerId, namespace: i32) -> MessageList {
+        self.list(self.history, Key::from_i64(peer.to_i64()), peer, namespace)
+    }
+
+    pub fn tag(&self, peer: PeerId, namespace: i32, tag: u32) -> MessageList {
+        self.list(self.tags, Key::from_i64(peer.to_i64()).with_u32(tag), peer, namespace)
+    }
+
+    pub fn thread(&self, peer: PeerId, namespace: i32, thread: i64) -> MessageList {
+        self.list(self.threads, Key::from_i64(peer.to_i64()).with_i64(thread), peer, namespace)
+    }
+
+    pub fn thread_tag(&self, peer: PeerId, namespace: i32, thread: i64, tag: u32) -> MessageList {
+        self.list(self.thread_tags, Key::from_i64(peer.to_i64()).with_i64(thread).with_u32(tag), peer, namespace)
+    }
+}
