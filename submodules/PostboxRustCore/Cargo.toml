@@ -1,0 +1,14 @@
+[workspace]
+members = ["sqlite", "codec", "core", "probe"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+
+[profile.dev]
+debug = 0
+incremental = false
+opt-level = 1
