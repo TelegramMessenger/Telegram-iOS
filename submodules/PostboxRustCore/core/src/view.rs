@@ -1,0 +1,145 @@
+use std::collections::BTreeSet;
+
+use crate::collections::{CollectionId, CollectionIdsView, CollectionInfoView, CollectionInfosView, CollectionsView};
+use crate::entry_table::{ChatStateView, NoticeView};
+use crate::ids::PeerId;
+use crate::item_cache::{CacheEntryId, CachedItemView};
+use crate::key::Key;
+use crate::operation_log::MergedLogView;
+use crate::ordered_list::OrderedListView;
+use crate::peer_views::{
+    AssociatedPeersView, BasicPeerView, CachedPeerDataView, ContactsView, IsContactView, NotificationSettingsView,
+    NotificationTimestampView, PeerView, PendingNotificationSettingsView, PresencesView,
+};
+use crate::postbox::{Changes, Tables};
+use crate::preferences::PreferencesView;
+use crate::stories::{
+    StoryExpirationView, StoryGroup, StoryGroupView, StoryId, StoryItemsView, StoryStateSource, StoryStateView,
+    StoryStatsView, StoryView,
+};
+
+pub trait View: 'static {
+    fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool;
+}
+
+pub(crate) fn assign<T: PartialEq>(slot: &mut T, value: T) -> bool {
+    let updated = *slot != value;
+    *slot = value;
+    updated
+}
+
+macro_rules! views {
+    ($($view:ty: |$tables:ident, $changes:ident| ($($argument:expr),+);)+) => {
+        $(impl View for $view {
+            fn replay(&mut self, $tables: &Tables, $changes: &Changes) -> bool {
+                self.replay($($argument),+)
+            }
+        })+
+    };
+}
+
+views! {
+    PreferencesView: |_tables, changes| (&changes.preferences);
+    CollectionsView: |tables, changes| (&tables.collections, &changes.ordered_lists, &changes.collections);
+    OrderedListView: |_tables, changes| (&changes.ordered_lists);
+    CachedItemView: |tables, changes| (&tables.item_cache, &changes.cache_entries);
+    CollectionInfoView: |tables, changes| (&tables.collections, &changes.collections);
+    CollectionInfosView: |tables, changes| (&tables.collections, &changes.collections);
+    CollectionIdsView: |tables, changes| (&tables.collections, &changes.collections);
+    MergedLogView: |tables, changes| (&tables.operation_log, &changes.operation_log);
+    StoryGroupView: |tables, changes| (&tables.stories, &changes.stories);
+    StoryStateView: |tables, changes| (&tables.stories, &changes.stories);
+    StoryItemsView: |tables, changes| (&tables.stories, &changes.stories);
+    StoryView: |tables, changes| (&tables.stories, &changes.stories);
+    StoryStatsView: |tables, changes| (&tables.stories, &changes.stories);
+    StoryExpirationView: |tables, changes| (&tables.stories, &changes.stories);
+    ChatStateView: |tables, changes| (tables, changes);
+    NoticeView: |tables, changes| (tables, changes);
+}
+
+macro_rules! combined_views {
+    ($($name:ident $(($key:ident: $kind:ty))? => $view:ident |$tables:ident| $new:expr;)+) => {
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub enum ViewKey {
+            $($name $(($kind))?,)+
+        }
+
+        pub enum CombinedPart {
+            $($name($view),)+
+        }
+
+        impl CombinedPart {
+            fn new(tables: &Tables, key: &ViewKey) -> Self {
+                match key.clone() {
+                    $(ViewKey::$name $(($key))? => {
+                        let $tables = tables;
+                        Self::$name($new)
+                    })+
+                }
+            }
+
+            fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
+                match self {
+                    $(Self::$name(view) => View::replay(view, tables, changes),)+
+                }
+            }
+        }
+    };
+}
+
+combined_views! {
+    OrderedList(id: i32) => OrderedListView |tables| OrderedListView::new(&tables.ordered_lists, id);
+    CachedItem(id: CacheEntryId) => CachedItemView |tables| CachedItemView::new(&tables.item_cache, id);
+    CollectionInfo(id: CollectionId) => CollectionInfoView |tables| CollectionInfoView::new(&tables.collections, id);
+    CollectionInfos(namespaces: Vec<i32>) => CollectionInfosView
+        |tables| CollectionInfosView::new(&tables.collections, namespaces);
+    CollectionIds(namespaces: Vec<i32>) => CollectionIdsView
+        |tables| CollectionIdsView::new(&tables.collections, &namespaces);
+    StoryGroup(group: StoryGroup) => StoryGroupView |tables| StoryGroupView::new(&tables.stories, group);
+    StoryState(source: StoryStateSource) => StoryStateView |tables| StoryStateView::new(&tables.stories, source);
+    StoryItems(peer: PeerId) => StoryItemsView |tables| StoryItemsView::new(&tables.stories, peer);
+    Story(id: StoryId) => StoryView |tables| StoryView::new(&tables.stories, id);
+    StoryStats(peers: BTreeSet<PeerId>) => StoryStatsView |tables| StoryStatsView::new(&tables.stories, peers);
+    StoryExpiration => StoryExpirationView |tables| StoryExpirationView::new(&tables.stories);
+    AssociatedPeers(peers: BTreeSet<PeerId>) => AssociatedPeersView |tables| AssociatedPeersView::new(tables, peers);
+    CachedPeerData(peer: PeerId) => CachedPeerDataView |tables| CachedPeerDataView::new(tables, peer);
+    BasicPeer(peer: PeerId) => BasicPeerView |tables| BasicPeerView::new(tables, peer);
+    Peer(peer: PeerId) => PeerView |tables| PeerView::new(tables, peer);
+    Contacts(selection: ContactSelection) => ContactsView
+        |tables| ContactsView::new(tables, selection.account, selection.includes_presences);
+    IsContact(peer: PeerId) => IsContactView |tables| IsContactView::new(tables, peer);
+    Presences(peers: BTreeSet<PeerId>) => PresencesView |tables| PresencesView::new(tables, peers);
+    NotificationSettings(peers: BTreeSet<PeerId>) => NotificationSettingsView
+        |tables| NotificationSettingsView::new(tables, peers);
+    PendingNotificationSettings => PendingNotificationSettingsView
+        |tables| PendingNotificationSettingsView::new(tables);
+    NotificationTimestamp => NotificationTimestampView |tables| NotificationTimestampView::new(tables);
+    ChatState(peer: PeerId) => ChatStateView |tables| ChatStateView::new(tables, peer);
+    Notice(key: Key) => NoticeView |tables| NoticeView::new(tables, key);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContactSelection {
+    pub account: Option<PeerId>,
+    pub includes_presences: bool,
+}
+
+pub struct CombinedView {
+    parts: Vec<CombinedPart>,
+}
+
+impl CombinedView {
+    pub fn new(tables: &Tables, keys: &[ViewKey]) -> Self {
+        Self { parts: keys.iter().map(|key| CombinedPart::new(tables, key)).collect() }
+    }
+
+    pub fn parts(&self) -> &[CombinedPart] {
+        &self.parts
+    }
+}
+
+impl View for CombinedView {
+    fn replay(&mut self, tables: &Tables, changes: &Changes) -> bool {
+        self.parts.iter_mut().fold(false, |updated, part| part.replay(tables, changes) | updated)
+    }
+}

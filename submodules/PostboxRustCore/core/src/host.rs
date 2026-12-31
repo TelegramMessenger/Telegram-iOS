@@ -1,0 +1,96 @@
+use std::collections::BTreeSet;
+
+use crate::ids::PeerId;
+use crate::key::Key;
+
+pub type Object = Vec<u8>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PeerName {
+    Title { title: String, address_names: Vec<String> },
+    Person { first: String, last: String, address_names: Vec<String>, phone_number: Option<String> },
+}
+
+impl PeerName {
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Title { title, address_names } => title.is_empty() && address_names.is_empty(),
+            Self::Person { first, last, address_names, phone_number } => {
+                let phone_number = phone_number.as_deref().unwrap_or("");
+                first.is_empty() && last.is_empty() && address_names.is_empty() && phone_number.is_empty()
+            }
+        }
+    }
+
+    pub fn first_name_first(&self) -> String {
+        match self {
+            Self::Title { title, .. } => title.clone(),
+            Self::Person { first, last, .. } => format!("{first}{last}"),
+        }
+    }
+
+    pub fn last_name_first(&self) -> String {
+        match self {
+            Self::Title { title, .. } => title.clone(),
+            Self::Person { first, last, .. } => format!("{last}{first}"),
+        }
+    }
+
+    pub fn matches(&self, host: &dyn Host, query: &str) -> bool {
+        let tokens = self.tokens(host);
+        let query = host.tokens(query, Transliteration::None);
+        !query.is_empty() && query.iter().all(|part| tokens.iter().any(|token| part.is_prefix_of(token)))
+    }
+
+    pub fn tokens(&self, host: &dyn Host) -> Vec<Key> {
+        let (names, address_names, phone_number) = match self {
+            Self::Title { title, address_names } => (vec![title], address_names, None),
+            Self::Person { first, last, address_names, phone_number } => {
+                (vec![first, last], address_names, phone_number.as_ref())
+            }
+        };
+        let names = names.into_iter().flat_map(|name| host.tokens(name, Transliteration::Combined));
+        let others = address_names.iter().chain(phone_number);
+        names.chain(others.flat_map(|name| host.tokens(name, Transliteration::None))).collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transliteration {
+    None,
+    Combined,
+    Transliterated,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Peer {
+    pub id: PeerId,
+    pub name: PeerName,
+    pub associated: Option<PeerId>,
+    pub additional_associated: Option<PeerId>,
+    pub associated_overrides_identity: bool,
+    pub container: Option<PeerId>,
+}
+
+impl Peer {
+    pub fn identity(&self) -> PeerId {
+        self.associated.filter(|_| self.associated_overrides_identity).unwrap_or(self.id)
+    }
+
+    pub fn related(&self) -> impl Iterator<Item = PeerId> {
+        [self.associated, self.additional_associated, self.container].into_iter().flatten()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CachedPeerData {
+    pub peers: BTreeSet<PeerId>,
+}
+
+pub trait Host {
+    fn collection_item_index_keys(&self, item: &[u8]) -> Vec<Vec<u8>>;
+    fn tokens(&self, text: &str, transliteration: Transliteration) -> Vec<Key>;
+    fn peer(&self, peer: &[u8]) -> Peer;
+    fn cached_peer_data(&self, data: &[u8]) -> CachedPeerData;
+    fn notification_reset_timestamp(&self, settings: &[u8]) -> Option<i32>;
+}

@@ -1,0 +1,40 @@
+# Postbox in Rust
+
+Postbox in Rust, moved part by part. Nothing in the app uses it yet. It is checked as a candidate of [`PostboxRust`](../PostboxRust).
+
+| Crate | Contents |
+|---|---|
+| `sqlite` | Bindings to the SQLCipher in `submodules/sqlcipher`. The only crate with `unsafe` |
+| `core` | `value_box`: tables, ranges, full text search, transactions, opening with a key. `reencryption`: changing the key of a file, the owner's lock. `key_probe`: which key opens a file, without changing it. `postbox`: transactions and watches. `preferences`, `ordered_list`, `unordered_list`, `item_cache`, `collections`, `stories` and `operation_log`: the tables with these names and their views. `peers`, `peer_names` and `notification_settings`: peers, cached data, presences, contacts, their search and settings. `peer_views`: the views on them. `entry_table`: chat states, notices and the keychain |
+| `probe` | The program that the suite runs |
+
+There are no outside crates in `sqlite` and `core`. `probe` uses `serde_json`, as the suite does.
+
+## Checking
+
+On Linux the build links OpenSSL's `libcrypto`, on macOS CommonCrypto.
+
+```sh
+cd submodules/PostboxRustCore && cargo build
+cd ../PostboxRust
+POSTBOX_BACKEND=candidate POSTBOX_CANDIDATE="$PWD/../PostboxRustCore/target/debug/postbox-probe" \
+    cargo test --locked --test conformance
+```
+
+2,727 tests of the suite pass on Linux. A full run takes about five minutes, because two tests wait for a lock that long. For an operation it doesn't have the probe stops with "unsupported operation", and the test fails. In the parts that are done:
+
+- all of `storage_matrix`, `list_matrix`, `preference_matrix`, `story_matrix`, `list_boundaries`, `lists`, `story_boundaries`, `stories`, `peer_matrix`, `peers`, `storage_review`, `queries`, `sqlnext`, `walnext`, `snapshotnext`, `durability`, `recovery`, `storegaps`, `storeaudit`, `database_checks`, `portable_wal` and the preference tests in `conformance.rs` pass;
+- in `ops` and `queue_boundaries` the tests of the operation log pass; the others are about messages;
+- in `peer_boundaries`, `peeraudit`, `peergaps` and `states` the tests that need no messages, chat list, drafts or imported contacts pass;
+- 11 in `phase1_storage` look at the text of Swift's log and at functions that only its adapter calls;
+- `storage::value_box_key_comparison_and_binary_operations` is about `ValueBoxKey`.
+
+## Differences from Swift
+
+- An open that fails returns an `OpenFailure`. Swift returns `nil` or stops the process, depending on the kind of client. What is deleted, and when, is the same.
+- `begin` returns SQLite's error instead of stopping the process.
+- The caller supplies the free space of the disk through `OpenObserver::available_space`. Without it the space check before a key change is skipped.
+- `Key` has only what the tables here need. It isn't a replacement for `ValueBoxKey`.
+- A failed `BEGIN` or `COMMIT` and a schema version that isn't supported yet come back as an `Error` from `transaction` and `open`. Swift stops the process.
+- Encoded values are plain bytes. The app supplies what depends on their type through `Host`.
+- Databases of older schema versions aren't upgraded yet: `open` returns `UnsupportedSchema`.
