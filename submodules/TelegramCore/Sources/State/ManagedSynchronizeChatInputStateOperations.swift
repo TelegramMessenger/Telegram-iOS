@@ -221,7 +221,7 @@ private func synchronizeChatInputState(transaction: Transaction, postbox: Postbo
         
         var replyTo: Api.InputReplyTo?
         if let replySubject = inputState?.replySubject {
-            flags |= 1 << 0
+            flags |= 1 << 4
             
             var innerFlags: Int32 = 0
             if topMsgId != nil {
@@ -266,13 +266,13 @@ private func synchronizeChatInputState(transaction: Transaction, postbox: Postbo
                 replyTo = .inputReplyToMessage(.init(flags: innerFlags, replyToMsgId: replySubject.messageId.id, topMsgId: topMsgId, replyToPeerId: replyToPeer, quoteText: quoteFields.text, quoteEntities: quoteFields.entities, quoteOffset: quoteFields.offset, monoforumPeerId: monoforumPeerId, todoItemId: replyTodoItemId, pollOption: replyPollOption, quoteRich: quoteFields.rich))
             }
         } else if let topMsgId {
-            flags |= 1 << 0
+            flags |= 1 << 4
             
             var innerFlags: Int32 = 0
             innerFlags |= 1 << 0
             replyTo = .inputReplyToMessage(.init(flags: innerFlags, replyToMsgId: topMsgId, topMsgId: topMsgId, replyToPeerId: nil, quoteText: nil, quoteEntities: nil, quoteOffset: nil, monoforumPeerId: nil, todoItemId: nil, pollOption: nil, quoteRich: nil))
         } else if let monoforumPeerId {
-            flags |= 1 << 0
+            flags |= 1 << 4
             replyTo = .inputReplyToMonoForum(.init(monoforumPeerId: monoforumPeerId))
         }
         

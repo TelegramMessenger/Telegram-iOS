@@ -363,11 +363,7 @@ func _internal_acceptMessageActionUrlAuth(account: Account, subject: MessageActi
             |> castError(MTRpcError.self)
             |> mapToSignal { peer -> Signal<Api.UrlAuthResult?, MTRpcError> in
                 if let inputPeer = apiInputPeer(peer) {
-                    var msgFlags: Int32 = 1 << 1
-                    if matchCode != nil {
-                        msgFlags |= Int32(1 << 4)
-                    }
-                    return account.network.request(Api.functions.messages.acceptUrlAuth(flags: msgFlags, peer: inputPeer, msgId: messageId.id, buttonId: buttonId, url: nil, matchCode: matchCode, tonconnectSession: nil))
+                    return account.network.request(Api.functions.messages.acceptUrlAuth(flags: flags, peer: inputPeer, msgId: messageId.id, buttonId: buttonId, url: nil, matchCode: matchCode, tonconnectSession: nil))
                     |> map(Optional.init)
                 } else {
                     return .single(nil)
