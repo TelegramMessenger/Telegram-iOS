@@ -1,0 +1,33 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::ids::PeerId;
+
+pub type HoleTags = BTreeMap<i32, BTreeMap<i32, BTreeSet<u32>>>;
+type ThreadHoles = Box<dyn Fn(i32, Option<i64>) -> Vec<i32>>;
+
+pub struct Seed {
+    pub global_id_namespaces: BTreeSet<(i32, i32)>,
+    pub text_index_namespaces: BTreeSet<i32>,
+    pub summary_tags: u32,
+    pub holes: HoleTags,
+    pub upgraded_holes: HoleTags,
+    pub thread_holes: ThreadHoles,
+}
+
+impl Seed {
+    pub fn has_global_ids(&self, peer: PeerId, namespace: i32) -> bool {
+        self.global_id_namespaces.contains(&(peer.namespace, namespace))
+    }
+
+    pub fn hole_tags(&self, peer: PeerId, namespace: i32) -> impl Iterator<Item = u32> + '_ {
+        self.holes.get(&peer.namespace).and_then(|tags| tags.get(&namespace)).into_iter().flatten().copied()
+    }
+
+    pub fn thread_hole_namespaces(&self, peer: PeerId, thread: Option<i64>) -> Vec<i32> {
+        (self.thread_holes)(peer.namespace, thread)
+    }
+
+    pub fn has_thread_holes(&self, peer: PeerId, thread: Option<i64>, namespace: i32) -> bool {
+        self.thread_hole_namespaces(peer, thread).contains(&namespace)
+    }
+}

@@ -1,0 +1,77 @@
+use postbox_core::holes::{HolePlace, HoleSpace};
+use postbox_core::ids::{IdRange, MessageId, PeerId};
+use postbox_core::message::{flags, StoreMessage};
+use postbox_core::postbox::{Error, Transaction};
+use serde_json::{json, Value};
+
+use crate::{bytes, int, list, long, text, Probe};
+
+fn space(value: &Value) -> HoleSpace {
+    match list(value) {
+        [] => HoleSpace::Everywhere,
+        [Value::String(_), mask @ ..] => {
+            HoleSpace::Custom(bytes(&value[0]), mask.first().and_then(Value::as_u64).map(|mask| mask as u32))
+        }
+        [mask, ..] => HoleSpace::Tag(long(mask) as u32),
+    }
+}
+
+fn name(space: &HoleSpace) -> String {
+    match space {
+        HoleSpace::Tag(tag) => format!(".tag{tag}"),
+        _ => ".everywhere".to_owned(),
+    }
+}
+
+fn fields(range: &IdRange) -> Value {
+    json!([range.start(), range.end()])
+}
+
+impl Probe {
+    pub fn holes(&mut self, op: &[Value]) -> Result<Vec<Value>, Error> {
+        match text(&op[1]) {
+            "tx" => self.postbox.transaction(|tx| {
+                let mut reads = Vec::new();
+                op[2..].iter().for_each(|action| perform(action, tx, &mut reads));
+                reads
+            }),
+            name => crate::unsupported(&format!("holes {name}")),
+        }
+    }
+}
+
+fn perform(a: &Value, tx: &mut Transaction, reads: &mut Vec<Value>) {
+    let peer = PeerId { namespace: 3, id: long(&a[1]) };
+    let thread = || a[3].as_i64();
+    let id = |value: i32| MessageId { peer, namespace: int(&a[2]), id: value };
+    let place = || HolePlace::new(peer, int(&a[2]), thread(), space(&a[4]));
+    let range = || int(&a[5])..=int(&a[6]);
+    match text(&a[0]) {
+        "open" => tx.add_hole(&place(), &range()),
+        "close" => tx.close_history_range(&place(), &range()),
+        "all" => tx.add_hole_everywhere(peer, int(&a[2]), &range()),
+        "start" => tx.mark_history_start(id(int(&a[4])), thread()),
+        "list" => reads.push(tx.holes(&place(), &range()).iter().map(|range| fields(&range)).collect()),
+        "initialized" => reads.push(json!(tx.tables().history.holes.is_prepared(&place()))),
+        "contains" => {
+            let holes = tx.holes_with(id(int(&a[4])), thread());
+            reads.push(Value::Object(holes.iter().map(|(space, range)| (name(space), fields(range))).collect()));
+        }
+        name @ ("messages" | "upper") => {
+            let message = |value| {
+                let mut message = StoreMessage::new(id(value), 1000 + value);
+                message.data.thread = thread();
+                message.data.flags = flags::INCOMING;
+                message.data.text = "message".to_owned();
+                message
+            };
+            let messages = (int(&a[4])..=int(&a[5])).map(message).collect();
+            if name == "upper" {
+                tx.add_newest_messages(messages);
+            } else {
+                tx.add_messages(messages);
+            }
+        }
+        name => crate::unsupported(&format!("holes {name}")),
+    }
+}
