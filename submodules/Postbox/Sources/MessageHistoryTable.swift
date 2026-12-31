@@ -2553,6 +2553,9 @@ final class MessageHistoryTable: Table {
             if forwardInfo.psaType != nil {
                 forwardInfoFlags |= 1 << 4
             }
+            if !forwardInfo.flags.isEmpty {
+                forwardInfoFlags |= 1 << 5
+            }
             sharedBuffer.write(&forwardInfoFlags, offset: 0, length: 1)
             var forwardAuthorId: Int64 = forwardInfo.authorId?.toInt64() ?? 0
             var forwardDate: Int32 = forwardInfo.date
@@ -2593,6 +2596,11 @@ final class MessageHistoryTable: Table {
                     var length: Int32 = 0
                     sharedBuffer.write(&length, offset: 0, length: 4)
                 }
+            }
+
+            if !forwardInfo.flags.isEmpty {
+                var value: Int32 = forwardInfo.flags.rawValue
+                sharedBuffer.write(&value, offset: 0, length: 4)
             }
         } else {
             var forwardInfoFlags: Int8 = 0
