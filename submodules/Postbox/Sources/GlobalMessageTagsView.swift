@@ -378,7 +378,9 @@ final class MutableGlobalMessageTagsView: MutablePostboxView {
             }
         }
         if let earlier = self.earlier {
-            addedEntries += postbox.messageHistoryTable.earlierEntries(globalTagMask: self.globalTag, index: earlier.globalSuccessor(), count: self.count).map { entry -> InternalGlobalMessageTagsEntry in
+            // Replacing the whole page also needs one row for its earlier boundary.
+            let count = self.entries.isEmpty ? self.count + 1 : self.count
+            addedEntries += postbox.messageHistoryTable.earlierEntries(globalTagMask: self.globalTag, index: earlier.globalSuccessor(), count: count).map { entry -> InternalGlobalMessageTagsEntry in
                 switch entry {
                     case let .message(message):
                         return .intermediateMessage(message)
