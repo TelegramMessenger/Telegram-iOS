@@ -244,11 +244,11 @@ private struct QueuedCloudDeletions {
 /// to the top messages and their reply targets. A replacement is logged under `logTag` as
 /// `logPrefix: storing the edits of [...]`.
 ///
-/// An update that changes one part of a message, its reactions (`updateMessageReactions`) or its poll's results
-/// (`updateMessagePoll`), is recorded as that part alone, for the message stored or not (`recordRecentReactions`,
-/// `recordRecentPollResults`): an answer message holding it takes the update merged as the replay merges it, the rest as
+/// An update that changes one part of a message, its reactions (`updateMessageReactions`), its poll's results
+/// (`updateMessagePoll`) or its pin (`updatePinnedMessages`), is recorded as that part alone, for the message stored or
+/// not (`recordRecentReactions`, `recordRecentPollResults`, `recordRecentPin`): an answer message holding it takes the update merged as the replay merges it, the rest as
 /// the answer brought it, after the edit (an edit supersedes the parts recorded before it). Logged as `logPrefix:
-/// storing the updated reactions or polls of [...]` (truth seeds 340 and 849 of 251-1000: a fill answered before a
+/// storing the updated reactions, polls or pins of [...]` (truth seeds 340 and 849 of 251-1000: a fill answered before a
 /// reaction undid it, in the message and in its confirmed key).
 func fetchedMessagesWithRecentEdits(transaction: Transaction, messages: [StoreMessage], since: Double, logTag: String, logPrefix: String) -> [StoreMessage] {
     var replaced: [MessageId] = []
@@ -272,7 +272,7 @@ func fetchedMessagesWithRecentEdits(transaction: Transaction, messages: [StoreMe
         Logger.shared.log(logTag, "\(logPrefix): storing the edits of \(replaced): edited while the fetch was in flight")
     }
     if !updatedParts.isEmpty {
-        Logger.shared.log(logTag, "\(logPrefix): storing the updated reactions or polls of \(updatedParts): updated while the fetch was in flight")
+        Logger.shared.log(logTag, "\(logPrefix): storing the updated reactions, polls or pins of \(updatedParts): updated while the fetch was in flight")
     }
     return result
 }
@@ -283,6 +283,8 @@ private enum RecentMessagePart {
     static let reactions: Int32 = 0
     /// A poll update's `Api.PollResults`.
     static let pollResults: Int32 = 1
+    /// Whether a pin update pinned the message, a `Bool`.
+    static let pinned: Int32 = 2
 }
 
 /// Records a reaction update of message `id` for the fetches in flight (`fetchedMessagesWithRecentEdits`).
@@ -295,8 +297,13 @@ func recordRecentPollResults(transaction: Transaction, id: MessageId, results: A
     transaction.recordMessagePart(results, part: RecentMessagePart.pollResults, of: id)
 }
 
-/// `message` with the reaction and poll updates recorded since `since` merged in as the replay merges them
-/// (`applyUpdateMessageReactions`, `applyUpdateMessagePoll`); nil when none was recorded.
+/// Records a pin or unpin of message `id` for the fetches in flight (`fetchedMessagesWithRecentEdits`).
+func recordRecentPin(transaction: Transaction, id: MessageId, pinned: Bool) {
+    transaction.recordMessagePart(pinned, part: RecentMessagePart.pinned, of: id)
+}
+
+/// `message` with the reaction, poll and pin updates recorded since `since` merged in as the replay merges them
+/// (`applyUpdateMessageReactions`, `applyUpdateMessagePoll`, `applyUpdateMessagesPinned`); nil when none was recorded.
 private func storeMessageWithRecentParts(transaction: Transaction, message: StoreMessage, id: MessageId, since: Double) -> StoreMessage? {
     var changed = false
     var attributes = message.attributes
@@ -322,10 +329,19 @@ private func storeMessageWithRecentParts(transaction: Transaction, message: Stor
             }
         }
     }
+    var tags = message.tags
+    if let pinned = transaction.recentMessagePart(RecentMessagePart.pinned, of: id, since: since) as? Bool {
+        if pinned {
+            tags.insert(.pinned)
+        } else {
+            tags.remove(.pinned)
+        }
+        changed = true
+    }
     if !changed {
         return nil
     }
-    return StoreMessage(id: id, customStableId: message.customStableId, globallyUniqueId: message.globallyUniqueId, groupingKey: message.groupingKey, threadId: message.threadId, timestamp: message.timestamp, flags: message.flags, tags: message.tags, globalTags: message.globalTags, localTags: message.localTags, forwardInfo: message.forwardInfo, authorId: message.authorId, text: message.text, attributes: attributes, media: media)
+    return StoreMessage(id: id, customStableId: message.customStableId, globallyUniqueId: message.globallyUniqueId, groupingKey: message.groupingKey, threadId: message.threadId, timestamp: message.timestamp, flags: message.flags, tags: tags, globalTags: message.globalTags, localTags: message.localTags, forwardInfo: message.forwardInfo, authorId: message.authorId, text: message.text, attributes: attributes, media: media)
 }
 
 /// How old an answer may be when it is stored, so that `fetchedMessagesWithoutRecentDeletions` still sees every
