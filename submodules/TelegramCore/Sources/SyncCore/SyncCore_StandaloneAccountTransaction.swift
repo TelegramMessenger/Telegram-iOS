@@ -200,6 +200,14 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
                     updated.append(audioTranscription)
                 }
             }
+            // The server never takes a listened mark back: a copy without it was made before the message was played.
+            if previous.contains(where: { ($0 as? ConsumableContentMessageAttribute)?.consumed == true }) {
+                for i in 0 ..< updated.count {
+                    if let attribute = updated[i] as? ConsumableContentMessageAttribute, !attribute.consumed {
+                        updated[i] = ConsumableContentMessageAttribute(consumed: true)
+                    }
+                }
+            }
             if let previousDerivedData {
                 var found = false
                 for i in 0 ..< updated.count {
