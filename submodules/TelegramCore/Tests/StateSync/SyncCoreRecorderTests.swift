@@ -109,10 +109,9 @@ final class SyncCoreRecorderTests: StateSyncTestCase {
     /// The ring keeps the last 4096 inputs; once it dropped one, a fresh core cannot replay it. Also the cost of
     /// recording an input, in the build the tests run (`-Onone`).
     /// M2b's minor M1 ("the handle table is never pruned"; the owner, 2026-11-03: "Then do the deferred core items"),
-    /// pinned: the table is keyed by the object's address, and a gone object's entry is taken over by the next object
-    /// at that address, so it is bounded by the objects alive at once, not by every push of a session. 20,000 pushes
-    /// of fresh contents (twelve objects each, freed after the push) leave fewer than 20,000 entries (this passed
-    /// before any change: M1 does not grow), and a live object keeps its number meanwhile.
+    /// pinned: the table drops the entries of gone objects as it fills, so it is bounded by the objects alive at once,
+    /// not by every push of a session. 20,000 pushes of fresh contents (twelve objects each, freed after the push)
+    /// leave no more entries than the smallest prune count, and a live object keeps its number meanwhile.
     func testTheHandleTableForgetsObjectsThatAreGone() {
         let recorder = SyncCoreRecorder(policy: SyncCorePolicy(gapWaitMillis: 500, kind: .mainApp))
         for index in 0 ..< 20000 {
@@ -124,7 +123,7 @@ final class SyncCoreRecorderTests: StateSyncTestCase {
                 recorder.recordEffects([])
             }
         }
-        XCTAssertLessThan(recorder.handleCount, 20000, "the handle table kept every object it ever numbered")
+        XCTAssertLessThanOrEqual(recorder.handleCount, SyncCoreRecorder.minimumHandlePruneCount, "the handle table kept every object it ever numbered")
         // A live object keeps its number across the prunes the churn makes.
         let kept = NSObject()
         func keptNumber() -> Int? {
