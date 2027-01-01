@@ -248,7 +248,7 @@ private func initialHandshakeAccept(postbox: Postbox, network: Network, peerId: 
         
         let result = network.request(Api.functions.messages.acceptEncryption(peer: .inputEncryptedChat(.init(chatId: Int32(peerId.id._internalGetInt64Value()), accessHash: accessHash)), gB: Buffer(data: gb), keyFingerprint: keyFingerprint))
         
-        let response = result
+        let response = requestRetryingTransientErrors(result, logTag: "SecretChat", describe: { "messages.acceptEncryption" })
         |> map { result -> Api.EncryptedChat? in
             return result
         }
@@ -2166,7 +2166,8 @@ private func sendBoxedDecryptedMessage(postbox: Postbox, network: Network, peer:
             sendMessage = network.request(Api.functions.messages.sendEncrypted(flags: flags, peer: inputPeer, randomId: globallyUniqueId, data: Buffer(data: encryptedPayload)))
         }
     }
-    return sendMessage
+    // An operation dropped here leaves a gap in the sequence that the other side can't have filled.
+    return requestRetryingTransientErrors(sendMessage, logTag: "SecretChat", describe: { "sending operation \(operationIndex)" })
     |> map { next -> SendBoxedDecryptedMessageResult in
         return .message(next)
     }
@@ -2184,7 +2185,7 @@ private func requestTerminateSecretChat(postbox: Postbox, network: Network, peer
     if requestRemoteHistoryRemoval {
         flags |= 1 << 0
     }
-    return network.request(Api.functions.messages.discardEncryption(flags: flags, chatId: Int32(peerId.id._internalGetInt64Value())))
+    return requestRetryingTransientErrors(network.request(Api.functions.messages.discardEncryption(flags: flags, chatId: Int32(peerId.id._internalGetInt64Value()))), logTag: "SecretChat", describe: { "messages.discardEncryption" })
     |> map(Optional.init)
     |> `catch` { _ in
         return .single(nil)
